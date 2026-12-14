@@ -1,0 +1,906 @@
+# Корпус фраз игрока для «Слободы» (engine-content/dialog/ru-test).
+# Колонки: группа, фраза, акт, предмет, отношение, объект, отрицание, тема.
+# «-» — пусто (для акта: фраза не должна пониматься), «*» — не проверять.
+# Строка «@ключ» — последний предмет разговора, «@@ключ» — к кому обращаются («ты»);
+# «@-» и «@@-» сбрасывают. Тема пока только метка: её начнут проверять с Рч.8.
+# Ожидание — правильный разбор, а не то, что парсер выдаёт сейчас: точность ниже 100 —
+# это список работы для парсера.
+вопрос: где	где воевода?	Ask	gr.voevoda	core.located	-	-	война
+вопрос: где	где Ратибор?	Ask	gr.voevoda	core.located	-	-	война
+вопрос: где	а где воевода	Ask	gr.voevoda	core.located	-	-	война
+вопрос: где	где сейчас воевода?	Ask	gr.voevoda	core.located	-	-	война
+вопрос: где	воевода где?	Ask	gr.voevoda	core.located	-	-	война
+вопрос: где	Ратибор где?	Ask	gr.voevoda	core.located	-	-	война
+вопрос: где	где же воевода	Ask	gr.voevoda	core.located	-	-	война
+вопрос: где	не подскажешь, где воевода?	Ask	gr.voevoda	core.located	-	-	война
+вопрос: где	где найти воеводу?	Ask	gr.voevoda	core.located	-	-	война
+вопрос: где	где найти Ратибора?	Ask	gr.voevoda	core.located	-	-	война
+вопрос: где	где искать воеводу	Ask	gr.voevoda	core.located	-	-	война
+вопрос: где	где староста?	Ask	gr.elder	core.located	-	-	быт
+вопрос: где	где Никита?	Ask	gr.elder	core.located	-	-	быт
+вопрос: где	а где староста	Ask	gr.elder	core.located	-	-	быт
+вопрос: где	где сейчас староста?	Ask	gr.elder	core.located	-	-	быт
+вопрос: где	староста где?	Ask	gr.elder	core.located	-	-	быт
+вопрос: где	Никита где?	Ask	gr.elder	core.located	-	-	быт
+вопрос: где	где же староста	Ask	gr.elder	core.located	-	-	быт
+вопрос: где	не подскажешь, где староста?	Ask	gr.elder	core.located	-	-	быт
+вопрос: где	где найти старосту?	Ask	gr.elder	core.located	-	-	быт
+вопрос: где	где найти Никиту?	Ask	gr.elder	core.located	-	-	быт
+вопрос: где	где искать старосту	Ask	gr.elder	core.located	-	-	быт
+вопрос: где	где судья?	Ask	gr.judge	core.located	-	-	быт
+вопрос: где	где Илья?	Ask	gr.judge	core.located	-	-	быт
+вопрос: где	а где судья	Ask	gr.judge	core.located	-	-	быт
+вопрос: где	где сейчас судья?	Ask	gr.judge	core.located	-	-	быт
+вопрос: где	судья где?	Ask	gr.judge	core.located	-	-	быт
+вопрос: где	Илья где?	Ask	gr.judge	core.located	-	-	быт
+вопрос: где	где же судья	Ask	gr.judge	core.located	-	-	быт
+вопрос: где	не подскажешь, где судья?	Ask	gr.judge	core.located	-	-	быт
+вопрос: где	где найти судью?	Ask	gr.judge	core.located	-	-	быт
+вопрос: где	где найти Илью?	Ask	gr.judge	core.located	-	-	быт
+вопрос: где	где искать судью	Ask	gr.judge	core.located	-	-	быт
+вопрос: где	где юноша?	Ask	gr.youth	core.located	-	-	быт
+вопрос: где	где Савва?	Ask	gr.youth	core.located	-	-	быт
+вопрос: где	а где юноша	Ask	gr.youth	core.located	-	-	быт
+вопрос: где	где сейчас юноша?	Ask	gr.youth	core.located	-	-	быт
+вопрос: где	юноша где?	Ask	gr.youth	core.located	-	-	быт
+вопрос: где	Савва где?	Ask	gr.youth	core.located	-	-	быт
+вопрос: где	где же юноша	Ask	gr.youth	core.located	-	-	быт
+вопрос: где	не подскажешь, где юноша?	Ask	gr.youth	core.located	-	-	быт
+вопрос: где	где найти юношу?	Ask	gr.youth	core.located	-	-	быт
+вопрос: где	где найти Савву?	Ask	gr.youth	core.located	-	-	быт
+вопрос: где	где искать юношу	Ask	gr.youth	core.located	-	-	быт
+вопрос: где	где слуга?	Ask	gr.servant	core.located	-	-	быт
+вопрос: где	где Кузьма?	Ask	gr.servant	core.located	-	-	быт
+вопрос: где	а где слуга	Ask	gr.servant	core.located	-	-	быт
+вопрос: где	где сейчас слуга?	Ask	gr.servant	core.located	-	-	быт
+вопрос: где	слуга где?	Ask	gr.servant	core.located	-	-	быт
+вопрос: где	Кузьма где?	Ask	gr.servant	core.located	-	-	быт
+вопрос: где	где же слуга	Ask	gr.servant	core.located	-	-	быт
+вопрос: где	не подскажешь, где слуга?	Ask	gr.servant	core.located	-	-	быт
+вопрос: где	где найти слугу?	Ask	gr.servant	core.located	-	-	быт
+вопрос: где	где найти Кузьму?	Ask	gr.servant	core.located	-	-	быт
+вопрос: где	где искать слугу	Ask	gr.servant	core.located	-	-	быт
+вопрос: где	где купец?	Ask	gr.merchant	core.located	-	-	торговля
+вопрос: где	где Петров?	Ask	gr.merchant	core.located	-	-	торговля
+вопрос: где	а где купец	Ask	gr.merchant	core.located	-	-	торговля
+вопрос: где	где сейчас купец?	Ask	gr.merchant	core.located	-	-	торговля
+вопрос: где	купец где?	Ask	gr.merchant	core.located	-	-	торговля
+вопрос: где	Петров где?	Ask	gr.merchant	core.located	-	-	торговля
+вопрос: где	где же купец	Ask	gr.merchant	core.located	-	-	торговля
+вопрос: где	не подскажешь, где купец?	Ask	gr.merchant	core.located	-	-	торговля
+вопрос: где	где найти купца?	Ask	gr.merchant	core.located	-	-	торговля
+вопрос: где	где найти Петрова?	Ask	gr.merchant	core.located	-	-	торговля
+вопрос: где	где искать купца	Ask	gr.merchant	core.located	-	-	торговля
+вопрос: где	где купчиха?	Ask	gr.merchantwife	core.located	-	-	торговля
+вопрос: где	где Петрова?	Ask	gr.merchantwife	core.located	-	-	торговля
+вопрос: где	а где купчиха	Ask	gr.merchantwife	core.located	-	-	торговля
+вопрос: где	где сейчас купчиха?	Ask	gr.merchantwife	core.located	-	-	торговля
+вопрос: где	купчиха где?	Ask	gr.merchantwife	core.located	-	-	торговля
+вопрос: где	Петрова где?	Ask	gr.merchantwife	core.located	-	-	торговля
+вопрос: где	где же купчиха	Ask	gr.merchantwife	core.located	-	-	торговля
+вопрос: где	не подскажешь, где купчиха?	Ask	gr.merchantwife	core.located	-	-	торговля
+вопрос: где	где найти купчиху?	Ask	gr.merchantwife	core.located	-	-	торговля
+вопрос: где	где найти Петрову?	Ask	gr.merchantwife	core.located	-	-	торговля
+вопрос: где	где искать купчиху	Ask	gr.merchantwife	core.located	-	-	торговля
+вопрос: где	где дьяк?	Ask	gr.clerk	core.located	-	-	быт
+вопрос: где	где Иванович?	Ask	gr.clerk	core.located	-	-	быт
+вопрос: где	а где дьяк	Ask	gr.clerk	core.located	-	-	быт
+вопрос: где	где сейчас дьяк?	Ask	gr.clerk	core.located	-	-	быт
+вопрос: где	дьяк где?	Ask	gr.clerk	core.located	-	-	быт
+вопрос: где	Иванович где?	Ask	gr.clerk	core.located	-	-	быт
+вопрос: где	где же дьяк	Ask	gr.clerk	core.located	-	-	быт
+вопрос: где	не подскажешь, где дьяк?	Ask	gr.clerk	core.located	-	-	быт
+вопрос: где	где найти дьяка?	Ask	gr.clerk	core.located	-	-	быт
+вопрос: где	где найти Ивановича?	Ask	gr.clerk	core.located	-	-	быт
+вопрос: где	где искать дьяка	Ask	gr.clerk	core.located	-	-	быт
+вопрос: где	где вдова?	Ask	gr.widow	core.located	-	-	быт
+вопрос: где	где Марфа?	Ask	gr.widow	core.located	-	-	быт
+вопрос: где	а где вдова	Ask	gr.widow	core.located	-	-	быт
+вопрос: где	где сейчас вдова?	Ask	gr.widow	core.located	-	-	быт
+вопрос: где	вдова где?	Ask	gr.widow	core.located	-	-	быт
+вопрос: где	Марфа где?	Ask	gr.widow	core.located	-	-	быт
+вопрос: где	где же вдова	Ask	gr.widow	core.located	-	-	быт
+вопрос: где	не подскажешь, где вдова?	Ask	gr.widow	core.located	-	-	быт
+вопрос: где	где найти вдову?	Ask	gr.widow	core.located	-	-	быт
+вопрос: где	где найти Марфу?	Ask	gr.widow	core.located	-	-	быт
+вопрос: где	где искать вдову	Ask	gr.widow	core.located	-	-	быт
+вопрос: где	где мать?	Ask	gr.mother	core.located	-	-	быт
+вопрос: где	где Пелагея?	Ask	gr.mother	core.located	-	-	быт
+вопрос: где	а где мать	Ask	gr.mother	core.located	-	-	быт
+вопрос: где	где сейчас мать?	Ask	gr.mother	core.located	-	-	быт
+вопрос: где	мать где?	Ask	gr.mother	core.located	-	-	быт
+вопрос: где	Пелагея где?	Ask	gr.mother	core.located	-	-	быт
+вопрос: где	где же мать	Ask	gr.mother	core.located	-	-	быт
+вопрос: где	не подскажешь, где мать?	Ask	gr.mother	core.located	-	-	быт
+вопрос: где	где найти мать?	Ask	gr.mother	core.located	-	-	быт
+вопрос: где	где найти Пелагею?	Ask	gr.mother	core.located	-	-	быт
+вопрос: где	где искать мать	Ask	gr.mother	core.located	-	-	быт
+вопрос: где	где дочь?	Ask	gr.daughter	core.located	-	-	быт
+вопрос: где	где Василиса?	Ask	gr.daughter	core.located	-	-	быт
+вопрос: где	а где дочь	Ask	gr.daughter	core.located	-	-	быт
+вопрос: где	где сейчас дочь?	Ask	gr.daughter	core.located	-	-	быт
+вопрос: где	дочь где?	Ask	gr.daughter	core.located	-	-	быт
+вопрос: где	Василиса где?	Ask	gr.daughter	core.located	-	-	быт
+вопрос: где	где же дочь	Ask	gr.daughter	core.located	-	-	быт
+вопрос: где	не подскажешь, где дочь?	Ask	gr.daughter	core.located	-	-	быт
+вопрос: где	где найти дочь?	Ask	gr.daughter	core.located	-	-	быт
+вопрос: где	где найти Василису?	Ask	gr.daughter	core.located	-	-	быт
+вопрос: где	где искать дочь	Ask	gr.daughter	core.located	-	-	быт
+вопрос: где	где гостья?	Ask	gr.guest	core.located	-	-	быт
+вопрос: где	где Мари?	Ask	gr.guest	core.located	-	-	быт
+вопрос: где	а где гостья	Ask	gr.guest	core.located	-	-	быт
+вопрос: где	где сейчас гостья?	Ask	gr.guest	core.located	-	-	быт
+вопрос: где	гостья где?	Ask	gr.guest	core.located	-	-	быт
+вопрос: где	Мари где?	Ask	gr.guest	core.located	-	-	быт
+вопрос: где	где же гостья	Ask	gr.guest	core.located	-	-	быт
+вопрос: где	не подскажешь, где гостья?	Ask	gr.guest	core.located	-	-	быт
+вопрос: где	где найти гостью?	Ask	gr.guest	core.located	-	-	быт
+вопрос: где	где найти Мари?	Ask	gr.guest	core.located	-	-	быт
+вопрос: где	где искать гостью	Ask	gr.guest	core.located	-	-	быт
+вопрос: где	где корчмарь?	Ask	gr.innkeeper	core.located	-	-	торговля
+вопрос: где	где Потап?	Ask	gr.innkeeper	core.located	-	-	торговля
+вопрос: где	а где корчмарь	Ask	gr.innkeeper	core.located	-	-	торговля
+вопрос: где	где сейчас корчмарь?	Ask	gr.innkeeper	core.located	-	-	торговля
+вопрос: где	корчмарь где?	Ask	gr.innkeeper	core.located	-	-	торговля
+вопрос: где	Потап где?	Ask	gr.innkeeper	core.located	-	-	торговля
+вопрос: где	где же корчмарь	Ask	gr.innkeeper	core.located	-	-	торговля
+вопрос: где	не подскажешь, где корчмарь?	Ask	gr.innkeeper	core.located	-	-	торговля
+вопрос: где	где найти корчмаря?	Ask	gr.innkeeper	core.located	-	-	торговля
+вопрос: где	где найти Потапа?	Ask	gr.innkeeper	core.located	-	-	торговля
+вопрос: где	где искать корчмаря	Ask	gr.innkeeper	core.located	-	-	торговля
+вопрос: где	где перевозчик?	Ask	gr.ferryman	core.located	-	-	быт
+вопрос: где	где Яков?	Ask	gr.ferryman	core.located	-	-	быт
+вопрос: где	а где перевозчик	Ask	gr.ferryman	core.located	-	-	быт
+вопрос: где	где сейчас перевозчик?	Ask	gr.ferryman	core.located	-	-	быт
+вопрос: где	перевозчик где?	Ask	gr.ferryman	core.located	-	-	быт
+вопрос: где	Яков где?	Ask	gr.ferryman	core.located	-	-	быт
+вопрос: где	где же перевозчик	Ask	gr.ferryman	core.located	-	-	быт
+вопрос: где	не подскажешь, где перевозчик?	Ask	gr.ferryman	core.located	-	-	быт
+вопрос: где	где найти перевозчика?	Ask	gr.ferryman	core.located	-	-	быт
+вопрос: где	где найти Якова?	Ask	gr.ferryman	core.located	-	-	быт
+вопрос: где	где искать перевозчика	Ask	gr.ferryman	core.located	-	-	быт
+вопрос: где	где ловчий?	Ask	gr.hunter	core.located	-	-	война
+вопрос: где	где Савелий?	Ask	gr.hunter	core.located	-	-	война
+вопрос: где	а где ловчий	Ask	gr.hunter	core.located	-	-	война
+вопрос: где	где сейчас ловчий?	Ask	gr.hunter	core.located	-	-	война
+вопрос: где	ловчий где?	Ask	gr.hunter	core.located	-	-	война
+вопрос: где	Савелий где?	Ask	gr.hunter	core.located	-	-	война
+вопрос: где	где же ловчий	Ask	gr.hunter	core.located	-	-	война
+вопрос: где	не подскажешь, где ловчий?	Ask	gr.hunter	core.located	-	-	война
+вопрос: где	где найти ловчего?	Ask	gr.hunter	core.located	-	-	война
+вопрос: где	где найти Савелия?	Ask	gr.hunter	core.located	-	-	война
+вопрос: где	где искать ловчего	Ask	gr.hunter	core.located	-	-	война
+вопрос: где	где медведи?	Ask	gr.bear	core.located	-	-	война
+вопрос: где	где сейчас медведи	Ask	gr.bear	core.located	-	-	война
+вопрос: где	а медведи где?	Ask	gr.bear	core.located	-	-	война
+вопрос: где	где волки?	Ask	gr.wolves	core.located	-	-	война
+вопрос: где	где сейчас волки	Ask	gr.wolves	core.located	-	-	война
+вопрос: где	а волки где?	Ask	gr.wolves	core.located	-	-	война
+вопрос: где	где знамя?	Ask	gr.banner	core.located	-	-	война
+вопрос: где	где ключ?	Ask	gr.key	core.located	-	-	быт
+вопрос: где	где кофе?	Ask	gr.coffee	core.located	-	-	еда
+вопрос: где	где зелье?	Ask	gr.potion	core.located	-	-	магия
+вопрос: где	где мёд?	Ask	gr.honey	core.located	-	-	еда
+вопрос: где	где ворота?	Ask	gr.gate	core.located	-	-	быт
+вопрос: где живёт	где живёт воевода?	Ask	gr.voevoda	core.lives	-	-	война
+вопрос: где живёт	где живет воевода	Ask	gr.voevoda	core.lives	-	-	война
+вопрос: где живёт	воевода где живёт?	Ask	gr.voevoda	core.lives	-	-	война
+вопрос: где живёт	где обитает воевода	Ask	gr.voevoda	core.lives	-	-	война
+вопрос: где живёт	где живёт Ратибор	Ask	gr.voevoda	core.lives	-	-	война
+вопрос: где живёт	где живёт староста?	Ask	gr.elder	core.lives	-	-	быт
+вопрос: где живёт	где живет староста	Ask	gr.elder	core.lives	-	-	быт
+вопрос: где живёт	староста где живёт?	Ask	gr.elder	core.lives	-	-	быт
+вопрос: где живёт	где обитает староста	Ask	gr.elder	core.lives	-	-	быт
+вопрос: где живёт	где живёт Никита	Ask	gr.elder	core.lives	-	-	быт
+вопрос: где живёт	где живёт судья?	Ask	gr.judge	core.lives	-	-	быт
+вопрос: где живёт	где живет судья	Ask	gr.judge	core.lives	-	-	быт
+вопрос: где живёт	судья где живёт?	Ask	gr.judge	core.lives	-	-	быт
+вопрос: где живёт	где обитает судья	Ask	gr.judge	core.lives	-	-	быт
+вопрос: где живёт	где живёт Илья	Ask	gr.judge	core.lives	-	-	быт
+вопрос: где живёт	где живёт юноша?	Ask	gr.youth	core.lives	-	-	быт
+вопрос: где живёт	где живет юноша	Ask	gr.youth	core.lives	-	-	быт
+вопрос: где живёт	юноша где живёт?	Ask	gr.youth	core.lives	-	-	быт
+вопрос: где живёт	где обитает юноша	Ask	gr.youth	core.lives	-	-	быт
+вопрос: где живёт	где живёт Савва	Ask	gr.youth	core.lives	-	-	быт
+вопрос: где живёт	где живёт слуга?	Ask	gr.servant	core.lives	-	-	быт
+вопрос: где живёт	где живет слуга	Ask	gr.servant	core.lives	-	-	быт
+вопрос: где живёт	слуга где живёт?	Ask	gr.servant	core.lives	-	-	быт
+вопрос: где живёт	где обитает слуга	Ask	gr.servant	core.lives	-	-	быт
+вопрос: где живёт	где живёт Кузьма	Ask	gr.servant	core.lives	-	-	быт
+вопрос: где живёт	где живёт купец?	Ask	gr.merchant	core.lives	-	-	торговля
+вопрос: где живёт	где живет купец	Ask	gr.merchant	core.lives	-	-	торговля
+вопрос: где живёт	купец где живёт?	Ask	gr.merchant	core.lives	-	-	торговля
+вопрос: где живёт	где обитает купец	Ask	gr.merchant	core.lives	-	-	торговля
+вопрос: где живёт	где живёт Петров	Ask	gr.merchant	core.lives	-	-	торговля
+вопрос: где живёт	где живёт купчиха?	Ask	gr.merchantwife	core.lives	-	-	торговля
+вопрос: где живёт	где живет купчиха	Ask	gr.merchantwife	core.lives	-	-	торговля
+вопрос: где живёт	купчиха где живёт?	Ask	gr.merchantwife	core.lives	-	-	торговля
+вопрос: где живёт	где обитает купчиха	Ask	gr.merchantwife	core.lives	-	-	торговля
+вопрос: где живёт	где живёт Петрова	Ask	gr.merchantwife	core.lives	-	-	торговля
+вопрос: где живёт	где живёт дьяк?	Ask	gr.clerk	core.lives	-	-	быт
+вопрос: где живёт	где живет дьяк	Ask	gr.clerk	core.lives	-	-	быт
+вопрос: где живёт	дьяк где живёт?	Ask	gr.clerk	core.lives	-	-	быт
+вопрос: где живёт	где обитает дьяк	Ask	gr.clerk	core.lives	-	-	быт
+вопрос: где живёт	где живёт Иванович	Ask	gr.clerk	core.lives	-	-	быт
+вопрос: где живёт	где живёт вдова?	Ask	gr.widow	core.lives	-	-	быт
+вопрос: где живёт	где живет вдова	Ask	gr.widow	core.lives	-	-	быт
+вопрос: где живёт	вдова где живёт?	Ask	gr.widow	core.lives	-	-	быт
+вопрос: где живёт	где обитает вдова	Ask	gr.widow	core.lives	-	-	быт
+вопрос: где живёт	где живёт Марфа	Ask	gr.widow	core.lives	-	-	быт
+вопрос: где живёт	где живёт мать?	Ask	gr.mother	core.lives	-	-	быт
+вопрос: где живёт	где живет мать	Ask	gr.mother	core.lives	-	-	быт
+вопрос: где живёт	мать где живёт?	Ask	gr.mother	core.lives	-	-	быт
+вопрос: где живёт	где обитает мать	Ask	gr.mother	core.lives	-	-	быт
+вопрос: где живёт	где живёт Пелагея	Ask	gr.mother	core.lives	-	-	быт
+вопрос: где живёт	где живёт дочь?	Ask	gr.daughter	core.lives	-	-	быт
+вопрос: где живёт	где живет дочь	Ask	gr.daughter	core.lives	-	-	быт
+вопрос: где живёт	дочь где живёт?	Ask	gr.daughter	core.lives	-	-	быт
+вопрос: где живёт	где обитает дочь	Ask	gr.daughter	core.lives	-	-	быт
+вопрос: где живёт	где живёт Василиса	Ask	gr.daughter	core.lives	-	-	быт
+вопрос: где живёт	где живёт гостья?	Ask	gr.guest	core.lives	-	-	быт
+вопрос: где живёт	где живет гостья	Ask	gr.guest	core.lives	-	-	быт
+вопрос: где живёт	гостья где живёт?	Ask	gr.guest	core.lives	-	-	быт
+вопрос: где живёт	где обитает гостья	Ask	gr.guest	core.lives	-	-	быт
+вопрос: где живёт	где живёт Мари	Ask	gr.guest	core.lives	-	-	быт
+вопрос: где живёт	где живёт корчмарь?	Ask	gr.innkeeper	core.lives	-	-	торговля
+вопрос: где живёт	где живет корчмарь	Ask	gr.innkeeper	core.lives	-	-	торговля
+вопрос: где живёт	корчмарь где живёт?	Ask	gr.innkeeper	core.lives	-	-	торговля
+вопрос: где живёт	где обитает корчмарь	Ask	gr.innkeeper	core.lives	-	-	торговля
+вопрос: где живёт	где живёт Потап	Ask	gr.innkeeper	core.lives	-	-	торговля
+вопрос: где живёт	где живёт перевозчик?	Ask	gr.ferryman	core.lives	-	-	быт
+вопрос: где живёт	где живет перевозчик	Ask	gr.ferryman	core.lives	-	-	быт
+вопрос: где живёт	перевозчик где живёт?	Ask	gr.ferryman	core.lives	-	-	быт
+вопрос: где живёт	где обитает перевозчик	Ask	gr.ferryman	core.lives	-	-	быт
+вопрос: где живёт	где живёт Яков	Ask	gr.ferryman	core.lives	-	-	быт
+вопрос: где живёт	где живёт ловчий?	Ask	gr.hunter	core.lives	-	-	война
+вопрос: где живёт	где живет ловчий	Ask	gr.hunter	core.lives	-	-	война
+вопрос: где живёт	ловчий где живёт?	Ask	gr.hunter	core.lives	-	-	война
+вопрос: где живёт	где обитает ловчий	Ask	gr.hunter	core.lives	-	-	война
+вопрос: где живёт	где живёт Савелий	Ask	gr.hunter	core.lives	-	-	война
+вопрос: кому служит	кому служит воевода?	Ask	gr.voevoda	core.serves	-	-	война
+вопрос: кому служит	на кого работает воевода	Ask	gr.voevoda	core.serves	-	-	война
+вопрос: кому служит	воевода кому служит?	Ask	gr.voevoda	core.serves	-	-	война
+вопрос: кому служит	кому служит староста?	Ask	gr.elder	core.serves	-	-	быт
+вопрос: кому служит	на кого работает староста	Ask	gr.elder	core.serves	-	-	быт
+вопрос: кому служит	староста кому служит?	Ask	gr.elder	core.serves	-	-	быт
+вопрос: кому служит	кому служит судья?	Ask	gr.judge	core.serves	-	-	быт
+вопрос: кому служит	на кого работает судья	Ask	gr.judge	core.serves	-	-	быт
+вопрос: кому служит	судья кому служит?	Ask	gr.judge	core.serves	-	-	быт
+вопрос: кому служит	кому служит юноша?	Ask	gr.youth	core.serves	-	-	быт
+вопрос: кому служит	на кого работает юноша	Ask	gr.youth	core.serves	-	-	быт
+вопрос: кому служит	юноша кому служит?	Ask	gr.youth	core.serves	-	-	быт
+вопрос: кому служит	кому служит слуга?	Ask	gr.servant	core.serves	-	-	быт
+вопрос: кому служит	на кого работает слуга	Ask	gr.servant	core.serves	-	-	быт
+вопрос: кому служит	слуга кому служит?	Ask	gr.servant	core.serves	-	-	быт
+вопрос: кому служит	кому служит купец?	Ask	gr.merchant	core.serves	-	-	торговля
+вопрос: кому служит	на кого работает купец	Ask	gr.merchant	core.serves	-	-	торговля
+вопрос: кому служит	купец кому служит?	Ask	gr.merchant	core.serves	-	-	торговля
+вопрос: кому служит	кому служит купчиха?	Ask	gr.merchantwife	core.serves	-	-	торговля
+вопрос: кому служит	на кого работает купчиха	Ask	gr.merchantwife	core.serves	-	-	торговля
+вопрос: кому служит	купчиха кому служит?	Ask	gr.merchantwife	core.serves	-	-	торговля
+вопрос: кому служит	кому служит дьяк?	Ask	gr.clerk	core.serves	-	-	быт
+вопрос: кому служит	на кого работает дьяк	Ask	gr.clerk	core.serves	-	-	быт
+вопрос: кому служит	дьяк кому служит?	Ask	gr.clerk	core.serves	-	-	быт
+вопрос: кому служит	кому служит вдова?	Ask	gr.widow	core.serves	-	-	быт
+вопрос: кому служит	на кого работает вдова	Ask	gr.widow	core.serves	-	-	быт
+вопрос: кому служит	вдова кому служит?	Ask	gr.widow	core.serves	-	-	быт
+вопрос: кому служит	кому служит мать?	Ask	gr.mother	core.serves	-	-	быт
+вопрос: кому служит	на кого работает мать	Ask	gr.mother	core.serves	-	-	быт
+вопрос: кому служит	мать кому служит?	Ask	gr.mother	core.serves	-	-	быт
+вопрос: кому служит	кому служит дочь?	Ask	gr.daughter	core.serves	-	-	быт
+вопрос: кому служит	на кого работает дочь	Ask	gr.daughter	core.serves	-	-	быт
+вопрос: кому служит	дочь кому служит?	Ask	gr.daughter	core.serves	-	-	быт
+вопрос: кому служит	кому служит гостья?	Ask	gr.guest	core.serves	-	-	быт
+вопрос: кому служит	на кого работает гостья	Ask	gr.guest	core.serves	-	-	быт
+вопрос: кому служит	гостья кому служит?	Ask	gr.guest	core.serves	-	-	быт
+вопрос: кому служит	кому служит корчмарь?	Ask	gr.innkeeper	core.serves	-	-	торговля
+вопрос: кому служит	на кого работает корчмарь	Ask	gr.innkeeper	core.serves	-	-	торговля
+вопрос: кому служит	корчмарь кому служит?	Ask	gr.innkeeper	core.serves	-	-	торговля
+вопрос: кому служит	кому служит перевозчик?	Ask	gr.ferryman	core.serves	-	-	быт
+вопрос: кому служит	на кого работает перевозчик	Ask	gr.ferryman	core.serves	-	-	быт
+вопрос: кому служит	перевозчик кому служит?	Ask	gr.ferryman	core.serves	-	-	быт
+вопрос: кому служит	кому служит ловчий?	Ask	gr.hunter	core.serves	-	-	война
+вопрос: кому служит	на кого работает ловчий	Ask	gr.hunter	core.serves	-	-	война
+вопрос: кому служит	ловчий кому служит?	Ask	gr.hunter	core.serves	-	-	война
+вопрос: что продаёт	что продаёт воевода?	Ask	gr.voevoda	core.sells	-	-	торговля
+вопрос: что продаёт	чем торгует воевода	Ask	gr.voevoda	core.sells	-	-	торговля
+вопрос: что продаёт	что продаёт староста?	Ask	gr.elder	core.sells	-	-	торговля
+вопрос: что продаёт	чем торгует староста	Ask	gr.elder	core.sells	-	-	торговля
+вопрос: что продаёт	что продаёт судья?	Ask	gr.judge	core.sells	-	-	торговля
+вопрос: что продаёт	чем торгует судья	Ask	gr.judge	core.sells	-	-	торговля
+вопрос: что продаёт	что продаёт юноша?	Ask	gr.youth	core.sells	-	-	торговля
+вопрос: что продаёт	чем торгует юноша	Ask	gr.youth	core.sells	-	-	торговля
+вопрос: что продаёт	что продаёт слуга?	Ask	gr.servant	core.sells	-	-	торговля
+вопрос: что продаёт	чем торгует слуга	Ask	gr.servant	core.sells	-	-	торговля
+вопрос: что продаёт	что продаёт купец?	Ask	gr.merchant	core.sells	-	-	торговля
+вопрос: что продаёт	чем торгует купец	Ask	gr.merchant	core.sells	-	-	торговля
+вопрос: что продаёт	что можно купить у купца?	Ask	gr.merchant	core.sells	-	-	торговля
+вопрос: что продаёт	что продает купец	Ask	gr.merchant	core.sells	-	-	торговля
+вопрос: что продаёт	что продаёт купчиха?	Ask	gr.merchantwife	core.sells	-	-	торговля
+вопрос: что продаёт	чем торгует купчиха	Ask	gr.merchantwife	core.sells	-	-	торговля
+вопрос: что продаёт	что можно купить у купчихи?	Ask	gr.merchantwife	core.sells	-	-	торговля
+вопрос: что продаёт	что продает купчиха	Ask	gr.merchantwife	core.sells	-	-	торговля
+вопрос: что продаёт	что продаёт дьяк?	Ask	gr.clerk	core.sells	-	-	торговля
+вопрос: что продаёт	чем торгует дьяк	Ask	gr.clerk	core.sells	-	-	торговля
+вопрос: что продаёт	что продаёт вдова?	Ask	gr.widow	core.sells	-	-	торговля
+вопрос: что продаёт	чем торгует вдова	Ask	gr.widow	core.sells	-	-	торговля
+вопрос: что продаёт	что продаёт мать?	Ask	gr.mother	core.sells	-	-	торговля
+вопрос: что продаёт	чем торгует мать	Ask	gr.mother	core.sells	-	-	торговля
+вопрос: что продаёт	что продаёт дочь?	Ask	gr.daughter	core.sells	-	-	торговля
+вопрос: что продаёт	чем торгует дочь	Ask	gr.daughter	core.sells	-	-	торговля
+вопрос: что продаёт	что продаёт гостья?	Ask	gr.guest	core.sells	-	-	торговля
+вопрос: что продаёт	чем торгует гостья	Ask	gr.guest	core.sells	-	-	торговля
+вопрос: что продаёт	что продаёт корчмарь?	Ask	gr.innkeeper	core.sells	-	-	торговля
+вопрос: что продаёт	чем торгует корчмарь	Ask	gr.innkeeper	core.sells	-	-	торговля
+вопрос: что продаёт	что можно купить у корчмаря?	Ask	gr.innkeeper	core.sells	-	-	торговля
+вопрос: что продаёт	что продает корчмарь	Ask	gr.innkeeper	core.sells	-	-	торговля
+вопрос: что продаёт	что продаёт перевозчик?	Ask	gr.ferryman	core.sells	-	-	торговля
+вопрос: что продаёт	чем торгует перевозчик	Ask	gr.ferryman	core.sells	-	-	торговля
+вопрос: что продаёт	что продаёт ловчий?	Ask	gr.hunter	core.sells	-	-	торговля
+вопрос: что продаёт	чем торгует ловчий	Ask	gr.hunter	core.sells	-	-	торговля
+вопрос: расскажи	расскажи про воеводу	Ask	gr.voevoda	-	-	-	война
+вопрос: расскажи	расскажи о воеводе	Ask	gr.voevoda	-	-	-	война
+вопрос: расскажи	что знаешь о воеводе?	Ask	gr.voevoda	-	-	-	война
+вопрос: расскажи	что слышно про воеводу	Ask	gr.voevoda	-	-	-	война
+вопрос: расскажи	кто такой воевода?	Ask	gr.voevoda	-	-	-	война
+вопрос: расскажи	воевода	Ask	gr.voevoda	-	-	-	война
+вопрос: расскажи	расскажи про Ратибора	Ask	gr.voevoda	-	-	-	война
+вопрос: расскажи	расскажи про старосту	Ask	gr.elder	-	-	-	быт
+вопрос: расскажи	расскажи о старосте	Ask	gr.elder	-	-	-	быт
+вопрос: расскажи	что знаешь о старосте?	Ask	gr.elder	-	-	-	быт
+вопрос: расскажи	что слышно про старосту	Ask	gr.elder	-	-	-	быт
+вопрос: расскажи	кто такой староста?	Ask	gr.elder	-	-	-	быт
+вопрос: расскажи	староста	Ask	gr.elder	-	-	-	быт
+вопрос: расскажи	расскажи про Никиту	Ask	gr.elder	-	-	-	быт
+вопрос: расскажи	расскажи про судью	Ask	gr.judge	-	-	-	быт
+вопрос: расскажи	расскажи о судье	Ask	gr.judge	-	-	-	быт
+вопрос: расскажи	что знаешь о судье?	Ask	gr.judge	-	-	-	быт
+вопрос: расскажи	что слышно про судью	Ask	gr.judge	-	-	-	быт
+вопрос: расскажи	кто такой судья?	Ask	gr.judge	-	-	-	быт
+вопрос: расскажи	судья	Ask	gr.judge	-	-	-	быт
+вопрос: расскажи	расскажи про Илью	Ask	gr.judge	-	-	-	быт
+вопрос: расскажи	расскажи про юношу	Ask	gr.youth	-	-	-	быт
+вопрос: расскажи	расскажи о юноше	Ask	gr.youth	-	-	-	быт
+вопрос: расскажи	что знаешь о юноше?	Ask	gr.youth	-	-	-	быт
+вопрос: расскажи	что слышно про юношу	Ask	gr.youth	-	-	-	быт
+вопрос: расскажи	кто такой юноша?	Ask	gr.youth	-	-	-	быт
+вопрос: расскажи	юноша	Ask	gr.youth	-	-	-	быт
+вопрос: расскажи	расскажи про Савву	Ask	gr.youth	-	-	-	быт
+вопрос: расскажи	расскажи про слугу	Ask	gr.servant	-	-	-	быт
+вопрос: расскажи	расскажи о слуге	Ask	gr.servant	-	-	-	быт
+вопрос: расскажи	что знаешь о слуге?	Ask	gr.servant	-	-	-	быт
+вопрос: расскажи	что слышно про слугу	Ask	gr.servant	-	-	-	быт
+вопрос: расскажи	кто такой слуга?	Ask	gr.servant	-	-	-	быт
+вопрос: расскажи	слуга	Ask	gr.servant	-	-	-	быт
+вопрос: расскажи	расскажи про Кузьму	Ask	gr.servant	-	-	-	быт
+вопрос: расскажи	расскажи про купца	Ask	gr.merchant	-	-	-	торговля
+вопрос: расскажи	расскажи о купце	Ask	gr.merchant	-	-	-	торговля
+вопрос: расскажи	что знаешь о купце?	Ask	gr.merchant	-	-	-	торговля
+вопрос: расскажи	что слышно про купца	Ask	gr.merchant	-	-	-	торговля
+вопрос: расскажи	кто такой купец?	Ask	gr.merchant	-	-	-	торговля
+вопрос: расскажи	купец	Ask	gr.merchant	-	-	-	торговля
+вопрос: расскажи	расскажи про Петрова	Ask	gr.merchant	-	-	-	торговля
+вопрос: расскажи	расскажи про купчиху	Ask	gr.merchantwife	-	-	-	торговля
+вопрос: расскажи	расскажи о купчихе	Ask	gr.merchantwife	-	-	-	торговля
+вопрос: расскажи	что знаешь о купчихе?	Ask	gr.merchantwife	-	-	-	торговля
+вопрос: расскажи	что слышно про купчиху	Ask	gr.merchantwife	-	-	-	торговля
+вопрос: расскажи	кто такая купчиха?	Ask	gr.merchantwife	-	-	-	торговля
+вопрос: расскажи	купчиха	Ask	gr.merchantwife	-	-	-	торговля
+вопрос: расскажи	расскажи про Петрову	Ask	gr.merchantwife	-	-	-	торговля
+вопрос: расскажи	расскажи про дьяка	Ask	gr.clerk	-	-	-	быт
+вопрос: расскажи	расскажи о дьяке	Ask	gr.clerk	-	-	-	быт
+вопрос: расскажи	что знаешь о дьяке?	Ask	gr.clerk	-	-	-	быт
+вопрос: расскажи	что слышно про дьяка	Ask	gr.clerk	-	-	-	быт
+вопрос: расскажи	кто такой дьяк?	Ask	gr.clerk	-	-	-	быт
+вопрос: расскажи	дьяк	Ask	gr.clerk	-	-	-	быт
+вопрос: расскажи	расскажи про Ивановича	Ask	gr.clerk	-	-	-	быт
+вопрос: расскажи	расскажи про вдову	Ask	gr.widow	-	-	-	быт
+вопрос: расскажи	расскажи о вдове	Ask	gr.widow	-	-	-	быт
+вопрос: расскажи	что знаешь о вдове?	Ask	gr.widow	-	-	-	быт
+вопрос: расскажи	что слышно про вдову	Ask	gr.widow	-	-	-	быт
+вопрос: расскажи	кто такая вдова?	Ask	gr.widow	-	-	-	быт
+вопрос: расскажи	вдова	Ask	gr.widow	-	-	-	быт
+вопрос: расскажи	расскажи про Марфу	Ask	gr.widow	-	-	-	быт
+вопрос: расскажи	расскажи про мать	Ask	gr.mother	-	-	-	быт
+вопрос: расскажи	расскажи о матери	Ask	gr.mother	-	-	-	быт
+вопрос: расскажи	что знаешь о матери?	Ask	gr.mother	-	-	-	быт
+вопрос: расскажи	что слышно про мать	Ask	gr.mother	-	-	-	быт
+вопрос: расскажи	кто такая мать?	Ask	gr.mother	-	-	-	быт
+вопрос: расскажи	мать	Ask	gr.mother	-	-	-	быт
+вопрос: расскажи	расскажи про Пелагею	Ask	gr.mother	-	-	-	быт
+вопрос: расскажи	расскажи про дочь	Ask	gr.daughter	-	-	-	быт
+вопрос: расскажи	расскажи о дочери	Ask	gr.daughter	-	-	-	быт
+вопрос: расскажи	что знаешь о дочери?	Ask	gr.daughter	-	-	-	быт
+вопрос: расскажи	что слышно про дочь	Ask	gr.daughter	-	-	-	быт
+вопрос: расскажи	кто такая дочь?	Ask	gr.daughter	-	-	-	быт
+вопрос: расскажи	дочь	Ask	gr.daughter	-	-	-	быт
+вопрос: расскажи	расскажи про Василису	Ask	gr.daughter	-	-	-	быт
+вопрос: расскажи	расскажи про гостью	Ask	gr.guest	-	-	-	быт
+вопрос: расскажи	расскажи о гостье	Ask	gr.guest	-	-	-	быт
+вопрос: расскажи	что знаешь о гостье?	Ask	gr.guest	-	-	-	быт
+вопрос: расскажи	что слышно про гостью	Ask	gr.guest	-	-	-	быт
+вопрос: расскажи	кто такая гостья?	Ask	gr.guest	-	-	-	быт
+вопрос: расскажи	гостья	Ask	gr.guest	-	-	-	быт
+вопрос: расскажи	расскажи про Мари	Ask	gr.guest	-	-	-	быт
+вопрос: расскажи	расскажи про корчмаря	Ask	gr.innkeeper	-	-	-	торговля
+вопрос: расскажи	расскажи о корчмаре	Ask	gr.innkeeper	-	-	-	торговля
+вопрос: расскажи	что знаешь о корчмаре?	Ask	gr.innkeeper	-	-	-	торговля
+вопрос: расскажи	что слышно про корчмаря	Ask	gr.innkeeper	-	-	-	торговля
+вопрос: расскажи	кто такой корчмарь?	Ask	gr.innkeeper	-	-	-	торговля
+вопрос: расскажи	корчмарь	Ask	gr.innkeeper	-	-	-	торговля
+вопрос: расскажи	расскажи про Потапа	Ask	gr.innkeeper	-	-	-	торговля
+вопрос: расскажи	расскажи про перевозчика	Ask	gr.ferryman	-	-	-	быт
+вопрос: расскажи	расскажи о перевозчике	Ask	gr.ferryman	-	-	-	быт
+вопрос: расскажи	что знаешь о перевозчике?	Ask	gr.ferryman	-	-	-	быт
+вопрос: расскажи	что слышно про перевозчика	Ask	gr.ferryman	-	-	-	быт
+вопрос: расскажи	кто такой перевозчик?	Ask	gr.ferryman	-	-	-	быт
+вопрос: расскажи	перевозчик	Ask	gr.ferryman	-	-	-	быт
+вопрос: расскажи	расскажи про Якова	Ask	gr.ferryman	-	-	-	быт
+вопрос: расскажи	расскажи про ловчего	Ask	gr.hunter	-	-	-	война
+вопрос: расскажи	расскажи о ловчем	Ask	gr.hunter	-	-	-	война
+вопрос: расскажи	что знаешь о ловчем?	Ask	gr.hunter	-	-	-	война
+вопрос: расскажи	что слышно про ловчего	Ask	gr.hunter	-	-	-	война
+вопрос: расскажи	кто такой ловчий?	Ask	gr.hunter	-	-	-	война
+вопрос: расскажи	ловчий	Ask	gr.hunter	-	-	-	война
+вопрос: расскажи	расскажи про Савелия	Ask	gr.hunter	-	-	-	война
+вопрос: расскажи	расскажи про знамя	Ask	gr.banner	-	-	-	война
+вопрос: расскажи	что слышно про знамя?	Ask	gr.banner	-	-	-	война
+вопрос: расскажи	расскажи про ключ	Ask	gr.key	-	-	-	быт
+вопрос: расскажи	что слышно про ключ?	Ask	gr.key	-	-	-	быт
+вопрос: расскажи	расскажи про кофе	Ask	gr.coffee	-	-	-	еда
+вопрос: расскажи	что слышно про кофе?	Ask	gr.coffee	-	-	-	еда
+вопрос: расскажи	расскажи про зелье	Ask	gr.potion	-	-	-	магия
+вопрос: расскажи	что слышно про зелье?	Ask	gr.potion	-	-	-	магия
+вопрос: расскажи	расскажи про мёд	Ask	gr.honey	-	-	-	еда
+вопрос: расскажи	что слышно про мёд?	Ask	gr.honey	-	-	-	еда
+вопрос: расскажи	расскажи про ворота	Ask	gr.gate	-	-	-	быт
+вопрос: расскажи	что слышно про ворота?	Ask	gr.gate	-	-	-	быт
+вопрос: расскажи	расскажи про сени	Ask	gr.porch	-	-	-	-
+вопрос: расскажи	что слышно про сени?	Ask	gr.porch	-	-	-	-
+вопрос: расскажи	расскажи про бор	Ask	gr.pine	-	-	-	-
+вопрос: расскажи	что слышно про бор?	Ask	gr.pine	-	-	-	-
+вопрос: расскажи	расскажи про берег	Ask	gr.shore	-	-	-	-
+вопрос: расскажи	что слышно про берег?	Ask	gr.shore	-	-	-	-
+вопрос: расскажи	расскажи про пристань	Ask	gr.pier	-	-	-	-
+вопрос: расскажи	что слышно про пристань?	Ask	gr.pier	-	-	-	-
+вопрос: расскажи	расскажи про Подгорье	Ask	gr.podgorye	-	-	-	-
+вопрос: расскажи	что слышно про Подгорье?	Ask	gr.podgorye	-	-	-	-
+вопрос: расскажи	расскажи про избу	Ask	gr.hut	-	-	-	-
+вопрос: расскажи	что слышно про избу?	Ask	gr.hut	-	-	-	-
+вопрос: расскажи	расскажи про погост	Ask	gr.graveyard	-	-	-	-
+вопрос: расскажи	что слышно про погост?	Ask	gr.graveyard	-	-	-	-
+вопрос: расскажи	расскажи про степь	Ask	gr.steppe	-	-	-	-
+вопрос: расскажи	что слышно про степь?	Ask	gr.steppe	-	-	-	-
+вопрос: кто украл	кто украл знамя?	Ask	gr.banner	core.stolen_by	-	-	война
+вопрос: кто украл	кто стащил знамя	Ask	gr.banner	core.stolen_by	-	-	война
+вопрос: кто украл	кто украл стяг	Ask	gr.banner	core.stolen_by	-	-	война
+вопрос: кто украл	кто похитил знамя?	Ask	gr.banner	core.stolen_by	-	-	война
+вопрос: кто украл	знамя кто украл?	Ask	gr.banner	core.stolen_by	-	-	война
+вопрос: кто украл	кто украл ключ?	Ask	gr.key	core.stolen_by	-	-	быт
+вопрос: у кого	у кого знамя?	Ask	-	core.has	gr.banner	-	война
+вопрос: у кого	у кого сейчас знамя	Ask	-	core.has	gr.banner	-	война
+вопрос: у кого	у кого ключ?	Ask	-	core.has	gr.key	-	быт
+вопрос: у кого	у кого сейчас ключ	Ask	-	core.has	gr.key	-	быт
+вопрос: у кого	у кого кофе?	Ask	-	core.has	gr.coffee	-	еда
+вопрос: у кого	у кого сейчас кофе	Ask	-	core.has	gr.coffee	-	еда
+вопрос: у кого	у кого зелье?	Ask	-	core.has	gr.potion	-	магия
+вопрос: у кого	у кого сейчас зелье	Ask	-	core.has	gr.potion	-	магия
+вопрос: у кого	у кого мёд?	Ask	-	core.has	gr.honey	-	еда
+вопрос: у кого	у кого сейчас мёд	Ask	-	core.has	gr.honey	-	еда
+вопрос: кто там	кто живёт в сенях?	Ask	-	core.lives	gr.porch	-	-
+вопрос: кто там	кто сейчас в сенях	Ask	-	core.located	gr.porch	-	-
+вопрос: кто там	кто живёт в бору?	Ask	-	core.lives	gr.pine	-	-
+вопрос: кто там	кто сейчас в бору	Ask	-	core.located	gr.pine	-	-
+вопрос: кто там	кто живёт на берегу?	Ask	-	core.lives	gr.shore	-	-
+вопрос: кто там	кто сейчас на берегу	Ask	-	core.located	gr.shore	-	-
+вопрос: кто там	кто живёт на пристани?	Ask	-	core.lives	gr.pier	-	-
+вопрос: кто там	кто сейчас на пристани	Ask	-	core.located	gr.pier	-	-
+вопрос: кто там	кто живёт в Подгорье?	Ask	-	core.lives	gr.podgorye	-	-
+вопрос: кто там	кто сейчас в Подгорье	Ask	-	core.located	gr.podgorye	-	-
+вопрос: кто там	кто живёт в избе?	Ask	-	core.lives	gr.hut	-	-
+вопрос: кто там	кто сейчас в избе	Ask	-	core.located	gr.hut	-	-
+вопрос: кто там	кто живёт на погосте?	Ask	-	core.lives	gr.graveyard	-	-
+вопрос: кто там	кто сейчас на погосте	Ask	-	core.located	gr.graveyard	-	-
+вопрос: кто там	кто живёт в степи?	Ask	-	core.lives	gr.steppe	-	-
+вопрос: кто там	кто сейчас в степи	Ask	-	core.located	gr.steppe	-	-
+@@gr.ferryman
+на «ты»	где ты живёшь?	Ask	gr.ferryman	core.lives	-	-	-
+на «ты»	где живешь	Ask	gr.ferryman	core.lives	-	-	-
+на «ты»	кому ты служишь?	Ask	gr.ferryman	core.serves	-	-	-
+на «ты»	что ты продаёшь?	Ask	gr.ferryman	core.sells	-	-	-
+на «ты»	чем торгуешь?	Ask	gr.ferryman	core.sells	-	-	-
+на «ты»	где ты сейчас?	Ask	gr.ferryman	core.located	-	-	-
+на «ты»	кого ты видел?	Ask	gr.ferryman	core.saw	-	-	-
+на «ты»	ты видел воеводу?	Ask	gr.ferryman	core.saw	gr.voevoda	-	война
+отрицание	ты не видел воеводы?	Ask	gr.ferryman	core.saw	gr.voevoda	не	война
+на «ты»	ты видел старосту?	Ask	gr.ferryman	core.saw	gr.elder	-	быт
+отрицание	ты не видел старосты?	Ask	gr.ferryman	core.saw	gr.elder	не	быт
+на «ты»	ты видел судью?	Ask	gr.ferryman	core.saw	gr.judge	-	быт
+отрицание	ты не видел судьи?	Ask	gr.ferryman	core.saw	gr.judge	не	быт
+на «ты»	ты видел юношу?	Ask	gr.ferryman	core.saw	gr.youth	-	быт
+отрицание	ты не видел юноши?	Ask	gr.ferryman	core.saw	gr.youth	не	быт
+на «ты»	ты видел слугу?	Ask	gr.ferryman	core.saw	gr.servant	-	быт
+отрицание	ты не видел слуги?	Ask	gr.ferryman	core.saw	gr.servant	не	быт
+на «ты»	ты видел купца?	Ask	gr.ferryman	core.saw	gr.merchant	-	торговля
+отрицание	ты не видел купца?	Ask	gr.ferryman	core.saw	gr.merchant	не	торговля
+на «ты»	ты видел купчиху?	Ask	gr.ferryman	core.saw	gr.merchantwife	-	торговля
+отрицание	ты не видел купчихи?	Ask	gr.ferryman	core.saw	gr.merchantwife	не	торговля
+на «ты»	ты видел дьяка?	Ask	gr.ferryman	core.saw	gr.clerk	-	быт
+отрицание	ты не видел дьяка?	Ask	gr.ferryman	core.saw	gr.clerk	не	быт
+@@-
+сообщить	воевода украл знамя	Tell	gr.banner	core.stolen_by	gr.voevoda	-	война
+сообщить	староста украл знамя	Tell	gr.banner	core.stolen_by	gr.elder	-	война
+сообщить	судья украл знамя	Tell	gr.banner	core.stolen_by	gr.judge	-	война
+сообщить	юноша украл знамя	Tell	gr.banner	core.stolen_by	gr.youth	-	война
+сообщить	слуга украл знамя	Tell	gr.banner	core.stolen_by	gr.servant	-	война
+сообщить	купец украл знамя	Tell	gr.banner	core.stolen_by	gr.merchant	-	война
+сообщить	купчиха украла знамя	Tell	gr.banner	core.stolen_by	gr.merchantwife	-	война
+сообщить	дьяк украл знамя	Tell	gr.banner	core.stolen_by	gr.clerk	-	война
+сообщить	вдова украла знамя	Tell	gr.banner	core.stolen_by	gr.widow	-	война
+сообщить	мать украла знамя	Tell	gr.banner	core.stolen_by	gr.mother	-	война
+сообщить	дочь украла знамя	Tell	gr.banner	core.stolen_by	gr.daughter	-	война
+сообщить	гостья украла знамя	Tell	gr.banner	core.stolen_by	gr.guest	-	война
+сообщить	корчмарь украл знамя	Tell	gr.banner	core.stolen_by	gr.innkeeper	-	война
+сообщить	перевозчик украл знамя	Tell	gr.banner	core.stolen_by	gr.ferryman	-	война
+сообщить	ловчий украл знамя	Tell	gr.banner	core.stolen_by	gr.hunter	-	война
+сообщить	воевода сейчас в сенях	Tell	gr.voevoda	core.located	gr.porch	-	война
+сообщить	воевода живёт в сенях	Tell	gr.voevoda	core.lives	gr.porch	-	война
+отрицание	воевода не живёт в сенях	Tell	gr.voevoda	core.lives	gr.porch	не	война
+сообщить	староста сейчас в бору	Tell	gr.elder	core.located	gr.pine	-	быт
+сообщить	староста живёт в бору	Tell	gr.elder	core.lives	gr.pine	-	быт
+отрицание	староста не живёт в бору	Tell	gr.elder	core.lives	gr.pine	не	быт
+сообщить	судья сейчас на берегу	Tell	gr.judge	core.located	gr.shore	-	быт
+сообщить	судья живёт на берегу	Tell	gr.judge	core.lives	gr.shore	-	быт
+отрицание	судья не живёт на берегу	Tell	gr.judge	core.lives	gr.shore	не	быт
+сообщить	юноша сейчас на пристани	Tell	gr.youth	core.located	gr.pier	-	быт
+сообщить	юноша живёт на пристани	Tell	gr.youth	core.lives	gr.pier	-	быт
+отрицание	юноша не живёт на пристани	Tell	gr.youth	core.lives	gr.pier	не	быт
+сообщить	слуга сейчас в Подгорье	Tell	gr.servant	core.located	gr.podgorye	-	быт
+сообщить	слуга живёт в Подгорье	Tell	gr.servant	core.lives	gr.podgorye	-	быт
+отрицание	слуга не живёт в Подгорье	Tell	gr.servant	core.lives	gr.podgorye	не	быт
+сообщить	купец сейчас в избе	Tell	gr.merchant	core.located	gr.hut	-	торговля
+сообщить	купец живёт в избе	Tell	gr.merchant	core.lives	gr.hut	-	торговля
+отрицание	купец не живёт в избе	Tell	gr.merchant	core.lives	gr.hut	не	торговля
+сообщить	купчиха сейчас на погосте	Tell	gr.merchantwife	core.located	gr.graveyard	-	торговля
+сообщить	купчиха живёт на погосте	Tell	gr.merchantwife	core.lives	gr.graveyard	-	торговля
+отрицание	купчиха не живёт на погосте	Tell	gr.merchantwife	core.lives	gr.graveyard	не	торговля
+сообщить	дьяк сейчас в степи	Tell	gr.clerk	core.located	gr.steppe	-	быт
+сообщить	дьяк живёт в степи	Tell	gr.clerk	core.lives	gr.steppe	-	быт
+отрицание	дьяк не живёт в степи	Tell	gr.clerk	core.lives	gr.steppe	не	быт
+сообщить	вдова сейчас в сенях	Tell	gr.widow	core.located	gr.porch	-	быт
+сообщить	вдова живёт в сенях	Tell	gr.widow	core.lives	gr.porch	-	быт
+отрицание	вдова не живёт в сенях	Tell	gr.widow	core.lives	gr.porch	не	быт
+сообщить	мать сейчас в бору	Tell	gr.mother	core.located	gr.pine	-	быт
+сообщить	мать живёт в бору	Tell	gr.mother	core.lives	gr.pine	-	быт
+отрицание	мать не живёт в бору	Tell	gr.mother	core.lives	gr.pine	не	быт
+сообщить	дочь сейчас на берегу	Tell	gr.daughter	core.located	gr.shore	-	быт
+сообщить	дочь живёт на берегу	Tell	gr.daughter	core.lives	gr.shore	-	быт
+отрицание	дочь не живёт на берегу	Tell	gr.daughter	core.lives	gr.shore	не	быт
+сообщить	гостья сейчас на пристани	Tell	gr.guest	core.located	gr.pier	-	быт
+сообщить	гостья живёт на пристани	Tell	gr.guest	core.lives	gr.pier	-	быт
+отрицание	гостья не живёт на пристани	Tell	gr.guest	core.lives	gr.pier	не	быт
+сообщить	корчмарь сейчас в Подгорье	Tell	gr.innkeeper	core.located	gr.podgorye	-	торговля
+сообщить	корчмарь живёт в Подгорье	Tell	gr.innkeeper	core.lives	gr.podgorye	-	торговля
+отрицание	корчмарь не живёт в Подгорье	Tell	gr.innkeeper	core.lives	gr.podgorye	не	торговля
+сообщить	перевозчик сейчас в избе	Tell	gr.ferryman	core.located	gr.hut	-	быт
+сообщить	перевозчик живёт в избе	Tell	gr.ferryman	core.lives	gr.hut	-	быт
+отрицание	перевозчик не живёт в избе	Tell	gr.ferryman	core.lives	gr.hut	не	быт
+сообщить	ловчий сейчас на погосте	Tell	gr.hunter	core.located	gr.graveyard	-	война
+сообщить	ловчий живёт на погосте	Tell	gr.hunter	core.lives	gr.graveyard	-	война
+отрицание	ловчий не живёт на погосте	Tell	gr.hunter	core.lives	gr.graveyard	не	война
+сообщить	воевода служит купчихе	Tell	gr.voevoda	core.serves	gr.merchantwife	-	война
+сообщить	староста служит дьяку	Tell	gr.elder	core.serves	gr.clerk	-	быт
+сообщить	судья служит вдове	Tell	gr.judge	core.serves	gr.widow	-	быт
+сообщить	юноша служит матери	Tell	gr.youth	core.serves	gr.mother	-	быт
+сообщить	слуга служит дочери	Tell	gr.servant	core.serves	gr.daughter	-	быт
+сообщить	купец служит гостье	Tell	gr.merchant	core.serves	gr.guest	-	торговля
+просьба	дай знамя	Request	gr.banner	-	-	-	война
+просьба	отдай знамя	Request	gr.banner	-	-	-	война
+просьба	дай ключ	Request	gr.key	-	-	-	быт
+просьба	отдай ключ	Request	gr.key	-	-	-	быт
+просьба	дай кофе	Request	gr.coffee	-	-	-	еда
+просьба	отдай кофе	Request	gr.coffee	-	-	-	еда
+просьба	дай зелье	Request	gr.potion	-	-	-	магия
+просьба	отдай зелье	Request	gr.potion	-	-	-	магия
+просьба	дай мёд	Request	gr.honey	-	-	-	еда
+просьба	отдай мёд	Request	gr.honey	-	-	-	еда
+просьба	дай ворота	Request	gr.gate	-	-	-	быт
+просьба	отдай ворота	Request	gr.gate	-	-	-	быт
+просьба	помоги найти воеводу	Request	gr.voevoda	-	-	-	война
+просьба	помоги найти старосту	Request	gr.elder	-	-	-	быт
+просьба	помоги найти судью	Request	gr.judge	-	-	-	быт
+просьба	помоги найти юношу	Request	gr.youth	-	-	-	быт
+просьба	помоги найти слугу	Request	gr.servant	-	-	-	быт
+просьба	помоги найти купца	Request	gr.merchant	-	-	-	торговля
+просьба	помоги найти купчиху	Request	gr.merchantwife	-	-	-	торговля
+просьба	помоги найти дьяка	Request	gr.clerk	-	-	-	быт
+просьба	помоги мне	Request	-	-	-	-	-
+просьба	помоги	Request	-	-	-	-	-
+просьба	выручи	Request	-	-	-	-	-
+просьба	подсоби, а?	Request	-	-	-	-	-
+просьба	мне нужна помощь	Request	-	-	-	-	-
+просьба	помогите	Request	-	-	-	-	-
+предложение	заплачу	Offer	-	-	-	-	торговля
+предложение	заплачу золотом	Offer	-	-	-	-	торговля
+предложение	возьми деньги	Offer	fantasy.coin	-	-	-	торговля
+предложение	возьми монеты	Offer	fantasy.coin	-	-	-	торговля
+предложение	могу заплатить	Offer	-	-	-	-	торговля
+предложение	дам денег	Offer	fantasy.coin	-	-	-	торговля
+предложение	продай мёд	Offer	gr.honey	-	-	-	торговля
+предложение	продай зелье	Offer	gr.potion	-	-	-	торговля
+угроза	я тебя убью	Threaten	-	-	-	-	-
+угроза	пожалеешь	Threaten	-	-	-	-	-
+угроза	убью	Threaten	-	-	-	-	-
+угроза	берегись	Threaten	-	-	-	-	-
+угроза	смотри у меня	Threaten	-	-	-	-	-
+угроза	сейчас получишь	Threaten	-	-	-	-	-
+угроза	я тебе устрою	Threaten	-	-	-	-	-
+угроза	шкуру спущу	Threaten	-	-	-	-	-
+обещание	обещаю помочь	Promise	-	-	-	-	-
+обещание	даю слово	Promise	-	-	-	-	-
+обещание	клянусь найти знамя	Promise	gr.banner	-	-	-	-
+обещание	обещаю найти юношу	Promise	gr.youth	-	-	-	-
+обещание	клянусь	Promise	-	-	-	-	-
+обещание	слово даю, помогу	Promise	-	-	-	-	-
+приветствие	привет	Greet	-	-	-	-	-
+приветствие	здравствуй	Greet	-	-	-	-	-
+приветствие	здравствуйте	Greet	-	-	-	-	-
+приветствие	добрый день	Greet	-	-	-	-	-
+приветствие	доброе утро	Greet	-	-	-	-	-
+приветствие	добрый вечер	Greet	-	-	-	-	-
+приветствие	здорово	Greet	-	-	-	-	-
+приветствие	приветствую	Greet	-	-	-	-	-
+прощание	пока	Farewell	-	-	-	-	-
+прощание	прощай	Farewell	-	-	-	-	-
+прощание	до свидания	Farewell	-	-	-	-	-
+прощание	бывай	Farewell	-	-	-	-	-
+прощание	мне пора	Farewell	-	-	-	-	-
+прощание	ну всё, ухожу	Farewell	-	-	-	-	-
+прощание	до встречи	Farewell	-	-	-	-	-
+разговорная	чё, где воевода?	Ask	gr.voevoda	core.located	-	-	война
+разговорная	слышь, где староста	Ask	gr.elder	core.located	-	-	быт
+разговорная	скажи-ка, где судья	Ask	gr.judge	core.located	-	-	быт
+разговорная	а юноша-то где?	Ask	gr.youth	core.located	-	-	быт
+разговорная	ваще где слуга	Ask	gr.servant	core.located	-	-	быт
+разговорная	ну и где купец	Ask	gr.merchant	core.located	-	-	торговля
+разговорная	короче, где купчиха	Ask	gr.merchantwife	core.located	-	-	торговля
+разговорная	где дьяк, а?	Ask	gr.clerk	core.located	-	-	быт
+разговорная	чё, где вдова?	Ask	gr.widow	core.located	-	-	быт
+разговорная	слышь, где мать	Ask	gr.mother	core.located	-	-	быт
+разговорная	скажи-ка, где дочь	Ask	gr.daughter	core.located	-	-	быт
+разговорная	а гостья-то где?	Ask	gr.guest	core.located	-	-	быт
+разговорная	ваще где корчмарь	Ask	gr.innkeeper	core.located	-	-	торговля
+разговорная	ну и где перевозчик	Ask	gr.ferryman	core.located	-	-	быт
+разговорная	короче, где ловчий	Ask	gr.hunter	core.located	-	-	война
+разговорная	чё знаешь про воеводу	Ask	gr.voevoda	-	-	-	война
+разговорная	чё знаешь про старосту	Ask	gr.elder	-	-	-	быт
+разговорная	чё знаешь про судью	Ask	gr.judge	-	-	-	быт
+разговорная	чё знаешь про юношу	Ask	gr.youth	-	-	-	быт
+разговорная	чё знаешь про слугу	Ask	gr.servant	-	-	-	быт
+разговорная	чё продаёт купец?	Ask	gr.merchant	core.sells	-	-	торговля
+опечатки	где вевода?	Ask	gr.voevoda	core.located	-	-	война
+опечатки	где живёт вовеода	Ask	gr.voevoda	core.lives	-	-	война
+регистр и знаки	ГДЕ ВОЕВОДА	Ask	gr.voevoda	core.located	-	-	война
+регистр и знаки	где воевода???	Ask	gr.voevoda	core.located	-	-	война
+регистр и знаки	Где Ратибор	Ask	gr.voevoda	core.located	-	-	война
+опечатки	где страоста?	Ask	gr.elder	core.located	-	-	быт
+опечатки	где живёт старроста	Ask	gr.elder	core.lives	-	-	быт
+регистр и знаки	ГДЕ СТАРОСТА	Ask	gr.elder	core.located	-	-	быт
+регистр и знаки	где староста???	Ask	gr.elder	core.located	-	-	быт
+регистр и знаки	Где Никита	Ask	gr.elder	core.located	-	-	быт
+опечатки	где судьья?	Ask	gr.judge	core.located	-	-	быт
+опечатки	где живёт сдья	Ask	gr.judge	core.lives	-	-	быт
+регистр и знаки	ГДЕ СУДЬЯ	Ask	gr.judge	core.located	-	-	быт
+регистр и знаки	где судья???	Ask	gr.judge	core.located	-	-	быт
+регистр и знаки	Где Илья	Ask	gr.judge	core.located	-	-	быт
+опечатки	где юоша?	Ask	gr.youth	core.located	-	-	быт
+опечатки	где живёт юншоа	Ask	gr.youth	core.lives	-	-	быт
+регистр и знаки	ГДЕ ЮНОША	Ask	gr.youth	core.located	-	-	быт
+регистр и знаки	где юноша???	Ask	gr.youth	core.located	-	-	быт
+регистр и знаки	Где Савва	Ask	gr.youth	core.located	-	-	быт
+опечатки	где слгуа?	Ask	gr.servant	core.located	-	-	быт
+опечатки	где живёт слугга	Ask	gr.servant	core.lives	-	-	быт
+регистр и знаки	ГДЕ СЛУГА	Ask	gr.servant	core.located	-	-	быт
+регистр и знаки	где слуга???	Ask	gr.servant	core.located	-	-	быт
+регистр и знаки	Где Кузьма	Ask	gr.servant	core.located	-	-	быт
+опечатки	где купеец?	Ask	gr.merchant	core.located	-	-	торговля
+опечатки	где живёт кпец	Ask	gr.merchant	core.lives	-	-	торговля
+регистр и знаки	ГДЕ КУПЕЦ	Ask	gr.merchant	core.located	-	-	торговля
+регистр и знаки	где купец???	Ask	gr.merchant	core.located	-	-	торговля
+регистр и знаки	Где Петров	Ask	gr.merchant	core.located	-	-	торговля
+опечатки	где кучиха?	Ask	gr.merchantwife	core.located	-	-	торговля
+опечатки	где живёт купичха	Ask	gr.merchantwife	core.lives	-	-	торговля
+регистр и знаки	ГДЕ КУПЧИХА	Ask	gr.merchantwife	core.located	-	-	торговля
+регистр и знаки	где купчиха???	Ask	gr.merchantwife	core.located	-	-	торговля
+регистр и знаки	Где Петрова	Ask	gr.merchantwife	core.located	-	-	торговля
+опечатки	где дькя?	Ask	gr.clerk	core.located	-	-	быт
+опечатки	где живёт дььяк	Ask	gr.clerk	core.lives	-	-	быт
+регистр и знаки	ГДЕ ДЬЯК	Ask	gr.clerk	core.located	-	-	быт
+регистр и знаки	где дьяк???	Ask	gr.clerk	core.located	-	-	быт
+регистр и знаки	Где Иванович	Ask	gr.clerk	core.located	-	-	быт
+опечатки	где вдовва?	Ask	gr.widow	core.located	-	-	быт
+опечатки	где живёт вова	Ask	gr.widow	core.lives	-	-	быт
+регистр и знаки	ГДЕ ВДОВА	Ask	gr.widow	core.located	-	-	быт
+регистр и знаки	где вдова???	Ask	gr.widow	core.located	-	-	быт
+регистр и знаки	Где Марфа	Ask	gr.widow	core.located	-	-	быт
+опечатки	где маь?	Ask	gr.mother	core.located	-	-	быт
+опечатки	где живёт мтаь	Ask	gr.mother	core.lives	-	-	быт
+регистр и знаки	ГДЕ МАТЬ	Ask	gr.mother	core.located	-	-	быт
+регистр и знаки	где мать???	Ask	gr.mother	core.located	-	-	быт
+регистр и знаки	Где Пелагея	Ask	gr.mother	core.located	-	-	быт
+опечатки	где дчоь?	Ask	gr.daughter	core.located	-	-	быт
+опечатки	где живёт доччь	Ask	gr.daughter	core.lives	-	-	быт
+регистр и знаки	ГДЕ ДОЧЬ	Ask	gr.daughter	core.located	-	-	быт
+регистр и знаки	где дочь???	Ask	gr.daughter	core.located	-	-	быт
+регистр и знаки	Где Василиса	Ask	gr.daughter	core.located	-	-	быт
+опечатки	где гостьья?	Ask	gr.guest	core.located	-	-	быт
+опечатки	где живёт гстья	Ask	gr.guest	core.lives	-	-	быт
+регистр и знаки	ГДЕ ГОСТЬЯ	Ask	gr.guest	core.located	-	-	быт
+регистр и знаки	где гостья???	Ask	gr.guest	core.located	-	-	быт
+регистр и знаки	Где Мари	Ask	gr.guest	core.located	-	-	быт
+опечатки	где крчмарь?	Ask	gr.innkeeper	core.located	-	-	торговля
+опечатки	где живёт кочрмарь	Ask	gr.innkeeper	core.lives	-	-	торговля
+регистр и знаки	ГДЕ КОРЧМАРЬ	Ask	gr.innkeeper	core.located	-	-	торговля
+регистр и знаки	где корчмарь???	Ask	gr.innkeeper	core.located	-	-	торговля
+регистр и знаки	Где Потап	Ask	gr.innkeeper	core.located	-	-	торговля
+опечатки	где перевочзик?	Ask	gr.ferryman	core.located	-	-	быт
+опечатки	где живёт перевозччик	Ask	gr.ferryman	core.lives	-	-	быт
+регистр и знаки	ГДЕ ПЕРЕВОЗЧИК	Ask	gr.ferryman	core.located	-	-	быт
+регистр и знаки	где перевозчик???	Ask	gr.ferryman	core.located	-	-	быт
+регистр и знаки	Где Яков	Ask	gr.ferryman	core.located	-	-	быт
+опечатки	где ловччий?	Ask	gr.hunter	core.located	-	-	война
+опечатки	где живёт ловчй	Ask	gr.hunter	core.lives	-	-	война
+регистр и знаки	ГДЕ ЛОВЧИЙ	Ask	gr.hunter	core.located	-	-	война
+регистр и знаки	где ловчий???	Ask	gr.hunter	core.located	-	-	война
+регистр и знаки	Где Савелий	Ask	gr.hunter	core.located	-	-	война
+порядок слов	воевода где сейчас?	Ask	gr.voevoda	core.located	-	-	война
+порядок слов	живёт где воевода?	Ask	gr.voevoda	core.lives	-	-	война
+порядок слов	а служит воевода кому?	Ask	gr.voevoda	core.serves	-	-	война
+порядок слов	староста где сейчас?	Ask	gr.elder	core.located	-	-	быт
+порядок слов	живёт где староста?	Ask	gr.elder	core.lives	-	-	быт
+порядок слов	а служит староста кому?	Ask	gr.elder	core.serves	-	-	быт
+порядок слов	судья где сейчас?	Ask	gr.judge	core.located	-	-	быт
+порядок слов	живёт где судья?	Ask	gr.judge	core.lives	-	-	быт
+порядок слов	а служит судья кому?	Ask	gr.judge	core.serves	-	-	быт
+порядок слов	юноша где сейчас?	Ask	gr.youth	core.located	-	-	быт
+порядок слов	живёт где юноша?	Ask	gr.youth	core.lives	-	-	быт
+порядок слов	а служит юноша кому?	Ask	gr.youth	core.serves	-	-	быт
+порядок слов	слуга где сейчас?	Ask	gr.servant	core.located	-	-	быт
+порядок слов	живёт где слуга?	Ask	gr.servant	core.lives	-	-	быт
+порядок слов	а служит слуга кому?	Ask	gr.servant	core.serves	-	-	быт
+порядок слов	купец где сейчас?	Ask	gr.merchant	core.located	-	-	торговля
+порядок слов	живёт где купец?	Ask	gr.merchant	core.lives	-	-	торговля
+порядок слов	а служит купец кому?	Ask	gr.merchant	core.serves	-	-	торговля
+порядок слов	купчиха где сейчас?	Ask	gr.merchantwife	core.located	-	-	торговля
+порядок слов	живёт где купчиха?	Ask	gr.merchantwife	core.lives	-	-	торговля
+порядок слов	а служит купчиха кому?	Ask	gr.merchantwife	core.serves	-	-	торговля
+порядок слов	дьяк где сейчас?	Ask	gr.clerk	core.located	-	-	быт
+порядок слов	живёт где дьяк?	Ask	gr.clerk	core.lives	-	-	быт
+порядок слов	а служит дьяк кому?	Ask	gr.clerk	core.serves	-	-	быт
+порядок слов	вдова где сейчас?	Ask	gr.widow	core.located	-	-	быт
+порядок слов	живёт где вдова?	Ask	gr.widow	core.lives	-	-	быт
+порядок слов	а служит вдова кому?	Ask	gr.widow	core.serves	-	-	быт
+порядок слов	мать где сейчас?	Ask	gr.mother	core.located	-	-	быт
+порядок слов	живёт где мать?	Ask	gr.mother	core.lives	-	-	быт
+порядок слов	а служит мать кому?	Ask	gr.mother	core.serves	-	-	быт
+порядок слов	дочь где сейчас?	Ask	gr.daughter	core.located	-	-	быт
+порядок слов	живёт где дочь?	Ask	gr.daughter	core.lives	-	-	быт
+порядок слов	а служит дочь кому?	Ask	gr.daughter	core.serves	-	-	быт
+порядок слов	гостья где сейчас?	Ask	gr.guest	core.located	-	-	быт
+порядок слов	живёт где гостья?	Ask	gr.guest	core.lives	-	-	быт
+порядок слов	а служит гостья кому?	Ask	gr.guest	core.serves	-	-	быт
+порядок слов	корчмарь где сейчас?	Ask	gr.innkeeper	core.located	-	-	торговля
+порядок слов	живёт где корчмарь?	Ask	gr.innkeeper	core.lives	-	-	торговля
+порядок слов	а служит корчмарь кому?	Ask	gr.innkeeper	core.serves	-	-	торговля
+порядок слов	перевозчик где сейчас?	Ask	gr.ferryman	core.located	-	-	быт
+порядок слов	живёт где перевозчик?	Ask	gr.ferryman	core.lives	-	-	быт
+порядок слов	а служит перевозчик кому?	Ask	gr.ferryman	core.serves	-	-	быт
+порядок слов	ловчий где сейчас?	Ask	gr.hunter	core.located	-	-	война
+порядок слов	живёт где ловчий?	Ask	gr.hunter	core.lives	-	-	война
+порядок слов	а служит ловчий кому?	Ask	gr.hunter	core.serves	-	-	война
+@gr.voevoda
+местоимения	а он где?	Ask	gr.voevoda	core.located	-	-	война
+местоимения	где он живёт	Ask	gr.voevoda	core.lives	-	-	война
+местоимения	кому он служит?	Ask	gr.voevoda	core.serves	-	-	война
+местоимения	расскажи о нём	Ask	gr.voevoda	-	-	-	война
+@gr.elder
+местоимения	а он где?	Ask	gr.elder	core.located	-	-	быт
+местоимения	где он живёт	Ask	gr.elder	core.lives	-	-	быт
+местоимения	кому он служит?	Ask	gr.elder	core.serves	-	-	быт
+местоимения	расскажи о нём	Ask	gr.elder	-	-	-	быт
+@gr.judge
+местоимения	а он где?	Ask	gr.judge	core.located	-	-	быт
+местоимения	где он живёт	Ask	gr.judge	core.lives	-	-	быт
+местоимения	кому он служит?	Ask	gr.judge	core.serves	-	-	быт
+местоимения	расскажи о нём	Ask	gr.judge	-	-	-	быт
+@gr.youth
+местоимения	а он где?	Ask	gr.youth	core.located	-	-	быт
+местоимения	где он живёт	Ask	gr.youth	core.lives	-	-	быт
+местоимения	кому он служит?	Ask	gr.youth	core.serves	-	-	быт
+местоимения	расскажи о нём	Ask	gr.youth	-	-	-	быт
+@gr.servant
+местоимения	а он где?	Ask	gr.servant	core.located	-	-	быт
+местоимения	где он живёт	Ask	gr.servant	core.lives	-	-	быт
+местоимения	кому он служит?	Ask	gr.servant	core.serves	-	-	быт
+местоимения	расскажи о нём	Ask	gr.servant	-	-	-	быт
+@gr.merchant
+местоимения	а он где?	Ask	gr.merchant	core.located	-	-	торговля
+местоимения	где он живёт	Ask	gr.merchant	core.lives	-	-	торговля
+местоимения	кому он служит?	Ask	gr.merchant	core.serves	-	-	торговля
+местоимения	расскажи о нём	Ask	gr.merchant	-	-	-	торговля
+@gr.merchantwife
+местоимения	а она где?	Ask	gr.merchantwife	core.located	-	-	торговля
+местоимения	где она живёт	Ask	gr.merchantwife	core.lives	-	-	торговля
+местоимения	кому она служит?	Ask	gr.merchantwife	core.serves	-	-	торговля
+местоимения	расскажи о ней	Ask	gr.merchantwife	-	-	-	торговля
+@gr.clerk
+местоимения	а он где?	Ask	gr.clerk	core.located	-	-	быт
+местоимения	где он живёт	Ask	gr.clerk	core.lives	-	-	быт
+местоимения	кому он служит?	Ask	gr.clerk	core.serves	-	-	быт
+местоимения	расскажи о нём	Ask	gr.clerk	-	-	-	быт
+@gr.widow
+местоимения	а она где?	Ask	gr.widow	core.located	-	-	быт
+местоимения	где она живёт	Ask	gr.widow	core.lives	-	-	быт
+местоимения	кому она служит?	Ask	gr.widow	core.serves	-	-	быт
+местоимения	расскажи о ней	Ask	gr.widow	-	-	-	быт
+@gr.mother
+местоимения	а она где?	Ask	gr.mother	core.located	-	-	быт
+местоимения	где она живёт	Ask	gr.mother	core.lives	-	-	быт
+местоимения	кому она служит?	Ask	gr.mother	core.serves	-	-	быт
+местоимения	расскажи о ней	Ask	gr.mother	-	-	-	быт
+@gr.daughter
+местоимения	а она где?	Ask	gr.daughter	core.located	-	-	быт
+местоимения	где она живёт	Ask	gr.daughter	core.lives	-	-	быт
+местоимения	кому она служит?	Ask	gr.daughter	core.serves	-	-	быт
+местоимения	расскажи о ней	Ask	gr.daughter	-	-	-	быт
+@gr.guest
+местоимения	а она где?	Ask	gr.guest	core.located	-	-	быт
+местоимения	где она живёт	Ask	gr.guest	core.lives	-	-	быт
+местоимения	кому она служит?	Ask	gr.guest	core.serves	-	-	быт
+местоимения	расскажи о ней	Ask	gr.guest	-	-	-	быт
+@gr.innkeeper
+местоимения	а он где?	Ask	gr.innkeeper	core.located	-	-	торговля
+местоимения	где он живёт	Ask	gr.innkeeper	core.lives	-	-	торговля
+местоимения	кому он служит?	Ask	gr.innkeeper	core.serves	-	-	торговля
+местоимения	расскажи о нём	Ask	gr.innkeeper	-	-	-	торговля
+@gr.ferryman
+местоимения	а он где?	Ask	gr.ferryman	core.located	-	-	быт
+местоимения	где он живёт	Ask	gr.ferryman	core.lives	-	-	быт
+местоимения	кому он служит?	Ask	gr.ferryman	core.serves	-	-	быт
+местоимения	расскажи о нём	Ask	gr.ferryman	-	-	-	быт
+@gr.hunter
+местоимения	а он где?	Ask	gr.hunter	core.located	-	-	война
+местоимения	где он живёт	Ask	gr.hunter	core.lives	-	-	война
+местоимения	кому он служит?	Ask	gr.hunter	core.serves	-	-	война
+местоимения	расскажи о нём	Ask	gr.hunter	-	-	-	война
+@-
+мусор	абракадабра	-	-	-	-	-	-
+мусор	фыва олдж	-	-	-	-	-	-
+мусор	ну и погодка	-	-	-	-	-	-
+мусор	сколько будет два плюс два	-	-	-	-	-	-
+мусор	ыыыы	-	-	-	-	-	-
+мусор	ааааа	-	-	-	-	-	-
+мусор	лол	-	-	-	-	-	-
+мусор	кек	-	-	-	-	-	-
+мусор	асдф	-	-	-	-	-	-
+мусор	qwerty	-	-	-	-	-	-
+мусор	бла бла бла	-	-	-	-	-	-
+мусор	123	-	-	-	-	-	-
+мусор	...	-	-	-	-	-	-
+мусор	?	-	-	-	-	-	-
+мусор	хм	-	-	-	-	-	-
+мусор	ну	-	-	-	-	-	-
+мусор	эээ	-	-	-	-	-	-
+мусор	ок	-	-	-	-	-	-
+мусор	зачем луна круглая	-	-	-	-	-	-
+мусор	сыграем в шахматы	-	-	-	-	-	-
+мусор	какой сегодня курс валют	-	-	-	-	-	-
+мусор	поставь музыку	-	-	-	-	-	-
+мусор	ты бот?	-	-	-	-	-	-
+мусор	мяу	-	-	-	-	-	-
+мусор	гав гав	-	-	-	-	-	-
+мусор	тра-ля-ля	-	-	-	-	-	-
+мусор	кукареку	-	-	-	-	-	-
+мусор	жжжж	-	-	-	-	-	-
+мусор	пфф	-	-	-	-	-	-
+мусор	шшш	-	-	-	-	-	-
