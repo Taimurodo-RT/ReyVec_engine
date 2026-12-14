@@ -1316,6 +1316,7 @@ impl App {
                 particles: renderer.particle_stats(),
                 audio: Some(self.audio.stats()),
                 ui_cost: Some(self.stats.ui_cost),
+                ui_problems: self.rui_demo.problems(),
                 loading: renderer.load_stats(),
                 cull: renderer.cull_stats(),
                 last_snapshot: self.last_snapshot.as_deref(),

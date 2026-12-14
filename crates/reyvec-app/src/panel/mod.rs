@@ -283,6 +283,8 @@ pub(crate) struct PanelInfo<'a> {
     pub audio: Option<reyvec_audio::AudioStats>,
     /// Время процессора на экраны `.rui` за полсекунды (стабилизация UI, шаг 1).
     pub ui_cost: Option<reyvec_ui::UiCost>,
+    /// Ошибки экранов по данным игры (Ст.2): экран рисуется, ошибка — здесь.
+    pub ui_problems: Vec<String>,
     /// Загрузка в фоне (5.4).
     pub loading: reyvec_gpu::LoadStats,
     /// Свет и SDF-объекты: сколько в сцене и сколько на экране (5.5в).
@@ -518,6 +520,9 @@ fn contents(ui: &mut egui::Ui, info: &PanelInfo, history: &VecDeque<f32>) {
         } else {
             line
         });
+    }
+    for p in &info.ui_problems {
+        ui.label(RichText::new(format!("Ошибка данных экрана: {p}")).color(red));
     }
     // Ошибки видны всегда, даже со свёрнутыми разделами.
     if info.validation && info.validation_errors > 0 {
@@ -1171,6 +1176,7 @@ mod tests {
             space: Some("Камера 3D: перспектива".into()),
             gamepad: Some("Xbox Controller"),
             follow: true,
+            ui_problems: vec!["hud.rui: строка 3: игра не даёт «game.hero.hp»".into()],
             ui_cost: Some(reyvec_ui::UiCost {
                 frames: 30,
                 total: std::time::Duration::from_micros(4_500),
