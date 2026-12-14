@@ -222,3 +222,85 @@ fn model_file_v2_with_style_and_ids() {
     let v3 = r#"(format: "reyvec-shape", version: 3, shape: Sphere(radius: 1))"#;
     assert!(ModelFile::parse(v3).is_err());
 }
+
+#[test]
+fn hard_add_stack_splits_into_parts_like_a_union() {
+    use crate::shape3d::compile_parts;
+    // 100 сгустков по 10 шаров (внутри сгустка плавный шов): одной программой не
+    // помещается (~21 слово на шар), деталями — да, и поле деталей равно полю стопки.
+    let edits: Vec<Edit> = (0..100)
+        .map(|k| {
+            let x = (k % 10) as f32 * 0.4;
+            let z = (k / 10) as f32 * 0.4;
+            let cluster = Shape3::Union {
+                shapes: (0..10)
+                    .map(|j| {
+                        Shape3::Sphere { radius: 0.05 }
+                            .placed([j as f32 * 0.03, 0.0, 0.0], [0.0; 3])
+                    })
+                    .collect(),
+                smooth: 0.01,
+            };
+            let mut e = Edit::add(cluster.placed([x, 0.0, z], [0.0; 3]));
+            e.id = k + 1;
+            e
+        })
+        .collect();
+    let stack = Shape3::Stack {
+        edits: edits.clone(),
+    };
+    assert!(
+        crate::shape3d::compile(&stack).is_err(),
+        "целиком не помещается"
+    );
+    let parts = compile_parts(&stack).expect("деталями помещается");
+    assert!(parts.len() > 1);
+    let mut rng = Rng(99);
+    for _ in 0..2000 {
+        let p = Vec3::new(
+            rng.range(-0.2, 4.2),
+            rng.range(-0.2, 0.2),
+            rng.range(-0.2, 2.2),
+        );
+        let want = stack.distance(p);
+        let got = parts
+            .iter()
+            .map(|q| q.distance(p).0)
+            .fold(f32::MAX, f32::min);
+        assert!((want - got).abs() < 1e-4, "{want} и {got}");
+    }
+    // Начало со швом и вырезом — одна деталь, хвост из жёстких добавлений — по детали на
+    // правку; поле то же.
+    let mut mixed = edits;
+    mixed[5].smooth = 0.01;
+    mixed[7].op = EditOp::Cut;
+    let mixed = Shape3::Stack { edits: mixed };
+    let parts = compile_parts(&mixed).expect("деталями помещается");
+    assert!(parts.len() >= 90, "{}", parts.len());
+    for _ in 0..2000 {
+        let p = Vec3::new(
+            rng.range(-0.2, 4.2),
+            rng.range(-0.2, 0.2),
+            rng.range(-0.2, 4.2),
+        );
+        let want = mixed.distance(p);
+        let got = parts
+            .iter()
+            .map(|q| q.distance(p).0)
+            .fold(f32::MAX, f32::min);
+        assert!((want - got).abs() < 1e-4, "{want} и {got}");
+    }
+    // Вырез в конце — делить нельзя, одна деталь.
+    let mut tail_cut: Vec<Edit> = (0..20)
+        .map(|k| {
+            Edit::add(Shape3::Sphere { radius: 0.05 }.placed([k as f32 * 0.2, 0.0, 0.0], [0.0; 3]))
+        })
+        .collect();
+    tail_cut.push(Edit::with(EditOp::Cut, 0.0, Shape3::Sphere { radius: 0.1 }));
+    assert_eq!(
+        compile_parts(&Shape3::Stack { edits: tail_cut })
+            .unwrap()
+            .len(),
+        1
+    );
+}
