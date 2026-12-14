@@ -1,0 +1,77 @@
+// Жанровый набор «фэнтези-деревня»: роли, области знаний, жанровые правила,
+// модификаторы речи от состояния, типовой микросюжет.
+(
+    concepts: [
+        (key: "fantasy.guard", kind: Role, name: "стража", index: "жо 1a", topic: false),
+        (key: "fantasy.noble", kind: Role, name: "знать", index: "жо 8a", topic: false),
+        (key: "fantasy.trader", kind: Role, name: "торговец", index: "мо 5a", topic: false),
+        (key: "fantasy.crafter", kind: Role, name: "мастер", index: "мо 1a", topic: false),
+        (key: "fantasy.war", kind: Domain, name: "война", index: "ж 1d", topic: false),
+        (key: "fantasy.trade", kind: Domain, name: "торговля", index: "ж 1a", topic: false),
+        (key: "fantasy.craft", kind: Domain, name: "ремесло", index: "с 1a", topic: false),
+        (key: "fantasy.magic", kind: Domain, name: "магия", index: "ж 7a", topic: false),
+        (key: "fantasy.coin", kind: Thing, name: "монета", index: "ж 1a", topic: false, syn: ["золото", "деньги", "денег", "золотой"]),
+        (key: "fantasy.sword", kind: Thing, name: "меч", index: "м 4b", domain: "fantasy.craft",
+         syn: ["клинок", "клинки", "мечи", "оружие"]),
+    ],
+    rules: [
+        // Стражник о своём господине: с почтением, потом по фактам.
+        (key: "fantasy.guard_about_lord", act: Ask, when: [Role("fantasy.guard"), SubjectLinked("core.serves")],
+         do: Say, answer: true,
+         say: ["{о} [S:пр] говорю с почтением, путник.", "Ты про [S:вин]? Осторожнее со словами."]),
+        // Торговец на просьбу: сначала цена.
+        (key: "fantasy.trader_request", act: Request, when: [Role("fantasy.trader")], do: Say,
+         say: ["Всё имеет цену, друг мой. Что предложишь?", "Помочь? Можно. За звонкую монету."]),
+        // Угроза стражнику: стражник не уступает, а зовёт своих.
+        (key: "fantasy.guard_threatened", act: Threaten, when: [Role("fantasy.guard")], do: Say,
+         say: ["Угрожать страже? Ты, видно, жить устал.", "Ещё слово — и ночуешь в колодках."],
+         effects: [Trust(-30)]),
+    ],
+    modifiers: [
+        (key: "fantasy.drunk", state: "drunk", steps: ["навеселе", "пьян", "мертвецки"], kind: InsertEnd,
+         texts: [", ик", "... ик"], freq: [30, 60, 90]),
+        (key: "fantasy.angry", state: "mood", steps: ["раздражён", "зол", "в ярости"], kind: Exclaim,
+         freq: [20, 50, 90]),
+        (key: "fantasy.scared", state: "mood", steps: ["тревожится", "напуган"], kind: Break, freq: [30, 70]),
+        (key: "fantasy.tired", state: "tired", steps: ["устал", "валится с ног"], kind: Truncate, freq: [30, 80],
+         incompatible: ["greet"]),
+        (key: "fantasy.sigh", state: "mood", steps: ["грустит"], kind: InsertStart, texts: ["Эх...", "Ох,"], freq: [40]),
+    ],
+    plots: [
+        // Обида на начальника: тлеет → кипит → решается (помирились или донёс).
+        (key: "fantasy.grudge_boss", stages: [
+            (key: "тлеет",
+             lines: [(1, ["[X:им] опять на меня кричал. Ну да ладно."]),
+                     (2, ["Скажу по секрету: [X:им] меня ни во что не ставит. Надоело."])],
+             next: [(to: "кипит", when: AfterDays(3)),
+                    (to: "утихла", when: PlayerAct(Promise, None), effects: [Trust(20)])]),
+            (key: "кипит",
+             lines: [(1, ["Ещё немного — и я [X:дат] всё выскажу!"]),
+                     (2, ["Я знаю про [X:вин] такое, что барону бы не понравилось. Может, сказать?"])],
+             urge: (Tell, "X", 60),
+             next: [(to: "утихла", when: PlayerAct(Promise, None), effects: [Trust(20)]),
+                    (to: "утихла", when: AfterDays(5))]),
+            (key: "утихла",
+             lines: [(1, ["С [X:тв] мы вроде поладили. Спасибо, что выслушал."])]),
+        ]),
+        // Долг: тянется → просрочен → отдан (игрок помог деньгами) или забыт.
+        (key: "fantasy.debt", stages: [
+            (key: "тянется",
+             lines: [(1, ["Отдавать [X:дат] пока нечем — вот беда."]),
+                     (2, ["Скажу как есть: [X:им] требует долг до осени. Не знаю, как быть."])],
+             next: [(to: "просрочен", when: AfterDays(4)),
+                    (to: "отдан", when: PlayerAct(Offer, None), effects: [Trust(15)])]),
+            (key: "просрочен",
+             lines: [(1, ["[X:им] грозится забрать за долги всё, что есть."]),
+                     (2, ["Если [X:им] не уймётся, пойду к барону. Пусть рассудит."])],
+             next: [(to: "отдан", when: PlayerAct(Offer, None), effects: [Trust(25)])]),
+            (key: "отдан",
+             lines: [(1, ["С [X:тв] я расплатился. Век не забуду твоей помощи."])]),
+        ]),
+    ],
+    params: {
+        "mood": [("mood", "раздражён", -5), ("mood", "зол", -10), ("mood", "в ярости", -20),
+                 ("mood", "весел", 10), ("mood", "грустит", -5), ("mood", "напуган", -10), ("drunk", "навеселе", 5)],
+        "urgency": [("alarm", "тревога", 2), ("work", "занят", 1)],
+    },
+)

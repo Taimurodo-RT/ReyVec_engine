@@ -631,6 +631,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cobs"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0fa961b519f0b462e3a3b4a34b64d119eeaca1d59af726fe450bbba07a9fc0a1"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "cocoa"
 version = "0.25.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -924,6 +933,82 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e90a5dd66beeca277ae954f8055b02a712792b6b6b43f2bc2f92b0b7d8291614"
 
 [[package]]
+name = "dlg-build"
+version = "0.1.0"
+dependencies = [
+ "dlg-lang",
+ "dlg-lang-en",
+ "dlg-lang-ru",
+ "dlg-types",
+ "postcard",
+ "ron",
+ "serde",
+]
+
+[[package]]
+name = "dlg-core"
+version = "0.1.0"
+dependencies = [
+ "dlg-lang",
+ "dlg-lang-en",
+ "dlg-lang-ru",
+ "dlg-types",
+ "postcard",
+ "serde",
+]
+
+[[package]]
+name = "dlg-lang"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "dlg-lang-en"
+version = "0.1.0"
+dependencies = [
+ "dlg-lang",
+]
+
+[[package]]
+name = "dlg-lang-ru"
+version = "0.1.0"
+dependencies = [
+ "dlg-lang",
+]
+
+[[package]]
+name = "dlg-studio"
+version = "0.1.0"
+dependencies = [
+ "dlg-build",
+ "dlg-core",
+ "dlg-lang",
+ "dlg-testkit",
+ "dlg-types",
+]
+
+[[package]]
+name = "dlg-testkit"
+version = "0.1.0"
+dependencies = [
+ "dlg-build",
+ "dlg-core",
+ "dlg-types",
+ "ron",
+ "serde",
+]
+
+[[package]]
+name = "dlg-types"
+version = "0.1.0"
+dependencies = [
+ "postcard",
+ "serde",
+]
+
+[[package]]
 name = "dlib"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1061,6 +1146,18 @@ checksum = "e73ce90f54750be8672c02be0743fe47530e6f251e066f0ee2869b59eb297af5"
 dependencies = [
  "bytemuck",
 ]
+
+[[package]]
+name = "embedded-io"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ef1a6892d9eef45c8fa6b9e0086428a2cca8491aca8f787c534a3d6d0bcb3ced"
+
+[[package]]
+name = "embedded-io"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "edd0f118536f44f5ccd48bcb8b111bdc3de888b58c74639dfb034a357d0f206d"
 
 [[package]]
 name = "ena"
@@ -3598,6 +3695,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "10ab3eb7f3becc3a1cbc4f2c6f20267996cfc1a6467a873763411b136a122715"
 dependencies = [
  "portable-atomic",
+]
+
+[[package]]
+name = "postcard"
+version = "1.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5431b3dcfdf6d1985c87d11f267a171c0dec0a8cd544c6727b747d36365f1fca"
+dependencies = [
+ "cobs",
+ "embedded-io 0.4.0",
+ "embedded-io 0.6.1",
+ "serde",
 ]
 
 [[package]]

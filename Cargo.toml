@@ -38,6 +38,13 @@ reyvec-data = { path = "crates/reyvec-data" }
 reyvec-water = { path = "crates/reyvec-water" }
 reyvec-terrain = { path = "crates/reyvec-terrain" }
 reyvec-video = { path = "crates/reyvec-video" }
+# Диалоговая система (Рч): отдельный модуль, движка не знает, говорит с игрой через WorldView.
+dlg-types = { path = "crates/dlg-types" }
+dlg-lang = { path = "crates/dlg-lang" }
+dlg-lang-ru = { path = "crates/dlg-lang-ru" }
+dlg-lang-en = { path = "crates/dlg-lang-en" }
+dlg-core = { path = "crates/dlg-core" }
+dlg-build = { path = "crates/dlg-build" }
 # Математика 3D (этап 7): векторы, матрицы камеры.
 glam = "0.30"
 # Модели из файлов glTF (8.14): только разбор файла, без картинок и встроенных data:-данных.
@@ -65,6 +72,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Файлы сцен (этап 5): RON читается и правится руками, как Rust, но без кода.
 ron = "0.12"
+# Пакет и сохранения диалоговой системы (Рч.1): компактный двоичный serde, MIT OR Apache-2.0.
+postcard = { version = "1.2", default-features = false, features = ["use-std"] }
 # Мир сцены (этап 5.2): сущности, компоненты, системы и их планировщик.
 bevy_ecs = { version = "0.20", default-features = false, features = ["std", "async_executor", "multi_threaded"] }
 # Текст: раскладка строк с переносами и выравниванием (parley, без системных шрифтов:

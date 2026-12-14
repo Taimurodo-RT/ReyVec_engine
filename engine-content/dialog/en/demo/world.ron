@@ -1,0 +1,56 @@
+// Author layer in English: a small slice of the Olkhovka demo village.
+// Same concept keys as the Russian demo, so the game data (fixture) is shared in shape.
+(
+    concepts: [
+        (key: "demo.hero", kind: Person, name: "traveller", index: "m + the", topic: false),
+        (key: "demo.guard", kind: Person, name: "guard", index: "m + the",
+         names: [(text: "Bran", index: "m +")], syn: ["guard", "guards", "watchman", "sentry"]),
+        (key: "demo.baron", kind: Person, name: "baron", index: "m + the",
+         names: [(text: "milord", index: "m +", attitude: Respect)], syn: ["baron", "lord", "master"]),
+        (key: "demo.merchant", kind: Person, name: "merchant", index: "m + the",
+         names: [(text: "Miron", index: "m +")], syn: ["merchant", "trader", "shopkeeper"]),
+        (key: "demo.smith", kind: Person, name: "smith", index: "m + the",
+         names: [(text: "Tikhon", index: "m +")], syn: ["smith", "blacksmith"]),
+        (key: "demo.bandits", kind: Group, name: "bandit", index: "pl + the", syn: ["bandits", "bandit", "robbers"]),
+
+        (key: "demo.village", kind: Place, name: "Olkhovka", index: "n", syn: ["village"]),
+        (key: "demo.castle", kind: Place, name: "castle", index: "n the", syn: ["castle"]),
+        (key: "demo.capital", kind: Place, name: "capital", index: "n the", syn: ["capital", "city"]),
+        (key: "demo.thicket", kind: Place, name: "thicket", index: "n the", syn: ["thicket", "woods"]),
+        (key: "demo.mill", kind: Place, name: "mill", index: "n the", on: true, syn: ["mill"]),
+        (key: "demo.market", kind: Place, name: "market", index: "n the", on: true, syn: ["market", "bazaar"]),
+
+        (key: "demo.amulet", kind: Thing, name: "amulet", index: "n the", syn: ["amulet", "charm"]),
+        (key: "demo.cloth", kind: Thing, name: "cloth", index: "n pl=cloth", syn: ["cloth", "fabric"]),
+        (key: "demo.sword", kind: Thing, name: "sword", index: "n", syn: ["sword", "swords", "blade"]),
+        (key: "demo.coin", kind: Thing, name: "coin", index: "n", topic: false, syn: ["coin", "coins", "money"]),
+    ],
+    settlements: [
+        (id: "demo.village", rumor_delay: 720, facts: [
+            (s: "demo.baron", r: "core.located", o: "demo.capital", ago: 2),
+            (s: "demo.baron", r: "core.went", o: "demo.capital", ago: 2),
+            (s: "demo.baron", r: "core.lives", o: "demo.castle", ago: 3000),
+            ("demo.guard", "core.serves", "demo.baron"),
+            ("demo.smith", "core.makes", "demo.sword"),
+            ("demo.merchant", "core.sells", "demo.cloth"),
+            (s: "demo.merchant", r: "core.located", o: "demo.market", ago: 0),
+            ("demo.baron", "core.has", "demo.amulet"),
+            (s: "demo.bandits", r: "core.located", o: "demo.thicket", ago: 5),
+        ]),
+    ],
+    personas: [
+        (who: "demo.guard", settlement: "demo.village",
+         catchphrases: ["Order is order."],
+         concerns: [(about: "demo.bandits", level: 1,
+                     say: ["Mind you, the bandits are up to no good in the thicket."])],
+         opinions: [("demo.baron", 50)]),
+        (who: "demo.merchant", settlement: "demo.village",
+         catchphrases: ["For a good man, a discount."],
+         opinions: [("demo.baron", -30)],
+         secret: (fact: (s: "demo.amulet", r: "core.stolen_by", o: "demo.merchant", ago: 4), cover: "demo.bandits")),
+        (who: "demo.smith", settlement: "demo.village",
+         unknown: [("demo.baron", "core.located"), ("demo.baron", "core.went")]),
+    ],
+    rules: [],
+    scenes: [],
+)

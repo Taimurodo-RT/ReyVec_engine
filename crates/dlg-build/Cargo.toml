@@ -1,0 +1,25 @@
+[package]
+name = "dlg-build"
+description = "Инструмент подготовки: сливает слои RON, строит формы и индексы, проверяет, пишет пакет"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+dlg-types.workspace = true
+dlg-lang.workspace = true
+dlg-lang-ru.workspace = true
+dlg-lang-en.workspace = true
+serde.workspace = true
+ron.workspace = true
+postcard.workspace = true
+
+[[bin]]
+name = "dlg-build"
+path = "src/main.rs"
+
+[lints]
+workspace = true
