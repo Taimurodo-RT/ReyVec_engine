@@ -1,11 +1,11 @@
 //! Материал в файле (7.5): имя, цвет, свечение, блеск. Его пишут и файл сцены «3D»
 //! (`reyvec-space`), и файл модели формы ([`crate::shape_model`]).
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// Цвет: `"#rrggbb"` (как в редакторах, переводится в линейный) или три числа 0…1
 /// (уже линейные).
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum Color3 {
     Hex(String),
@@ -42,7 +42,7 @@ fn srgb_to_linear(v: u8) -> f32 {
 }
 
 /// Материал в файле.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct MaterialEntry {
     pub name: String,
