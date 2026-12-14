@@ -267,6 +267,16 @@ impl Demo {
         &self.scene.targets
     }
 
+    /// Хозяин уровня сцены из файла (Дм.8), если он цел.
+    pub fn file_boss(&self) -> Option<&reyvec_frame::BossView> {
+        self.scene.boss.as_ref()
+    }
+
+    /// Монеты уровня сцены из файла (Дм.8): взято и всего.
+    pub fn file_coins(&self) -> [u32; 2] {
+        self.scene.coins
+    }
+
     /// Файлы звука сцены из файла (Зв.1): на них ссылаются события `Sound`.
     pub fn file_sounds(&self) -> std::sync::Arc<Vec<String>> {
         self.scene.sounds.clone()

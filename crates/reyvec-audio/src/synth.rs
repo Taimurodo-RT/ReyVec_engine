@@ -182,6 +182,23 @@ pub fn pickup(rate: f32) -> Vec<f32> {
     })
 }
 
+/// Взял контрольную точку (Дм.8): восходящий звон из трёх нот и октавы сверху.
+pub fn checkpoint(rate: f32) -> Vec<f32> {
+    render(0.7, rate, |t| {
+        let bell = |f: f32, t: f32| {
+            if t < 0.0 {
+                return 0.0;
+            }
+            let e = envelope(t, 0.003, 0.16);
+            ((TAU * f * t).sin() + 0.25 * (TAU * 2.0 * f * t).sin()) * e
+        };
+        0.22 * bell(523.25, t)
+            + 0.22 * bell(659.25, t - 0.08)
+            + 0.22 * bell(783.99, t - 0.16)
+            + 0.18 * bell(1046.5, t - 0.26)
+    })
+}
+
 /// Героя ранили (6.10б): глухой удар и короткая нисходящая «жалоба» квадратной волной.
 pub fn hurt(rate: f32) -> Vec<f32> {
     let mut noise = Noise::new(71);
@@ -309,6 +326,8 @@ pub struct Bank {
     pub swing: Arc<[f32]>,
     pub hit: Arc<[f32]>,
     pub pickup: Arc<[f32]>,
+    /// Контрольная точка (Дм.8).
+    pub checkpoint: Arc<[f32]>,
     pub hurt: Arc<[f32]>,
     /// Удары по материалам в порядке [`crate::Knock`].
     pub knocks: [Arc<[f32]>; 4],
@@ -330,6 +349,7 @@ impl Bank {
             swing: swing(r).into(),
             hit: hit(r).into(),
             pickup: pickup(r).into(),
+            checkpoint: checkpoint(r).into(),
             hurt: hurt(r).into(),
             knocks: [
                 knock_wood(r).into(),
@@ -375,6 +395,17 @@ mod tests {
             // Конец тихий: обрезка не щёлкает.
             assert!(s.last().unwrap().abs() < 1e-3, "{name}");
         }
+    }
+
+    #[test]
+    fn checkpoint_rings_longer_but_ends_quiet() {
+        let rate = 48_000.0;
+        let s = checkpoint(rate);
+        let seconds = s.len() as f32 / rate;
+        assert!((0.4..=0.8).contains(&seconds), "{seconds} с");
+        let p = peak(&s);
+        assert!((0.1..=1.0).contains(&p), "пик {p}");
+        assert!(s.last().unwrap().abs() < 1e-3);
     }
 
     #[test]

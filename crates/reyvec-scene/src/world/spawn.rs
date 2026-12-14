@@ -609,6 +609,7 @@ impl Spawner<'_> {
                     contact: d.contact,
                     layer,
                     ragdoll: None,
+                    boss: d.boss,
                 },
                 Dynamic,
             ));
