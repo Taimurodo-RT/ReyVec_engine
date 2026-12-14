@@ -174,6 +174,78 @@ pub enum Shape3 {
     /// (`"кузница/заготовка.clay"`), которую мнут кистями в редакторе. Как `Use`,
     /// раскрывается при чтении сцены — в [`Shape3::Brick`] без отступа внутрь.
     Clay { file: String },
+    /// Стопка правок (IsoClay, С.1, `docs/roadmap/isoclay.md`): упорядоченный список, у
+    /// каждой правки своя операция и шов. Итог — правки по очереди: первая видимая
+    /// «добавить» начинает форму, каждая следующая добавляет, вырезает или оставляет
+    /// общее с тем, что получилось до неё. Правки до первой «добавить» ничего не дают
+    /// (вырезать не из чего). Равна дереву из вложенных Union/Subtract/Intersect по две
+    /// формы ([`Shape3::stack_tree`]), но читается и правится как список слоёв.
+    Stack { edits: Vec<Edit> },
+}
+
+/// Правка стопки [`Shape3::Stack`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Edit {
+    /// Номер правки, постоянный при перестановках и правке текста (0 — ещё не выдан;
+    /// выдаёт редактор).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub id: u32,
+    /// Имя слоя для человека.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    #[serde(default)]
+    pub op: EditOp,
+    /// Ширина плавного шва с тем, что было до правки.
+    #[serde(default)]
+    pub smooth: f32,
+    /// Спрятанная правка в форму не входит.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
+    pub shape: Shape3,
+}
+
+fn is_zero(v: &u32) -> bool {
+    *v == 0
+}
+
+/// Операция правки стопки.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EditOp {
+    /// Добавить к форме.
+    #[default]
+    Add,
+    /// Вырезать из формы.
+    Cut,
+    /// Оставить только общее.
+    Keep,
+}
+
+impl Edit {
+    /// Правка «добавить» без шва.
+    pub fn add(shape: Shape3) -> Self {
+        Self::with(EditOp::Add, 0.0, shape)
+    }
+
+    /// Правка с операцией и швом.
+    pub fn with(op: EditOp, smooth: f32, shape: Shape3) -> Self {
+        Self {
+            id: 0,
+            name: String::new(),
+            op,
+            smooth,
+            hidden: false,
+            shape,
+        }
+    }
+}
+
+/// Правки стопки, которые входят в форму: видимые, начиная с первой «добавить».
+fn stack_live(edits: &[Edit]) -> impl Iterator<Item = &Edit> {
+    edits
+        .iter()
+        .filter(|e| !e.hidden)
+        .skip_while(|e| e.op != EditOp::Add)
 }
 
 fn one() -> f32 {
@@ -378,7 +450,43 @@ impl Shape3 {
                 shape,
             } => Self::repeat_union(*count, *step, *smooth, shape).distance(p),
             Self::Use { .. } | Self::Clay { .. } => f32::MAX,
+            Self::Stack { edits } => {
+                let mut live = stack_live(edits);
+                let Some(first) = live.next() else {
+                    return f32::MAX;
+                };
+                live.fold(first.shape.distance(p), |d, e| {
+                    let b = e.shape.distance(p);
+                    match e.op {
+                        EditOp::Add => op_union(d, b, e.smooth),
+                        EditOp::Cut => op_subtract(d, b, e.smooth),
+                        EditOp::Keep => op_intersect(d, b, e.smooth),
+                    }
+                })
+            }
         }
+    }
+
+    /// Дерево, равное стопке правок: вложенные операции по две формы, слева направо.
+    /// Пустая стопка — `None`. Для проверок и для того, что ещё не умеет стопку.
+    pub fn stack_tree(edits: &[Edit]) -> Option<Shape3> {
+        let mut live = stack_live(edits);
+        let first = live.next()?.shape.clone();
+        Some(live.fold(first, |acc, e| match e.op {
+            EditOp::Add => Shape3::Union {
+                shapes: vec![acc, e.shape.clone()],
+                smooth: e.smooth,
+            },
+            EditOp::Cut => Shape3::Subtract {
+                base: Box::new(acc),
+                cut: vec![e.shape.clone()],
+                smooth: e.smooth,
+            },
+            EditOp::Keep => Shape3::Intersect {
+                shapes: vec![acc, e.shape.clone()],
+                smooth: e.smooth,
+            },
+        }))
     }
 
     /// Меняется ли форма во времени сама, а не только едет целиком (8.20е): внутри
@@ -395,6 +503,7 @@ impl Shape3 {
             Self::Subtract { base, cut, .. } => {
                 base.has_animate() || cut.iter().any(Self::has_animate)
             }
+            Self::Stack { edits } => edits.iter().any(|e| e.shape.has_animate()),
             _ => false,
         }
     }
@@ -410,6 +519,7 @@ impl Shape3 {
             Self::Subtract { base, cut, .. } => {
                 base.has_animate() || cut.iter().any(Self::has_animate)
             }
+            Self::Stack { edits } => edits.iter().any(|e| e.shape.has_animate()),
             _ => false,
         }
     }
@@ -466,6 +576,15 @@ impl Shape3 {
                 step: *step,
                 smooth: *smooth,
                 shape: Box::new(shape.at_time(time)),
+            },
+            Self::Stack { edits } => Self::Stack {
+                edits: edits
+                    .iter()
+                    .map(|e| Edit {
+                        shape: e.shape.at_time(time),
+                        ..e.clone()
+                    })
+                    .collect(),
             },
             Self::Animate {
                 bob,
@@ -577,6 +696,25 @@ impl Shape3 {
                 shape,
             } => Self::repeat_union(*count, *step, *smooth, shape).bounds(),
             Self::Use { .. } | Self::Clay { .. } => Some((Vec3::ZERO, 0.0)),
+            // Как дерево стопки, но без глубокой рекурсии: шар копится по правкам.
+            Self::Stack { edits } => {
+                let mut live = stack_live(edits);
+                let mut acc = live.next()?.shape.bounds();
+                for e in live {
+                    acc = match e.op {
+                        EditOp::Add => {
+                            let (c, r) = enclose(acc?, e.shape.bounds()?);
+                            Some((c, r + e.smooth.abs() * 0.5))
+                        }
+                        EditOp::Cut => acc,
+                        EditOp::Keep => match (acc, e.shape.bounds()) {
+                            (Some(a), Some(b)) => Some(if a.1 <= b.1 { a } else { b }),
+                            (a, b) => a.or(b),
+                        },
+                    };
+                }
+                acc
+            }
         }
     }
 }
@@ -691,6 +829,28 @@ impl Shape3 {
                 shape,
             } => Self::repeat_union(*count, *step, *smooth, shape).bounds_box(),
             Self::Use { .. } | Self::Clay { .. } => Some((Vec3::ZERO, Vec3::ZERO)),
+            Self::Stack { edits } => {
+                let mut live = stack_live(edits);
+                let mut acc = live.next()?.shape.bounds_box();
+                for e in live {
+                    acc = match e.op {
+                        EditOp::Add => {
+                            let (a, b) = (acc?, e.shape.bounds_box()?);
+                            let pad = Vec3::splat(e.smooth.abs() * 0.5);
+                            Some((a.0.min(b.0) - pad, a.1.max(b.1) + pad))
+                        }
+                        EditOp::Cut => acc,
+                        EditOp::Keep => match (acc, e.shape.bounds_box()) {
+                            (Some(a), Some(b)) => {
+                                let lo = a.0.max(b.0);
+                                Some((lo, a.1.min(b.1).max(lo)))
+                            }
+                            (a, b) => a.or(b),
+                        },
+                    };
+                }
+                acc
+            }
         }
     }
 }
@@ -1316,6 +1476,25 @@ fn emit(
         }
         Shape3::Use { model, .. } => Err(CompileError::Unresolved(model.clone())),
         Shape3::Clay { file } => Err(CompileError::Unresolved(file.clone())),
+        Shape3::Stack { edits } => {
+            // Как цепочка двух форм за раз: на стеке итог и правка. Границ частей внутри
+            // стопки пока нет (итоги снаружи для смешанных операций не годятся).
+            let hard = std::mem::take(&mut out.hard);
+            let mut live = stack_live(edits);
+            let first = live.next().ok_or(CompileError::Empty)?;
+            let mut need = emit(&first.shape, at, material, base, out)?;
+            for e in live {
+                need = need.max(1 + emit(&e.shape, at, material, base + 1, out)?);
+                let code = match e.op {
+                    EditOp::Add => op::UNION,
+                    EditOp::Cut => op::SUBTRACT,
+                    EditOp::Keep => op::INTERSECT,
+                };
+                out.words.extend([code, e.smooth.to_bits()]);
+            }
+            out.hard = hard;
+            Ok(need)
+        }
     }
 }
 
@@ -1478,6 +1657,7 @@ fn holds_textures(shape: &Shape3) -> bool {
         | Shape3::Animate { shape, .. }
         | Shape3::Mirror { shape, .. }
         | Shape3::Repeat { shape, .. } => holds_textures(shape),
+        Shape3::Stack { edits } => edits.iter().any(|e| holds_textures(&e.shape)),
         _ => false,
     }
 }
