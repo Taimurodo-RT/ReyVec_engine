@@ -3237,7 +3237,8 @@ impl SceneWatcher {
 
     /// То же для файла сцены «3D» (8.14): сохранение модели glTF (`.glb`, `.gltf`,
     /// `.bin`) или модели форм (`.shape.ron`, М.0) в его папке или вложенных папках тоже
-    /// считается сохранением сцены — сцена перечитывается вместе с моделями.
+    /// считается сохранением сцены — сцена перечитывается вместе с моделями. Так же —
+    /// черновик модели, открытой в IsoClay (`.live`, С.3б): правка видна до сохранения.
     pub fn with_models(path: &Path) -> Result<Self, notify::Error> {
         Self::watch(path, true)
     }
@@ -3255,6 +3256,18 @@ impl SceneWatcher {
         let mut watcher =
             notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
                 let Ok(event) = event else { return };
+                // Черновик модели, открытой в IsoClay (С.3б): правка, появление и
+                // удаление (IsoClay сохранил или закрыл модель) — всё перечитывается.
+                let live = |p: &Path| {
+                    models
+                        && p.file_name()
+                            .and_then(|n| n.to_str())
+                            .is_some_and(reyvec_sdf::model_live::is_live_file)
+                };
+                if event.kind.is_remove() && event.paths.iter().any(|p| live(p)) {
+                    let _ = tx.send(());
+                    return;
+                }
                 if !(event.kind.is_modify() || event.kind.is_create()) {
                     return;
                 }
@@ -3282,7 +3295,11 @@ impl SceneWatcher {
                         .is_some_and(ext::is_anim_file)
                 };
                 if event.paths.iter().any(|p| {
-                    p.file_name().map(ToOwned::to_owned) == name || model(p) || part(p) || anim(p)
+                    p.file_name().map(ToOwned::to_owned) == name
+                        || model(p)
+                        || live(p)
+                        || part(p)
+                        || anim(p)
                 }) {
                     let _ = tx.send(());
                 }

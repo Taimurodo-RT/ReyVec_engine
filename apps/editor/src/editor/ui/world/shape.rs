@@ -28,6 +28,16 @@ impl EditorUi {
                 .color(MUTED)
                 .size(FONT_SMALL),
         );
+        if let Some(program) = shape.live {
+            // Мост с IsoClay (С.3а): модель правят там, здесь её черновик вживую.
+            ui.label(
+                RichText::new(format!(
+                    "Открыта в {program}: видны правки до сохранения, менять здесь нельзя"
+                ))
+                .color(ACCENT)
+                .size(FONT_SMALL),
+            );
+        }
         ui.add_space(GAP_M);
         let mut out = TreeOut::default();
         let mut tree = ShapeTree {

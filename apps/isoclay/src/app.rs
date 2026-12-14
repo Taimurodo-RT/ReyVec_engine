@@ -14,6 +14,8 @@ use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{Window, WindowId};
 
+use reyvec_shape_doc::bridge::{Lock, TakeError};
+
 use crate::model::Model;
 use crate::stand;
 use crate::ui::{Action, After, Info, Ui};
@@ -42,6 +44,9 @@ struct IsoClay {
     egui_state: Option<egui_winit::State>,
     ui: Ui,
     model: Option<Model>,
+    /// Замок открытой модели (С.3а): «Формы» видят, что её правят здесь, и смотрят
+    /// черновик. Нет — замок не записался (папка только для чтения), правка идёт и так.
+    lock: Option<Lock>,
     orbit: Orbit,
     start: Instant,
     sent_at: Instant,
@@ -59,26 +64,11 @@ pub fn run(config: Config) -> Result<(), AppError> {
     event_loop.set_control_flow(ControlFlow::Poll);
     let mut ui = Ui::default();
     ui.roots = config.roots.clone();
-    let model = match config.model.as_deref().map(Model::open) {
-        Some(Ok(m)) => Some(m),
-        Some(Err(e)) => {
-            tracing::error!("{e}");
-            None
-        }
-        None => {
-            ui.show_open();
-            None
-        }
-    };
-    ui.selected = model
-        .as_ref()
-        .and_then(|m| m.doc.edits().first())
-        .map(|e| e.id);
-    let orbit = model
-        .as_ref()
-        .map_or(Orbit::fit(glam::Vec3::new(0.0, 0.5, 0.0), 0.6), |m| {
-            Orbit::fit(m.at.center, m.at.radius)
-        });
+    let first = config.model.clone();
+    if first.is_none() {
+        ui.show_open();
+    }
+    let orbit = Orbit::fit(glam::Vec3::new(0.0, 0.5, 0.0), 0.6);
     let mut app = IsoClay {
         config,
         window: None,
@@ -87,7 +77,8 @@ pub fn run(config: Config) -> Result<(), AppError> {
         egui_ctx: egui::Context::default(),
         egui_state: None,
         ui,
-        model,
+        model: None,
+        lock: None,
         orbit,
         start: Instant::now(),
         sent_at: Instant::now() - RESEND_EVERY,
@@ -97,6 +88,12 @@ pub fn run(config: Config) -> Result<(), AppError> {
         error: None,
         audio: reyvec_audio::Audio::new(false),
     };
+    if let Some(path) = first {
+        app.open(path);
+        if let Some(m) = &app.model {
+            app.orbit = Orbit::fit(m.at.center, m.at.radius);
+        }
+    }
     event_loop
         .run_app(&mut app)
         .map_err(|e| AppError::Window(e.to_string()))?;
@@ -173,6 +170,26 @@ impl IsoClay {
     }
 
     fn open(&mut self, path: PathBuf) {
+        // Та же модель ещё раз: свой замок отпускается, чтобы взяться заново.
+        if self.lock.as_ref().is_some_and(|l| l.model() == path) {
+            self.lock = None;
+        }
+        let lock = match Lock::take(&path, "IsoClay") {
+            Ok(lock) => Some(lock),
+            Err(TakeError::Busy(b)) => {
+                let text = format!(
+                    "{}: {b} — сначала закройте её там",
+                    path.file_name().unwrap_or_default().to_string_lossy()
+                );
+                tracing::warn!("{text}");
+                self.message = Some((true, text));
+                return;
+            }
+            Err(TakeError::Io(e)) => {
+                tracing::warn!("Замок модели не записан ({e}): «Формы» не узнают о правке");
+                None
+            }
+        };
         match Model::open(&path) {
             Ok(m) => {
                 tracing::info!(
@@ -185,6 +202,7 @@ impl IsoClay {
                 self.ui.selected = m.doc.edits().first().map(|e| e.id);
                 self.message = None;
                 self.model = Some(m);
+                self.lock = lock;
             }
             Err(e) => {
                 tracing::warn!("{e}");
@@ -233,6 +251,10 @@ impl IsoClay {
         };
         match m.save() {
             Ok(()) => {
+                // Файл модели снова самый свежий: черновик не нужен.
+                if let Some(lock) = &mut self.lock {
+                    lock.clear_live();
+                }
                 tracing::info!("Записано: {}", m.path.display());
                 self.message = Some((false, format!("записано: {}", m.name())));
                 true
@@ -255,6 +277,21 @@ impl IsoClay {
         }
         m.changed = false;
         m.refresh(false);
+        // Черновик для «Форм» (С.3а): вид до сохранения; вернули как было — не нужен.
+        if let Some(lock) = &mut self.lock {
+            let done = if m.doc.dirty {
+                lock.write_live(&m.doc.text())
+            } else {
+                lock.clear_live();
+                Ok(())
+            };
+            if let Err(e) = done {
+                // Например, «Формы» как раз читают черновик (Windows не даёт заменить
+                // открытый файл): попробуем со следующей сценой.
+                tracing::warn!("Черновик модели не записан: {e}");
+                m.changed = true;
+            }
+        }
         let text = stand::scene_text(&m.shown(), m.doc.materials(), &m.at);
         self.game.set_space_file_in(r, &text, Some(m.root()));
         self.sent_at = Instant::now();
@@ -266,6 +303,11 @@ impl IsoClay {
 
     fn redraw(&mut self, event_loop: &ActiveEventLoop) {
         self.send_stand();
+        if let Some(lock) = &mut self.lock
+            && let Err(e) = lock.refresh()
+        {
+            tracing::warn!("Замок модели не обновлён: {e}");
+        }
         let (Some(window), Some(state)) = (self.window.clone(), self.egui_state.as_mut()) else {
             return;
         };
