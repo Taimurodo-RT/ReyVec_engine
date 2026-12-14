@@ -3,14 +3,14 @@
 // общее знание, слухи переходят между ними только через знакомых.
 (
     concepts: [
-        (key: "demo.elder", kind: Person, name: "староста", index: "жо 1a", agree: "м",
+        (key: "demo.elder", kind: Person, name: "староста", index: "мо 1a",
          names: [(text: "Фрол", index: "мо 1a")], syn: ["голова", "старшой"]),
         (key: "demo.miller", kind: Person, name: "мельник", index: "мо 3a",
          names: [(text: "Ждан", index: "мо 1a")], roles: ["fantasy.crafter"], domain: "fantasy.craft"),
         (key: "demo.fisher", kind: Person, name: "рыбак", index: "мо 3b",
          names: [(text: "Остап", index: "мо 1a")], syn: ["рыболов"]),
         (key: "demo.fisherwife", kind: Person, name: "рыбачка", index: "жо 3*a",
-         names: [(text: "Дарья", index: "жо 7a")]),
+         names: [(text: "Дарья", index: "жо 6*a")]),
         (key: "demo.innkeeper", kind: Person, name: "трактирщица", index: "жо 5a",
          names: [(text: "Злата", index: "жо 1a")], syn: ["хозяйка", "корчмарка"], roles: ["fantasy.trader"],
          domain: "fantasy.trade"),

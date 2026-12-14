@@ -3,8 +3,12 @@
 //! Сохраняется то, что влияет на написание окончаний:
 //! тип склонения (1–8), беглая гласная (`*`) и схема ударения (`a`–`f`), от которой
 //! зависят о/е/ё после шипящих и ц и мягких основ (ножом / сторожем, конём / учителем).
-//! Исключения (дома, сестёр, люди) задаются в словаре вручную: сборщик подставляет их
-//! поверх построенной парадигмы.
+//! Пометы: ① — особый им. мн. (дома), ② — особый род. мн. (сапог), ° — слова на -мя
+//! (времени), П2 — второй предложный (в лесу), тип 0 — несклоняемые (кофе), «фам» — фамилии
+//! на -ов/-ин (Петровым, Петровой), «мн с 1a» — только множественное со
+//! склонением своего рода (ворота — ворот). Мужской род на -а/-я (староста) склоняется
+//! как женский. Остальные исключения (сестёр, люди) задаются в словаре вручную: сборщик
+//! подставляет их поверх построенной парадигмы. Эталон форм — `dlg-build/tests/data`.
 
 use dlg_lang::{
     AdjParadigm, Case, Gender, LangError, Language, NounParadigm, Number, VerbForms, VerbSpec,
@@ -43,6 +47,16 @@ struct Index {
     stress: Stress,
     /// Помета «П2»: второй предложный («в лесу»).
     loc2: bool,
+    /// По какому роду склоняется: для «мн с 1a» (ворота) — средний, для «староста» — женский.
+    class: Gender,
+    /// Помета ①: особый им. мн. (дома, края).
+    one: bool,
+    /// Помета ②: особый род. мн. (сапог, солдат).
+    two: bool,
+    /// Помета «°»: особое чередование основы (время — времени).
+    circle: bool,
+    /// Помета «фам»: фамилия на -ов/-ев/-ин/-ын (Петров — Петровым, Петрова — Петровой).
+    surname: bool,
 }
 
 fn parse_index(index: &str) -> Result<Index, LangError> {
@@ -53,8 +67,14 @@ fn parse_index(index: &str) -> Result<Index, LangError> {
     let mut star = false;
     let mut stress = Stress::A;
     let mut loc2 = false;
+    let mut plural = false;
+    let mut one = false;
+    let mut two = false;
+    let mut circle = false;
+    let mut surname = false;
     for tok in index.split_whitespace() {
         match tok {
+            "фам" => surname = true,
             "П2" | "п2" => loc2 = true,
             "м" => gender = Some(Gender::M),
             "мо" => {
@@ -71,9 +91,9 @@ fn parse_index(index: &str) -> Result<Index, LangError> {
                 gender = Some(Gender::N);
                 animate = true
             }
-            "мн" => gender = Some(Gender::Plural),
+            "мн" => plural = true,
             "мно" => {
-                gender = Some(Gender::Plural);
+                plural = true;
                 animate = true
             }
             "п" => adjectival = true,
@@ -94,7 +114,10 @@ fn parse_index(index: &str) -> Result<Index, LangError> {
                         'd' => stress = Stress::D,
                         'e' | 'е' => stress = Stress::E,
                         'f' => stress = Stress::F,
-                        '\'' | '①' | '②' | '③' | '°' => {}
+                        '①' => one = true,
+                        '②' => two = true,
+                        '°' => circle = true,
+                        '\'' | '③' => {}
                         _ => {
                             return Err(LangError(format!(
                                 "непонятный знак «{c}» в индексе «{index}»"
@@ -105,16 +128,23 @@ fn parse_index(index: &str) -> Result<Index, LangError> {
             }
         }
     }
+    let typ = if surname { typ.or(Some(1)) } else { typ };
     let Some(typ) = typ else {
         return Err(LangError(format!("в индексе «{index}» нет типа склонения")));
     };
-    if !(1..=8).contains(&typ) {
+    if typ > 8 {
         return Err(LangError(format!(
-            "тип склонения {typ} вне 1–8 в «{index}»"
+            "тип склонения {typ} вне 0–8 в «{index}»"
         )));
     }
+    let class = gender.unwrap_or(Gender::M);
     Ok(Index {
-        gender: gender.unwrap_or(Gender::M),
+        gender: if plural { Gender::Plural } else { class },
+        class,
+        one,
+        two,
+        circle,
+        surname,
         animate,
         adjectival,
         typ,
@@ -167,7 +197,7 @@ fn drop_fleeting(stem: &str) -> String {
     let at_end = pos == n - 1;
     match (v, before) {
         (_, _) if at_end => out.push('ь'),
-        ('е' | 'ё', Some(b)) if is_vowel(b) => out.push('й'),
+        ('е' | 'ё' | 'я', Some(b)) if is_vowel(b) => out.push('й'),
         ('е' | 'ё', Some('л')) => out.push('ь'),
         _ => {}
     }
@@ -214,16 +244,9 @@ impl Russian {
                 ..ix
             };
             let p = adjective_forms(lemma, adj_ix)?;
-            let col = match ix.gender {
-                Gender::M => 0,
-                Gender::F => 1,
-                Gender::N => 2,
-                Gender::Plural => 3,
-            };
             let mut forms = Vec::with_capacity(12);
             for c in Case::ALL {
-                let g = if col == 3 { Gender::Plural } else { ix.gender };
-                forms.push(p.form(g, Number::Sg, c, ix.animate).to_string());
+                forms.push(p.form(ix.gender, Number::Sg, c, ix.animate).to_string());
             }
             for c in Case::ALL {
                 forms.push(
@@ -231,40 +254,50 @@ impl Russian {
                         .to_string(),
                 );
             }
-            let _ = col;
             return Ok(NounParadigm {
                 gender: ix.gender,
                 animate: ix.animate,
                 forms,
             });
         }
+        if ix.typ == 0 {
+            // Несклоняемые: кофе, пальто, кенгуру.
+            return Ok(NounParadigm {
+                gender: ix.gender,
+                animate: ix.animate,
+                forms: vec![lemma.to_string(); 12],
+            });
+        }
+        if ix.surname {
+            return Ok(surname_forms(lemma, ix));
+        }
+        if ix.circle && ix.class == Gender::N && lemma.ends_with("мя") {
+            return Ok(neuter_men(lemma, ix));
+        }
         let t = ix.typ;
         let soft = matches!(t, 2 | 6 | 7);
-        let (stem, nom_end): (String, String) = match ix.gender {
-            Gender::M => {
-                if let Some(s) = lemma.strip_suffix('ь') {
-                    (s.to_string(), "ь".into())
-                } else if let Some(s) = lemma.strip_suffix('й') {
-                    (s.to_string(), "й".into())
-                } else if let Some(s) = lemma.strip_suffix('о').filter(|_| t != 1) {
-                    // «домишко» и подобные — редкость, считаем как есть
-                    (s.to_string(), "о".into())
-                } else {
-                    (lemma.to_string(), String::new())
+        let plural_only = ix.gender == Gender::Plural;
+        // Склонение по классу: «староста» — мужского рода, но склоняется как «сестра»;
+        // «ворота» — только множественное, склоняется как слово среднего рода.
+        let class = ix.class;
+        let stem: String = if plural_only {
+            strip_suffix(lemma, &["ы", "и", "а", "я"]).to_string()
+        } else {
+            match class {
+                Gender::M => {
+                    if let Some(s) = lemma.strip_suffix('ь') {
+                        s.to_string()
+                    } else if let Some(s) = lemma.strip_suffix('й') {
+                        s.to_string()
+                    } else if let Some(s) = lemma.strip_suffix('о').filter(|_| t != 1) {
+                        // «домишко» и подобные — редкость, считаем как есть
+                        s.to_string()
+                    } else {
+                        lemma.to_string()
+                    }
                 }
-            }
-            Gender::F => {
-                let s = strip_suffix(lemma, &["а", "я", "ь"]);
-                (s.to_string(), lemma[s.len()..].to_string())
-            }
-            Gender::N => {
-                let s = strip_suffix(lemma, &["о", "е", "ё"]);
-                (s.to_string(), lemma[s.len()..].to_string())
-            }
-            _ => {
-                // Только множественное: лемма — им. мн.
-                let s = strip_suffix(lemma, &["ы", "и", "а", "я"]);
-                (s.to_string(), lemma[s.len()..].to_string())
+                Gender::F => strip_suffix(lemma, &["а", "я", "ь"]).to_string(),
+                _ => strip_suffix(lemma, &["о", "е", "ё"]).to_string(),
             }
         };
         let st = ix.stress;
@@ -272,21 +305,62 @@ impl Russian {
         let pl_e = st.pl_obl_end();
         let last = stem.chars().last().unwrap_or('а');
         let after_hush = hushing(last) && last != 'ц';
+        let ins_hard = |hard: &'static str, soft_e: &'static str, soft_u: &'static str| match t {
+            1 | 3 => hard,
+            4 | 5 => {
+                if sg_e {
+                    hard
+                } else {
+                    soft_u
+                }
+            }
+            2 | 6 if sg_e => soft_e,
+            _ => soft_u,
+        };
+        let (pd, pi, pp) = if soft || (t == 8 && !after_hush) {
+            ("ям", "ями", "ях")
+        } else {
+            ("ам", "ами", "ах")
+        };
         // Окончания по таблице (без учёта одушевлённости для вин.).
-        let (sg, pl): ([&str; 6], [&str; 6]) = match ix.gender {
-            Gender::M | Gender::Plural => {
-                let ins = match t {
-                    1 | 3 => "ом",
-                    4 | 5 => {
-                        if sg_e {
-                            "ом"
-                        } else {
-                            "ем"
-                        }
-                    }
-                    2 | 6 if sg_e => "ём",
-                    _ => "ем",
+        let (sg, mut pl): ([&str; 6], [&str; 6]) = match class {
+            Gender::F => {
+                if t == 8 {
+                    (["", "и", "и", "ь", "ью", "и"], ["и", "ей", pd, "", pi, pp])
+                } else {
+                    let gen_sg = if matches!(t, 1 | 5) { "ы" } else { "и" };
+                    let dat = if t == 7 { "и" } else { "е" };
+                    let acc = if soft { "ю" } else { "у" };
+                    let ins = ins_hard("ой", "ёй", "ей");
+                    let gen_pl = match t {
+                        // Мужской род на -я/-а мягкого и шипящего типа: дядей, юношей.
+                        2 | 4 if ix.gender == Gender::M => "ей",
+                        2 if !ix.star => "ь",
+                        6 | 7 => "й",
+                        _ => "",
+                    };
+                    let nom_pl = if matches!(t, 1 | 5) { "ы" } else { "и" };
+                    (
+                        ["", gen_sg, dat, acc, ins, dat],
+                        [nom_pl, gen_pl, pd, "", pi, pp],
+                    )
+                }
+            }
+            Gender::N => {
+                let (g, d) = if soft { ("я", "ю") } else { ("а", "у") };
+                let prep = if t == 7 { "и" } else { "е" };
+                let gen_pl = match t {
+                    2 => "ей",
+                    6 | 7 => "й",
+                    _ => "",
                 };
+                let nom_pl = if soft { "я" } else { "а" };
+                (
+                    ["", g, d, "", ins_hard("ом", "ём", "ем"), prep],
+                    [nom_pl, gen_pl, pd, "", pi, pp],
+                )
+            }
+            _ => {
                 let gen_pl = match t {
                     1 | 3 => "ов",
                     4 | 2 | 8 => "ей",
@@ -303,90 +377,42 @@ impl Russian {
                 let nom_pl = if matches!(t, 1 | 5) { "ы" } else { "и" };
                 let (g, d) = if soft { ("я", "ю") } else { ("а", "у") };
                 let prep = if t == 7 { "и" } else { "е" };
-                let (pd, pi, pp) = if soft {
-                    ("ям", "ями", "ях")
-                } else {
-                    ("ам", "ами", "ах")
-                };
-                (["", g, d, "", ins, prep], [nom_pl, gen_pl, pd, "", pi, pp])
-            }
-            Gender::F => {
-                if t == 8 {
-                    let (pd, pi, pp) = if after_hush {
-                        ("ам", "ами", "ах")
-                    } else {
-                        ("ям", "ями", "ях")
-                    };
-                    (["", "и", "и", "ь", "ью", "и"], ["и", "ей", pd, "", pi, pp])
-                } else {
-                    let gen_sg = if matches!(t, 1 | 5) { "ы" } else { "и" };
-                    let dat = if t == 7 { "и" } else { "е" };
-                    let acc = if soft { "ю" } else { "у" };
-                    let ins = match t {
-                        1 | 3 => "ой",
-                        4 | 5 => {
-                            if sg_e {
-                                "ой"
-                            } else {
-                                "ей"
-                            }
-                        }
-                        2 | 6 if sg_e => "ёй",
-                        _ => "ей",
-                    };
-                    let gen_pl = match t {
-                        2 => {
-                            if ix.star {
-                                ""
-                            } else {
-                                "ь"
-                            }
-                        }
-                        6 | 7 => "й",
-                        _ => "",
-                    };
-                    let nom_pl = if matches!(t, 1 | 5) { "ы" } else { "и" };
-                    let (pd, pi, pp) = if soft {
-                        ("ям", "ями", "ях")
-                    } else {
-                        ("ам", "ами", "ах")
-                    };
-                    (
-                        ["", gen_sg, dat, acc, ins, dat],
-                        [nom_pl, gen_pl, pd, "", pi, pp],
-                    )
-                }
-            }
-            Gender::N => {
-                let ins = match t {
-                    1 | 3 => "ом",
-                    4 | 5 => {
-                        if sg_e {
-                            "ом"
-                        } else {
-                            "ем"
-                        }
-                    }
-                    2 | 6 if sg_e => "ём",
-                    _ => "ем",
-                };
-                let (g, d) = if soft { ("я", "ю") } else { ("а", "у") };
-                let prep = if t == 7 { "и" } else { "е" };
-                let gen_pl = match t {
-                    2 => "ей",
-                    6 | 7 => "й",
-                    _ => "",
-                };
-                let nom_pl = if soft { "я" } else { "а" };
-                let (pd, pi, pp) = if soft {
-                    ("ям", "ями", "ях")
-                } else {
-                    ("ам", "ами", "ах")
-                };
-                (["", g, d, "", ins, prep], [nom_pl, gen_pl, pd, "", pi, pp])
+                (
+                    ["", g, d, "", ins_hard("ом", "ём", "ем"), prep],
+                    [nom_pl, gen_pl, pd, "", pi, pp],
+                )
             }
         };
-        let oblique = if ix.star && ix.gender == Gender::M {
+        // Помета ① — особый им. мн.: дома, леса, края (м. р.); яблоки, плечи (ср. р.).
+        if ix.one {
+            pl[0] = match class {
+                Gender::M => {
+                    if soft {
+                        "я"
+                    } else {
+                        "а"
+                    }
+                }
+                Gender::N => {
+                    if matches!(t, 1 | 5) {
+                        "ы"
+                    } else {
+                        "и"
+                    }
+                }
+                _ => pl[0],
+            };
+        }
+        // Помета ② — особый род. мн.: сапог, солдат (м. р.); облаков, долей (ж. и ср. р.).
+        if ix.two {
+            pl[1] = match class {
+                Gender::M => "",
+                _ if matches!(t, 1 | 3 | 5) => "ов",
+                _ => "ей",
+            };
+        }
+        // Основа косвенных падежей: замок → замк-, любовь → любв-.
+        let oblique = if ix.star && (class == Gender::M || (class == Gender::F && t == 8)) {
             drop_fleeting(&stem)
         } else {
             stem.clone()
@@ -394,36 +420,25 @@ impl Russian {
         let mut forms = vec![String::new(); 12];
         for c in Case::ALL {
             let i = c.index();
-            let f = match (ix.gender, c) {
-                (Gender::Plural, _) => String::new(),
-                (Gender::M, Case::Nom) => lemma.to_string(),
-                (Gender::F | Gender::N, Case::Nom) => lemma.to_string(),
+            forms[i] = match (class, c) {
+                _ if plural_only => String::new(),
+                (_, Case::Nom) => lemma.to_string(),
                 (Gender::N, Case::Acc) => lemma.to_string(),
-                (Gender::M, Case::Acc) => String::new(),
                 (Gender::F, Case::Acc) if t == 8 => lemma.to_string(),
-                _ => {
-                    let end = sg[i];
-                    if t == 8 && ix.gender == Gender::F && c == Case::Ins {
-                        format!("{stem}ью")
-                    } else if ix.gender == Gender::M && end.is_empty() {
-                        lemma.to_string()
-                    } else {
-                        format!("{oblique}{end}")
-                    }
-                }
+                (Gender::F, Case::Ins) if t == 8 => format!("{stem}ью"),
+                (Gender::M, _) if sg[i].is_empty() => lemma.to_string(),
+                _ => format!("{oblique}{}", sg[i]),
             };
-            forms[i] = f;
         }
-        // Мужской род: вин. ед. по одушевлённости.
-        if ix.gender == Gender::M {
+        // Мужской класс: вин. ед. по одушевлённости.
+        if class == Gender::M && !plural_only {
             forms[Case::Acc.index()] = if ix.animate {
                 forms[Case::Gen.index()].clone()
             } else {
                 lemma.to_string()
             };
         }
-        let _ = nom_end;
-        let pl_stem = if ix.star && ix.gender == Gender::M {
+        let pl_stem = if class == Gender::M || t == 8 {
             oblique.clone()
         } else {
             stem.clone()
@@ -434,17 +449,30 @@ impl Russian {
                 continue;
             }
             let end = pl[i];
-            let f = if c == Case::Gen && end.is_empty() {
-                // Нулевое окончание: возможна вставка беглой гласной.
-                if ix.star {
+            let f = if plural_only && c == Case::Nom {
+                lemma.to_string()
+            } else if c == Case::Gen && end.is_empty() {
+                // Нулевое окончание: у мужского — как им. ед. (сапог), иначе возможна
+                // вставка беглой гласной (девушек, окон).
+                if class == Gender::M && !plural_only {
+                    lemma.to_string()
+                } else if ix.star && class == Gender::F && t == 2 && !stem.ends_with('н') {
+                    // Мягкость сохраняется: земель, сабель, торговель (но песен, басен);
+                    // перед мягкой согласной «ё» не пишется.
+                    insert_fleeting(&stem, pl_e).replace('ё', "е") + "ь"
+                } else if ix.star {
                     insert_fleeting(&stem, pl_e)
                 } else {
                     stem.clone()
                 }
-            } else if c == Case::Gen && ix.star && ix.gender == Gender::F && t == 2 {
-                insert_fleeting(&stem, pl_e)
-            } else if ix.gender == Gender::Plural && c == Case::Nom {
-                lemma.to_string()
+            } else if c == Case::Gen && ix.star && t == 6 && class != Gender::M {
+                // семья → семей, гостья → гостий: ь перед й становится е под ударением, и без.
+                // При схеме d ударение уходит на вставленную гласную (судей, свиней, ружей).
+                let stressed = pl_e || st == Stress::D;
+                match stem.strip_suffix('ь') {
+                    Some(s) => format!("{s}{}й", if stressed { "е" } else { "и" }),
+                    None => format!("{stem}{end}"),
+                }
             } else {
                 format!("{pl_stem}{end}")
             };
@@ -455,7 +483,7 @@ impl Russian {
         } else {
             forms[6].clone()
         };
-        if ix.gender == Gender::Plural {
+        if plural_only {
             for c in Case::ALL {
                 forms[c.index()] = forms[6 + c.index()].clone();
             }
@@ -463,7 +491,7 @@ impl Russian {
         if ix.loc2 {
             // «в лесу», «в краю»; у 3-го склонения («в степи») совпадает с предложным,
             // меняется только ударение.
-            let f = match ix.gender {
+            let f = match class {
                 Gender::M => format!("{oblique}{}", if soft { "ю" } else { "у" }),
                 _ => forms[Case::Prep.index()].clone(),
             };
@@ -474,6 +502,74 @@ impl Russian {
             animate: ix.animate,
             forms,
         })
+    }
+}
+
+/// Фамилии на -ов/-ев/-ин/-ын: смешанное склонение (Петрова, Петрову, Петровым, о Петрове;
+/// женская Петрова — Петровой, Петрову; мн. Петровы — Петровых).
+fn surname_forms(lemma: &str, ix: Index) -> NounParadigm {
+    let fem = ix.gender == Gender::F;
+    let s = if fem {
+        lemma.strip_suffix('а').unwrap_or(lemma)
+    } else {
+        lemma
+    };
+    let sg: [String; 6] = if fem {
+        [
+            lemma.to_string(),
+            format!("{s}ой"),
+            format!("{s}ой"),
+            format!("{s}у"),
+            format!("{s}ой"),
+            format!("{s}ой"),
+        ]
+    } else {
+        [
+            lemma.to_string(),
+            format!("{s}а"),
+            format!("{s}у"),
+            format!("{s}а"),
+            format!("{s}ым"),
+            format!("{s}е"),
+        ]
+    };
+    let pl = [
+        format!("{s}ы"),
+        format!("{s}ых"),
+        format!("{s}ым"),
+        format!("{s}ых"),
+        format!("{s}ыми"),
+        format!("{s}ых"),
+    ];
+    NounParadigm {
+        gender: ix.gender,
+        animate: true,
+        forms: sg.into_iter().chain(pl).collect(),
+    }
+}
+
+/// Слова на «-мя» (время, имя, знамя): помета «°», основа с «-ен-» во всех формах,
+/// кроме им. и вин. ед. Особые формы (семян, знамёна) — исключениями в словаре.
+fn neuter_men(lemma: &str, ix: Index) -> NounParadigm {
+    let s = lemma.strip_suffix('я').unwrap_or(lemma);
+    let forms = vec![
+        lemma.to_string(),
+        format!("{s}ени"),
+        format!("{s}ени"),
+        lemma.to_string(),
+        format!("{s}енем"),
+        format!("{s}ени"),
+        format!("{s}ена"),
+        format!("{s}ён"),
+        format!("{s}енам"),
+        format!("{s}ена"),
+        format!("{s}енами"),
+        format!("{s}енах"),
+    ];
+    NounParadigm {
+        gender: ix.gender,
+        animate: ix.animate,
+        forms,
     }
 }
 
@@ -514,6 +610,12 @@ fn adjective_forms(lemma: &str, ix: Index) -> Result<AdjParadigm, LangError> {
             ["ая", "ей", "ей", "ую", "ей", "ей"],
             ["ее", "его", "ему", "ее", "им", "ем"],
             ["ие", "их", "им", "ие", "ими", "их"],
+        ],
+        5 if !stressed => [
+            ["ый", "его", "ему", "ый", "ым", "ем"],
+            ["ая", "ей", "ей", "ую", "ей", "ей"],
+            ["ее", "его", "ему", "ее", "ым", "ем"],
+            ["ые", "ых", "ым", "ые", "ыми", "ых"],
         ],
         4 => [
             ["ой", "ого", "ому", "ой", "им", "ом"],
@@ -578,7 +680,17 @@ fn present_by_class(inf: &str, class: &str) -> Result<Vec<String>, LangError> {
             let s = base
                 .strip_suffix("овать")
                 .map(|s| format!("{s}у"))
-                .or_else(|| base.strip_suffix("евать").map(|s| format!("{s}ю")))
+                .or_else(|| {
+                    // После шипящих и ц — «у»: ночевать → ночует.
+                    base.strip_suffix("евать").map(|s| {
+                        let u = if s.chars().last().is_some_and(hushing) {
+                            "у"
+                        } else {
+                            "ю"
+                        };
+                        format!("{s}{u}")
+                    })
+                })
                 .ok_or_else(err)?;
             (format!("{s}ет"), format!("{s}ют"))
         }
@@ -612,7 +724,7 @@ impl Language for Russian {
     }
 
     fn noun(&self, lemma: &str, index: &str) -> Result<NounParadigm, LangError> {
-        let ix = parse_index(index)?;
+        let mut ix = parse_index(index)?;
         let lemma = lemma.trim();
         // Имена собственные и составные: склоняем последнее слово, начало оставляем
         // («Северный тракт» задаётся двумя словами через словарь, здесь — простое слово).
@@ -621,6 +733,13 @@ impl Language for Russian {
             None => ("", lemma),
         };
         let lower = word.to_lowercase();
+        // Мужской род на -а/-я (староста, дядя) склоняется как женский.
+        if ix.gender == Gender::M
+            && !ix.adjectival
+            && (lower.ends_with('а') || lower.ends_with('я'))
+        {
+            ix.class = Gender::F;
+        }
         let cap = word.chars().next().is_some_and(char::is_uppercase);
         let mut p = self.noun_forms(&lower, ix)?;
         for f in &mut p.forms {
