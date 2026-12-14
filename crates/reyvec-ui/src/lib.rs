@@ -5027,6 +5027,10 @@ fn place(laid: &UiDraw, points: &std::collections::HashMap<String, ([f32; 2], bo
         for q in &mut out.quads[f.quads.clone()] {
             shift(&mut q.rect);
             shift_turn(&mut q.turn, [dx, dy]);
+            // Строка наклонных букв `{i}` — в пикселях окна: едет вместе с плашкой.
+            if let QuadKind::Glyph { skew, .. } = &mut q.kind {
+                skew[1] += dy;
+            }
             if dim {
                 q.color[3] *= FOLLOW_DIM;
             }
