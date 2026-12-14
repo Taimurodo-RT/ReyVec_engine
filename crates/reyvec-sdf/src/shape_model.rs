@@ -296,7 +296,7 @@ impl<'a> Resolver<'a> {
 
 /// Сдвигает номера материалов всех `Paint` на `base`. Ссылки `Use` не трогает: их
 /// материалы сдвигаются, когда модель читается.
-fn shift_paint(shape: &mut Shape3, base: u32) {
+pub fn shift_paint(shape: &mut Shape3, base: u32) {
     match shape {
         Shape3::Paint { material, shape } => {
             *material += base;
