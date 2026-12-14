@@ -150,6 +150,7 @@ pub(super) type Nodes<'w, 's> = Query<
         Option<&'static Children>,
         Has<Dynamic>,
         Has<Hidden>,
+        Option<&'static Parallax>,
     ),
 >;
 
@@ -166,10 +167,13 @@ pub(super) fn visit(
     nodes: &Nodes,
     out: &mut Query<&mut GlobalPlacement>,
 ) {
-    let Ok((p, children, dynamic, hidden)) = nodes.get(e) else {
+    let Ok((p, children, dynamic, hidden, parallax)) = nodes.get(e) else {
         return;
     };
-    let g = parent.then(p, e, dynamic, hidden);
+    let mut g = parent.then(p, e, dynamic, hidden);
+    if let Some(Parallax(f)) = parallax {
+        g.parallax = *f;
+    }
     if let Ok(mut slot) = out.get_mut(e) {
         *slot = g;
     }

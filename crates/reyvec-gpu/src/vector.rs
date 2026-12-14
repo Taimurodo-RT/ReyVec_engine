@@ -1880,6 +1880,17 @@ fn pack(ranges: &[MeshRange], items: &[SceneItem], fill: FillMode) -> Packed {
     )
 }
 
+/// Сдвиг мира для фигур с дальностью `factor` (Дм.8ж): камера смотрит в точку `c` (то, что
+/// `view` ставит в середину экрана), фигура с дальностью `f` сдвигается на `c·(1 − f)` и
+/// потому повторяет только долю `f` движения камеры.
+fn parallax_shift(view: reyvec_vector::Affine, factor: [f32; 2]) -> reyvec_vector::Affine {
+    let c = view.inverse() * reyvec_vector::Point::ORIGIN;
+    reyvec_vector::Affine::translate((
+        c.x * (1.0 - f64::from(factor[0])),
+        c.y * (1.0 - f64::from(factor[1])),
+    ))
+}
+
 /// Видимая область без отсечения (для тестов).
 #[cfg(test)]
 const EVERYWHERE: Bounds = [f32::MIN, f32::MIN, f32::MAX, f32::MAX];
@@ -2203,10 +2214,17 @@ fn pack_frame(
     let mut written = 0u32;
     let mut overflow = false;
 
+    // Сдвиг дальности (Дм.8ж): до первой метки `Parallax` фигуры стоят, где записаны.
+    let mut shift = reyvec_vector::Affine::IDENTITY;
     for item in items {
         // Метки движущихся фигур нужны только объёмному виду: 2D их не видит и не рвёт на
         // них ни пачку трафарета, ни склейку одинаковых фигур.
         if matches!(item, SceneItem::BeginDynamic | SceneItem::EndDynamic) {
+            continue;
+        }
+        // Дальность меняет только места следующих фигур: порядок рисования и пачки целы.
+        if let SceneItem::Parallax(factor) = item {
+            shift = parallax_shift(view, *factor);
             continue;
         }
         let skipping = matches!(stack.last(), Some(Open::Skip { .. }));
@@ -2302,7 +2320,7 @@ fn pack_frame(
                 }
                 continue;
             }
-            SceneItem::BeginDynamic | SceneItem::EndDynamic => continue,
+            SceneItem::BeginDynamic | SceneItem::EndDynamic | SceneItem::Parallax(_) => continue,
             SceneItem::Shape(_) | SceneItem::Text(_) | SceneItem::Image(_) if skipping => continue,
             SceneItem::Image(img) => {
                 last = None;
@@ -2310,7 +2328,8 @@ fn pack_frame(
                 let Some(slot) = images.get(img.image.0 as usize).copied().flatten() else {
                     continue;
                 };
-                let on_screen = transform_bounds(&(view * img.transform), [0.0, 0.0, 1.0, 1.0]);
+                let transform = shift * img.transform;
+                let on_screen = transform_bounds(&(view * transform), [0.0, 0.0, 1.0, 1.0]);
                 if !overlaps(on_screen, visible) {
                     continue;
                 }
@@ -2318,7 +2337,7 @@ fn pack_frame(
                     overflow = true;
                     continue;
                 }
-                let [a, b, c, d, e, f] = img.transform.as_coeffs().map(|v| v as f32);
+                let [a, b, c, d, e, f] = transform.as_coeffs().map(|v| v as f32);
                 let [r, g, bl, al] = img.tint.to_array();
                 let [u0, v0, u1, v1] = img.uv;
                 let sampler = if img.smooth {
@@ -2360,7 +2379,8 @@ fn pack_frame(
                 if range.glyph_count == 0 {
                     continue;
                 }
-                let on_screen = transform_bounds(&(view * t.transform), range.bounds);
+                let transform = shift * t.transform;
+                let on_screen = transform_bounds(&(view * transform), range.bounds);
                 if !overlaps(on_screen, visible) {
                     continue;
                 }
@@ -2368,7 +2388,7 @@ fn pack_frame(
                     overflow = true;
                     continue;
                 }
-                let [a, b, c, d, e, f] = t.transform.as_coeffs().map(|v| v as f32);
+                let [a, b, c, d, e, f] = transform.as_coeffs().map(|v| v as f32);
                 let [r, g, bl, al] = range.color.multiply(t.tint).to_array();
                 out.extend_from_slice(&instance_bytes([
                     a.to_bits(),
@@ -2401,7 +2421,8 @@ fn pack_frame(
             SceneItem::Shape(inst) => inst,
         };
         let target = stack.last().map_or(0, Open::target);
-        let to_screen = view * inst.transform;
+        let transform = shift * inst.transform;
+        let to_screen = view * transform;
         // Уровень детализации под размер на экране; отсечение уже по его рамке (у уровня
         // чуть другие точки и свой запас под мягкий край).
         let (shape, missing) = details.pick(inst.shape, &to_screen, ranges.len());
@@ -2436,7 +2457,7 @@ fn pack_frame(
         } else {
             &mut out
         };
-        let [a, b, c, d, e, f] = inst.transform.as_coeffs().map(|v| v as f32);
+        let [a, b, c, d, e, f] = transform.as_coeffs().map(|v| v as f32);
         let [r, g, bl, al] = range.color.multiply(inst.tint).to_array();
         out.extend_from_slice(&instance_bytes([
             a.to_bits(),
@@ -3641,6 +3662,53 @@ mod tests {
         // Сами экземпляры не меняются: камеру применяет видеокарта.
         let plain = pack(&ranges, &items, FillMode::PerShape);
         assert_eq!(packed.instances, plain.instances);
+    }
+
+    /// Дм.8ж: фигура с дальностью 0 стоит на экране, с дальностью 0,5 — отстаёт от камеры
+    /// вдвое, без метки и после `[1, 1]` — на своём месте в мире.
+    #[test]
+    fn parallax_moves_shapes_with_part_of_the_camera() {
+        let ranges = [MeshRange {
+            index_count: 3,
+            bounds: [0.0, 0.0, 0.1, 0.2],
+            ..PLAIN
+        }];
+        let shape = || SceneItem::from(Instance::new(ShapeId(0), Affine::translate((1.0, 0.0))));
+        let items = [
+            shape(),
+            SceneItem::Parallax([0.0, 0.0]),
+            shape(),
+            SceneItem::Parallax([0.5, 1.0]),
+            shape(),
+            SceneItem::Parallax([1.0, 1.0]),
+            shape(),
+        ];
+        let view = reyvec_vector::Camera2D::new((4.0, 2.0), 2.0).view();
+        let packed = pack_frame(
+            &ranges,
+            &[],
+            &[],
+            &items,
+            FillMode::PerShape,
+            view,
+            EVERYWHERE,
+            &mut StencilRun::default(),
+            &mut Details::default(),
+        );
+        // Сдвиг экземпляра — слова 4 и 5 (e, f) из шестнадцати.
+        let moved: Vec<[f32; 2]> = packed
+            .instances
+            .chunks(64)
+            .map(|b| {
+                let word = |i: usize| f32::from_ne_bytes(b[i * 4..i * 4 + 4].try_into().unwrap());
+                [word(4), word(5)]
+            })
+            .collect();
+        assert_eq!(
+            moved,
+            [[1.0, 0.0], [5.0, 2.0], [3.0, 0.0], [1.0, 0.0]],
+            "фигуры с дальностью сдвинуты на долю камеры"
+        );
     }
 
     #[test]
