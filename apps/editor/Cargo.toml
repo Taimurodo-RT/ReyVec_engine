@@ -36,6 +36,8 @@ tree-sitter-luau = "1.2"
 # Проверка типов Luau на чистом Rust (ЛБ.2); версия закреплена: крейт переносит Luau.Analysis.
 luau-analysis = "=0.739.0"
 luau-common = "=0.739.0"
+# Вкладка «Речь» (Рч.3): сервисы редактора диалоговой системы без интерфейса.
+dlg-studio.workspace = true
 reyvec-app.workspace = true
 # Таблицы данных игры (Д.1): папка data/ проекта.
 reyvec-data.workspace = true

@@ -46,6 +46,7 @@ dlg-lang-ru = { path = "crates/dlg-lang-ru" }
 dlg-lang-en = { path = "crates/dlg-lang-en" }
 dlg-core = { path = "crates/dlg-core" }
 dlg-build = { path = "crates/dlg-build" }
+dlg-studio = { path = "crates/dlg-studio" }
 # Математика 3D (этап 7): векторы, матрицы камеры.
 glam = "0.30"
 # Модели из файлов glTF (8.14): только разбор файла, без картинок и встроенных data:-данных.

@@ -118,6 +118,16 @@ pub(crate) const WORKSPACES: &[Workspace] = &[
         right: &[],
         bottom: &[Tab::Console],
     },
+    // «Речь» (Рч.3, решение 0027) тоже на всё место: мастерская диалоговой системы — проверка
+    // набора, превью разговора с разбором, кто что знает, формы слов (`speech_ui.rs`).
+    Workspace {
+        name: SPEECH_WORKSPACE,
+        hint: "Речь: жители, которые отвечают из своих знаний, — проверка набора, превью разговора \
+               с разбором «почему так», кто что знает, формы слов (папка dialog)",
+        left: &[],
+        right: &[],
+        bottom: &[Tab::Console],
+    },
     // «Ассеты» — всегда проводник на всё окно (Э.1): файлы, перенос, конвертация,
     // предпросмотр. Редакторы живут во вкладках по делу: модели — в «Формах», скрипты —
     // в «Логике» (решение Романа 2026-12-06).
@@ -190,6 +200,9 @@ pub(crate) const STORY_WORKSPACE: &str = "Сюжет";
 /// Имя пространства «Данные».
 pub(crate) const DATA_WORKSPACE: &str = "Данные";
 
+/// Имя пространства «Речь» (Рч.3).
+pub(crate) const SPEECH_WORKSPACE: &str = "Речь";
+
 /// Пространство с проводником файлов проекта.
 pub(crate) const ASSETS_WORKSPACE: &str = "Ассеты";
 
@@ -203,7 +216,7 @@ pub(crate) const LOGIC_WORKSPACE: &str = "Логика";
 pub(crate) const UI_WORKSPACE: &str = "Интерфейс";
 
 /// С какого пространства редактор открывается: «Мир».
-pub(crate) const START_WORKSPACE: usize = 3;
+pub(crate) const START_WORKSPACE: usize = 4;
 
 #[cfg(test)]
 mod tests {
@@ -212,11 +225,16 @@ mod tests {
     #[test]
     fn every_workspace_has_tabs_everywhere() {
         assert!(!WORKSPACES.is_empty());
-        // «Сюжет», «Данные» и проводник «Ассетов» рисуют себя сами, без общих панелей.
-        for w in WORKSPACES
-            .iter()
-            .filter(|w| ![STORY_WORKSPACE, DATA_WORKSPACE, ASSETS_WORKSPACE].contains(&w.name))
-        {
+        // «Сюжет», «Данные», «Речь» и проводник «Ассетов» рисуют себя сами, без общих панелей.
+        for w in WORKSPACES.iter().filter(|w| {
+            ![
+                STORY_WORKSPACE,
+                DATA_WORKSPACE,
+                SPEECH_WORKSPACE,
+                ASSETS_WORKSPACE,
+            ]
+            .contains(&w.name)
+        }) {
             for side in Side::ALL {
                 assert!(!w.tabs(side).is_empty(), "{}: пустая область", w.name);
             }

@@ -4089,6 +4089,7 @@ version = "0.1.0"
 dependencies = [
  "claxon",
  "cpal",
+ "dlg-studio",
  "egui",
  "egui-snarl",
  "egui-winit",

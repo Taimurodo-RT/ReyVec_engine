@@ -125,6 +125,7 @@ mod ron_edit;
 mod shape_edit;
 mod shapes;
 mod space_edit;
+mod speech_ui;
 mod story_play;
 mod story_refs;
 mod story_ui;

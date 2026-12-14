@@ -191,6 +191,24 @@ impl Tool for super::data_ui::DataUi {
     }
 }
 
+impl Tool for super::speech_ui::SpeechUi {
+    fn sync(&mut self, project: Option<&Path>) {
+        Self::sync(self, project);
+    }
+    fn draw(&mut self, ui: &mut Ui) -> Vec<Request> {
+        Self::draw(self, ui)
+    }
+    fn save_dirty(&mut self) {
+        Self::save_dirty(self);
+    }
+    fn has_unsaved(&self) -> bool {
+        Self::has_unsaved(self)
+    }
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+}
+
 impl Tool for super::ui_screens::UiScreens {
     fn here(&self) -> Option<Link> {
         Self::here(self)
