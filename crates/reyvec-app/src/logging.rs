@@ -36,6 +36,13 @@ pub fn init_logging_to(file_name: &str) -> LogGuard {
         .ok()
         .and_then(|exe| exe.parent().map(|dir| dir.join(file_name)));
     let file = path.as_ref().and_then(|p| File::create(p).ok());
+    if file.is_some()
+        && let Some(path) = &path
+    {
+        // Один обработчик на программу, даже если логи включают дважды.
+        static HOOK: std::sync::Once = std::sync::Once::new();
+        HOOK.call_once(|| log_panics_to(path.clone()));
+    }
 
     match file {
         Some(file) => {
@@ -67,11 +74,68 @@ pub fn init_logging_to(file_name: &str) -> LogGuard {
     }
 }
 
+/// Падение программы (паника) — в конец файла лога, сразу и мимо очереди записи:
+/// иначе причина остаётся только в окне консоли, а строки из очереди могут не успеть
+/// на диск. Прежний обработчик (печать в консоль) тоже вызывается.
+fn log_panics_to(path: PathBuf) {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        use std::io::Write as _;
+        let thread = std::thread::current();
+        let text = panic_text(thread.name(), info);
+        if let Ok(mut file) = std::fs::OpenOptions::new().append(true).open(&path) {
+            let _ = writeln!(file, "{text}");
+        }
+        previous(info);
+    }));
+}
+
+/// Строка о падении для лога: поток, место и сообщение, затем стек вызовов.
+fn panic_text(thread: Option<&str>, info: &std::panic::PanicHookInfo<'_>) -> String {
+    let message = info
+        .payload()
+        .downcast_ref::<&str>()
+        .map(|s| (*s).to_string())
+        .or_else(|| info.payload().downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "(без сообщения)".into());
+    let place = info
+        .location()
+        .map(|l| format!("{}:{}", l.file(), l.line()))
+        .unwrap_or_default();
+    format!(
+        "ПРОГРАММА УПАЛА (поток «{}», {place}): {message}\nСтек вызовов:\n{}",
+        thread.unwrap_or("без имени"),
+        std::backtrace::Backtrace::force_capture()
+    )
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
     fn init_logging_twice_is_safe() {
         let _a = super::init_logging();
         let _b = super::init_logging();
+    }
+
+    #[test]
+    fn panic_is_written_to_the_log_file() {
+        let dir = std::env::temp_dir().join(format!("reyvec-panic-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("test.log");
+        std::fs::write(&path, "начало\n").unwrap();
+        let previous = std::panic::take_hook();
+        super::log_panics_to(path.clone());
+        let caught = std::thread::Builder::new()
+            .name("замер".into())
+            .spawn(|| panic!("проверка падения"))
+            .unwrap()
+            .join();
+        std::panic::set_hook(previous);
+        assert!(caught.is_err());
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with("начало\n"), "{text}");
+        assert!(text.contains("ПРОГРАММА УПАЛА (поток «замер»"), "{text}");
+        assert!(text.contains("проверка падения"), "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
