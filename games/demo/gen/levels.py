@@ -85,10 +85,11 @@ class Level:
     def node(self, text, comment=None):
         self.nodes.append((comment, text))
 
-    def coin(self, x, y):
+    def coin(self, x, y, secret=False):
         self.coins += 1
+        mark = 'props: {"secret": true}, ' if secret else ""
         self.node(
-            f'(name: "монета {self.coins}", at: {p(x, y)}, depth: 2, coin: true, touch: (0.1, 0.1), '
+            f'(name: "монета {self.coins}", at: {p(x, y)}, depth: 2, coin: true, touch: (0.1, 0.1), {mark}'
             f'bob: (by: (0.0, 0.02), period: 2.0), shapes: [Circle(at: (0.0, 0.0), r: 0.035, '
             f'color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),'
         )
@@ -120,6 +121,15 @@ class Level:
         ),""",
             COMMENT[kind] if comment else None,
         )
+
+    def secret(self, x):
+        """Тайник (Дм.8р): высокая полка над полом, на неё — только двойным прыжком
+        сбоку; на полке три монеты. Монеты помечены `secret`, чтобы тест мерил их
+        двойным прыжком."""
+        top = FT + 0.85
+        self.plat(x, top, 0.6)
+        for dx in (-0.18, 0.0, 0.18):
+            self.coin(x + dx, top + 0.18, secret=True)
 
     def flag(self, name, x, top=FT):
         at = p(x, top + 0.3)
@@ -445,6 +455,7 @@ def les1():
     lv.coin(35.0, -0.45)
     lv.coin(35.5, -0.45)
     lv.enemy("patrul", "жук у выхода", 36.0, comment=False)
+    lv.secret(7.0)
     top = [HERO]
     top += door("выход в лес", 37.2, "scenes/les-2.rscene", "вход с опушки", ("#6a5232", "#15171c"),
                 ("#ffe0a0", "1.0", "1.2"), finish=True)
@@ -513,6 +524,7 @@ def les2():
     lv.enemy("pogonya", "охотник у ветки", 36.6, params={"see": 1.6}, comment=False)
     lv.enemy("patrul", "жук у люка", 37.6, comment=False)
     lv.coin(38.4, -0.45)
+    lv.secret(12.0)
     top = [HERO]
     top += door("вход с опушки", -4.5, "scenes/les-1.rscene", "выход в лес", ("#6a5232", "#15171c"),
                 ("#ffe0a0", "1.0", "1.2"))
@@ -602,6 +614,7 @@ def mas1():
     lv.enemy("strelok", "стрелок за решёткой", 35.3, -0.10 + 0.12, params={"see": 2.0}, comment=False)
     lv.coin(34.0, -0.2)
     lv.coin(36.6, -0.45)
+    lv.secret(23.0)
     top = [HERO]
     top += door("лестница из леса", -4.5, "scenes/les-2.rscene", "люк в мастерскую", ("#5a5a60", "#15171c"),
                 ("#ffb060", "1.0", "1.2"))
@@ -619,10 +632,11 @@ def mas2():
         ['Point(at: (0.0, 0.8), color: "#ff9040", power: 1.6, reach: 3.5, size: 0.06)',
          'Point(at: (9.0, 0.8), color: "#ff9040", power: 1.5, reach: 3.5, size: 0.06)',
          'Point(at: (18.0, 0.8), color: "#ff9040", power: 1.5, reach: 3.5, size: 0.06)',
-         'Point(at: (26.0, 0.8), color: "#ff9040", power: 1.4, reach: 3.5, size: 0.06)'],
-        "#3e3a44", None, 31.0, ("#6a5a48", "#2e2620"),
+         'Point(at: (25.0, 0.8), color: "#ff9040", power: 1.4, reach: 3.5, size: 0.06)',
+         'Point(at: (35.0, 0.6), color: "#ff6a2a", power: 1.8, reach: 3.0, size: 0.06)'],
+        "#3e3a44", None, 39.0, ("#6a5a48", "#2e2620"),
     )
-    lv.floor = [(-5.0, 7.0), (7.6, 15.0), (17.6, 31.0)]
+    lv.floor = [(-5.0, 7.0), (7.6, 15.0), (17.6, 22.4), (25.2, 39.0)]
     lv.flag("флажок", -3.6)
     # 1. Шипы по часам на полу.
     lv.node(
@@ -684,22 +698,35 @@ def mas2():
     lv.coin(17.05, -0.3)
     lv.enemy("letun", "летун над ямой", 16.2, 0.4, comment=False)
     lv.flag("флажок 3", 19.0)
-    # 5. Последний зал: стрелок наверху, жук внизу.
-    lv.plat(21.0, -0.40, 0.8)
-    lv.plat(22.3, -0.10, 0.8)
-    lv.plat(23.6, 0.20, 1.0)
-    lv.enemy("strelok", "стрелок под потолком", 23.8, 0.20 + 0.12, params={"see": 2.0}, comment=False)
-    lv.coins_over(22.0, 22.6, 0.1, 2)
-    lv.coin(23.4, 0.4)
-    lv.flag("флажок 4", 24.8)
-    # 6. Зал хозяина горна (Дм.8е): решётка к мастеру откроется, когда он разбит.
+    # 5. Плавильная яма (Дм.8о): тележка над широкой ямой, гнилая доска к полке,
+    # охотник на том берегу.
+    lv.plat(21.4, -0.40, 0.7)
+    lv.coin(21.4, -0.2)
+    mover(lv, "тележка над плавильней", 22.8, -0.70, [(0.0, 0.0), (1.8, 0.0)], 0.6, 0.6, "#7a6a58",
+          comment="Тележка (9.11): возит героя над плавильной ямой.")
+    lv.coins_over(22.9, 24.5, -0.40, 3)
+    crumble(lv, "гнилая доска кузни", 24.0, -0.15, 0.6)
+    lv.coin(24.0, 0.1)
+    lv.enemy("pogonya", "охотник у плавильни", 26.6, params={"see": 1.8})
+    # 6. Последний зал: стрелок наверху.
+    lv.plat(29.0, -0.40, 0.8)
+    lv.plat(30.3, -0.10, 0.8)
+    lv.plat(31.6, 0.20, 1.0)
+    lv.enemy("strelok", "стрелок под потолком", 31.8, 0.20 + 0.12, params={"see": 2.0}, comment=False)
+    lv.coins_over(30.0, 30.6, 0.1, 2)
+    lv.coin(31.4, 0.4)
+    lv.flag("флажок 4", 32.8)
+    # 7. Зал Хозяина горна (Дм.8е, арена Дм.8о): две низкие наковальни — от залпа можно
+    # уйти наверх или поднырнуть; решётка к мастеру откроется, когда он разбит.
+    lv.plat(34.2, -0.46, 0.5)
+    lv.plat(36.2, -0.46, 0.5)
     lv.node(
         f"""(
-            name: "хозяин горна",
-            at: {p(27.2, FT + 0.23)},
+            name: "Хозяин горна",
+            at: {p(35.2, FT + 0.23)},
             depth: 2,
             shadow: true,
-            dummy: (size: (0.36, 0.44), hp: 8, respawn: 0.0, contact: 1, fall: Ragdoll),
+            dummy: (size: (0.36, 0.44), hp: 8, respawn: 0.0, contact: 1, fall: Ragdoll, boss: true),
             behaviours: [(file: "../scripts/vrag-hozyain.luau", params: {{"see": 2.0}})],
             wires: [(on: Broken, to: "решётка к мастеру", do: Open), (on: Broken, to: "решётка к мастеру", do: Play)],
             shapes: [
@@ -716,7 +743,7 @@ def mas2():
     lv.node(
         f"""(
             name: "решётка к мастеру",
-            at: {p(28.9, FT + 1.0)},
+            at: {p(36.9, FT + 1.0)},
             depth: 1,
             door: (by: (0.0, 1.9), time: 0.8),
             sound: (file: "sounds/reshetka.wav", power: 0.9),
@@ -727,13 +754,14 @@ def mas2():
         ),""",
         "Решётка к мастеру: открывает её только провод от хозяина горна.",
     )
-    talker(lv, "старый мастер", 30.0, "master.proshchanie", "#7a4a2a", "#e8e8e8",
+    talker(lv, "старый мастер", 38.0, "master.proshchanie", "#7a4a2a", "#e8e8e8",
            "Разговор (Дм.6): старый мастер заговаривает сам, когда герой подходит (зона и провод Talk),\n"
            "        // и снова — по E рядом. Диалог — story/dialogs/master.proshchanie.rdlg.")
+    lv.secret(27.4)
     top = [HERO]
     top += door("вход в кузню", -4.5, "scenes/masterskaya-1.rscene", "дверь в кузню", ("#8a6a40", "#15171c"),
                 ("#ffb060", "1.0", "1.2"))
-    top += door("выход на волю", 30.5, None, None, ("#8a7a50", "#f0e0a0"), ("#fff0c0", "1.4", "1.6"),
+    top += door("выход на волю", 38.5, None, None, ("#8a7a50", "#f0e0a0"), ("#fff0c0", "1.4", "1.6"),
                 finish=True,
                 comment="Конец игры: финиш без `to`. «Уровень пройден» → «Дальше» → титры (game.finished).")
     lv.write(f"{ROOT}/masterskaya-2.rscene", backdrop("mas", lv.xmax) + top)

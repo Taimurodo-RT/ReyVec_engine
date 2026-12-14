@@ -15,7 +15,9 @@
 //   game.hero.keys     — сколько ключей в кармане (нет или 0 — значка нет)
 //   game.hero.hurt     — герой только что ранен и пока неуязвим (true или false)
 //   game.hero.dead     — герой повержен (Дм.5)
-//   game.level.name, game.level.coins, game.level.done — уровень (Дм.5)
+//   game.level.name, game.level.coins, game.level.done — уровень (Дм.5);
+//   game.level.coins_total — сколько монет на уровне всего (Дм.8)
+//   game.boss.shown, .name, .hp, .hp_max — хозяин уровня рядом и цел (Дм.8)
 //   game.finished      — игра пройдена: титры (Дм.5)
 //   game.travel        — герой переходит на другой уровень (Пр.2): экран темнеет
 //   game.targets       — цели и враги сцены (И.9): game.targets.count — сколько их,
@@ -72,6 +74,19 @@ layer Hud {
         .offset(0, -8)
     }
 
+    // Хозяин уровня (Дм.8): большая полоска сверху посередине, пока он цел и рядом с
+    // экраном. На половине здоровья полоска краснеет — хозяин злее.
+    if game.boss.shown {
+        Column(spacing: 6, align: center) {
+            Text("\(game.boss.name)").class(boss_name)
+            Bar(game.boss.hp / game.boss.hp_max).class(boss)
+                .when(game.boss.hp * 2 <= game.boss.hp_max) { .fill(var(danger)) }
+        }
+        .class(hud)
+        .anchor(top, margin: 20)
+        .enter(fade, 0.3)
+    }
+
     // Затемнение перехода между уровнями (Пр.2): пока game.travel — да, чёрный
     // прямоугольник во весь экран плавно проявляется, потом так же уходит.
     Rect().size(100%, 100%).background(#000000)
@@ -87,7 +102,7 @@ layer Hud {
             Text("\(game.level.name)").class(end_name)
             Row(spacing: 10, align: center) {
                 Icon("ph:coin").class(coin_icon).weight(fill)
-                Text("+\(game.level.coins)").class(counter)
+                Text("\(game.level.coins) из \(game.level.coins_total)").class(counter)
             }
             Button("Дальше") { next_level() }.id(next)
         }

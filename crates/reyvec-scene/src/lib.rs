@@ -1126,6 +1126,9 @@ pub struct DummyDesc {
     pub fall: Fall,
     /// Летает (Дм.3): тяжести нет, скрипт ведёт его `me.move` и `me.move_y`.
     pub fly: bool,
+    /// Хозяин уровня (Дм.8): пока цел и рядом с экраном, игра показывает его большую
+    /// полоску здоровья с именем предмета (`game.boss.*`).
+    pub boss: bool,
 }
 
 /// Как падает разбитый враг (9.6г).
@@ -1147,6 +1150,7 @@ impl Default for DummyDesc {
             contact: 0,
             fall: Fall::Break,
             fly: false,
+            boss: false,
         }
     }
 }

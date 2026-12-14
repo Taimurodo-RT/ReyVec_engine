@@ -171,6 +171,7 @@
                 (at: (20.7, -0.15), size: (0.8, 0.1)),
                 (at: (34.0, -0.59), size: (0.8, 0.38)),
                 (at: (35.2, -0.15), size: (0.8, 0.1)),
+                (at: (23.0, 0.02), size: (0.6, 0.1)),
             ],
             shapes: [
                 Rect(at: (-1.2, -1.08), size: (7.6, 0.6), color: "#4a4650"),
@@ -191,6 +192,7 @@
                 Rect(at: (20.7, -0.15), size: (0.8, 0.1), color: "#4a4650"),
                 Rect(at: (34.0, -0.59), size: (0.8, 0.38), color: "#4a4650"),
                 Rect(at: (35.2, -0.15), size: (0.8, 0.1), color: "#4a4650"),
+                Rect(at: (23.0, 0.02), size: (0.6, 0.1), color: "#4a4650"),
             ],
         ),
         // Колючки на дне ямы: ранят и отбрасывают, из ямы можно выпрыгнуть.
@@ -434,5 +436,8 @@
         ),
         (name: "монета 15", at: (34.0, -0.2), depth: 2, coin: true, touch: (0.1, 0.1), bob: (by: (0.0, 0.02), period: 2.0), shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
         (name: "монета 16", at: (36.6, -0.45), depth: 2, coin: true, touch: (0.1, 0.1), bob: (by: (0.0, 0.02), period: 2.0), shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
+        (name: "монета 17", at: (22.82, 0.25), depth: 2, coin: true, touch: (0.1, 0.1), props: {"secret": true}, bob: (by: (0.0, 0.02), period: 2.0), shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
+        (name: "монета 18", at: (23.0, 0.25), depth: 2, coin: true, touch: (0.1, 0.1), props: {"secret": true}, bob: (by: (0.0, 0.02), period: 2.0), shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
+        (name: "монета 19", at: (23.18, 0.25), depth: 2, coin: true, touch: (0.1, 0.1), props: {"secret": true}, bob: (by: (0.0, 0.02), period: 2.0), shapes: [Circle(at: (0.0, 0.0), r: 0.035, color: "#e0a830"), Circle(at: (0.0, 0.0), r: 0.022, color: "#ffd860")]),
     ],
 )
