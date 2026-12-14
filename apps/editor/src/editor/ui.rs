@@ -312,6 +312,8 @@ pub(crate) struct ShapeInfo<'a> {
     pub scene: bool,
     /// Папка, где лежит `models` (для ручек моделей в сцене).
     pub root: &'a std::path::Path,
+    /// Модель правят в этой программе (IsoClay, С.3а): здесь только смотреть.
+    pub live: Option<&'a str>,
 }
 
 /// Поля логики предмета 3D-уровня в файле (9.17б, 9.18) и как их назвать.
@@ -3753,6 +3755,7 @@ mod tests {
             cost: None,
             scene: false,
             root: std::path::Path::new("."),
+            live: None,
         });
         frame(&ctx, &mut ui, &shape_info, Vec::new());
         assert!(ui.take_actions().is_empty(), "без нажатий нет действий");
@@ -4071,6 +4074,7 @@ mod tests {
             cost: None,
             scene: true,
             root: &root,
+            live: None,
         });
         ui.open_workspace(UI_WORKSPACE);
         frame(&ctx, &mut ui, &level, Vec::new());
@@ -4120,6 +4124,7 @@ mod tests {
             cost: None,
             scene: true,
             root: std::path::Path::new("."),
+            live: None,
         });
         ui.open_workspace("Мир");
         frame(&ctx, &mut ui, &level, Vec::new());
@@ -4188,6 +4193,7 @@ mod tests {
             cost: None,
             scene: false,
             root: std::path::Path::new("."),
+            live: None,
         });
         frame(&ctx, &mut ui, &shape_info, Vec::new());
         let vp = ui.viewport().expect("окно подставки");
@@ -4259,6 +4265,7 @@ mod tests {
             cost: None,
             scene: false,
             root: std::path::Path::new("."),
+            live: None,
         });
         frame(&ctx, &mut ui, &shape_info, Vec::new());
         frame(&ctx, &mut ui, &shape_info, Vec::new());
@@ -4331,6 +4338,7 @@ mod tests {
             cost: None,
             scene: false,
             root: std::path::Path::new("."),
+            live: None,
         });
         frame(&ctx, &mut ui, &shape_info, Vec::new());
         // Середина экрана — шар (камера смотрит на него).
@@ -4448,6 +4456,7 @@ mod tests {
             cost: None,
             scene: false,
             root: std::path::Path::new("."),
+            live: None,
         });
         frame(&ctx, &mut ui, &shape_info, Vec::new());
         let mid = ui.viewport().unwrap().center();
@@ -4713,6 +4722,7 @@ mod tests {
             cost: None,
             scene: true,
             root: std::path::Path::new("."),
+            live: None,
         });
         frame(&ctx, &mut ui, &shape_info, Vec::new());
         ui.take_actions();
@@ -4779,6 +4789,7 @@ mod tests {
             cost: None,
             scene: true,
             root: std::path::Path::new("."),
+            live: None,
         });
         frame(&ctx, &mut ui, &shape_info, Vec::new());
         frame(&ctx, &mut ui, &shape_info, Vec::new());
@@ -4849,6 +4860,7 @@ mod tests {
             cost: None,
             scene: true,
             root: std::path::Path::new("."),
+            live: None,
         });
         // Раскладка окна устанавливается за пару кадров.
         frame(&ctx, &mut ui, &shape_info, Vec::new());
@@ -5370,6 +5382,7 @@ mod tests {
                     cost: Some(rack_cost.clone()),
                     scene: false,
                     root: std::path::Path::new("."),
+                    live: None,
                 });
                 info.shapes_side = true;
             }
