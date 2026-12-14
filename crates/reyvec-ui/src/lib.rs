@@ -4585,6 +4585,8 @@ impl UiScreen {
             && w > 0.0
             && h > 0.0
         {
+            // Живой фон двигается по времени видеокарты: экран не «успокоился».
+            self.gpu_live.set(true);
             if opacity > 0.0 {
                 out.solid.push(rect);
             }
@@ -6594,6 +6596,30 @@ mod tests {
     /// Свой эффект букв шейдером (ТК.7б): `{fx=blesk}` дочитывает `fx/blesk.slang`,
     /// у своих букв — программа эффекта и номер буквы; раскладка каждый кадр не нужна,
     /// но кадр новый. Файла нет — буквы обычные и ошибки нет.
+    #[test]
+    fn a_live_background_keeps_the_screen_moving() {
+        // Проверка Б.7: экран с живым фоном не «успокаивается» — фон двигается по времени
+        // видеокарты, и редактор должен рисовать его дальше.
+        let dir = std::env::temp_dir().join(format!("reyvec-ui-live-bg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("fx")).unwrap();
+        std::fs::write(dir.join("fx/f.slang"), "float4 effect() { return 1; }").unwrap();
+        std::fs::write(
+            dir.join("s.rui"),
+            r#"screen S { Rect().size(64, 64).background(shader("fx/f.slang")) }"#,
+        )
+        .unwrap();
+        let mut ui = UiScreen::load(&dir, "s.rui").unwrap();
+        let _ = ui.draw([400.0, 300.0]);
+        assert!(!ui.draw([400.0, 300.0]).effects.is_empty());
+        assert!(ui.advance(0.016), "живой фон — экран в движении");
+        std::fs::write(dir.join("s.rui"), r#"screen S { Rect().size(64, 64) }"#).unwrap();
+        let mut still = UiScreen::load(&dir, "s.rui").unwrap();
+        let _ = still.draw([400.0, 300.0]);
+        assert!(!still.advance(0.016));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn letter_shader_effect_is_read_and_drawn() {
         let dir = std::env::temp_dir().join(format!("reyvec-ui-letter-fx-{}", std::process::id()));

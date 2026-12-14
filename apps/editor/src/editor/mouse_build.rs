@@ -1239,6 +1239,78 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Проверка Б.3: неверный путь во вставке не оставляет на холсте старое число, а
+    /// вставка, набранная руками в обычном тексте, остаётся вставкой, а не буквами.
+    #[test]
+    fn a_wrong_insert_shows_on_the_canvas_and_a_typed_insert_stays_an_insert() {
+        let dir = std::env::temp_dir().join(format!("reyvec-mouse-b3-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.click("Создать");
+        bot.click("Создать экран");
+        let file = dir.join("ui/new_screen.rui");
+        let read = || std::fs::read_to_string(&file).unwrap();
+        bot.click("Добавить блок");
+        bot.pick("Текст");
+        bot.click("+ Данные игры ▾");
+        bot.click("game.hero.coins");
+        bot.settle();
+        let shown = |bot: &Bot| {
+            bot.ui
+                .ui_screens()
+                .shown_text_of_chosen()
+                .unwrap_or_default()
+        };
+        let before = shown(&bot);
+        assert!(
+            before.starts_with("Текст") && before.len() > "Текст".len(),
+            "{before}"
+        );
+        let field = |bot: &Bot, label: &str| {
+            bot.widgets
+                .iter()
+                .find(|w| w.role == Role::TextInput && w.label == label)
+                .unwrap_or_else(|| panic!("нет поля «{label}»"))
+                .clone()
+        };
+        // Неверный путь: холст не держит старое число.
+        let w = field(&bot, "Текст со вставками");
+        bot.click_at(w.rect.center());
+        bot.type_text("Монет: \\(game.hero.nety)");
+        bot.settle();
+        assert!(read().contains("\\(game.hero.nety)"), "{}", read());
+        let now = shown(&bot);
+        assert!(now.starts_with("Монет: "), "холст показывает старое: {now}");
+        assert_ne!(now, before);
+        // Вставку убрали — текст обычный; набрали её руками — снова вставка.
+        let w = field(&bot, "Текст со вставками");
+        bot.click_at(w.rect.center());
+        bot.type_text("Монет: ");
+        bot.settle();
+        assert!(read().contains("Text(\"Монет:\")"), "{}", read());
+        let w = bot
+            .widgets
+            .iter()
+            .find(|w| w.role == Role::TextInput && w.value == "Монет:")
+            .expect("поле обычного текста")
+            .clone();
+        bot.click_at(w.rect.center());
+        bot.type_text("Монет: \\(game.hero.coins)");
+        bot.settle();
+        assert!(
+            read().contains("Text(\"Монет: \\(game.hero.coins)\")"),
+            "{}",
+            read()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// СВ.5: роль, слой и скрипт экрана, свой тон и переменная темы блока — мышью.
     #[test]
     fn screen_and_theme_values_are_set_with_the_mouse() {

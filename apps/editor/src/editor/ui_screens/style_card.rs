@@ -713,7 +713,14 @@ impl UiScreens {
                         if r.lost_focus() {
                             let (_, t) = open.typing.take().unwrap_or_default();
                             if t != now {
-                                card.edits.push((Edit::Text(t), true));
+                                // Набранная руками вставка `\(путь)` (проверка Б.3) —
+                                // вставка данных, а не буквы: в файл как есть.
+                                let edit = if t.contains("\\(") {
+                                    Edit::First(body_text(&t))
+                                } else {
+                                    Edit::Text(t)
+                                };
+                                card.edits.push((edit, true));
                             }
                         } else if !r.has_focus() {
                             open.typing = None;

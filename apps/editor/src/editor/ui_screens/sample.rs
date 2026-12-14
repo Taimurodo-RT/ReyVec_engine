@@ -545,6 +545,13 @@ impl UiScreens {
         screen.data().get(path).cloned()
     }
 
+    /// Надпись выбранного блока, как её сейчас показывает холст (для тестов).
+    #[cfg(test)]
+    pub(crate) fn shown_text_of_chosen(&self) -> Option<String> {
+        let open = self.open.as_ref()?;
+        open.screen.as_ref()?.text_inside(open.selected.as_ref()?)
+    }
+
     /// Что открытый экран читает из игры (считается заново, когда файл перечитали).
     pub(super) fn found(&mut self) -> Option<&Found> {
         let open = self.open.as_ref()?;
