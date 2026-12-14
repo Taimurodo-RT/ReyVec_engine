@@ -1,0 +1,16 @@
+[package]
+name = "reyvec-cook"
+description = "ReyVec: кукер моделей IsoClay — собирает файл модели в готовую модель .rmodel (программы деталей, сетка, материалы, отпечаток исходника) и отчёт (docs/roadmap/isoclay.md, С.3в)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+reyvec-sdf.workspace = true
+glam.workspace = true
+
+[lints]
+workspace = true
