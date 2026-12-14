@@ -7652,6 +7652,32 @@ mod tests {
     }
 
     #[test]
+    fn a_data_error_in_one_block_does_not_stop_the_others() {
+        // Ст.2: у первого блока пути в данных нет, а второй всё равно слушается `.when`.
+        let mut ui = UiScreen::parse(
+            "screen S { Column { \
+             Rect().size(10, 10).background(#000000).opacity(game.missing) \
+             Rect().size(10, 10).background(#000000).when(game.on) { .size(50, 50) } \
+             } }",
+        )
+        .unwrap();
+        let view = [1920.0, 1080.0];
+        ui.draw(view);
+        ui.set_flag("game.on", true);
+        let draw = ui.draw(view).clone();
+        let e = ui.problem().map(ToString::to_string).unwrap_or_default();
+        assert!(
+            e.contains("game.missing"),
+            "ошибка первого блока видна: {e}"
+        );
+        let widths: Vec<f32> = blocks(&draw)
+            .iter()
+            .map(|b| b.rect[2] - b.rect[0])
+            .collect();
+        assert!(widths.contains(&50.0), "второй блок вырос: {widths:?}");
+    }
+
+    #[test]
     fn mistake_inside_for_stays_visible_after_restyle() {
         // Ошибка в блоках повтора видна, пока её не исправят: пересчёт её не стирает.
         let mut ui = UiScreen::parse("layer M { for m in game.ms { Foo() } }").unwrap();
