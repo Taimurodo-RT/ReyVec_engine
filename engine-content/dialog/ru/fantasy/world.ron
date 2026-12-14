@@ -2,13 +2,13 @@
 // модификаторы речи от состояния, типовой микросюжет.
 (
     concepts: [
-        (key: "fantasy.guard", kind: Role, name: "стража", index: "жо 1a", topic: false),
-        (key: "fantasy.noble", kind: Role, name: "знать", index: "жо 8a", topic: false),
-        (key: "fantasy.trader", kind: Role, name: "торговец", index: "мо 5a", topic: false),
-        (key: "fantasy.crafter", kind: Role, name: "мастер", index: "мо 1a", topic: false),
+        (key: "fantasy.guard", kind: Role, name: "стража", index: "ж 4a", topic: false),
+        (key: "fantasy.noble", kind: Role, name: "знать", index: "ж 8a", topic: false),
+        (key: "fantasy.trader", kind: Role, name: "торговец", index: "мо 5*a", topic: false),
+        (key: "fantasy.crafter", kind: Role, name: "мастер", index: "мо 1c①", topic: false),
         (key: "fantasy.war", kind: Domain, name: "война", index: "ж 1d", topic: false),
-        (key: "fantasy.trade", kind: Domain, name: "торговля", index: "ж 1a", topic: false),
-        (key: "fantasy.craft", kind: Domain, name: "ремесло", index: "с 1a", topic: false),
+        (key: "fantasy.trade", kind: Domain, name: "торговля", index: "ж 2*a", topic: false),
+        (key: "fantasy.craft", kind: Domain, name: "ремесло", index: "с 1*d", topic: false),
         (key: "fantasy.magic", kind: Domain, name: "магия", index: "ж 7a", topic: false),
         (key: "fantasy.coin", kind: Thing, name: "монета", index: "ж 1a", topic: false, syn: ["золото", "деньги", "денег", "золотой"]),
         (key: "fantasy.sword", kind: Thing, name: "меч", index: "м 4b", domain: "fantasy.craft",
