@@ -304,6 +304,11 @@ impl Spawner<'_> {
                 .entity_mut(me)
                 .insert(super::signals::Talker(dialog.clone()));
         }
+        if let Some(who) = &n.speak {
+            self.world
+                .entity_mut(me)
+                .insert(super::speak::Speaker(who.clone()));
+        }
         if let Some(h) = Hazard::of(n) {
             self.world.entity_mut(me).insert((h, Dynamic));
         }

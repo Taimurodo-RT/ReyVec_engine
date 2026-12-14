@@ -1391,6 +1391,7 @@ impl App {
                 crate::rui_demo::Request::Pause(c) => self.game_ui.pause_command(c),
                 crate::rui_demo::Request::PauseScreen(n) => self.game_ui.set_menu_screen(n),
                 crate::rui_demo::Request::Story(a) => self.game_ui.story_action(a),
+                crate::rui_demo::Request::StorySay(t) => self.game_ui.story_say(&t),
                 crate::rui_demo::Request::NewGame => self.new_game = true,
                 crate::rui_demo::Request::LoadGame => self.load_game = true,
                 crate::rui_demo::Request::NextLevel => self.level_go = self.level_done.is_some(),

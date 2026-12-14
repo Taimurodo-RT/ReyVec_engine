@@ -1019,14 +1019,25 @@ pub(super) fn talk_by_key(world: &mut World) {
         return;
     };
     let mut q = world.query_filtered::<(&Talker, &TouchArea, &GlobalPlacement), Without<Hidden>>();
-    let Some(dialog) = q
+    if let Some(dialog) = q
         .iter(world)
         .find(|(_, a, g)| area_in(g, a.0, a.1).overlaps(&hero))
         .map(|(t, _, _)| t.0.clone())
-    else {
+    {
+        start_talk(world, &dialog);
         return;
-    };
-    start_talk(world, &dialog);
+    }
+    // Живой разговор (Рч.2): житель диалоговой системы рядом.
+    let mut q = world
+        .query_filtered::<(&super::speak::Speaker, &TouchArea, &GlobalPlacement), Without<Hidden>>(
+        );
+    if let Some(who) = q
+        .iter(world)
+        .find(|(_, a, g)| area_in(g, a.0, a.1).overlaps(&hero))
+        .map(|(s, _, _)| s.0.clone())
+    {
+        super::speak::start(world, &who);
+    }
 }
 
 /// Условия связей с сюжетом (9.14): перемена ответа — действие с предметом.

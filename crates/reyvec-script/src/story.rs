@@ -41,6 +41,19 @@ pub struct Heard {
     pub until: f64,
 }
 
+/// Живой разговор (Рч.2): реплики даёт не граф диалога, а другой поставщик — диалоговая
+/// система `dlg-*`. Окно разговора то же: реплика и варианты в [`StoryHost::screen`],
+/// ответ игрока — в [`StoryHost::answer`] или набранной строкой ([`StoryHost::say`]).
+///
+/// Поставщику дают состояние сюжета: из него он берёт переменные и часы игры и в него
+/// кладёт переменные, которые предложил ход (Рч.2в) — мир меняет игра, а не модуль.
+pub trait LiveTalk: Send {
+    /// Ответ игрока на реплику на экране. `None` — разговор кончился.
+    fn answer(&mut self, answer: Answer, state: &mut State) -> Option<Shown>;
+    /// Игрок написал свою реплику. `None` — разговор кончился.
+    fn say(&mut self, text: &str, state: &mut State) -> Option<Shown>;
+}
+
 /// Сюжет игры, его состояние и идущий разговор.
 #[derive(Default)]
 pub struct StoryHost {
@@ -54,6 +67,10 @@ pub struct StoryHost {
     pub answer: Option<Answer>,
     /// Пауза карточки «Подождать» с секундами: сколько ещё ждать.
     wait: f32,
+    /// Живой разговор (Рч.2), если идёт он, а не граф диалога.
+    live: Option<Box<dyn LiveTalk>>,
+    /// Набранная игроком строка для живого разговора; забирает следующий шаг логики.
+    typed: Option<String>,
     /// События сюжета для игры (`Event` не `quest.*`), последние [`KEEP`]: «имя(аргументы)».
     pub events: Vec<String>,
     /// Ошибки разговоров и функций сюжета (последние [`KEEP`]) — для консоли и окна диалога.
@@ -108,7 +125,31 @@ impl StoryHost {
 
     /// Идёт ли разговор.
     pub fn busy(&self) -> bool {
-        self.talk.as_ref().is_some_and(|t| !t.ended())
+        self.live.is_some() || self.talk.as_ref().is_some_and(|t| !t.ended())
+    }
+
+    /// Начать живой разговор (Рч.2) с первой репликой персонажа. `false` — уже идёт другой.
+    pub fn talk_live(&mut self, live: Box<dyn LiveTalk>, first: Shown) -> bool {
+        if self.busy() {
+            return false;
+        }
+        self.live = Some(live);
+        self.screen = Some(Screen::Line(first));
+        self.answer = None;
+        self.typed = None;
+        true
+    }
+
+    /// Идёт живой разговор: окно может предложить строку ввода.
+    pub fn live(&self) -> bool {
+        self.live.is_some()
+    }
+
+    /// Игрок набрал реплику (строка ввода окна разговора). Без живого разговора — ничего.
+    pub fn say(&mut self, text: &str) {
+        if self.live.is_some() && !text.trim().is_empty() {
+            self.typed = Some(text.trim().to_string());
+        }
     }
 
     /// Начать разговор. `Ok(false)` — уже идёт другой.
@@ -140,6 +181,8 @@ impl StoryHost {
 
     /// Оборвать разговор (загрузка, смена сцены).
     pub fn stop(&mut self) {
+        self.live = None;
+        self.typed = None;
         self.talk = None;
         self.screen = None;
         self.answer = None;
@@ -186,6 +229,24 @@ impl StoryHost {
             }
         }
         heard.retain(|h| h.until > state.time);
+        if let Some(l) = self.live.as_mut() {
+            // Живой разговор: ответ игрока — поставщику, его реплика — на экран.
+            let next = if let Some(text) = self.typed.take() {
+                self.answer = None;
+                Some(l.say(&text, state))
+            } else {
+                self.answer.take().map(|a| l.answer(a, state))
+            };
+            match next {
+                Some(Some(shown)) => self.screen = Some(Screen::Line(shown)),
+                Some(None) => {
+                    self.live = None;
+                    self.screen = None;
+                }
+                None => {}
+            }
+            return None;
+        }
         let Some(t) = talk.as_mut() else {
             *screen = None;
             return None;

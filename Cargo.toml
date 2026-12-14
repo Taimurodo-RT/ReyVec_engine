@@ -38,6 +38,7 @@ reyvec-data = { path = "crates/reyvec-data" }
 reyvec-water = { path = "crates/reyvec-water" }
 reyvec-terrain = { path = "crates/reyvec-terrain" }
 reyvec-video = { path = "crates/reyvec-video" }
+reyvec-dialog = { path = "crates/reyvec-dialog" }
 # Диалоговая система (Рч): отдельный модуль, движка не знает, говорит с игрой через WorldView.
 dlg-types = { path = "crates/dlg-types" }
 dlg-lang = { path = "crates/dlg-lang" }

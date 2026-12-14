@@ -12,6 +12,8 @@
 //   story.history        — что уже сказано: .count, .0.name, .0.text,
 //                          .0.chosen — это выбор игрока
 //   story.skip, story.auto — включены «Пропуск» и «Авто»
+//   story.live           — идёт живой разговор: персонаж отвечает сам (Рч.2)
+//   story.input          — строка ввода живого разговора (поле TextField($story.input))
 //   story.problem        — последняя ошибка разговора (пусто — ошибок нет)
 //   story.heard          — что герой слышит от персонажей рядом: .count, .0.name,
 //                          .0.color, .0.text
@@ -27,6 +29,7 @@
 //   story_auto()      — листать само, дав время прочитать
 //   story_history()   — открыть или закрыть историю
 //   story_journal()   — открыть или закрыть журнал заданий (то же — клавиша J)
+//   story_say()       — отправить персонажу то, что написано в story.input (живой разговор)
 
 // Роли экранов (.role после экрана) — какие реплики экран показывает: say — окно
 // разговора (в нём же выборы, журнал и подслушанное), history — история, bubble —
@@ -96,6 +99,14 @@ screen Say {
             for choice in story.choices {
                 Button("\(choice.index + 1). \(choice.text)") { story_choose(choice.index) }
                     .when(choice.seen) { .opacity(0.6) }
+            }
+            // Живой разговор: свой вопрос словами. Щелчок или Tab — писать, Enter — сказать.
+            if story.live == true {
+                Row(spacing: 10, align: center) {
+                    TextField($story.input, hint: "Спросить своими словами…", max: 120) { story_say() }
+                        .width(560)
+                    Button("Сказать") { story_say() }
+                }
             }
             Row(spacing: 10, align: center) {
                 Button("История") { story_history() }

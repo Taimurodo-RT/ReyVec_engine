@@ -1,0 +1,18 @@
+[package]
+name = "reyvec-dialog"
+description = "ReyVec: хозяин диалоговой системы dlg-* в движке — пакет, мир разговоров, живой разговор с NPC (Рч.2, решение 0027)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+reyvec-files.workspace = true
+dlg-types.workspace = true
+dlg-core.workspace = true
+dlg-testkit = { path = "../dlg-testkit" }
+
+[lints]
+workspace = true

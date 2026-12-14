@@ -347,12 +347,16 @@ impl WorldView for FixtureWorld {
     }
 
     /// Игра вычисляет выражения сама (в ReyVec это Luau). Здесь — таблица
-    /// ответов и простейшее `ключ >= число`.
+    /// ответов, голое имя (`guard.off_duty` — переменная не 0) и простейшее `ключ >= число`.
     fn flag(&self, expr: &str) -> bool {
         if let Some(v) = self.flags.get(expr) {
             return *v;
         }
         let p: Vec<&str> = expr.split_whitespace().collect();
+        // Голое имя — флаг игры: истинно, если переменная не 0.
+        if let [k] = p[..] {
+            return self.var(k) != 0;
+        }
         if let [k, op, n] = p[..]
             && let Ok(n) = n.parse::<i32>()
         {

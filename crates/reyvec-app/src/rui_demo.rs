@@ -630,6 +630,8 @@ pub(crate) enum Request {
     PauseScreen(&'static str),
     /// Кнопка экрана разговора (МС.2).
     Story(StoryAction),
+    /// Своя реплика игрока в живом разговоре (Рч.2): строка ввода экрана разговора.
+    StorySay(String),
     /// «Новая игра» главного меню (Пр.4): первая сцена с начала.
     NewGame,
     /// «Продолжить» главного меню с сохранения (Пр.5).
@@ -1274,34 +1276,47 @@ impl RuiDemo {
     }
 
     /// Мышь для экрана разговора: как у меню паузы.
-    fn story_event(&mut self, event: &WindowEvent, offset: [f32; 2]) -> bool {
+    fn story_event(&mut self, event: &WindowEvent, offset: [f32; 2], shift: bool) -> bool {
         let Some(screen) = self.story.host.as_mut().map(ScreenHost::ui_mut) else {
             return false;
         };
-        let event = match event {
-            WindowEvent::CursorMoved { position, .. } => {
-                screen.pointer_move([position.x as f32 - offset[0], position.y as f32 - offset[1]]);
-                return false;
-            }
-            WindowEvent::CursorLeft { .. } => {
-                screen.pointer_leave();
-                return false;
-            }
-            WindowEvent::MouseWheel { delta, .. } => {
-                return screen.wheel(wheel_lines(*delta)) || screen.pointer_over();
-            }
-            WindowEvent::MouseInput {
-                state,
-                button: MouseButton::Left,
-                ..
-            } => match state {
-                ElementState::Pressed => return screen.pointer_down(),
-                ElementState::Released => match screen.pointer_up() {
-                    Some(e) => e,
-                    None => return false,
+        // Строка ввода живого разговора (Рч.2): пока в ней пишут, клавиши — её.
+        let typed = match typing(screen, event, shift) {
+            Typed::Took(took) => return took,
+            Typed::Event(e) => Some(e),
+            Typed::No => None,
+        };
+        let event = if let Some(e) = typed {
+            e
+        } else {
+            match event {
+                WindowEvent::CursorMoved { position, .. } => {
+                    screen.pointer_move([
+                        position.x as f32 - offset[0],
+                        position.y as f32 - offset[1],
+                    ]);
+                    return false;
+                }
+                WindowEvent::CursorLeft { .. } => {
+                    screen.pointer_leave();
+                    return false;
+                }
+                WindowEvent::MouseWheel { delta, .. } => {
+                    return screen.wheel(wheel_lines(*delta)) || screen.pointer_over();
+                }
+                WindowEvent::MouseInput {
+                    state,
+                    button: MouseButton::Left,
+                    ..
+                } => match state {
+                    ElementState::Pressed => return screen.pointer_down(),
+                    ElementState::Released => match screen.pointer_up() {
+                        Some(e) => e,
+                        None => return false,
+                    },
                 },
-            },
-            _ => return false,
+                _ => return false,
+            }
         };
         let UiEvent::Click { actions, .. } = event;
         self.run_story(&actions);
@@ -1313,6 +1328,20 @@ impl RuiDemo {
     fn run_story(&mut self, actions: &[UiAction]) {
         for a in actions {
             if matches!(a.name.as_str(), "open" | "back") {
+                continue;
+            }
+            // Строка ввода живого разговора (Рч.2): набранное — персонажу, поле — пустое.
+            if a.name == "story_say" {
+                if let Some(s) = self.story.host.as_mut().map(ScreenHost::ui_mut) {
+                    let text = match s.data().get("story.input") {
+                        Some(Value::Text(t)) => t.trim().to_owned(),
+                        _ => String::new(),
+                    };
+                    s.set_text("story.input", "");
+                    if !text.is_empty() {
+                        self.requests.push(Request::StorySay(text));
+                    }
+                }
                 continue;
             }
             let arg = match a.args.first() {
@@ -1714,7 +1743,7 @@ impl RuiDemo {
                 ),
                 InputPage::World => (self.world_event(event, shift), false),
                 InputPage::Pause => (self.pause_event(event, offset), true),
-                InputPage::Story => (self.story_event(event, offset), false),
+                InputPage::Story => (self.story_event(event, offset, shift), false),
                 InputPage::Hud => (self.hud_event(event, offset, shift), true),
             };
             if took {
@@ -1782,134 +1811,83 @@ impl RuiDemo {
         let Some(screen) = self.demo.host.as_mut().map(ScreenHost::ui_mut) else {
             return false;
         };
-        let event = match event {
-            WindowEvent::CursorMoved { position, .. } => {
-                screen.pointer_move([position.x as f32 - offset[0], position.y as f32 - offset[1]]);
-                return false;
-            }
-            // Колесо над окном меню не крутит камеру за ним.
-            // Колесо крутит прокрутку под мышью (И.8б).
-            WindowEvent::MouseWheel { delta, .. } => {
-                return screen.wheel(wheel_lines(*delta)) || screen.pointer_over();
-            }
-            WindowEvent::CursorLeft { .. } => {
-                screen.pointer_leave();
-                return false;
-            }
-            WindowEvent::MouseInput {
-                state,
-                button: MouseButton::Left,
-                ..
-            } => match state {
-                ElementState::Pressed => return screen.pointer_down(),
-                ElementState::Released => match screen.pointer_up() {
-                    Some(e) => e,
-                    None => return false,
+        // Пишут в поле: клавиши и IME — его (И.10в).
+        let typed = match typing(screen, event, shift) {
+            Typed::Took(took) => return took,
+            Typed::Event(e) => Some(e),
+            Typed::No => None,
+        };
+        let event = if let Some(e) = typed {
+            e
+        } else {
+            match event {
+                WindowEvent::CursorMoved { position, .. } => {
+                    screen.pointer_move([
+                        position.x as f32 - offset[0],
+                        position.y as f32 - offset[1],
+                    ]);
+                    return false;
+                }
+                // Колесо над окном меню не крутит камеру за ним.
+                // Колесо крутит прокрутку под мышью (И.8б).
+                WindowEvent::MouseWheel { delta, .. } => {
+                    return screen.wheel(wheel_lines(*delta)) || screen.pointer_over();
+                }
+                WindowEvent::CursorLeft { .. } => {
+                    screen.pointer_leave();
+                    return false;
+                }
+                WindowEvent::MouseInput {
+                    state,
+                    button: MouseButton::Left,
+                    ..
+                } => match state {
+                    ElementState::Pressed => return screen.pointer_down(),
+                    ElementState::Released => match screen.pointer_up() {
+                        Some(e) => e,
+                        None => return false,
+                    },
                 },
-            },
-            // Набор через IME (И.10в): японский, китайский — слово видно в поле, пока
-            // его набирают, а готовое пишется в поле.
-            WindowEvent::Ime(ime) => {
-                match ime {
-                    Ime::Preedit(text, cursor) => {
-                        screen.set_preedit(text, cursor.map(|c| c.0));
-                    }
-                    Ime::Commit(text) => {
-                        screen.type_text(text);
-                    }
-                    Ime::Disabled => screen.set_preedit("", None),
-                    Ime::Enabled => {}
-                }
-                return screen.typing();
-            }
-            // Пишут в поле: клавиши — его, игре и камере ничего (И.10в).
-            WindowEvent::KeyboardInput { event: key, .. } if screen.typing() => {
-                if key.state != ElementState::Pressed {
-                    return true;
-                }
-                let k = match &key.logical_key {
-                    // Esc — ввод закончен, экран остаётся.
-                    Key::Named(NamedKey::Escape) => {
-                        screen.stop_typing();
-                        return true;
-                    }
-                    Key::Named(NamedKey::Tab) if shift => UiKey::Prev,
-                    Key::Named(NamedKey::Tab | NamedKey::ArrowDown) => UiKey::Next,
-                    Key::Named(NamedKey::ArrowUp) => UiKey::Prev,
-                    Key::Named(NamedKey::ArrowLeft) => UiKey::Left,
-                    Key::Named(NamedKey::ArrowRight) => UiKey::Right,
-                    Key::Named(NamedKey::Enter) => UiKey::Activate,
-                    Key::Named(NamedKey::Backspace) => UiKey::Backspace,
-                    Key::Named(NamedKey::Delete) => UiKey::Delete,
-                    Key::Named(NamedKey::Home) => UiKey::Home,
-                    Key::Named(NamedKey::End) => UiKey::End,
-                    // F1–F12 — песочнице (F3 прячет меню), ввод закончен.
-                    Key::Named(
-                        NamedKey::F1
-                        | NamedKey::F2
-                        | NamedKey::F3
-                        | NamedKey::F4
-                        | NamedKey::F5
-                        | NamedKey::F6
-                        | NamedKey::F7
-                        | NamedKey::F8
-                        | NamedKey::F9
-                        | NamedKey::F10
-                        | NamedKey::F11
-                        | NamedKey::F12,
-                    ) => {
-                        screen.stop_typing();
-                        return false;
-                    }
-                    _ => {
-                        if let Some(text) = &key.text {
-                            screen.type_text(text);
+                // Esc снимает верхний экран стопки: из «Настроек» — в меню, из меню — в игру.
+                WindowEvent::KeyboardInput { event: key, .. }
+                    if key.state == ElementState::Pressed
+                        && key.logical_key == Key::Named(NamedKey::Escape) =>
+                {
+                    // Модальный экран сам идёт назад, а с первого экрана просит закрыть себя
+                    // (`close()`): главное меню до начала игры так не закрыть (МЭ.6).
+                    if screen.modal() {
+                        match screen.take_key(UiKey::Back).1 {
+                            Some(e) => e,
+                            None => return true,
+                        }
+                    } else {
+                        if !screen.back() {
+                            self.shown = false;
                         }
                         return true;
                     }
-                };
-                match screen.key(k) {
-                    Some(e) => e,
-                    None => return true,
                 }
-            }
-            // Esc снимает верхний экран стопки: из «Настроек» — в меню, из меню — в игру.
-            WindowEvent::KeyboardInput { event: key, .. }
-                if key.state == ElementState::Pressed
-                    && key.logical_key == Key::Named(NamedKey::Escape) =>
-            {
-                // Модальный экран сам идёт назад, а с первого экрана просит закрыть себя
-                // (`close()`): главное меню до начала игры так не закрыть (МЭ.6).
-                if screen.modal() {
-                    match screen.take_key(UiKey::Back).1 {
-                        Some(e) => e,
-                        None => return true,
+                WindowEvent::KeyboardInput { event: key, .. }
+                    if key.state == ElementState::Pressed =>
+                {
+                    let k = match &key.logical_key {
+                        Key::Named(NamedKey::Tab) if shift => UiKey::Prev,
+                        Key::Named(NamedKey::Tab | NamedKey::ArrowDown) => UiKey::Next,
+                        Key::Named(NamedKey::ArrowUp) => UiKey::Prev,
+                        Key::Named(NamedKey::ArrowLeft) => UiKey::Left,
+                        Key::Named(NamedKey::ArrowRight) => UiKey::Right,
+                        Key::Named(NamedKey::Enter | NamedKey::Space) => UiKey::Activate,
+                        _ => return false,
+                    };
+                    // Съедено, если экран модальный или клавиша что-то поменяла (МЭ.6):
+                    // иначе она идёт ниже — разговору и игре.
+                    match screen.take_key(k) {
+                        (_, Some(e)) => e,
+                        (took, None) => return took,
                     }
-                } else {
-                    if !screen.back() {
-                        self.shown = false;
-                    }
-                    return true;
                 }
+                _ => return false,
             }
-            WindowEvent::KeyboardInput { event: key, .. } if key.state == ElementState::Pressed => {
-                let k = match &key.logical_key {
-                    Key::Named(NamedKey::Tab) if shift => UiKey::Prev,
-                    Key::Named(NamedKey::Tab | NamedKey::ArrowDown) => UiKey::Next,
-                    Key::Named(NamedKey::ArrowUp) => UiKey::Prev,
-                    Key::Named(NamedKey::ArrowLeft) => UiKey::Left,
-                    Key::Named(NamedKey::ArrowRight) => UiKey::Right,
-                    Key::Named(NamedKey::Enter | NamedKey::Space) => UiKey::Activate,
-                    _ => return false,
-                };
-                // Съедено, если экран модальный или клавиша что-то поменяла (МЭ.6):
-                // иначе она идёт ниже — разговору и игре.
-                match screen.take_key(k) {
-                    (_, Some(e)) => e,
-                    (took, None) => return took,
-                }
-            }
-            _ => return false,
         };
         let UiEvent::Click { name, actions } = event;
         tracing::info!("интерфейс: нажата кнопка «{name}»");
@@ -2151,13 +2129,102 @@ impl RuiDemo {
     }
 }
 
+/// Что сделал набор в поле ввода экрана.
+enum Typed {
+    /// В поле не пишут: событие разбирает экран как обычно.
+    No,
+    /// Событие съедено набором (`true`) или отдано игре (`false`).
+    Took(bool),
+    /// Enter в поле: его действия.
+    Event(UiEvent),
+}
+
+/// Набор в поле ввода (И.10в): IME и клавиши, пока в поле пишут. Общий для меню F3 и
+/// экрана разговора (строка ввода живого разговора, Рч.2).
+fn typing(screen: &mut UiScreen, event: &WindowEvent, shift: bool) -> Typed {
+    let e = match event {
+        // Набор через IME (И.10в): японский, китайский — слово видно в поле, пока
+        // его набирают, а готовое пишется в поле.
+        WindowEvent::Ime(ime) => {
+            match ime {
+                Ime::Preedit(text, cursor) => {
+                    screen.set_preedit(text, cursor.map(|c| c.0));
+                }
+                Ime::Commit(text) => {
+                    screen.type_text(text);
+                }
+                Ime::Disabled => screen.set_preedit("", None),
+                Ime::Enabled => {}
+            }
+            return Typed::Took(screen.typing());
+        }
+        // Пишут в поле: клавиши — его, игре и камере ничего (И.10в).
+        WindowEvent::KeyboardInput { event: key, .. } if screen.typing() => {
+            if key.state != ElementState::Pressed {
+                return Typed::Took(true);
+            }
+            let k = match &key.logical_key {
+                // Esc — ввод закончен, экран остаётся.
+                Key::Named(NamedKey::Escape) => {
+                    screen.stop_typing();
+                    return Typed::Took(true);
+                }
+                Key::Named(NamedKey::Tab) if shift => UiKey::Prev,
+                Key::Named(NamedKey::Tab | NamedKey::ArrowDown) => UiKey::Next,
+                Key::Named(NamedKey::ArrowUp) => UiKey::Prev,
+                Key::Named(NamedKey::ArrowLeft) => UiKey::Left,
+                Key::Named(NamedKey::ArrowRight) => UiKey::Right,
+                Key::Named(NamedKey::Enter) => UiKey::Activate,
+                Key::Named(NamedKey::Backspace) => UiKey::Backspace,
+                Key::Named(NamedKey::Delete) => UiKey::Delete,
+                Key::Named(NamedKey::Home) => UiKey::Home,
+                Key::Named(NamedKey::End) => UiKey::End,
+                // F1–F12 — песочнице (F3 прячет меню), ввод закончен.
+                Key::Named(
+                    NamedKey::F1
+                    | NamedKey::F2
+                    | NamedKey::F3
+                    | NamedKey::F4
+                    | NamedKey::F5
+                    | NamedKey::F6
+                    | NamedKey::F7
+                    | NamedKey::F8
+                    | NamedKey::F9
+                    | NamedKey::F10
+                    | NamedKey::F11
+                    | NamedKey::F12,
+                ) => {
+                    screen.stop_typing();
+                    return Typed::Took(false);
+                }
+                _ => {
+                    if let Some(text) = &key.text {
+                        screen.type_text(text);
+                    }
+                    return Typed::Took(true);
+                }
+            };
+            match screen.key(k) {
+                Some(e) => e,
+                None => return Typed::Took(true),
+            }
+        }
+        _ => return Typed::No,
+    };
+    Typed::Event(e)
+}
+
 impl RuiDemo {
     /// Пишут ли в поле ввода меню F3 и где его курсор, пиксели картинки (И.10в): игра
     /// включает IME и ставит окно подсказок IME рядом с курсором.
     pub(crate) fn ime(&self) -> (bool, Option<[f32; 4]>) {
         match self.demo.host.as_ref().map(ScreenHost::ui) {
             Some(s) if self.shown && s.typing() => (true, s.caret_rect()),
-            _ => (false, None),
+            // Строка ввода живого разговора (Рч.2).
+            _ => match self.story.host.as_ref().map(ScreenHost::ui) {
+                Some(s) if self.talk_open && s.typing() => (true, s.caret_rect()),
+                _ => (false, None),
+            },
         }
     }
 
@@ -3672,6 +3739,55 @@ mod tests {
         assert!(s.pointer_down());
         let UiEvent::Click { actions, .. } = s.pointer_up().expect("щелчок по кнопке");
         demo.run_story(&actions);
+    }
+
+    /// Рч.2: в живом разговоре под вариантами — строка ввода; набранное уходит сюжету
+    /// просьбой `StorySay`, поле пустеет. Без живого разговора строки нет.
+    #[test]
+    fn live_talk_has_a_text_field_that_says() {
+        let mut demo = RuiDemo::new();
+        demo.set_story(Some(talk(&["Попрощаться"])));
+        demo.frame([1920.0, 1080.0], None, sound(), None);
+        let names: Vec<String> = story_buttons(&mut demo).into_iter().map(|b| b.0).collect();
+        assert!(!names.iter().any(|n| n == "Сказать"), "{names:?}");
+        let mut slots = talk(&["Попрощаться"]);
+        slots.push(("story.live".to_owned(), Slot::Flag(true)));
+        demo.set_story(Some(slots));
+        demo.frame([1920.0, 1080.0], None, sound(), None);
+        let buttons = story_buttons(&mut demo);
+        assert!(buttons.iter().any(|b| b.0 == "Сказать"), "{buttons:?}");
+        // Щелчок по полю — пишем; буквы идут через IME-событие окна, как у игрока.
+        let field = buttons
+            .iter()
+            .find(|b| b.0.contains("Спросить"))
+            .unwrap_or_else(|| panic!("нет поля: {buttons:?}"))
+            .1;
+        {
+            let s = demo.story.host.as_mut().map(ScreenHost::ui_mut).unwrap();
+            s.pointer_move([(field[0] + field[2]) * 0.5, (field[1] + field[3]) * 0.5]);
+            assert!(s.pointer_down());
+            assert!(s.pointer_up().is_none());
+            assert!(s.typing(), "щелчок по полю — можно писать");
+        }
+        assert!(demo.ime().0, "IME включается для строки разговора");
+        let commit = WindowEvent::Ime(Ime::Commit("где барон?".to_owned()));
+        assert!(
+            demo.story_event(&commit, [0.0, 0.0], false),
+            "буквы съедены полем"
+        );
+        story_click(&mut demo, "Сказать");
+        assert_eq!(
+            demo.take_requests(),
+            [Request::StorySay("где барон?".to_owned())]
+        );
+        let s = demo.story.host.as_mut().map(ScreenHost::ui_mut).unwrap();
+        assert_eq!(
+            s.data().get("story.input"),
+            Some(&Value::Text(String::new()))
+        );
+        // Пустое поле ничего не отправляет.
+        story_click(&mut demo, "Сказать");
+        assert!(demo.take_requests().is_empty());
     }
 
     #[test]

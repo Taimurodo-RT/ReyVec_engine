@@ -49,8 +49,8 @@ pub use screen::{
 };
 mod story;
 pub use story::{
-    Answer, Heard, KEEP, NPC_FUNCS, QUEST_FUNCS, STORY_FUNCS, Screen, SharedStory, StoryHost,
-    lock as lock_story, talking,
+    Answer, Heard, KEEP, LiveTalk, NPC_FUNCS, QUEST_FUNCS, STORY_FUNCS, Screen, SharedStory,
+    StoryHost, lock as lock_story, talking,
 };
 
 /// Сколько раз один вызов скрипта может пройти проверку Luau (она стоит на каждом обороте

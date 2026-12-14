@@ -57,6 +57,7 @@ mod sheet;
 mod shots;
 mod signals;
 mod spawn;
+mod speak;
 mod sprites;
 pub use sprites::HeroSprite;
 use sprites::{Images, sprite_frames};
@@ -292,6 +293,7 @@ impl SceneWorld {
             story: Vec::new(),
             talk: None,
             hint: None,
+            speak: None,
             pump: None,
             sensor: None,
         };
@@ -320,6 +322,7 @@ impl SceneWorld {
         // Связи с сюжетом (9.14): сюжет есть, условия разбираются.
         signals::check_story_links(&mut world)?;
         signals::check_talkers(&mut world)?;
+        speak::setup(&mut world, file.dir.as_deref())?;
         // Точка появления (9.11): управляемый герой стоит ногами на её месте (остальные —
         // там, где они в файле).
         if let Some(n) = file.nodes.iter().find(|n| n.start) {
