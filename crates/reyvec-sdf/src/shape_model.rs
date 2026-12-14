@@ -34,7 +34,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Component, Path, PathBuf};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::material_file::MaterialEntry;
 use crate::shape_param::ModelParam;
@@ -66,8 +66,27 @@ pub struct ModelFile {
     /// Ручки модели (М.6, [`crate::shape_param`]).
     #[serde(default)]
     pub params: Vec<ModelParam>,
+    /// Стиль модели (IsoClay, С.1): гладкий или гранёный — подсказка редактору и кукеру.
+    #[serde(default)]
+    pub style: ModelStyle,
+    /// Следующий свободный номер правки стопки ([`crate::shape3d::Edit::id`]).
+    #[serde(default)]
+    pub next_id: u32,
     pub shape: Shape3,
 }
+
+/// Стиль модели: от него зависят умолчания редактора (шов новой правки) и то, где кукер
+/// может заменить программу полем (у гранёной рёбра должны остаться острыми).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ModelStyle {
+    #[default]
+    Smooth,
+    Faceted,
+}
+
+/// Версии формата модели, которые знает движок: 1 — дерево форм, 2 — то же плюс стопка
+/// правок с номерами (IsoClay, С.1). Читаются обе.
+pub const VERSIONS: std::ops::RangeInclusive<u32> = 1..=2;
 
 impl ModelFile {
     /// Читает текст файла модели. Ошибка — строка для человека.
@@ -76,10 +95,12 @@ impl ModelFile {
         if file.format != FORMAT {
             return Err(format!("format: \"{}\", а нужен \"{FORMAT}\"", file.format));
         }
-        if file.version != 1 {
+        if !VERSIONS.contains(&file.version) {
             return Err(format!(
-                "version: {}, а движок знает только 1",
-                file.version
+                "version: {}, а движок знает {} и {}",
+                file.version,
+                VERSIONS.start(),
+                VERSIONS.end()
             ));
         }
         let mut worst = None;
@@ -189,6 +210,9 @@ impl<'a> Resolver<'a> {
             | Shape3::Animate { shape, .. }
             | Shape3::Mirror { shape, .. }
             | Shape3::Repeat { shape, .. } => self.walk(shape, chain),
+            Shape3::Stack { edits } => edits
+                .iter_mut()
+                .try_for_each(|e| self.walk(&mut e.shape, chain)),
             _ => Ok(()),
         }
     }
@@ -289,6 +313,9 @@ fn shift_paint(shape: &mut Shape3, base: u32) {
         | Shape3::Animate { shape, .. }
         | Shape3::Mirror { shape, .. }
         | Shape3::Repeat { shape, .. } => shift_paint(shape, base),
+        Shape3::Stack { edits } => edits
+            .iter_mut()
+            .for_each(|e| shift_paint(&mut e.shape, base)),
         _ => {}
     }
 }
@@ -311,6 +338,7 @@ fn max_paint(shape: &Shape3, worst: &mut Option<u32>) {
         | Shape3::Animate { shape, .. }
         | Shape3::Mirror { shape, .. }
         | Shape3::Repeat { shape, .. } => max_paint(shape, worst),
+        Shape3::Stack { edits } => edits.iter().for_each(|e| max_paint(&e.shape, worst)),
         _ => {}
     }
 }

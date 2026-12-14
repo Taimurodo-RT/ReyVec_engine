@@ -54,12 +54,18 @@ impl SandboxLab {
     }
 }
 
-/// Поставить режим рисования замера.
-fn apply_mode(renderer: &mut WindowRenderer, mode: Mode) {
+/// Поставить режим рисования замера; `station` — у какой подставки пересчитывать поле.
+fn apply_mode(renderer: &mut WindowRenderer, mode: Mode, station: Option<usize>) {
     use std::sync::atomic::Ordering::Relaxed;
     reyvec_app::PART_BOUNDS.store(mode.part_bounds, Relaxed);
     reyvec_app::SPLIT_PARTS.store(mode.split_parts, Relaxed);
     renderer.settings_mut().space_triangles = mode.triangles;
+    renderer.settings_mut().space_field = mode.field;
+    renderer.set_space_field_stress(
+        station
+            .filter(|_| mode.field)
+            .map(|s| (iso::station_center(s), iso::FIELD_STRESS_RADIUS)),
+    );
 }
 
 /// Режим рисования сейчас (чтобы вернуть его после замера).
@@ -70,6 +76,7 @@ fn current_mode(renderer: &mut WindowRenderer) -> Mode {
         part_bounds: reyvec_app::PART_BOUNDS.load(Relaxed),
         split_parts: reyvec_app::SPLIT_PARTS.load(Relaxed),
         triangles: renderer.settings_mut().space_triangles,
+        field: renderer.settings_mut().space_field,
     }
 }
 
@@ -82,8 +89,8 @@ impl IsoclayRun {
             self.wait = self.wait.saturating_sub(1);
             if self.wait == 0 {
                 self.saved = Some(current_mode(renderer));
-                let (mode, camera) = IsoclayBench::first();
-                apply_mode(renderer, mode);
+                let (mode, station, camera) = IsoclayBench::first();
+                apply_mode(renderer, mode, Some(station));
                 renderer.set_space_camera(camera);
                 self.bench = Some(IsoclayBench::new());
                 tracing::info!("Замер IsoClay: начат");
@@ -94,15 +101,15 @@ impl IsoclayRun {
             bench.hold();
             return;
         }
-        match bench.add(renderer.gpu_timings()) {
+        match bench.add(renderer.gpu_timings(), renderer.space_field_bricks()) {
             iso::Step::Continue => {}
-            iso::Step::Set(mode, camera) => {
-                apply_mode(renderer, mode);
+            iso::Step::Set(mode, station, camera) => {
+                apply_mode(renderer, mode, Some(station));
                 renderer.set_space_camera(camera);
             }
             iso::Step::Done(report) => {
                 if let Some(saved) = self.saved {
-                    apply_mode(renderer, saved);
+                    apply_mode(renderer, saved, None);
                 }
                 tracing::info!("{report}");
                 if let Err(e) = append(&self.path, &report) {
