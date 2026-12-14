@@ -2604,9 +2604,18 @@ fn replay(el: &mut Element, ink: Ink, states: u16, env: &Env) -> Result<(), UiEr
     el.text_fx = ink.fx;
     el.text_lines = ink.lines;
     el.origins.clear();
+    // Ошибка одного модификатора (нет пути в данных игры) не обрывает пересчёт
+    // (стабилизация UI, Ст.2): он пропускается, остальные применяются, а первая ошибка
+    // возвращается в конце — экран показывает её, но живёт дальше.
+    let mut first: Option<UiError> = None;
+    let mut keep = |r: Result<(), UiError>| {
+        if let Err(e) = r {
+            first.get_or_insert(e);
+        }
+    };
     let script = std::mem::take(&mut el.script);
-    let result = (|| {
-        for step in &script {
+    for step in &script {
+        let r = (|| {
             match step {
                 Step::Mod(m, from) => run(m, from, el, states, env, true)?,
                 Step::Args(args, from) => {
@@ -2627,12 +2636,12 @@ fn replay(el: &mut Element, ink: Ink, states: u16, env: &Env) -> Result<(), UiEr
                     }
                 }
             }
-        }
-        Ok(())
-    })();
+            Ok(())
+        })();
+        keep(r);
+    }
     el.script = script;
-    result?;
-    keyframe_looks(el, states, env)?;
+    keep(keyframe_looks(el, states, env));
     lay_state(el, states);
     // Значок без своего размера — размером с буквы.
     if let Kind::Icon(_) = el.kind {
@@ -2650,7 +2659,7 @@ fn replay(el: &mut Element, ink: Ink, states: u16, env: &Env) -> Result<(), UiEr
         spec.family = el.family;
         spec.lines = el.text_lines;
         if let Some(parts) = &spec.parts {
-            spec.text = joined(parts, &env.data)?;
+            spec.text = joined_lenient(parts, &env.data, &mut keep);
         }
         // Поле ввода: что по связи, а пустое — подсказка (или пробел, чтобы у строки
         // была высота).
@@ -2666,7 +2675,7 @@ fn replay(el: &mut Element, ink: Ink, states: u16, env: &Env) -> Result<(), UiEr
             };
         }
     }
-    Ok(())
+    first.map_or(Ok(()), Err)
 }
 
 /// Кадры играющей анимации от нынешнего вида блока: каждый кадр — вид блока с
@@ -2713,6 +2722,26 @@ pub fn field_value(data: &UiData, path: &str) -> String {
     }
 }
 
+/// Текст из кусков, как [`joined`], но кусок с ошибкой (нет пути) — «?», а ошибка
+/// уходит в `keep`: остальной текст виден (Ст.2).
+fn joined_lenient(
+    parts: &[Arg],
+    data: &UiData,
+    keep: &mut impl FnMut(Result<(), UiError>),
+) -> String {
+    let mut out = String::new();
+    for p in parts {
+        match compute(&p.value, p.pos, data) {
+            Ok(v) => out.push_str(&show(&v)),
+            Err(e) => {
+                out.push('?');
+                keep(Err(e));
+            }
+        }
+    }
+    out
+}
+
 /// Текст из кусков и значений по данным игры.
 fn joined(parts: &[Arg], data: &UiData) -> Result<String, UiError> {
     let mut out = String::new();
@@ -2733,14 +2762,19 @@ fn states_of(el: &Element, inherited: u16) -> u16 {
 
 /// Вид блока и всего внутри него заново: после наведения, нажатия или смены фокуса.
 /// Размер текста при этом не меняется (его в состояниях менять нельзя).
+///
+/// Ошибка в одном блоке не останавливает пересчёт остальных (Ст.2): дерево
+/// пересчитывается целиком, возвращается первая ошибка.
 pub fn restyle(el: &mut Element, ink: Ink, inherited: u16, env: &Env) -> Result<(), UiError> {
     let states = states_of(el, inherited);
-    replay(el, ink, states, env)?;
+    let mut first = replay(el, ink, states, env).err();
     let ink = el.ink();
     for c in &mut el.children {
-        restyle(c, ink, states, env)?;
+        if let Err(e) = restyle(c, ink, states, env) {
+            first.get_or_insert(e);
+        }
     }
-    Ok(())
+    first.map_or(Ok(()), Err)
 }
 
 /// Проверяет модификаторы в состояниях сразу при сборке, а не при первом наведении:

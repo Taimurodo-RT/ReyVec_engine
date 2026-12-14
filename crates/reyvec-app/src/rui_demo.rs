@@ -539,8 +539,7 @@ impl Page {
                     let text = format!("{}: {e}", self.file);
                     self.show_text(&text);
                 }
-                None if self.problem.is_none() => self.error = None,
-                None => {}
+                None => self.error = None,
             }
             self.script_error = error;
         }
@@ -584,14 +583,14 @@ impl Page {
             let dir = self.own_dir.as_deref().unwrap_or(dir);
             self.videos.sync(s, dir, f64::from(dt));
             s.draw(viewport);
+            // Ошибка по данным игры (нет пути, не тот вид значения) экран не заменяет
+            // (Ст.2): он рисуется дальше, а ошибка — в логе и красной строкой на
+            // панели F1 (`RuiDemo::problems`). Плашка — только у ошибок разбора файла
+            // и скрипта: тогда экрана нет вовсе.
             let now = s.problem().map(|e| format!("{}: {e}", self.file));
             if now != self.problem {
-                match &now {
-                    Some(m) => {
-                        tracing::warn!("интерфейс: ошибка в {m}");
-                        self.error = UiScreen::parse(&error_screen(m)).ok();
-                    }
-                    None => self.error = None,
+                if let Some(m) = &now {
+                    tracing::warn!("интерфейс: ошибка в {m}");
                 }
                 self.problem = now;
             }
@@ -1173,6 +1172,18 @@ impl RuiDemo {
                 s.restart_enter();
             }
         }
+    }
+
+    /// Ошибки экранов по данным игры (Ст.2): экраны с ними рисуются дальше, а строки
+    /// видны на панели F1.
+    pub(crate) fn problems(&self) -> Vec<String> {
+        let mut out: Vec<String> = [&self.demo, &self.hud, &self.pause, &self.story]
+            .into_iter()
+            .chain(self.world.iter().map(|(_, _, page)| page))
+            .filter_map(|page| page.problem.clone())
+            .collect();
+        out.dedup();
+        out
     }
 
     /// Время процессора на все экраны с прошлого вызова: панель F1 забирает его раз в
@@ -3266,6 +3277,47 @@ mod tests {
         demo.set_main_menu("Проба");
         assert_eq!(demo.demo.own_dir.as_deref(), Some(ui.as_path()));
         assert!(demo.hud.own_dir.is_none(), "hud.rui у проекта нет — общий");
+        assert!(demo.hud.ready());
+        let _ = std::fs::remove_dir_all(&project);
+    }
+
+    /// Ст.2: ошибка по данным игры (нет пути) не заменяет HUD плашкой: экран рисуется,
+    /// ошибка — в `problems` для панели F1.
+    #[test]
+    fn a_data_error_keeps_the_screen_drawn() {
+        let project =
+            std::env::temp_dir().join(format!("reyvec-data-error-{}", std::process::id()));
+        let ui = project.join("ui");
+        std::fs::create_dir_all(&ui).unwrap();
+        std::fs::write(
+            ui.join("hud.rui"),
+            "layer Hud {\n    Text(\"Монет: \\(game.hero.coins)\")\n    Text(\"\\(game.nope)\")\n}\n",
+        )
+        .unwrap();
+        let mut demo = RuiDemo::new();
+        demo.set_project(&project);
+        let hero = HeroData {
+            hp: 3,
+            hp_max: 5,
+            coins: 1,
+            keys: 0,
+            hurt: false,
+            dead: false,
+        };
+        let sound = SoundSettings {
+            volume: 1.0,
+            buses: [1.0; 3],
+            music: true,
+        };
+        for _ in 0..2 {
+            demo.frame([1920.0, 1080.0], Some(hero), sound, None);
+        }
+        let problems = demo.problems();
+        assert!(
+            problems.iter().any(|p| p.contains("game.nope")),
+            "{problems:?}"
+        );
+        assert!(demo.hud.error.is_none(), "плашки вместо HUD нет");
         assert!(demo.hud.ready());
         let _ = std::fs::remove_dir_all(&project);
     }
