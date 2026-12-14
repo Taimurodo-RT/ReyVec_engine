@@ -1952,6 +1952,7 @@ fn collect_bricks(shape: &Shape3, out: &mut Vec<BrickRef>) {
         | Shape3::Animate { shape, .. }
         | Shape3::Mirror { shape, .. }
         | Shape3::Repeat { shape, .. } => collect_bricks(shape, out),
+        Shape3::Stack { edits } => edits.iter().for_each(|e| collect_bricks(&e.shape, out)),
         _ => {}
     }
 }
