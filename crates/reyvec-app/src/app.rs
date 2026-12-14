@@ -1538,6 +1538,10 @@ impl App {
                 }
                 if let Some(lab) = self.lab.as_mut() {
                     lab.frame_shown(renderer);
+                    if lab.wants_close() {
+                        tracing::info!("Замер окончен, закрываю окно");
+                        return self.close(event_loop);
+                    }
                 }
                 if let Some(t) = renderer.gpu_timings() {
                     self.stats.gpu.add(t);
