@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 
 use egui::{Color32, Frame, Key, KeyboardShortcut, Margin, Modifiers, PointerButton, Sense};
+use reyvec_audio::Clay;
 use reyvec_sdf::shape_model::ModelStyle;
 use reyvec_sdf::shape3d::Axis;
 use reyvec_sdf::{Edit, EditOp, Shape3};
@@ -12,6 +13,7 @@ use reyvec_shape_doc::{Command, kind_name, pick};
 use crate::colors;
 use crate::fields;
 use crate::grab::{self, Grab, Kind};
+use crate::handles::{Handle, Handles};
 use crate::model::Model;
 use crate::view::Orbit;
 
@@ -67,8 +69,16 @@ pub struct Ui {
     /// Шов меняют колесом с Shift: когда колесо крутили в последний раз (все щелчки
     /// колеса подряд — одна отмена).
     wheel_group: Option<std::time::Instant>,
-    /// Слой ведут мышью (G / R / S).
+    /// Слой ведут мышью (G / R / S или ручкой).
     pub grab: Option<Grab>,
+    /// Ручка, которую тянут.
+    handle: Option<Handle>,
+    /// Слой, который тянут в списке на новое место.
+    layer_drag: Option<u32>,
+    /// Звуки, которые просит интерфейс в этом кадре (программа их играет).
+    pub sounds: Vec<Clay>,
+    /// Без звука (переключатель на полосе команд).
+    pub mute: bool,
 }
 
 /// Знак операции в списке слоёв.
@@ -253,12 +263,33 @@ impl Ui {
                 self.lead_grab(ui, m, orbit, rect, &resp);
                 return;
             }
+            let handles = model.as_deref().and_then(|m| self.handles(m, orbit, rect));
+            let press = ui.input(|i| i.pointer.press_origin());
+            let on_handle =
+                |p: Option<egui::Pos2>| handles.as_ref().zip(p).and_then(|(h, p)| h.hit(p));
+            let lit = on_handle(resp.hover_pos());
+            if let Some(h) = &handles {
+                h.paint(&ui.painter_at(rect), lit);
+            }
+            if lit.is_some() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+            }
+            if resp.drag_started_by(PointerButton::Primary)
+                && let (Some(h), Some(press), Some(m)) =
+                    (handles.as_ref(), press, model.as_deref_mut())
+                && let Some(which) = h.hit(press)
+            {
+                let now = resp.interact_pointer_pos().unwrap_or(press);
+                self.take_handle(m, h, which, press, now - press);
+                return;
+            }
             if self.tool.is_some()
                 && let (Some(m), Some(pos)) = (model.as_deref(), resp.hover_pos())
             {
                 self.ghost(ui, m, orbit, rect, pos);
             }
             if resp.clicked()
+                && on_handle(press).is_none()
                 && let (Some(m), Some(pos)) = (model.as_deref_mut(), resp.interact_pointer_pos())
             {
                 let alt = ui.input(|i| i.modifiers.alt);
@@ -313,9 +344,9 @@ impl Ui {
             return;
         }
         if key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || key(Modifiers::COMMAND, Key::Y) {
-            m.redo();
+            self.redo(m);
         } else if key(Modifiers::COMMAND, Key::Z) {
-            m.undo();
+            self.undo(m);
         }
         if key(Modifiers::NONE, Key::F) {
             out.push(Action::Fit);
@@ -410,14 +441,14 @@ impl Ui {
                 .on_hover_text("Ctrl+Z")
                 .clicked()
             {
-                m.undo();
+                self.undo(m);
             }
             if ui
                 .add_enabled(m.doc.can_redo(), egui::Button::new("Повторить"))
                 .on_hover_text("Ctrl+Y")
                 .clicked()
             {
-                m.redo();
+                self.redo(m);
             }
             ui.separator();
             let style = m.doc.state().style;
@@ -466,6 +497,15 @@ impl Ui {
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let mut sound = !self.mute;
+                if ui
+                    .checkbox(&mut sound, "Звук")
+                    .on_hover_text("Отклик лепки: шлепок, шорох, щелчок")
+                    .changed()
+                {
+                    self.mute = !sound;
+                }
+                ui.separator();
                 let dirty = if m.doc.dirty { " •" } else { "" };
                 ui.label(format!("{}{dirty}", m.name()))
                     .on_hover_text(m.path.display().to_string());
@@ -495,9 +535,12 @@ impl Ui {
         let count = m.doc.edits().len();
         let mut select = None;
         let mut hide = None;
+        let mut drop = None;
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show_rows(ui, ROW_HEIGHT, count, |ui, rows| {
+                // Строки на экране: где кончается каждая (куда можно бросить слой).
+                let mut seen: Vec<(usize, egui::Rect)> = Vec::new();
                 for i in rows {
                     let e = &m.doc.edits()[i];
                     ui.horizontal(|ui| {
@@ -516,19 +559,35 @@ impl Ui {
                             egui::RichText::new(text)
                         };
                         // Строка во всю ширину, текст слева (пустое место растёт справа).
-                        let row = ui.add(
-                            egui::Button::selectable(
-                                self.selected == Some(e.id),
-                                (text, egui::Atom::grow()),
+                        let row = ui
+                            .add(
+                                egui::Button::selectable(
+                                    self.selected == Some(e.id),
+                                    (text, egui::Atom::grow()),
+                                )
+                                .min_size(egui::vec2(ui.available_width(), 0.0)),
                             )
-                            .min_size(egui::vec2(ui.available_width(), 0.0)),
-                        );
+                            .interact(Sense::drag())
+                            .on_hover_text("Тяните, чтобы переставить");
                         if row.clicked() {
                             select = Some(e.id);
                         }
+                        if row.drag_started() {
+                            self.layer_drag = Some(e.id);
+                            select = Some(e.id);
+                        }
+                        seen.push((i, row.rect));
                     });
                 }
+                drop = self.drop_layer(ui, &seen, count);
             });
+        if let Some((id, slot)) = drop
+            && let Some(from) = m.doc.index_of(id)
+            && let Some(to) = drop_to(slot, from)
+            && m.apply(Command::Move { id, to }).is_ok()
+        {
+            self.sounds.push(Clay::Tick);
+        }
         if let Some(id) = select {
             self.selected = Some(id);
             self.name_edit = None;
@@ -556,32 +615,112 @@ impl Ui {
             return;
         }
         let d = ui.input(|i| i.pointer.delta());
-        ui.painter().text(
-            rect.left_top() + egui::vec2(12.0, 12.0),
-            egui::Align2::LEFT_TOP,
+        let hint = if g.by_drag {
+            format!("{}: Esc — отмена", g.kind.label())
+        } else {
             format!(
                 "{}: двигайте мышь, щелчок — готово, Esc — отмена",
                 g.kind.label()
-            ),
+            )
+        };
+        ui.painter().text(
+            rect.left_top() + egui::vec2(12.0, 12.0),
+            egui::Align2::LEFT_TOP,
+            hint,
             egui::FontId::proportional(16.0),
             Color32::WHITE,
         );
         if d != egui::Vec2::ZERO {
-            g.moved += glam::Vec2::new(d.x, d.y);
+            g.feed(glam::Vec2::new(d.x, d.y));
             let camera = orbit.camera();
             let at = glam::Vec3::from(position(&g.start).unwrap_or([0.0; 3])) + m.at.shift;
             let shape = g.shape(&camera, grab::per_point(&camera, at, rect.height()));
             let id = g.id;
             m.apply(Command::SetShape { id, shape }).ok();
         }
+        let by_drag = g.by_drag;
+        if by_drag {
+            if let Some(h) = self.handles(m, orbit, rect) {
+                h.paint(&ui.painter_at(rect), self.handle);
+            }
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        }
+        // Ручку ведут, пока держат кнопку; клавишей — до щелчка.
+        let done = match by_drag {
+            true => !ui.input(|i| i.pointer.primary_down()),
+            false => resp.clicked(),
+        };
         if resp.clicked_by(PointerButton::Secondary) {
             self.cancel_grab(m);
-        } else if resp.clicked() {
+        } else if done {
             self.finish_grab(m);
         }
     }
 
+    /// Ручки выбранного слоя на экране: есть, если слой выбран и у него есть место.
+    fn handles(&self, m: &Model, orbit: &Orbit, rect: egui::Rect) -> Option<Handles> {
+        let e = &m.doc.edits()[self.selected.and_then(|id| m.doc.index_of(id))?];
+        let at = glam::Vec3::from(position(&e.shape)?) + m.at.shift;
+        Handles::layout(&orbit.camera(), rect, at)
+    }
+
+    /// Взялись за ручку `which` (нажали в `press`, мышь уже ушла на `moved`): ведение,
+    /// пока держат кнопку. Всё ведение — одна отмена.
+    fn take_handle(
+        &mut self,
+        m: &mut Model,
+        h: &Handles,
+        which: Handle,
+        press: egui::Pos2,
+        moved: egui::Vec2,
+    ) {
+        let Some(e) = self
+            .selected
+            .and_then(|id| m.doc.index_of(id))
+            .map(|i| &m.doc.edits()[i])
+        else {
+            return;
+        };
+        let (kind, along) = h.grab_kind(which, press);
+        let mut g = Grab::by_handle(kind, e.id, e.shape.clone(), along);
+        // egui начинает перетаскивание, когда мышь уже чуть ушла: этот путь не теряется.
+        g.feed(glam::Vec2::new(moved.x, moved.y));
+        self.grab = Some(g);
+        self.handle = Some(which);
+        self.sounds.push(Clay::Tick);
+        m.doc.begin_group();
+    }
+
+    /// Слой, который тянут в списке: черта там, куда он встанет, и куда его бросили
+    /// (слой и новое место), когда кнопку отпустили. `seen` — строки на экране.
+    fn drop_layer(
+        &mut self,
+        ui: &egui::Ui,
+        seen: &[(usize, egui::Rect)],
+        count: usize,
+    ) -> Option<(u32, usize)> {
+        let id = self.layer_drag?;
+        let (pointer, down) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.primary_down()));
+        let slot = pointer.map(|p| drop_slot(seen, p.y, count));
+        if let (Some(slot), Some(first)) = (slot, seen.first()) {
+            let y = seen.iter().find(|(i, _)| *i == slot).map_or_else(
+                || seen.last().map_or(first.1.top(), |l| l.1.bottom()),
+                |r| r.1.top(),
+            );
+            let x = first.1.x_range();
+            ui.painter()
+                .hline(x, y, egui::Stroke::new(2.0, Color32::WHITE));
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        }
+        if down {
+            return None;
+        }
+        self.layer_drag = None;
+        Some((id, slot?))
+    }
+
     fn finish_grab(&mut self, m: &mut Model) {
+        self.handle = None;
         if self.grab.take().is_some() {
             m.doc.end_group();
         }
@@ -589,6 +728,7 @@ impl Ui {
 
     /// Отмена ведения: слой как был, в отмене ничего не остаётся.
     fn cancel_grab(&mut self, m: &mut Model) {
+        self.handle = None;
         if let Some(g) = self.grab.take() {
             m.apply(Command::SetShape {
                 id: g.id,
@@ -596,6 +736,18 @@ impl Ui {
             })
             .ok();
             m.doc.end_group();
+        }
+    }
+
+    fn undo(&mut self, m: &mut Model) {
+        if m.undo() {
+            self.sounds.push(Clay::Tick);
+        }
+    }
+
+    fn redo(&mut self, m: &mut Model) {
+        if m.redo() {
+            self.sounds.push(Clay::Tick);
         }
     }
 
@@ -737,6 +889,10 @@ impl Ui {
         if let Ok(id) = m.apply(Command::Insert { at: place, edit }) {
             self.selected = Some(id);
             self.name_edit = None;
+            self.sounds.push(match op {
+                EditOp::Add => Clay::Add,
+                EditOp::Cut | EditOp::Keep => Clay::Cut,
+            });
         }
     }
 
@@ -752,6 +908,7 @@ impl Ui {
     fn remove(&mut self, m: &mut Model, id: u32) {
         let i = m.doc.index_of(id);
         if m.apply(Command::Remove { id }).is_ok() {
+            self.sounds.push(Clay::Cut);
             // Выбор переходит на соседа.
             let edits = m.doc.edits();
             self.selected = i
@@ -1020,6 +1177,21 @@ impl Ui {
     }
 }
 
+/// Куда встанет слой, брошенный на высоте `y`: перед строкой с этим номером (`count` —
+/// в самый конец). `seen` — строки на экране сверху вниз.
+fn drop_slot(seen: &[(usize, egui::Rect)], y: f32, count: usize) -> usize {
+    seen.iter()
+        .find(|(_, r)| y < r.center().y)
+        .map_or_else(|| seen.last().map_or(count, |(i, _)| i + 1), |(i, _)| *i)
+}
+
+/// Новое место слоя с места `from`, брошенного перед строкой `slot` (после того, как он
+/// вынут из списка). Нет — слой остался, где был.
+fn drop_to(slot: usize, from: usize) -> Option<usize> {
+    let to = if slot > from { slot - 1 } else { slot };
+    (to != from).then_some(to)
+}
+
 /// Ряд чисел с подписями. Ответ — ответ поля, которое трогали, и поменялось ли значение.
 fn number_row(
     ui: &mut egui::Ui,
@@ -1274,5 +1446,148 @@ mod tests {
             }
             assert!(state.grab.is_none());
         }
+    }
+
+    /// Кадры интерфейса с мышью: `events` — события каждого кадра по порядку.
+    fn frames(
+        ctx: &egui::Context,
+        state: &mut Ui,
+        model: &mut Model,
+        orbit: &mut Orbit,
+        events: Vec<Vec<egui::Event>>,
+    ) {
+        let info = Info {
+            gpu_ms: None,
+            space_error: None,
+            message: None,
+        };
+        for (k, ev) in events.into_iter().enumerate() {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280.0, 800.0),
+                )),
+                time: Some(k as f64 * 0.05),
+                events: ev,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                state.draw(ui, Some(&mut *model), orbit, &info);
+            });
+            out.textures_delta.clear();
+        }
+    }
+
+    fn mouse_at(p: egui::Pos2) -> egui::Event {
+        egui::Event::PointerMoved(p)
+    }
+
+    fn button(p: egui::Pos2, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton {
+            pos: p,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        }
+    }
+
+    /// Мышью за стрелку X: слой едет вдоль X ровно настолько, насколько протянули стрелку,
+    /// камера не крутится, всё ведение — одна отмена, звучит щелчок.
+    #[test]
+    fn dragging_the_x_arrow_moves_the_layer_along_x() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../scenes/3d/models/кузница/ведро.rshape");
+        let mut m = Model::open(&path).unwrap();
+        let mut orbit = Orbit::fit(m.at.center, m.at.radius);
+        let ctx = egui::Context::default();
+        let mut state = Ui::default();
+        let e = m.doc.edits()[0].clone();
+        state.selected = Some(e.id);
+        frames(&ctx, &mut state, &mut m, &mut orbit, vec![vec![]]);
+        let view = state.viewport.unwrap();
+        let h = state.handles(&m, &orbit, view).expect("у слоя есть ручки");
+        let end = h.ends[0].expect("стрелка X видна");
+        let dir = (end - h.center).normalized();
+        let grip = h.center + (end - h.center) * 0.7;
+        assert_eq!(h.hit(grip), Some(Handle::Axis(0)));
+        let camera_before = orbit.camera();
+        let mut events = vec![vec![mouse_at(grip)], vec![button(grip, true)]];
+        for k in 1..=8 {
+            events.push(vec![mouse_at(grip + dir * (k as f32 * 5.0))]);
+        }
+        events.push(vec![button(grip + dir * 40.0, false)]);
+        events.push(vec![]);
+        frames(&ctx, &mut state, &mut m, &mut orbit, events);
+
+        assert!(state.grab.is_none(), "ручку отпустили — ведение кончилось");
+        let before = position(&e.shape).unwrap();
+        let after = position(&m.doc.edits()[0].shape).unwrap();
+        let expect = 40.0 / ((end - h.center).length() / h.length);
+        assert!(
+            (after[0] - before[0] - expect).abs() < expect * 0.05,
+            "сдвиг {} вместо {expect}",
+            after[0] - before[0]
+        );
+        assert!((after[1] - before[1]).abs() < 1e-5 && (after[2] - before[2]).abs() < 1e-5);
+        assert_eq!(orbit.camera().eye, camera_before.eye, "камера стоит");
+        assert!(state.sounds.contains(&Clay::Tick));
+        assert!(m.doc.undo());
+        assert_eq!(m.doc.edits()[0].shape, e.shape);
+        assert!(!m.doc.can_undo(), "всё ведение — одна отмена");
+    }
+
+    /// Щелчок по ручке не снимает выбор (щелчок мимо модели снял бы его).
+    #[test]
+    fn click_on_a_handle_keeps_the_selection() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../scenes/3d/models/кузница/ведро.rshape");
+        let mut m = Model::open(&path).unwrap();
+        let mut orbit = Orbit::fit(m.at.center, m.at.radius);
+        let ctx = egui::Context::default();
+        let mut state = Ui::default();
+        let id = m.doc.edits()[0].id;
+        state.selected = Some(id);
+        frames(&ctx, &mut state, &mut m, &mut orbit, vec![vec![]]);
+        let h = state.handles(&m, &orbit, state.viewport.unwrap()).unwrap();
+        let ring = h.center + egui::vec2(-1.0, 1.0).normalized() * crate::handles::RING;
+        assert_eq!(h.hit(ring), Some(Handle::Ring));
+        frames(
+            &ctx,
+            &mut state,
+            &mut m,
+            &mut orbit,
+            vec![
+                vec![mouse_at(ring)],
+                vec![button(ring, true)],
+                vec![button(ring, false)],
+                vec![],
+            ],
+        );
+        assert_eq!(state.selected, Some(id));
+        assert!(!m.doc.dirty);
+    }
+
+    #[test]
+    fn layer_drop_place() {
+        let rows: Vec<(usize, egui::Rect)> = (3..6)
+            .map(|i| {
+                let top = i as f32 * ROW_HEIGHT;
+                (
+                    i,
+                    egui::Rect::from_min_size(egui::pos2(0.0, top), egui::vec2(200.0, ROW_HEIGHT)),
+                )
+            })
+            .collect();
+        // Выше середины строки 3 — перед ней; между 4 и 5 — перед 5; ниже всех — после 5.
+        assert_eq!(drop_slot(&rows, 3.2 * ROW_HEIGHT, 10), 3);
+        assert_eq!(drop_slot(&rows, 4.8 * ROW_HEIGHT, 10), 5);
+        assert_eq!(drop_slot(&rows, 9.0 * ROW_HEIGHT, 10), 6);
+        assert_eq!(drop_slot(&[], 0.0, 10), 10);
+        // Слой 1 перед строкой 4 встаёт третьим (место 3), перед собой или после себя —
+        // никуда.
+        assert_eq!(drop_to(4, 1), Some(3));
+        assert_eq!(drop_to(0, 3), Some(0));
+        assert_eq!(drop_to(1, 1), None);
+        assert_eq!(drop_to(2, 1), None);
     }
 }

@@ -50,6 +50,8 @@ struct IsoClay {
     frames: u64,
     snapshot_requested: bool,
     error: Option<AppError>,
+    /// Отклик лепки (С.2ж). Нет звуковой карты — молчит.
+    audio: reyvec_audio::Audio,
 }
 
 pub fn run(config: Config) -> Result<(), AppError> {
@@ -93,6 +95,7 @@ pub fn run(config: Config) -> Result<(), AppError> {
         frames: 0,
         snapshot_requested: false,
         error: None,
+        audio: reyvec_audio::Audio::new(false),
     };
     event_loop
         .run_app(&mut app)
@@ -286,6 +289,12 @@ impl IsoClay {
             actions = ui.draw(root, model.as_mut(), orbit, &info);
         });
         state.handle_platform_output(&window, std::mem::take(&mut out.platform_output));
+        self.audio.poll();
+        for sound in self.ui.sounds.drain(..) {
+            if !self.ui.mute {
+                self.audio.play(reyvec_audio::Sound::Clay(sound), -6.0, 0.0);
+            }
+        }
         for a in actions {
             match a {
                 Action::Open(p) => self.switch_to(p),

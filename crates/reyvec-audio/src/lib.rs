@@ -41,6 +41,19 @@ pub enum Sound {
     Hurt,
     /// Удар тел (9.6): звук материала.
     Knock(Knock),
+    /// Отклик редактора моделей IsoClay (С.2ж): мягкие звуки лепки.
+    Clay(Clay),
+}
+
+/// Звуки лепки в редакторе моделей.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Clay {
+    /// Налепили кусок: мягкий шлепок.
+    Add,
+    /// Вырезали: короткий шорох стеки.
+    Cut,
+    /// Отмена, выбор, щелчок ручки: тихий щелчок.
+    Tick,
 }
 
 /// Как звучит удар: материал звонче из двух ударившихся.
@@ -263,6 +276,7 @@ impl Audio {
             Sound::Pickup => bank.pickup.clone(),
             Sound::Hurt => bank.hurt.clone(),
             Sound::Knock(k) => bank.knocks[k as usize].clone(),
+            Sound::Clay(c) => bank.clay[c as usize].clone(),
         };
         self.next_id += 1;
         let sent = commands.send(Command::Play {

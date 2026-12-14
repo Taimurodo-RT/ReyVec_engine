@@ -131,12 +131,18 @@ impl Model {
         r
     }
 
-    pub fn undo(&mut self) {
-        self.changed |= self.doc.undo();
+    /// Отменить; ответ — было ли что отменять.
+    pub fn undo(&mut self) -> bool {
+        let done = self.doc.undo();
+        self.changed |= done;
+        done
     }
 
-    pub fn redo(&mut self) {
-        self.changed |= self.doc.redo();
+    /// Повторить отменённое; ответ — было ли что повторять.
+    pub fn redo(&mut self) -> bool {
+        let done = self.doc.redo();
+        self.changed |= done;
+        done
     }
 
     /// Пересчитать цену и место (место — только по просьбе, чтобы модель не прыгала).

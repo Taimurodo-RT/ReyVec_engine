@@ -6,6 +6,7 @@ mod app;
 mod colors;
 mod fields;
 mod grab;
+mod handles;
 mod model;
 mod stand;
 mod ui;

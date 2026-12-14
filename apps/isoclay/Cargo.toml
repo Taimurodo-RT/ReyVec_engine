@@ -20,6 +20,8 @@ ron.workspace = true
 tracing.workspace = true
 winit.workspace = true
 reyvec-app.workspace = true
+# Отклик лепки: шлепок, шорох, щелчок (С.2ж).
+reyvec-audio.workspace = true
 reyvec-gpu.workspace = true
 reyvec-sdf.workspace = true
 # Документ модели: стопка правок, команды, отмена, запись файла (С.1б).
