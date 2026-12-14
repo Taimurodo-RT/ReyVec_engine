@@ -995,6 +995,7 @@ version = "0.1.0"
 dependencies = [
  "dlg-build",
  "dlg-core",
+ "dlg-lang",
  "dlg-types",
  "ron",
  "serde",

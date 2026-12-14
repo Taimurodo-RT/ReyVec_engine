@@ -2269,7 +2269,7 @@ fn live_talk_reads_and_sets_story_vars() {
     t = run(&mut w, t, 0.1);
     t = grab(&mut w, t);
     let first = live_line(&w).expect("Фрол заговорил");
-    assert!(first.text.contains("Волки"), "{}", first.text);
+    assert!(first.text.contains("волки"), "{}", first.text);
     lock_story(&s).say("возьмусь");
     run(&mut w, t, 0.05);
     assert_eq!(

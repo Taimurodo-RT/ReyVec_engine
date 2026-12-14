@@ -25,7 +25,7 @@ fn elder_wolves_scene() {
     let mut b = Bench::demo(7);
     let (c, t) = b.talk("demo.elder");
     let s = text(&t);
-    assert!(s.contains("Волки на пастбище"), "{s}");
+    assert!(s.contains("волки на пастбище"), "{s}");
     let t = b.say(c, "где волки?");
     assert!(text(&t).contains("Охотник наш их выследил"), "{}", text(&t));
     let t = b.say(c, "возьмусь");

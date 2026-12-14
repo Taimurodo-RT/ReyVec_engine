@@ -5,6 +5,8 @@
 //! переменные, обязательства). Так проверяется главный принцип: мир меняет
 //! только игра, модуль лишь предлагает эффекты.
 
+pub mod corpus;
+pub mod review;
 pub mod synthetic;
 
 use std::collections::BTreeMap;
