@@ -19,3 +19,13 @@ Thumbs.db
 
 # Резервные копии редактора: прежний вид файлов после перевода версий, копии проекта
 .backups/
+
+# IsoClay: копия модели до первой записи, замок и черновик для «Форм» (С.3а)
+*.rshape.bak
+*.shape.ron.bak
+*.rshape.lock
+*.shape.ron.lock
+*.rshape.live
+*.shape.ron.live
+*.lock.tmp
+*.live.tmp
