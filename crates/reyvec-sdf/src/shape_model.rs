@@ -272,11 +272,12 @@ impl<'a> Resolver<'a> {
         Ok(b)
     }
 
-    /// Файл модели: читается один раз, его материалы дописываются в список сцены.
+    /// Файл модели: читается один раз, его материалы дописываются в список сцены. Пока
+    /// модель правят в IsoClay, читается её живой черновик (С.3а, [`crate::model_live`]).
     fn read(&mut self, name: &str) -> Result<&(Shape3, Vec<ModelParam>), String> {
         if !self.read.contains_key(name) {
             let path = model_path(&self.dir, name)?;
-            let text = std::fs::read_to_string(&path)
+            let text = crate::model_live::read_model_text(&path)
                 .map_err(|e| format!("модель «{name}»: не прочитать {}: {e}", path.display()))?;
             let file = ModelFile::parse(&text).map_err(|e| format!("модель «{name}»: {e}"))?;
             self.files.push(path);
