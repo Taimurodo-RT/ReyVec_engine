@@ -976,6 +976,15 @@ fn start_talk(world: &World, dialog: &str) {
     }
 }
 
+/// Диалог сюжета уже начинался в этой игре (`story.seen`).
+fn talked(world: &World, dialog: &str) -> bool {
+    world
+        .resource::<ScriptRes>()
+        .scripts
+        .story()
+        .is_some_and(|h| lock_story(h).state.talked.contains(dialog))
+}
+
 /// Разговоры предметов (Л.4) — на диалоги, которые есть в сюжете.
 pub(super) fn check_talkers(world: &mut World) -> Result<(), SceneError> {
     let mut q = world.query::<(Option<&Name>, &Talker)>();
@@ -1018,13 +1027,23 @@ pub(super) fn talk_by_key(world: &mut World) {
     else {
         return;
     };
-    let mut q = world.query_filtered::<(&Talker, &TouchArea, &GlobalPlacement), Without<Hidden>>();
-    if let Some(dialog) = q
+    let mut q = world.query_filtered::<(
+        &Talker,
+        Option<&super::speak::Speaker>,
+        &TouchArea,
+        &GlobalPlacement,
+    ), Without<Hidden>>();
+    if let Some((dialog, speaker)) = q
         .iter(world)
-        .find(|(_, a, g)| area_in(g, a.0, a.1).overlaps(&hero))
-        .map(|(t, _, _)| t.0.clone())
+        .find(|(_, _, a, g)| area_in(g, a.0, a.1).overlaps(&hero))
+        .map(|(t, s, _, _)| (t.0.clone(), s.map(|s| s.0.clone())))
     {
-        start_talk(world, &dialog);
+        // Оба пути у одного жителя: авторский диалог `talk` звучит, пока его не слышали
+        // (или сюжет сменил его на новый), дальше по E — живой разговор `speak`.
+        match speaker {
+            Some(who) if talked(world, &dialog) => super::speak::start(world, &who),
+            _ => start_talk(world, &dialog),
+        }
         return;
     }
     // Живой разговор (Рч.2): житель диалоговой системы рядом.
