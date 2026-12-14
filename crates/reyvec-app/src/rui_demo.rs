@@ -383,6 +383,15 @@ impl Page {
             return;
         }
         self.checked = Instant::now();
+        // Дочитанное при рисовании (свой эффект букв, вставки из реплик) — тоже под
+        // слежкой (проверки на ПК, А.11).
+        if let Some(s) = self.host.as_ref().map(ScreenHost::ui) {
+            for f in s.files() {
+                if !self.watched.iter().any(|(p, _)| p == f) {
+                    self.watched.push((f.clone(), modified(f)));
+                }
+            }
+        }
         let changed = self
             .watched
             .iter()

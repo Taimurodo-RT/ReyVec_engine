@@ -210,7 +210,6 @@ mod tests {
         let lens = Lens {
             scale: 2.5,
             pan: egui::vec2(-130.0, 70.0),
-            ..Lens::default()
         };
         let mut out = UiDraw::default();
         lens.apply(&draw, 1.5, &mut out);

@@ -1106,13 +1106,17 @@ impl UiScreen {
         let id = image::intern(path);
         let lower = path.to_ascii_lowercase();
         let vector = lower.ends_with(".svg");
+        let file = reyvec_files::path_of(Some(dir), path);
         if self.images.contains_key(&id)
             || self.vectors.contains_key(&id)
             || self.effects.contains_key(&id)
         {
+            // Взято у прежней сборки (`share_with`): файл всё равно в списке слежки.
+            if !self.files.contains(&file) {
+                self.files.push(file);
+            }
             return Ok(());
         }
-        let file = reyvec_files::path_of(Some(dir), path);
         let bytes = std::fs::read(&file).map_err(|e| read_error(path, &file, &e));
         let read = if lower.ends_with(".slang") {
             bytes.and_then(|b| {
@@ -6642,6 +6646,24 @@ mod tests {
             QuadKind::Glyph { effect: Some(_), grow, .. } if grow > 0.0
         )));
         assert!(ui.advance(0.1), "эффект идёт по времени — кадр новый");
+        // А.11: файл эффекта под слежкой, его правка доходит до новой сборки экрана.
+        let watched = |ui: &UiScreen| ui.files().iter().any(|f| f.ends_with("fx/blesk.slang"));
+        assert!(watched(&ui));
+        std::fs::write(
+            dir.join("fx/blesk.slang"),
+            "float4 letter(float4 c, float2 p, float i, float t) { return c * 0.5; }",
+        )
+        .unwrap();
+        let before = Before {
+            old: Some(&mut ui),
+            ..Before::default()
+        };
+        let mut again = UiScreen::load_before(&dir, "s.rui", None, before).unwrap();
+        again.draw([1920.0, 1080.0]);
+        let d = again.draw([1920.0, 1080.0]).clone();
+        assert_eq!(d.effects.len(), 1);
+        assert!(d.effects[0].source.contains("0.5"), "новый текст эффекта");
+        assert!(watched(&again), "и после перезагрузки под слежкой");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
