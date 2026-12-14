@@ -143,6 +143,12 @@ pub(crate) struct SpaceField {
     pub last_bricks: usize,
     /// Дальние пробы затенения в углах берут число поля (7.10г, настройка в панели).
     pub ao_from_field: bool,
+    /// Замер пересчёта (IsoClay, С.0г): кубики у этого шара (середина, радиус)
+    /// пересчитываются каждый кадр, как будто предмет в нём сдвинулся.
+    pub stress: Option<(glam::Vec3, f32)>,
+    /// Кубиков с формами рядом (не пустых) в последнем кадре; считается только при
+    /// [`SpaceField::stress`].
+    pub last_busy: usize,
 }
 
 impl SpaceField {
@@ -159,6 +165,8 @@ impl SpaceField {
             enabled: false,
             last_bricks: 0,
             ao_from_field: true,
+            stress: None,
+            last_busy: 0,
         }
     }
 
@@ -230,10 +238,13 @@ impl SpaceField {
                 }
             }
         }
-        let changed = self
+        let mut changed = self
             .previous
             .as_ref()
             .and_then(|before| changed_bounds(before, &programs));
+        if let (Some(c), Some(s)) = (changed.as_mut(), self.stress) {
+            c.push(s);
+        }
         let jobs = match &changed {
             Some(c) => self.window.plan(eye, c, false),
             None => self.window.plan(eye, &[], true),
@@ -271,6 +282,13 @@ impl SpaceField {
         res.write_buffer(id, 0, &bytes);
         self.previous = Some(programs);
         self.last_bricks = jobs.len();
+        self.last_busy = match (&self.stress, &self.previous) {
+            (Some(_), Some(programs)) => jobs
+                .iter()
+                .filter(|j| !brick_objects(programs, j).is_empty())
+                .count(),
+            _ => 0,
+        };
         let field_buffer = self.buffer?;
         self.copies = std::sync::Arc::new(brick_copies(&jobs, self.window.size));
         Some(FieldFrame {

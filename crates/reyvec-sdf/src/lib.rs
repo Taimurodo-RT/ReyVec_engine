@@ -22,6 +22,7 @@ pub mod material_file;
 pub mod mesh3d;
 pub mod mesh_simplify;
 pub mod model3d;
+pub mod model_bricks;
 pub mod profile2d;
 pub mod shape3d;
 pub mod shape_mesh;

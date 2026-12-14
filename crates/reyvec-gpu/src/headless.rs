@@ -1027,6 +1027,78 @@ pub(crate) mod tests {
         assert_eq!(size % BRICK, 0);
     }
 
+    /// Пересчёт кубиков поля на видеокарте у модели IsoClay из сгустков (С.0г, деревце
+    /// из 310 правок деталями) совпадает с процессором — тот же проход, которым замер
+    /// стенда меряет «мкс на кубик».
+    #[test]
+    #[ignore = "нужен драйвер Vulkan"]
+    fn baked_field_matches_cpu_on_bench_model() {
+        use reyvec_sdf::field3d::{FIELD_LEVELS, band, level_step, round_half, solid_distance};
+        let options = GpuOptions {
+            validation: true,
+            gpu: None,
+        };
+        let text = r#"(format: "reyvec-space", version: 1,
+            camera: Some((eye: (1.6, 1.4, 1.8), look_at: (0.0, 1.0, 0.0))),
+            materials: [(name: "м", color: (0.5, 0.5, 0.5))],
+            objects: [(name: "растение", material: "м", shape: Use(model: "bench/растение"))])"#;
+        let dir = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+        let scene = HeadlessScene {
+            width: 160,
+            height: 90,
+            time: 0.0,
+            shader_error: false,
+            scene: DemoScene::Space,
+            msaa: Msaa::Off,
+            perceptual_edges: false,
+            fill: crate::FillMode::default(),
+            zoom: false,
+            files: crate::UserFiles {
+                space: Some(text.into()),
+                space_dir: Some(dir.clone()),
+                ..Default::default()
+            },
+        };
+        let errors = validation_error_count();
+        let img = render_headless(&options, &scene).expect("кадр без окна");
+        assert_eq!(validation_error_count(), errors, "ошибки проверки Vulkan");
+        let field = img.field.expect("поле считалось");
+        let frame = reyvec_space::SpaceScene::parse_in(text, Some(&dir))
+            .unwrap()
+            .frame(0.0);
+        let programs = crate::space::field_programs(&frame);
+        assert!(
+            programs.len() > 8,
+            "деревце делится на детали: {}",
+            programs.len()
+        );
+        let size = field.window.size;
+        let mut seed = 7u32;
+        let mut rnd = |n: i32| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            (seed % n as u32) as i32
+        };
+        let mut near_surface = 0;
+        for _ in 0..40000 {
+            let level = rnd(2) as usize % FIELD_LEVELS;
+            let w = field.window.corners[level] + glam::IVec3::new(rnd(size), rnd(size), rnd(size));
+            let step = level_step(level);
+            let b = band(level);
+            let cpu = round_half(solid_distance(&programs, w.as_vec3() * step, b).clamp(-b, b));
+            let gpu = field.value(level, w);
+            assert!(
+                (cpu - gpu).abs() <= 1e-3 + cpu.abs() / 1024.0,
+                "слой {level}, точка {w}: процессор {cpu}, видеокарта {gpu}"
+            );
+            if cpu.abs() < b {
+                near_surface += 1;
+            }
+        }
+        assert!(near_surface > 200, "точек у поверхности: {near_surface}");
+    }
+
     thread_local! {
         /// Кадр без запечённого поля (для сравнения с кадром с полем).
         /// Экран интерфейса игры (.rui) поверх кадра (И.1).
