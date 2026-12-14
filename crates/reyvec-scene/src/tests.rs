@@ -3338,6 +3338,11 @@ fn coin_is_taken_once_and_stays_taken_after_load() {
     );
     let mut w = world(&text);
     let mut t = steps(&mut w, 0, 20);
+    assert_eq!(
+        w.snapshot().coins,
+        [0, 1],
+        "на уровне одна монета, не взята"
+    );
     w.set_input(InputFrame::new(&[Right], &[Right]));
     let (mut pickups, mut seen) = (0, 0);
     for _ in 0..60 {
@@ -3350,6 +3355,7 @@ fn coin_is_taken_once_and_stays_taken_after_load() {
         }
     }
     assert_eq!(pickups, 1, "монета подобрана один раз");
+    assert_eq!(w.snapshot().coins, [1, 1], "счёт монет уровня");
     let coin = w.find("монета").unwrap();
     assert!(w.world_mut().get::<crate::world::Hidden>(coin).is_some());
     // Сохранение и загрузка в новый мир того же уровня: монета так и спрятана.
@@ -3361,9 +3367,10 @@ fn coin_is_taken_once_and_stays_taken_after_load() {
         w2.world_mut().get::<crate::world::Hidden>(coin).is_some(),
         "монета вернулась после загрузки"
     );
-    // Монета — не ключ.
+    // Монета — не ключ; счёт монет уровня пережил загрузку.
     steps(&mut w2, 0, 1);
     assert_eq!(w2.snapshot().player.unwrap().keys, 0);
+    assert_eq!(w2.snapshot().coins, [1, 1]);
 }
 
 /// Дм.4: падающая платформа дрожит под героем, падает вместе с ним и потом
@@ -3620,6 +3627,10 @@ fn demo_levels_can_be_walked_through() {
                 (feet(n, 0.3), 0.05, 0.0, "выход или флажок")
             } else if n.key || n.talk.is_some() {
                 (feet(n, 0.0), tuning.jump * 0.8, 0.0, "ключ или собеседник")
+            } else if n.coin && n.props.contains_key("secret") {
+                // Тайник (Дм.8р): полка выше обычного прыжка, берётся двойным.
+                let side = agent.reach(0.0).unwrap() * 0.5;
+                (feet(n, 0.0), tuning.jump * 1.9, side, "монета тайника")
             } else if n.coin {
                 let side = agent.reach(0.0).unwrap() * 0.5;
                 (feet(n, 0.0), tuning.jump * 1.6, side, "монета")
@@ -3955,12 +3966,12 @@ fn demo_forge_boss_wakes_fights_and_opens_the_grate() {
     for n in file
         .nodes
         .iter()
-        .filter(|n| n.dummy.is_some() && n.name != "хозяин горна")
+        .filter(|n| n.dummy.is_some() && n.name != "Хозяин горна")
     {
         let e = w.find(&n.name).unwrap();
         w.world_mut().despawn(e);
     }
-    let boss = w.find("хозяин горна").unwrap();
+    let boss = w.find("Хозяин горна").unwrap();
     let grate = w.find("решётка к мастеру").unwrap();
     let hero = w.find("герой").unwrap();
     let boss_x = |w: &mut SceneWorld| {
@@ -3979,14 +3990,14 @@ fn demo_forge_boss_wakes_fights_and_opens_the_grate() {
     };
     let home = boss_x(&mut w);
     // Герой далеко — спит.
-    put_hero(&mut w, 23.0);
+    put_hero(&mut w, home - 4.2);
     let mut t = steps(&mut w, 0, 180);
     assert!((boss_x(&mut w) - home).abs() < 0.05, "проснулся без героя");
     // Герой в зале — бегает и ранит.
     let hp = w.snapshot().player.unwrap().hp;
     let mut far: f64 = 0.0;
     for _ in 0..300 {
-        put_hero(&mut w, 25.4);
+        put_hero(&mut w, home - 1.8);
         t = steps(&mut w, t, 1);
         far = far.max((boss_x(&mut w) - home).abs());
         let snap = w.snapshot();
@@ -3997,6 +4008,10 @@ fn demo_forge_boss_wakes_fights_and_opens_the_grate() {
         w.snapshot().player.unwrap().hp < hp,
         "хозяин ни разу не ранил героя"
     );
+    // Хозяин уровня в снимке (Дм.8): имя и здоровье для большой полоски.
+    let view = w.snapshot().boss.expect("хозяина нет в снимке");
+    assert_eq!(view.name, "Хозяин горна");
+    assert_eq!(view.target.max_hp, 8);
     // Разбит — решётка поднимается.
     let grate_y = |w: &mut SceneWorld| w.world_mut().get::<Placement>(grate).unwrap().at[1];
     let closed = grate_y(&mut w);
@@ -4005,9 +4020,10 @@ fn demo_forge_boss_wakes_fights_and_opens_the_grate() {
         .unwrap()
         .dummy
         .hurt(1000, [0.0, 0.0]);
-    put_hero(&mut w, 23.0);
+    put_hero(&mut w, home - 4.2);
     t = steps(&mut w, t, 120);
     assert!(grate_y(&mut w) > closed + 1.0, "решётка не открылась");
+    assert!(w.snapshot().boss.is_none(), "разбитый хозяин в снимке");
     // И не появляется снова (обычные враги демо — через 60 с).
     steps(&mut w, t, 70 * 60);
     let alive = w
@@ -4083,4 +4099,59 @@ fn demo_details_make_sounds() {
         }
     }
     assert_eq!(wood, [false, true], "скрип, потом треск с обломками");
+}
+
+/// Дм.8р: тайник Опушки берётся двойным прыжком сбоку, а одним — нет. Герой стоит
+/// левее полки: прыжок и вправо; на высоте — второй прыжок; монеты тайника взяты.
+#[test]
+fn demo_secret_shelf_needs_a_double_jump() {
+    use reyvec_game::{Action, InputFrame};
+    let dir = std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../games/demo/scenes"
+    ));
+    let text = std::fs::read_to_string(dir.join("les-1.rscene")).unwrap();
+    let file = SceneFile::parse_in(&text, Some(dir)).unwrap();
+    let secret: Vec<&NodeDesc> = file
+        .nodes
+        .iter()
+        .filter(|n| n.coin && n.props.contains_key("secret"))
+        .collect();
+    assert_eq!(secret.len(), 3, "в тайнике три монеты");
+    let shelf_x = secret.iter().map(|n| n.at.0).sum::<f64>() / 3.0;
+    let run = |double: bool| {
+        let mut lib = library();
+        let mut w = SceneWorld::new(&file, &mut lib, &mut ShapeCache::new()).unwrap();
+        for n in file.nodes.iter().filter(|n| n.dummy.is_some()) {
+            let e = w.find(&n.name).unwrap();
+            w.world_mut().despawn(e);
+        }
+        let hero = w.find("герой").unwrap();
+        w.world_mut()
+            .get_mut::<crate::world::Player>(hero)
+            .unwrap()
+            .body = reyvec_game::Body::new([shelf_x - 0.75, -0.64]);
+        let mut t = steps(&mut w, 0, 30);
+        w.set_input(InputFrame::new(&[], &[Action::Jump]));
+        t = steps(&mut w, t, 1);
+        w.set_input(InputFrame::new(&[Action::Jump, Action::Right], &[]));
+        t = steps(&mut w, t, 18);
+        if double {
+            w.set_input(InputFrame::new(&[Action::Right], &[Action::Jump]));
+            t = steps(&mut w, t, 1);
+        }
+        w.set_input(InputFrame::new(&[Action::Jump, Action::Right], &[]));
+        t = steps(&mut w, t, 30);
+        w.set_input(InputFrame::new(&[], &[]));
+        steps(&mut w, t, 60);
+        secret
+            .iter()
+            .filter(|n| {
+                let e = w.find(&n.name).unwrap();
+                w.world_mut().get::<crate::world::Hidden>(e).is_some()
+            })
+            .count()
+    };
+    assert_eq!(run(false), 0, "тайник взят одним прыжком");
+    assert!(run(true) >= 2, "двойным прыжком тайник не взять");
 }

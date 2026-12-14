@@ -496,11 +496,7 @@ pub(crate) fn burst(event: &reyvec_frame::GameEvent, seed: u64) -> Vec<Particle>
             }
         }
         // Взмах слышно, но пыли он не поднимает; число урона рисует интерфейс.
-        E::Swing { .. }
-        | E::Damage { .. }
-        | E::Zone { .. }
-        | E::Sound { .. }
-        | E::Checkpoint { .. } => {}
+        E::Swing { .. } | E::Damage { .. } | E::Zone { .. } | E::Sound { .. } => {}
         // Отклик скрипта (9.10): частицы того же события игры, если он их просит.
         E::Cue { burst: wanted, .. } => {
             return if wanted {
@@ -537,6 +533,27 @@ pub(crate) fn burst(event: &reyvec_frame::GameEvent, seed: u64) -> Vec<Particle>
                 let mut d = dust(at, v, &mut r);
                 d.gravity = 0.1;
                 out.push(d);
+            }
+        }
+        E::Checkpoint { at } => {
+            // Контрольная точка (Дм.8): фонтан тёплых искр вверх из середины флажка,
+            // падают дугами и гаснут дольше блёсток монеты.
+            for _ in 0..28 {
+                let angle = r.range(0.35, std::f32::consts::PI - 0.35);
+                let speed = r.range(0.9, 1.8);
+                let life = r.range(0.6, 1.1);
+                out.push(Particle {
+                    pos: at,
+                    vel: [speed * angle.cos() * 0.6, speed * angle.sin()],
+                    life,
+                    max_life: life,
+                    size: r.range(0.012, 0.022),
+                    gravity: 1.2,
+                    color: [3.6, 1.6, 0.5, 1.0],
+                    drag: 1.2,
+                    bounce: 0.3,
+                    flags: PARTICLE_COLLIDE | PARTICLE_SHRINK | PARTICLE_GLOW,
+                });
             }
         }
         E::Pickup { at } => {
@@ -928,6 +945,10 @@ mod tests {
             1,
         );
         assert!(hard.len() > soft.len(), "сильнее упал — больше пыли");
+        // Контрольная точка (Дм.8): фонтан светящихся искр вверх.
+        let flag = burst(&GameEvent::Checkpoint { at: [0.0, 0.0] }, 5);
+        assert!(flag.len() >= 20);
+        assert!(flag.iter().all(|p| p.vel[1] > 0.0 && p.color[0] > 1.0));
         // Удары материалов: металл искрит ярче белого, резина ничего не роняет.
         let knock = |material, speed| {
             burst(

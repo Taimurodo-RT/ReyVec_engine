@@ -626,6 +626,16 @@ impl WindowRenderer {
         self.demo.as_ref().map_or(&[], Demo::file_targets)
     }
 
+    /// Хозяин уровня сцены из файла (Дм.8), если он цел.
+    pub fn file_boss(&self) -> Option<&reyvec_frame::BossView> {
+        self.demo.as_ref().and_then(Demo::file_boss)
+    }
+
+    /// Монеты уровня сцены из файла (Дм.8): взято и всего.
+    pub fn file_coins(&self) -> [u32; 2] {
+        self.demo.as_ref().map_or([0, 0], Demo::file_coins)
+    }
+
     /// Файлы звука сцены из файла (Зв.1).
     pub fn file_sounds(&self) -> std::sync::Arc<Vec<String>> {
         self.demo
