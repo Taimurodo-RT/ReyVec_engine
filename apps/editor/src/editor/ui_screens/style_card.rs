@@ -259,6 +259,19 @@ impl<'a> Card<'a> {
         }
     }
 
+    /// Подпись, как [`Self::label`], с подсказкой при наведении.
+    pub(super) fn label_tip(ui: &mut Ui, text: &str, tip: &str) {
+        ui.allocate_ui_with_layout(
+            vec2(LABEL_W, 22.0),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.set_min_width(LABEL_W);
+                ui.add(egui::Label::new(RichText::new(text).color(MUTED)).truncate())
+                    .on_hover_text(tip);
+            },
+        );
+    }
+
     /// Подпись слева от поля: прижата влево, одна ширина у всех (СП.1).
     pub(super) fn label(ui: &mut Ui, text: &str) {
         ui.allocate_ui_with_layout(
@@ -761,7 +774,9 @@ impl UiScreens {
                 if literal {
                     let now = screen.text_inside(&path).unwrap_or_default();
                     ui.horizontal(|ui| {
-                        Card::label(ui, "Разметка");
+                        // Вся справка по тегам — подсказкой у слова (ошибка тега теперь
+                        // короткая, А.4).
+                        Card::label_tip(ui, "Разметка", reyvec_text::markup::HELP);
                         let pick = open
                             .text_pick
                             .as_ref()
@@ -793,7 +808,7 @@ impl UiScreens {
                                 wrap(format!("{{{tag}}}"), &format!("{{/{tag}}}"));
                             }
                         }
-                        if let Some(hex) = Card::color_button(ui, None) {
+                        if let Some(hex) = markup_color(ui) {
                             wrap(format!("{{color={hex}}}"), "{/color}");
                         }
                     });
@@ -2138,6 +2153,61 @@ fn font_choices(
     (names, unfit)
 }
 
+/// Готовые цвета для `{color=…}` в «Разметке».
+const MARKUP_COLORS: &[&str] = &[
+    "#F5A54A", "#E5484D", "#46A758", "#3E8EED", "#8E4EC6", "#FFD60A", "#FFFFFF", "#9BA1A6",
+];
+
+/// Цвет для `{color=…}` (проверки на ПК, А.4): раньше кружок без своего цвета
+/// сбрасывался каждый кадр в прозрачный чёрный, и в текст уходил `#000000`. Теперь —
+/// меню: готовые цвета щелчком и свой цвет, который помнится, с кнопкой «Применить».
+fn markup_color(ui: &mut Ui) -> Option<String> {
+    let id = egui::Id::unique("ui-markup-color");
+    let mut out = None;
+    ui.menu_button(
+        RichText::new("●▾").color(Color32::from_rgb(0xF5, 0xA5, 0x4A)),
+        |ui| {
+            ui.label(RichText::new("Цвет выделенного").small().color(MUTED));
+            ui.horizontal_wrapped(|ui| {
+                for hex in MARKUP_COLORS {
+                    let v = u32::from_str_radix(&hex[1..], 16).unwrap_or(0x808080);
+                    let [_, r, g, b] = v.to_be_bytes();
+                    let c = Color32::from_rgb(r, g, b);
+                    let (rect, r) = ui.allocate_exact_size(vec2(20.0, 20.0), egui::Sense::click());
+                    ui.painter().rect_filled(rect, 4.0, c);
+                    if r.on_hover_text(*hex).clicked() {
+                        out = Some((*hex).to_owned());
+                        ui.close();
+                    }
+                }
+            });
+            ui.separator();
+            let mut c = ui
+                .data(|d| d.get_temp::<Color32>(id))
+                .unwrap_or(Color32::from_rgb(0xF5, 0xA5, 0x4A));
+            ui.horizontal(|ui| {
+                ui.label("Свой");
+                if egui::color_picker::color_edit_button_srgba(
+                    ui,
+                    &mut c,
+                    egui::color_picker::Alpha::OnlyBlend,
+                )
+                .changed()
+                {
+                    ui.data_mut(|d| d.insert_temp(id, c));
+                }
+                if ui.button("Применить").clicked() {
+                    out = Some(reyvec_ui::edit::hex(c.to_srgba_unmultiplied()));
+                    ui.close();
+                }
+            });
+        },
+    )
+    .response
+    .on_hover_text("Цвет: {color=#…}…{/color} вокруг выделенного в поле выше");
+    out
+}
+
 /// Имя значка кнопки `Button(…, icon: "…")`: первый значок внутри неё.
 fn button_icon(el: &Element) -> Option<String> {
     el.children.iter().find_map(|c| match &c.kind {
@@ -2663,6 +2733,12 @@ mod tests {
         bot.click("Ж");
         bot.settle();
         assert!(!read().contains("{b}"), "{}", read());
+        // А.4: свой цвет из меню «●▾» доходит до файла (раньше уходил #000000).
+        bot.click("●▾");
+        bot.settle();
+        bot.click("Применить");
+        bot.settle();
+        assert!(read().contains("{color=#F5A54A}"), "{}", read());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
