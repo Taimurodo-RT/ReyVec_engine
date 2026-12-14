@@ -1852,6 +1852,53 @@ fn npc_talks_by_key_nearby_and_by_wire_from_a_zone() {
     assert!(talking(&w), "зона «порог» сказала кузнецу «заговорить»");
 }
 
+/// Два пути диалогов (решение 0027): игра на одних диалогах сюжета работает без набора
+/// «Речи» и не собирает его вовсе.
+#[test]
+fn story_dialogs_alone_need_no_speech_set() {
+    let npc = r##"(name: "кузнец", at: (-0.6, -0.6), touch: (0.5, 0.6), talk: "test.privet")"##;
+    let dir = talk_dir("alone");
+    assert!(!dir.join("dialog").exists());
+    let mut w = scene_in(&dir, npc, &[]);
+    assert!(!w.speech_loaded(), "без жителей с speak «Речь» не грузится");
+    let t = run(&mut w, 0.0, 0.3);
+    stand(&mut w, -0.6, 1.0);
+    let t = run(&mut w, t, 0.1);
+    grab(&mut w, t);
+    assert!(talking(&w), "диалог сюжета идёт как раньше");
+    assert!(!w.speech_loaded());
+}
+
+/// Один житель, оба пути: сначала авторский диалог `talk`, а когда его уже слышали —
+/// живой разговор `speak` из знаний.
+#[test]
+fn villager_with_talk_and_speak_plays_the_scene_first() {
+    let npc = r##"(name: "Бран", at: (-0.6, -0.6), touch: (0.5, 0.6), talk: "test.privet",
+            speak: "demo.guard")"##;
+    let dir = talk_dir("both");
+    let mut w = scene_in(&dir, npc, &[]);
+    assert!(w.speech_loaded());
+    let mut t = run(&mut w, 0.0, 0.3);
+    stand(&mut w, -0.6, 1.0);
+    t = run(&mut w, t, 0.1);
+    t = grab(&mut w, t);
+    let s = w.story().unwrap();
+    assert!(
+        talking(&w) && !lock_story(&s).live(),
+        "сначала диалог сюжета"
+    );
+    // Пролистать до конца: «Привет!» и конец.
+    for _ in 0..4 {
+        lock_story(&s).answer = Some(Answer::Next);
+        t = run(&mut w, t, 0.05);
+    }
+    assert!(!lock_story(&s).busy(), "диалог сюжета кончился");
+    t = run(&mut w, t, 0.3);
+    grab(&mut w, t);
+    assert!(lock_story(&s).live(), "второй раз — живой разговор");
+    assert_eq!(live_line(&w).unwrap().who, "demo.guard");
+}
+
 #[test]
 fn talk_names_mistakes() {
     let e = scene(r##"(name: "кузнец", talk: "test.privet")"##)
