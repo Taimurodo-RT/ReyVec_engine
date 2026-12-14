@@ -761,6 +761,12 @@ impl WindowRenderer {
         self.demo.as_ref().is_some_and(|d| d.space_triangles())
     }
 
+    /// Сетки форм для режима «треугольники» построены и не строятся заново (замер
+    /// IsoClay, С.0, ждёт их, прежде чем считать кадры).
+    pub fn space_meshes_ready(&self) -> bool {
+        self.demo.as_ref().is_some_and(|d| d.space_meshes_ready())
+    }
+
     /// Сглаживание 3D по картинке вместо лучей краёв (8.12а).
     pub fn post_aa(&self) -> bool {
         self.demo.as_ref().is_some_and(|d| d.post_aa())

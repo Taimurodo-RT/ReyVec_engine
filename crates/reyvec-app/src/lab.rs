@@ -21,4 +21,8 @@ pub trait Lab {
     fn bench_text(&self) -> Option<String>;
     /// Замер идёт (кнопка на панели недоступна).
     fn bench_running(&self) -> bool;
+    /// Замер, начатый из командной строки, кончился: закрыть окно (замер IsoClay, С.0).
+    fn wants_close(&self) -> bool {
+        false
+    }
 }

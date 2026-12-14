@@ -1,0 +1,35 @@
+// Бочка: тело из двух конусов, клёпки — вырезы по кругу, обручи — торы.
+// Тестовый набор IsoClay, этап С.0 (docs/roadmap/isoclay.md): простая, гладкий; правок 20, примитивов 20.
+// Файл собран скриптом scenes/3d/modeller-bench.py — правь скрипт, а не файл.
+// Своя работа, CC0.
+(
+    format: "reyvec-shape",
+    version: 1,
+    materials: [
+        (name: "дерево", color: "#7a5230"),
+        (name: "железо", color: "#3b3e44"),
+    ],
+    shape: Union(shapes: [
+Paint(material: 0, shape: Subtract(smooth: 0.004, base: Union(smooth: 0.040, shapes: [
+Move(at: (0.0, 0.225, 0.0), shape: Cone(height: 0.450, bottom: 0.300, top: 0.360, round: 0.010)),
+Move(at: (0.0, 0.675, 0.0), shape: Cone(height: 0.450, bottom: 0.360, top: 0.300, round: 0.010))]), cut: [
+Move(at: (0.0, 0.890, 0.0), shape: Cylinder(height: 0.060, radius: 0.270)),
+Move(at: (0.0, 0.450, 0.360), turn: (90.000, 0.0, 0.0), shape: Cylinder(height: 0.080, radius: 0.025)),
+Move(at: (0.0, 0.450, 0.360), shape: Box(size: (0.012, 0.864, 0.030))),
+Move(at: (0.180, 0.450, 0.312), turn: (0.0, 30.000, 0.0), shape: Box(size: (0.012, 0.864, 0.030))),
+Move(at: (0.312, 0.450, 0.180), turn: (0.0, 60.000, 0.0), shape: Box(size: (0.012, 0.864, 0.030))),
+Move(at: (0.360, 0.450, 0.0), turn: (0.0, 90.000, 0.0), shape: Box(size: (0.012, 0.864, 0.030))),
+Move(at: (0.312, 0.450, -0.180), turn: (0.0, 120.000, 0.0), shape: Box(size: (0.012, 0.864, 0.030))),
+Move(at: (0.180, 0.450, -0.312), turn: (0.0, 150.000, 0.0), shape: Box(size: (0.012, 0.864, 0.030))),
+Move(at: (0.0, 0.450, -0.360), turn: (0.0, 180.000, 0.0), shape: Box(size: (0.012, 0.864, 0.030))),
+Move(at: (-0.180, 0.450, -0.312), turn: (0.0, 210.000, 0.0), shape: Box(size: (0.012, 0.864, 0.030))),
+Move(at: (-0.312, 0.450, -0.180), turn: (0.0, 240.000, 0.0), shape: Box(size: (0.012, 0.864, 0.030))),
+Move(at: (-0.360, 0.450, 0.0), turn: (0.0, 270.000, 0.0), shape: Box(size: (0.012, 0.864, 0.030))),
+Move(at: (-0.312, 0.450, 0.180), turn: (0.0, 300.000, 0.0), shape: Box(size: (0.012, 0.864, 0.030))),
+Move(at: (-0.180, 0.450, 0.312), turn: (0.0, 330.000, 0.0), shape: Box(size: (0.012, 0.864, 0.030)))])),
+Paint(material: 1, shape: Union(shapes: [
+Move(at: (0.0, 0.080, 0.0), shape: Torus(radius: 0.315, thickness: 0.012)),
+Move(at: (0.0, 0.300, 0.0), shape: Torus(radius: 0.344, thickness: 0.012)),
+Move(at: (0.0, 0.600, 0.0), shape: Torus(radius: 0.344, thickness: 0.012)),
+Move(at: (0.0, 0.820, 0.0), shape: Torus(radius: 0.315, thickness: 0.012))]))]),
+)

@@ -34,6 +34,7 @@
 | `--svg <файл>`, `--motif <файл>` | эталоны `svg-msaa4`, `motif-2.5s` | ✓ CI |
 | `--frames <N>`, `--seconds <S>` | CI (окно закрывается само) | ✓ CI |
 | `--report <файл>`, `--maximized`, `zamer.bat` | Замер Дм.0: строка с обычным, 1 % худших и худшим кадром | ждёт ПК |
+| `--isoclay-bench <файл>`, `zamer-isoclay.bat` | Замер стенда IsoClay (С.0): таблица 15 моделей × 4 режима | тест хода замера, прогон в контейнере; ждёт ПК |
 | `--snapshot <файл.png>` с `--time`, `--size`, `--level-view sdf/field/triangles` | CI (кадры `hills`, `valley`) | ✓ CI |
 | `--version`, `--help` | тест | ✓ CI |
 | `update.bat`, `run.bat`, `scripts/*.ps1` | CI (проверка скрипта обновления), ПК | ✓ CI; ПК 04.12 |

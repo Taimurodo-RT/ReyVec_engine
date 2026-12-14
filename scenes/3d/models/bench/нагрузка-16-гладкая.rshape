@@ -1,0 +1,30 @@
+// Нагрузочная модель: 16 правок, 1 сгустков по 16 правок на оболочке-яйце.
+// Тестовый набор IsoClay, этап С.0 (docs/roadmap/isoclay.md): нагрузка, гладкий; правок 16, примитивов 16.
+// Файл собран скриптом scenes/3d/modeller-bench.py — правь скрипт, а не файл.
+// Своя работа, CC0.
+(
+    format: "reyvec-shape",
+    version: 1,
+    materials: [
+        (name: "охра", color: "#c08a3e"),
+        (name: "сизый", color: "#5d7891"),
+        (name: "мох", color: "#6f8f4e"),
+    ],
+    shape: Paint(material: 0, shape: Subtract(smooth: 0.050, base: Union(smooth: 0.125, shapes: [
+Move(at: (0.0, 0.375, 0.0), shape: Sphere(radius: 0.350)),
+Move(at: (-0.150, 0.375, -0.167), shape: Sphere(radius: 0.158)),
+Move(at: (0.247, 0.375, -0.028), shape: Sphere(radius: 0.200)),
+Move(at: (0.215, 0.375, -0.063), shape: Sphere(radius: 0.169)),
+Move(at: (-0.060, 0.375, 0.225), shape: Sphere(radius: 0.159)),
+Move(at: (0.172, 0.375, 0.104), shape: Sphere(radius: 0.159)),
+Move(at: (0.015, 0.375, 0.254), shape: Sphere(radius: 0.159)),
+Move(at: (-0.082, 0.375, -0.269), shape: Sphere(radius: 0.180)),
+Move(at: (-0.014, 0.508, 0.113), turn: (109.255, -171.737, 0.0), shape: Capsule(height: 0.300, radius: 0.070)),
+Move(at: (0.095, 0.364, 0.147), turn: (29.150, 28.637, 0.0), shape: Capsule(height: 0.300, radius: 0.070)),
+Move(at: (0.151, 0.320, -0.070), turn: (71.938, 142.481, 0.0), shape: Capsule(height: 0.300, radius: 0.070)),
+Move(at: (0.088, 0.383, 0.151), turn: (121.077, -131.555, 0.0), shape: Capsule(height: 0.300, radius: 0.070))]), cut: [
+Move(at: (0.086, 0.682, 0.071), shape: Sphere(radius: 0.090)),
+Move(at: (-0.051, 0.722, 0.060), shape: Sphere(radius: 0.090)),
+Move(at: (-0.076, 0.703, 0.061), shape: Sphere(radius: 0.090)),
+Move(at: (-0.122, 0.625, -0.028), shape: Sphere(radius: 0.090))])),
+)
