@@ -112,6 +112,13 @@ pub fn check_free(model: &Path, pid: u32) -> Result<(), Busy> {
     }
 }
 
+/// Файл черновика модели (`стеллаж.rshape.live`): его появление, правка и удаление —
+/// правка модели для тех, кто следит за папкой (сцена перечитывается).
+pub fn is_live_file(name: &str) -> bool {
+    name.strip_suffix(".live")
+        .is_some_and(crate::shape_model::is_model_file)
+}
+
 /// Файл модели для чтения: черновик, если модель правят в IsoClay, иначе сам файл.
 pub fn read_model_text(model: &Path) -> std::io::Result<String> {
     match read_live(model) {
@@ -137,6 +144,14 @@ pub fn watch_stamp(model: &Path) -> (Option<SystemTime>, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_files_are_recognised() {
+        assert!(is_live_file("стеллаж.rshape.live"));
+        assert!(is_live_file("старая.shape.ron.live"));
+        assert!(!is_live_file("стеллаж.rshape.lock"));
+        assert!(!is_live_file("заметки.live"));
+    }
 
     #[test]
     fn paths_sit_beside_the_model() {

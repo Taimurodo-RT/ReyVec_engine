@@ -607,6 +607,42 @@ fn watcher_with_models_sees_model_saves() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Мост с IsoClay (С.3б): черновик модели появился, поменялся или пропал — сцена 3D
+/// перечитывается; обновление замка (раз в 3 с) сцену не трогает.
+#[test]
+fn watcher_with_models_sees_live_drafts() {
+    let dir = std::env::temp_dir().join(format!("reyvec-live-watch-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("models")).unwrap();
+    let path = dir.join("space.rspace");
+    std::fs::write(&path, "текст сцены").unwrap();
+    let model = dir.join("models").join("бочка.rshape");
+    std::fs::write(&model, "модель").unwrap();
+    let mut watcher = SceneWatcher::with_models(&path).unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(watcher.poll().is_none());
+    let wait = |w: &mut SceneWatcher, what: &str| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(t) = w.poll() {
+                break t.unwrap();
+            }
+            assert!(Instant::now() < deadline, "{what} не замечено");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let lock = reyvec_sdf::model_live::lock_path(&model);
+    let live = reyvec_sdf::model_live::live_path(&model);
+    std::fs::write(&lock, "замок").unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(watcher.poll().is_none(), "замок — не правка модели");
+    std::fs::write(&live, "черновик").unwrap();
+    assert_eq!(wait(&mut watcher, "появление черновика"), "текст сцены");
+    std::fs::remove_file(&live).unwrap();
+    wait(&mut watcher, "удаление черновика");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn world(text: &str) -> SceneWorld {
     let file = SceneFile::parse(text).unwrap();
     let mut lib = library();
