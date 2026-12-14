@@ -1,6 +1,6 @@
 ﻿# Замер стенда IsoClay (этап С.0, docs/roadmap/isoclay.md): открывает сцену
 # scenes\3d\modeller-bench.rspace на выбранной видеокарте; песочница сама ставит камеру у
-# каждой из 15 моделей с четырёх точек, в четырёх режимах, и дописывает таблицу в файл
+# каждой из 15 моделей с четырёх точек, в пяти режимах, и дописывает таблицу в файл
 # dist\zamer-isoclay-*.txt. Окно закрывается само.
 # Запуск: zamer-isoclay.bat (RTX 5080), zamer-isoclay.bat -Gpu radeon.
 # Во время замера ничего не нажимай и не трогай мышь.
@@ -30,7 +30,7 @@ if (Test-Path $versionFile) {
 }
 
 Set-Location $Root
-Write-Host "Меряю стенд IsoClay: 15 моделей, 4 точки, 4 режима (несколько минут)..." -ForegroundColor Cyan
+Write-Host "Меряю стенд IsoClay: 15 моделей, 4 точки, 5 режимов (несколько минут)..." -ForegroundColor Cyan
 & $exe --gpu $Gpu --no-vsync --no-tracy --no-hot-reload --maximized `
     --space-file (Join-Path $Root "scenes\3d\modeller-bench.rspace") `
     --isoclay-bench $out --report $out
