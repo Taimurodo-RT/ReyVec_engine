@@ -5645,21 +5645,23 @@ impl GlyphLayer {
 /// Слои под буквами снизу вверх: свечение, тень, обводки от толстой к тонкой.
 fn text_layers(fx: &model::TextFx, opacity: f32) -> Vec<GlyphLayer> {
     let mut layers = Vec::new();
+    // Свечение и тень начинаются от края самой толстой обводки: иначе обводка
+    // закрывает их собой (проверки на ПК, А.2 — свечения под обводкой не было видно).
+    let outer = fx.outlines[0].map_or(0.0, |(_, w)| w);
     if let Some((c, size)) = fx.glow {
         layers.push(GlyphLayer {
             color: faded(c, opacity),
             offset: [0.0; 2],
-            grow: 0.0,
+            grow: outer,
             soft: size,
         });
     }
     if let Some(sh) = fx.shadow {
         // Тень повторяет обводку: под толстой обводкой тень тоже толстая.
-        let grow = fx.outlines[0].map_or(0.0, |(_, w)| w);
         layers.push(GlyphLayer {
             color: faded(sh.color, opacity),
             offset: sh.offset,
-            grow,
+            grow: outer,
             soft: sh.blur,
         });
     }
@@ -7653,6 +7655,35 @@ mod tests {
             .unwrap()
             .to_string();
         assert!(e.contains(".follow(enemy)"), "{e}");
+    }
+
+    /// А.2: свечение начинается снаружи обводки и видно из-под неё.
+    #[test]
+    fn glow_starts_outside_the_outline() {
+        let mut ui = UiScreen::parse(
+            r##"screen S { Text("Т").font(120).text_outline(#000000, 12).text_glow(#F5A54A, 30) }"##,
+        )
+        .unwrap();
+        let mut layers: Vec<(f32, f32)> = ui
+            .draw([1920.0, 1080.0])
+            .quads
+            .iter()
+            .filter_map(|q| match q.kind {
+                QuadKind::Glyph { grow, soft, .. } => Some((grow, soft)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(layers.len(), 3, "свечение, обводка, буква");
+        let letter = layers.pop().unwrap();
+        let outline = layers.pop().unwrap();
+        let glow = layers.pop().unwrap();
+        assert_eq!(letter, (0.0, 0.0));
+        assert!(outline.0 > 0.0 && outline.1 == 0.0, "{outline:?}");
+        assert!(
+            (glow.0 - outline.0).abs() < 1e-4,
+            "свечение — от края обводки: {glow:?}"
+        );
+        assert!(glow.1 > 0.5, "и выходит за неё: {glow:?}");
     }
 
     #[test]
