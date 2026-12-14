@@ -253,7 +253,8 @@ pub struct Dummy {
     pub flash: f64,
     /// Разбит: сколько секунд до появления снова (0 — цел).
     pub broken: f64,
-    /// Через сколько секунд разбитый появляется снова.
+    /// Через сколько секунд разбитый появляется снова; 0 — не появляется (Дм.8е: хозяин
+    /// уровня разбит насовсем).
     pub respawn: f64,
     /// На сколько сдвинулся за последний шаг (для толчка героя).
     pub moved: [f64; 2],
@@ -384,7 +385,7 @@ impl Dummy {
     /// `blocked` — место появления занято (там герой): ждать, пока освободится.
     pub fn tick(&mut self, dt: f64, blocked: impl FnOnce(Aabb) -> bool) {
         self.flash = (self.flash - dt).max(0.0);
-        if self.broken > 0.0 {
+        if self.broken > 0.0 && self.respawn > 0.0 {
             self.broken -= dt;
             if self.broken <= 0.0 {
                 let at = Aabb::around(self.spawn, self.tuning.half());
@@ -406,6 +407,21 @@ mod tests {
     use super::*;
 
     const TOL: f64 = 3.0 * crate::space::SKIN;
+
+    /// Дм.8е: `respawn` 0 — разбитый остаётся разбитым, сколько ни жди.
+    #[test]
+    fn dummy_without_respawn_stays_broken() {
+        let mut d = Dummy::new([0.0, 0.0], [0.2, 0.2], 1, 0.0);
+        assert!(d.hurt(1, [0.0, 0.0]));
+        for _ in 0..600 {
+            d.tick(0.1, |_| false);
+        }
+        assert!(!d.alive());
+        let mut back = Dummy::new([0.0, 0.0], [0.2, 0.2], 1, 0.5);
+        back.hurt(1, [0.0, 0.0]);
+        back.tick(0.6, |_| false);
+        assert!(back.alive(), "с respawn появляется снова");
+    }
 
     fn floor() -> Vec<Collider> {
         vec![

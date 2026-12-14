@@ -331,11 +331,12 @@ impl Spawner<'_> {
                 e.insert(super::details::Lock { center, half });
             }
         }
-        if n.key {
+        if n.key || n.coin {
             let (center, half) = super::props::touch_box(n);
+            let coin = n.coin;
             self.world
                 .entity_mut(me)
-                .insert((super::details::KeyItem { center, half }, Dynamic));
+                .insert((super::details::KeyItem { center, half, coin }, Dynamic));
         }
         if let Some(c) = n.crumble {
             self.world
@@ -417,6 +418,11 @@ impl Spawner<'_> {
         }
         if n.props.get("hidden").and_then(crate::Prop::flag) == Some(true) {
             self.world.entity_mut(me).insert((Hidden, Dynamic));
+        }
+        if let Some((x, y)) = n.parallax {
+            self.world
+                .entity_mut(me)
+                .insert(Parallax([x as f32, y as f32]));
         }
         if let Some(z) = &n.zone {
             let index = self.zones;

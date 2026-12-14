@@ -99,6 +99,7 @@ fn shiny(shape: &Shape3, outer: Option<u32>, materials: &[Material3]) -> bool {
         | Shape3::Animate { shape, .. }
         | Shape3::Mirror { shape, .. }
         | Shape3::Repeat { shape, .. } => shiny(shape, outer, materials),
+        Shape3::Stack { edits } => edits.iter().any(|e| shiny(&e.shape, outer, materials)),
         _ => materials
             .get(outer.unwrap_or(0) as usize)
             .is_some_and(|m| m.shine > 0.0),

@@ -484,6 +484,9 @@ fn run(
     if world.is_part() {
         recorder.break_off(crate::replay::PART_OF_WORLD);
     }
+    // Запись пройденного уровня (Дт.7): герой дошёл до выхода, запись кончилась там, а мир
+    // сменился следующим уровнем. «запись» после перехода кладёт её.
+    let mut passed: Option<crate::replay::ReplayFile> = None;
     // Последний шаг, сигналы которого уже в журнале (отладочный показ).
     let mut logged = 0u64;
     while !shared.stop.load(Ordering::Relaxed) {
@@ -500,6 +503,15 @@ fn run(
                 Command::Replace(mut new, keep, level) => {
                     let heroes = world.heroes();
                     let carry = world.carry();
+                    if matches!(keep, Keep::Carry) && recorder.ended().is_some() {
+                        // Без имени уровня (сцена открыта не из проекта) запись не найдёт
+                        // свою сцену — не храним.
+                        passed = (!levels.level().is_empty())
+                            .then(|| recorder.finish(levels.level(), &mut world).ok())
+                            .flatten();
+                    } else if matches!(keep, Keep::Nothing) {
+                        passed = None;
+                    }
                     match keep {
                         Keep::Bodies => {}
                         Keep::Nothing => levels.fresh(&level),
@@ -522,7 +534,14 @@ fn run(
                         }
                         Keep::Carry => {
                             world.set_carry(&carry);
-                            recorder.break_off("переход на другой уровень");
+                            // Этот уровень начался не с файла (герой принёс здоровье и
+                            // пришёл к двери): его запись не повторится. Прошлый уровень,
+                            // если запись дошла до выхода, лежит в `passed`.
+                            recorder =
+                                crate::replay::Recorder::new(start + step_index as f64 * step);
+                            recorder.break_off(
+                                "герой пришёл с другого уровня; запись этого уровня — открыть его заново (N)",
+                            );
                         }
                         Keep::Nothing => {
                             recorder =
@@ -559,6 +578,7 @@ fn run(
                             world.continue_from(start + step_index as f64 * step);
                             recorder =
                                 crate::replay::Recorder::new(start + step_index as f64 * step);
+                            passed = None;
                             for note in &notes {
                                 tracing::warn!("Загрузка игры: {note}");
                             }
@@ -582,7 +602,11 @@ fn run(
                     changed = true;
                 }
                 Command::Replay(path, scene, reply) => {
-                    let _ = reply.send(replay_to(&recorder, &mut world, &path, &scene));
+                    let file = match &passed {
+                        Some(file) if recorder.is_broken() => Ok(file.clone()),
+                        _ => recorder.finish(&scene, &mut world),
+                    };
+                    let _ = reply.send(file.and_then(|f| replay_to(&f, &path)));
                 }
             }
         }
@@ -650,6 +674,7 @@ fn run(
         }
         step_index += 1;
         world.update_at(start + step_index as f64 * step);
+        recorder.observe(&mut world);
         let mail = world.take_shape_mail();
         if !mail.is_empty() {
             shared.mail.lock().expect("почта фигур").append(mail);
@@ -721,20 +746,20 @@ fn save_to(world: &mut SceneWorld, path: &std::path::Path, scene: &str) -> Resul
 }
 
 /// Пишет запись игры в файл (Дт.2).
-fn replay_to(
-    recorder: &crate::replay::Recorder,
-    world: &mut SceneWorld,
-    path: &std::path::Path,
-    scene: &str,
-) -> Result<String, String> {
-    let file = recorder.finish(scene, world)?;
+fn replay_to(file: &crate::replay::ReplayFile, path: &std::path::Path) -> Result<String, String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("не создать {}: {e}", dir.display()))?;
     }
     std::fs::write(path, file.to_text())
         .map_err(|e| format!("не записать {}: {e}", path.display()))?;
+    let end = file
+        .outcome
+        .as_ref()
+        .and_then(|o| o.travel.as_ref())
+        .map(|t| format!(", «{}» до: {}", file.scene, t.title()))
+        .unwrap_or_default();
     Ok(format!(
-        "запись: {} шагов ({:.0} с) — {}",
+        "запись: {} шагов ({:.0} с){end} — {}",
         file.steps,
         file.steps as f64 * STEP.as_secs_f64(),
         path.display()

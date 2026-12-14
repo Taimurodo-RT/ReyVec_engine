@@ -9,7 +9,8 @@
 //! Флаги:
 //! - `--list-gpus`: показать видеокарты и выйти;
 //! - `--repeat-check`: проверка повтора мира без окна (Дт.1) и выход;
-//! - `--replay <файл>`: проиграть запись игры без окна (Дт.2) и выйти;
+//! - `--replay <файл или папка>`: проиграть запись игры без окна (Дт.2) и сверить итог —
+//!   тест из записи (Дт.7) — и выйти;
 //! - `--video <файл>`: проверить ролик AV1 без окна (Вд.1): сведения, скорость распаковки,
 //!   кадр из середины в PNG — и выйти;
 //! - `--gpu <номер или часть названия>`: выбрать видеокарту, например `--gpu radeon`;
@@ -51,6 +52,7 @@
 use std::process::ExitCode;
 
 mod field_bench;
+mod isoclay_bench;
 mod lab;
 mod video_check;
 
@@ -64,8 +66,9 @@ const HELP: &str = "\
   --list-gpus            показать видеокарты и выйти
   --repeat-check         без окна: 8 сцен по 10 секунд игры дважды, совпадает ли мир
                          до бита и с эталоном (проверка повтора), и выйти
-  --replay <файл>        без окна: проиграть запись игры (.rreplay, консоль «запись»),
-                         совпал ли мир в конце, и выйти
+  --replay <файл|папка>  без окна: проиграть запись игры (.rreplay, консоль «запись»),
+                         проходится ли она (тот же выход, герой жив) и совпал ли мир
+                         до бита; папка — все записи в ней (games\\demo\\tests\\replays)
   --video <файл>         без окна: проверить ролик AV1 (.webm, .mp4): размер, длина,
                          успевает ли процессор распаковывать вживую, кадр из середины
                          в snapshots (пример: --video assets\\video\\proba-1080.webm), и выйти
@@ -114,6 +117,10 @@ const HELP: &str = "\
   --maximized            открыть окно развёрнутым на весь экран
   --report <файл.txt>    при закрытии дописать в файл строку замера: сцена, видеокарта,
                          средний FPS, обычный, 1 % худших и худший кадр (так работает zamer.bat)
+  --isoclay-bench <файл.txt>  замер стенда IsoClay (этап С.0) вместе с --space-file
+                         scenes\\3d\\modeller-bench.rspace: камера сама обходит модели,
+                         таблица дописывается в файл, окно закрывается (так работает
+                         zamer-isoclay.bat)
   --snapshot <файл.png>  без окна: нарисовать кадр и сохранить в PNG
   --time <S>             для --snapshot: момент сцены в секундах (по умолчанию 0)
   --size <ШxВ>           для --snapshot: размер картинки (по умолчанию 1280x720)
@@ -140,6 +147,7 @@ struct Args {
     no_menu: bool,
     validation: bool,
     report: Option<String>,
+    isoclay_bench: Option<String>,
     maximized: bool,
     frames: Option<u64>,
     seconds: Option<f64>,
@@ -238,6 +246,12 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             }
             "--report" => {
                 out.report = Some(it.next().ok_or("после --report нужен путь к файлу")?);
+            }
+            "--isoclay-bench" => {
+                out.isoclay_bench = Some(
+                    it.next()
+                        .ok_or("после --isoclay-bench нужен путь к файлу")?,
+                );
             }
             "--scene-file" => {
                 out.scene_file = Some(
@@ -362,8 +376,8 @@ fn user_file(
     }
 }
 
-/// Запись игры (Дт.2): проигрывает файл без окна на сцене из `scenes/` и сверяет мир в
-/// конце с записанным.
+/// Запись игры (Дт.2) и тест из записи (Дт.7): проигрывает файл без окна и сверяет итог —
+/// куда герой ушёл и жив ли он, — и мир до бита. Папка — все записи `.rreplay` в ней.
 fn replay(path: &std::path::Path) -> ExitCode {
     let Some(dir) = project_file("scenes/first-room.rscene")
         .as_deref()
@@ -373,27 +387,63 @@ fn replay(path: &std::path::Path) -> ExitCode {
         println!("Папка scenes не найдена: запусти из папки движка (run.bat --replay файл).");
         return ExitCode::FAILURE;
     };
-    println!("Проигрываю запись {} …", path.display());
-    match reyvec_app::replay::play_file(path, &dir) {
-        Ok(p) if p.matches => {
-            println!(
-                "Итог: {} шагов ({:.0} с игры), мир в конце совпал до бита.",
-                p.steps,
-                p.steps as f64 / 60.0
-            );
-            ExitCode::SUCCESS
+    let files = if path.is_dir() {
+        reyvec_app::replay::replays_in(path)
+    } else {
+        vec![path.to_path_buf()]
+    };
+    if files.is_empty() {
+        println!("В папке {} нет записей .rreplay.", path.display());
+        return ExitCode::FAILURE;
+    }
+    let mut failed = 0;
+    for file in &files {
+        println!("Проигрываю запись {} …", file.display());
+        match reyvec_app::replay::play_file(file, &dir) {
+            Ok(p) => {
+                let end = match &p.outcome.travel {
+                    Some(t) => format!("герой дошёл: {}", t.title()),
+                    None => "герой остался на уровне".to_owned(),
+                };
+                let life = if p.outcome.alive {
+                    "жив"
+                } else {
+                    "погиб"
+                };
+                let bits = if p.matches {
+                    "мир совпал до бита"
+                } else {
+                    "мир не до бита (другой ПК или поменялся уровень)"
+                };
+                println!(
+                    "  {} шагов ({:.0} с игры): {end}, {life}; {bits}.",
+                    p.steps,
+                    p.steps as f64 / 60.0
+                );
+                if p.passed() {
+                    println!("  Итог: проходит.");
+                } else {
+                    failed += 1;
+                    for problem in &p.problems {
+                        println!("  НЕ ПРОХОДИТ: {problem}");
+                    }
+                }
+            }
+            Err(e) => {
+                failed += 1;
+                println!("  Ошибка: {e}");
+            }
         }
-        Ok(p) => {
-            println!(
-                "Итог: {} шагов, мир в конце РАЗОШЁЛСЯ с записанным (отпечаток {:016x}). Пришли этот текст и файл записи Claude.",
-                p.steps, p.fingerprint
-            );
-            ExitCode::FAILURE
-        }
-        Err(e) => {
-            println!("Ошибка: {e}");
-            ExitCode::FAILURE
-        }
+    }
+    if failed == 0 {
+        println!("Все записи проходятся ({}).", files.len());
+        ExitCode::SUCCESS
+    } else {
+        println!(
+            "Не проходятся: {failed} из {}. Пришли этот текст и файлы записей Claude.",
+            files.len()
+        );
+        ExitCode::FAILURE
     }
 }
 
@@ -774,9 +824,20 @@ pub(crate) fn run(player: bool) -> ExitCode {
         max_seconds: args.seconds,
         maximized: args.maximized,
         player,
+        talk_pauses_world: project.as_ref().is_some_and(|p| p.talk_pauses_world),
     };
 
-    let result = reyvec_app::run_with(config, Some(Box::new(lab::SandboxLab::default())));
+    if args.isoclay_bench.is_some() && args.space_file.is_none() {
+        tracing::error!(
+            "--isoclay-bench меряет стенд: нужен ещё --space-file scenes\\3d\\modeller-bench.rspace"
+        );
+        return ExitCode::FAILURE;
+    }
+    let lab = match args.isoclay_bench.clone() {
+        Some(path) => lab::SandboxLab::with_isoclay_bench(path),
+        None => lab::SandboxLab::default(),
+    };
+    let result = reyvec_app::run_with(config, Some(Box::new(lab)));
     let errors = reyvec_app::validation_error_count();
     match result {
         Ok(summary) => {
@@ -854,6 +915,14 @@ mod tests {
     #[test]
     fn empty_args() {
         assert_eq!(parse(""), Ok(Args::default()));
+    }
+
+    #[test]
+    fn isoclay_bench_flag() {
+        let a = parse("--isoclay-bench dist/iso.txt --space-file scenes/3d/modeller-bench.rspace")
+            .unwrap();
+        assert_eq!(a.isoclay_bench.as_deref(), Some("dist/iso.txt"));
+        assert!(parse("--isoclay-bench").is_err());
     }
 
     #[test]

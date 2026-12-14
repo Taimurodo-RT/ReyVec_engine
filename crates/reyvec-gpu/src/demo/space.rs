@@ -92,6 +92,13 @@ impl Demo {
         self.space3d.space_triangles
     }
 
+    /// Сетки форм построены, новая постройка не идёт и не ждёт запуска.
+    pub fn space_meshes_ready(&self) -> bool {
+        self.space3d.space_meshes.is_some()
+            && self.space3d.space_meshes_job.is_none()
+            && !self.space3d.space_meshes_stale
+    }
+
     /// Включает и выключает режим «треугольники» со следующего кадра.
     pub fn set_space_triangles(&mut self, on: bool) {
         self.space3d.space_triangles = on;
@@ -535,6 +542,20 @@ impl Demo {
         self.space3d.space_field.enabled = on;
         self.space3d.space_field.window.reset();
         self.space3d.space_field.skip();
+    }
+
+    /// Замер пересчёта поля (IsoClay, С.0г): кубики у шара пересчитываются каждый кадр.
+    pub fn set_space_field_stress(&mut self, sphere: Option<(glam::Vec3, f32)>) {
+        self.space3d.space_field.stress = sphere;
+    }
+
+    /// Кубиков поля в последнем кадре: всего и с формами рядом (второе — только при
+    /// замере пересчёта).
+    pub fn space_field_bricks(&self) -> (usize, usize) {
+        (
+            self.space3d.space_field.last_bricks,
+            self.space3d.space_field.last_busy,
+        )
     }
 
     /// Затенение в углах из поля (7.10г): включено ли и можно ли (поле включено).

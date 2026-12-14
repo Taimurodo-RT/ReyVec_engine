@@ -37,6 +37,7 @@
 | Этап 10: вода и земля | [roadmap/etap-10-voda.md](roadmap/etap-10-voda.md) |
 | Редактор | [roadmap/redaktor.md](roadmap/redaktor.md) |
 | Модели форм | [roadmap/modeli.md](roadmap/modeli.md) |
+| IsoClay: редактор SDF-моделей (С) | [roadmap/isoclay.md](roadmap/isoclay.md) |
 | Интерфейс игры | [roadmap/interfeys.md](roadmap/interfeys.md) |
 | Редактор: вкладка «Данные» | [roadmap/dannye.md](roadmap/dannye.md) |
 | Разделение движка на системы (Д) | [roadmap/razdelenie.md](roadmap/razdelenie.md) |
@@ -45,6 +46,7 @@
 | Видео: ролики AV1 (Вд) | [roadmap/video.md](roadmap/video.md) |
 | Демо-платформер (Дм) — главная цель | [roadmap/demo.md](roadmap/demo.md) |
 | Текст: разметка, шрифты, печать, эффекты (ТК) | [roadmap/tekst.md](roadmap/tekst.md) |
+| После демо: идеи «режима бога» (тесты из записей, заметки на карте, инспектор «почему»…) | [roadmap/posle-demo.md](roadmap/posle-demo.md) |
 | Речь: диалоговая система с живыми NPC (Рч) | [roadmap/rech.md](roadmap/rech.md) |
 
 Новое направление — новый файл в `docs/roadmap/` и строка здесь. Этот файл правится только при смене статуса этапа в таблице выше.

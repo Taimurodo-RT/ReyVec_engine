@@ -22,13 +22,16 @@ pub mod material_file;
 pub mod mesh3d;
 pub mod mesh_simplify;
 pub mod model3d;
+pub mod model_bricks;
 pub mod profile2d;
 pub mod shape3d;
 pub mod shape_mesh;
 pub mod shape_model;
 pub mod shape_param;
+#[cfg(test)]
+mod stack_tests;
 pub use camera3d::{Camera3D, FlyInput, Projection};
-pub use shape3d::{Lamp3, Material3, Program, Shape3};
+pub use shape3d::{Edit, EditOp, Lamp3, Material3, Program, Shape3};
 
 /// Точка или вектор на плоскости. Y смотрит вверх (соглашение движка).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

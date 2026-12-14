@@ -438,6 +438,18 @@ pub struct NodeDesc {
     /// (`door` с `needs_key: true`) открывается, когда герой с ключом её коснётся.
     #[serde(default)]
     pub key: bool,
+    /// Монета (Дм.8б): герой подбирает касанием — предмет прячется, монета в счёт
+    /// (событие `Pickup`). Спрятанная монета в сохранении: после гибели и «Продолжить»
+    /// подобранные до флажка не возвращаются.
+    #[serde(default)]
+    pub coin: bool,
+    /// Дальность (Дм.8ж, параллакс): какую долю движения камеры повторяет предмет с детьми,
+    /// по x и y. `(1, 1)` — как все (нет поля — так же), `(0, 0)` — стоит на экране,
+    /// `(0.3, 0.9)` — далёкие горы. Только для декораций: твёрдого, героя и врагов у
+    /// такого предмета быть не может — касания считаются по месту в мире, а нарисован он
+    /// в другом месте.
+    #[serde(default)]
+    pub parallax: Option<P>,
     /// Падающая платформа (Дм.4): герой встал на её твёрдое — через `after` секунд она
     /// дрожит и падает, через `back` секунд после падения появляется снова на месте.
     #[serde(default)]
@@ -1105,6 +1117,8 @@ impl BodyDesc {
 pub struct DummyDesc {
     pub size: P,
     pub hp: u32,
+    /// Через сколько секунд разбитый появляется снова (0,1–60); 0 — не появляется
+    /// (хозяин уровня, Дм.8е).
     pub respawn: f64,
     /// Сколько здоровья отнимает у героя касание (6.10б): 0 — безобидный манекен.
     pub contact: u32,
@@ -1147,9 +1161,9 @@ impl DummyDesc {
         if self.contact > 100 {
             return Err(format!("contact {} — нужно от 0 до 100", self.contact));
         }
-        if !(self.respawn.is_finite() && (0.1..=60.0).contains(&self.respawn)) {
+        if !(self.respawn == 0.0 || (0.1..=60.0).contains(&self.respawn)) {
             return Err(format!(
-                "respawn {} — нужно от 0,1 до 60 секунд",
+                "respawn {} — нужно от 0,1 до 60 секунд или 0 (не появляется снова)",
                 self.respawn
             ));
         }
@@ -1457,6 +1471,8 @@ impl NodeDesc {
             path: None,
             checkpoint: None,
             key: false,
+            coin: false,
+            parallax: None,
             crumble: None,
             exit: None,
             sound: None,
@@ -1584,6 +1600,36 @@ impl NodeDesc {
         }
         if self.key && self.door.is_some() {
             return Err("key и door — у разных предметов".into());
+        }
+        if self.coin && (self.key || self.door.is_some()) {
+            return Err("coin — без key и door у того же предмета".into());
+        }
+        if let Some((x, y)) = self.parallax {
+            if !(x.is_finite()
+                && y.is_finite()
+                && (0.0..=2.0).contains(&x)
+                && (0.0..=2.0).contains(&y))
+            {
+                return Err(format!(
+                    "parallax ({x}, {y}) — нужно от 0 до 2 по каждой оси"
+                ));
+            }
+            let busy = !self.solids.is_empty()
+                || self.shapes.iter().any(|s| {
+                    let (solid, oneway) = s.solid_flags();
+                    solid || oneway
+                })
+                || self.player.is_some()
+                || self.dummy.is_some()
+                || self.body.is_some()
+                || self.touch.is_some()
+                || self.zone.is_some();
+            if busy {
+                return Err(
+                    "parallax — только у декораций: без твёрдого, героя, врагов, тел, касаний и зон"
+                        .into(),
+                );
+            }
         }
         if let Some(t) = self.timer
             && !(t.every.is_finite() && (0.05..=3600.0).contains(&t.every))
