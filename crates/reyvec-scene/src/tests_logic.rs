@@ -2131,3 +2131,102 @@ fn game_save_brings_back_the_level_the_hero_and_the_coins() {
     };
     assert!(e.contains("reyvec-game"), "{e}");
 }
+
+/// Реплика на экране разговора.
+fn live_line(w: &SceneWorld) -> Option<reyvec_story::Shown> {
+    let s = w.story()?;
+    let h = lock_story(&s);
+    match &h.screen {
+        Some(Screen::Line(l)) => Some(l.clone()),
+        _ => None,
+    }
+}
+
+/// Рч.2: житель диалоговой системы (`speak`) отвечает из своих знаний — темы-кнопки,
+/// набранная строка, прощание; сюжета у сцены нет, окно разговора заводится само.
+#[test]
+fn live_talk_with_a_dialog_villager() {
+    let npc = r##"(name: "Бран", at: (-0.6, -0.6), touch: (0.5, 0.6), speak: "demo.guard")"##;
+    let mut w = scene(npc).unwrap();
+    let mut t = run(&mut w, 0.0, 0.3);
+    t = grab(&mut w, t);
+    assert!(live_line(&w).is_none(), "далеко — разговора нет");
+    stand(&mut w, -0.6, 1.0);
+    t = run(&mut w, t, 0.1);
+    t = grab(&mut w, t);
+    let first = live_line(&w).expect("герой рядом нажал E — Бран заговорил");
+    assert_eq!(first.name, "Бран");
+    assert_eq!(first.who, "demo.guard");
+    assert_eq!(
+        first.choices.last().map(|c| c.text.as_str()),
+        Some("Попрощаться")
+    );
+    let s = w.story().unwrap();
+    assert!(lock_story(&s).live());
+    // Своя реплика строкой ввода.
+    lock_story(&s).say("кому ты служишь?");
+    t = run(&mut w, t, 0.05);
+    let l = live_line(&w).unwrap();
+    assert!(l.text.contains("служу"), "{}", l.text);
+    // Прощание: последняя реплика без вариантов, «Дальше» закрывает окно.
+    let bye = l.choices.len() - 1;
+    lock_story(&s).answer = Some(Answer::Choose(bye));
+    t = run(&mut w, t, 0.05);
+    let l = live_line(&w).unwrap();
+    assert!(l.choices.is_empty(), "{:?}", l.choices);
+    lock_story(&s).answer = Some(Answer::Next);
+    run(&mut w, t, 0.05);
+    assert!(live_line(&w).is_none());
+    assert!(!lock_story(&s).busy());
+}
+
+#[test]
+fn live_talk_names_unknown_villager() {
+    let e = scene(r##"(name: "Бран", speak: "demo.nobody")"##)
+        .err()
+        .unwrap();
+    assert!(e.contains("speak «demo.nobody» — такого жителя нет"), "{e}");
+}
+
+/// Рч.2в: переменные сюжета игры видны правилам модуля, а переменную задания, которую
+/// предложил ход, ставит игра в своё состояние сюжета.
+#[test]
+fn live_talk_reads_and_sets_story_vars() {
+    let npc = r##"(name: "Бран", at: (-0.6, -0.6), touch: (0.5, 0.6), speak: "demo.guard")"##;
+    let mut w = scene(npc).unwrap();
+    let s = w.story().unwrap();
+    lock_story(&s)
+        .state
+        .vars
+        .insert("guard.off_duty".into(), reyvec_story::Value::Bool(true));
+    let mut t = run(&mut w, 0.0, 0.3);
+    stand(&mut w, -0.6, 1.0);
+    t = run(&mut w, t, 0.1);
+    t = grab(&mut w, t);
+    assert!(live_line(&w).is_some(), "Бран заговорил");
+    lock_story(&s).say("где барон?");
+    run(&mut w, t, 0.05);
+    let l = live_line(&w).unwrap();
+    assert!(l.text.contains("не на посту"), "{}", l.text);
+    // Староста Фрол сразу просит помочь с волками; согласие — переменная задания,
+    // её ставит игра в своё состояние (тип да/нет сохраняется).
+    let npc = r##"(name: "Фрол", at: (-0.6, -0.6), touch: (0.5, 0.6), speak: "demo.elder")"##;
+    let mut w = scene(npc).unwrap();
+    let s = w.story().unwrap();
+    lock_story(&s).state.vars.insert(
+        "quest.wolves.taken".into(),
+        reyvec_story::Value::Bool(false),
+    );
+    let mut t = run(&mut w, 0.0, 0.3);
+    stand(&mut w, -0.6, 1.0);
+    t = run(&mut w, t, 0.1);
+    t = grab(&mut w, t);
+    let first = live_line(&w).expect("Фрол заговорил");
+    assert!(first.text.contains("Волки"), "{}", first.text);
+    lock_story(&s).say("возьмусь");
+    run(&mut w, t, 0.05);
+    assert_eq!(
+        lock_story(&s).state.vars.get("quest.wolves.taken"),
+        Some(&reyvec_story::Value::Bool(true))
+    );
+}

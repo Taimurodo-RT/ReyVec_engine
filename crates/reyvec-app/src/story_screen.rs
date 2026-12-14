@@ -50,6 +50,8 @@ pub(crate) struct StoryScreen {
     typed_at: Option<Instant>,
     /// Голос реплики ещё звучит (Зв.5): «Авто» ждёт его конца, как конца печати.
     voice_on: bool,
+    /// Идёт живой разговор (Рч.2): экран показывает строку ввода.
+    live: bool,
 }
 
 /// Скорость печати реплики в игре, букв в секунду (МС.6).
@@ -134,6 +136,7 @@ impl StoryScreen {
             Vec::new()
         };
         self.problem = h.problems.last().cloned().unwrap_or_default();
+        self.live = h.live();
         if !h.busy() {
             if self.stage.talking() || self.pause {
                 self.stage.end();
@@ -230,6 +233,17 @@ impl StoryScreen {
         }
     }
 
+    /// Своя реплика игрока в живом разговоре (Рч.2): строка ввода экрана. `true` — принято.
+    pub(crate) fn say(&mut self, host: &SharedStory, text: &str) -> bool {
+        self.sync(host);
+        let mut h = lock_story(host);
+        if !h.live() || text.trim().is_empty() {
+            return false;
+        }
+        h.say(text);
+        true
+    }
+
     /// Действие кнопки экрана, клавиши или скрипта. `true` — сюжет его принял.
     pub(crate) fn act(&mut self, host: &SharedStory, action: Action) -> bool {
         // Между кадрами сюжет мог показать новую реплику: ответ — на неё.
@@ -307,6 +321,7 @@ impl StoryScreen {
             }
         }
         slots.push(("story.skip".to_owned(), Slot::Flag(self.skip)));
+        slots.push(("story.live".to_owned(), Slot::Flag(self.live)));
         slots.push(("story.auto".to_owned(), Slot::Flag(self.auto)));
         let text = |s: &str| Slot::Text(s.to_owned());
         slots.push(("story.problem".to_owned(), text(&self.problem)));

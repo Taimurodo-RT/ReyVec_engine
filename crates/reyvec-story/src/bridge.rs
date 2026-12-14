@@ -99,6 +99,16 @@ pub const KEYS: &[Key] = &[
     key("story.skip", Kind::Flag, "Пропуск включён"),
     key("story.auto", Kind::Flag, "Авто включено"),
     key(
+        "story.live",
+        Kind::Flag,
+        "Идёт живой разговор (Рч.2): персонаж отвечает сам, можно писать свою реплику",
+    ),
+    key(
+        "story.input",
+        Kind::Text,
+        "Строка ввода живого разговора: поле `TextField($story.input)`, `story_say()` отправляет",
+    ),
+    key(
         "story.problem",
         Kind::Text,
         "Последняя ошибка разговора (пусто — ошибок нет)",

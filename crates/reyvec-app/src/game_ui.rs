@@ -250,6 +250,13 @@ impl GameUi {
     }
 
     /// Кнопка экрана разговора: «дальше», выбор, пропуск, авто, журнал.
+    /// Своя реплика игрока в живом разговоре (Рч.2).
+    pub(crate) fn story_say(&mut self, text: &str) {
+        if let Some(h) = self.host.clone() {
+            self.talk.say(&h, text);
+        }
+    }
+
     pub(crate) fn story_action(&mut self, action: StoryAction) {
         if action == StoryAction::Journal {
             self.story.journal = !self.story.journal;

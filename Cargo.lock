@@ -4074,6 +4074,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "reyvec-dialog"
+version = "0.1.0"
+dependencies = [
+ "dlg-core",
+ "dlg-testkit",
+ "dlg-types",
+ "reyvec-files",
+]
+
+[[package]]
 name = "reyvec-editor"
 version = "0.1.0"
 dependencies = [
@@ -4215,6 +4225,7 @@ dependencies = [
  "notify",
  "png",
  "reyvec-data",
+ "reyvec-dialog",
  "reyvec-files",
  "reyvec-frame",
  "reyvec-game",

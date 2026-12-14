@@ -61,6 +61,8 @@ const LAYERS: &[(&str, u8, &[&str])] = &[
     // Игровые системы поверх физики: герой, бой, анимация, ввод.
     ("reyvec-game", 1, &["reyvec-frame", "reyvec-physics"]),
     ("reyvec-story", 1, &["reyvec-data"]),
+    // Хозяин диалоговой системы в движке (Рч.2): пакет, мир разговоров, живой разговор.
+    ("reyvec-dialog", 1, &["reyvec-files"]),
     ("reyvec-script", 1, &["reyvec-data", "reyvec-story"]),
     ("reyvec-sdf", 1, &[]),
     // Документ модели для IsoClay (С.1б): стопка правок, команды, отмена, запись файла.
@@ -111,6 +113,8 @@ const LAYERS: &[(&str, u8, &[&str])] = &[
             "reyvec-game",
             "reyvec-script",
             "reyvec-story",
+            // Живые разговоры с жителями диалоговой системы (Рч.2): предмет со `speak`.
+            "reyvec-dialog",
             "reyvec-sdf",
             "reyvec-space",
             "reyvec-water",
