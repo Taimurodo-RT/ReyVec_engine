@@ -658,8 +658,41 @@ fn marks(items: &[SceneItem]) -> String {
             SceneItem::EndMask => "]",
             SceneItem::BeginDynamic => "D{",
             SceneItem::EndDynamic => "}",
+            SceneItem::Parallax(_) => "P",
         })
         .collect()
+}
+
+/// Дм.8ж: дальний фон и его дети помечены дальностью, после них — снова `[1, 1]`;
+/// дальность у предмета с твёрдым — ошибка файла.
+#[test]
+fn parallax_marks_far_things_and_their_children() {
+    let text = minimal(
+        r##"nodes: [
+            (name: "небо", depth: -3.0, parallax: (0.0, 0.0), shapes: [Rect(at: (0.0, 0.0), size: (9.0, 4.0), color: "#468")]),
+            (name: "горы", depth: -2.0, parallax: (0.3, 0.8), children: [
+                (shapes: [Circle(at: (1.0, 0.0), r: 0.5, color: "#246")])]),
+            (depth: 0.0, shapes: [Rect(at: (0.0, -1.0), size: (9.0, 0.2), color: "#fff")]),
+        ]"##,
+    );
+    let mut w = world(&text);
+    w.update_at(0.1);
+    let scene = w.snapshot();
+    assert_eq!(marks(&scene.items), "PSPSPS");
+    let far: Vec<[f32; 2]> = scene
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            SceneItem::Parallax(f) => Some(*f),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(far, [[0.0, 0.0], [0.3, 0.8], [1.0, 1.0]]);
+    let bad = minimal(
+        r##"nodes: [(parallax: (0.5, 1.0), solids: [(at: (0.0, 0.0), size: (1.0, 0.2))])]"##,
+    );
+    let err = SceneFile::parse(&bad).unwrap_err().to_string();
+    assert!(err.contains("parallax"), "{err}");
 }
 
 #[test]
@@ -3868,4 +3901,70 @@ fn demo_forge_boss_wakes_fights_and_opens_the_grate() {
         .dummy
         .alive();
     assert!(!alive, "хозяин горна появился снова");
+}
+
+/// Дм.8з: детали звучат. Шипы кузни при каждом выходе играют свой файл (`shipy.wav`),
+/// гнилая доска под героем скрипит и трещит (`Cue::Wood`).
+#[test]
+fn demo_details_make_sounds() {
+    let dir = std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../games/demo/scenes"
+    ));
+    let text = std::fs::read_to_string(dir.join("masterskaya-2.rscene")).unwrap();
+    let file = SceneFile::parse_in(&text, Some(dir)).unwrap();
+    let mut lib = library();
+    let mut w = SceneWorld::new(&file, &mut lib, &mut ShapeCache::new()).unwrap();
+    for n in file.nodes.iter().filter(|n| n.dummy.is_some()) {
+        let e = w.find(&n.name).unwrap();
+        w.world_mut().despawn(e);
+    }
+    let mut t = 0;
+    let (mut seen, mut spikes) = (0, 0);
+    for _ in 0..300 {
+        t = steps(&mut w, t, 1);
+        let snap = w.snapshot();
+        let before = seen;
+        for (s, e) in &snap.events {
+            if *s > before
+                && let GameEvent::Sound { file, .. } = e
+                && snap.sounds[*file as usize].ends_with("shipy.wav")
+            {
+                spikes += 1;
+            }
+            seen = seen.max(*s);
+        }
+    }
+    // Три шипа, часы 1,5 и 1,2 с: за 5 с выходят хотя бы по разу.
+    assert!(spikes >= 3, "шипы звучали {spikes} раз");
+
+    let text = minimal(
+        r##"nodes: [
+    (name: "пол", solids: [(at: (0.0, -0.9), size: (6.0, 0.2))]),
+    (name: "герой", at: (0.0, 0.3), player: (size: (0.1, 0.2), hp: 3),
+        shapes: [Rect(at: (0.0, 0.0), size: (0.1, 0.2), color: "#fff")]),
+    (name: "мостик", at: (0.0, 0.0), crumble: (after: 0.5, back: 2.0),
+        solids: [(at: (0.0, 0.0), size: (0.6, 0.1))],
+        shapes: [Rect(at: (0.0, 0.0), size: (0.6, 0.1), color: "#864")]),
+]"##,
+    );
+    let mut w = world(&text);
+    let (mut t, mut seen, mut wood) = (0, 0, Vec::new());
+    for _ in 0..120 {
+        t = steps(&mut w, t, 1);
+        let before = seen;
+        for (s, e) in w.snapshot().events {
+            if s > before
+                && let GameEvent::Cue {
+                    cue: crate::Cue::Wood,
+                    burst,
+                    ..
+                } = e
+            {
+                wood.push(burst);
+            }
+            seen = seen.max(s);
+        }
+    }
+    assert_eq!(wood, [false, true], "скрип, потом треск с обломками");
 }

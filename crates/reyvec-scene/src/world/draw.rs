@@ -103,6 +103,8 @@ pub(super) fn collect(
     let mut open: Option<(u64, bool, f32)> = None;
     // Подряд идущие движущиеся фигуры: метки ставятся на сменах, независимо от слоёв.
     let mut moving = false;
+    // Дальность фигур подряд (Дм.8ж): метка `Parallax` ставится на сменах.
+    let mut far = [1.0f32, 1.0];
     for (what, g) in &drawn {
         if g.opacity <= 0.0 {
             // Не видно (взмах вне удара, разбитый манекен): не рисуется и не даёт тени.
@@ -131,6 +133,10 @@ pub(super) fn collect(
                 });
                 open = Some(key);
             }
+        }
+        if g.parallax != far {
+            items.push(SceneItem::Parallax(g.parallax));
+            far = g.parallax;
         }
         match what {
             Drawn::Shape(shape) => {
@@ -162,6 +168,9 @@ pub(super) fn collect(
     }
     if moving {
         items.push(SceneItem::EndDynamic);
+    }
+    if far != [1.0, 1.0] {
+        items.push(SceneItem::Parallax([1.0, 1.0]));
     }
 
     // Спрятанный предмет (9.9) не светит и не рисует SDF-объекты.
