@@ -22,6 +22,7 @@ reyvec-svg = { path = "crates/reyvec-svg" }
 reyvec-motif = { path = "crates/reyvec-motif" }
 reyvec-text = { path = "crates/reyvec-text" }
 reyvec-sdf = { path = "crates/reyvec-sdf" }
+reyvec-cook = { path = "crates/reyvec-cook" }
 reyvec-shape-doc = { path = "crates/reyvec-shape-doc" }
 reyvec-space = { path = "crates/reyvec-space" }
 reyvec-scene = { path = "crates/reyvec-scene" }

@@ -29,3 +29,6 @@ Thumbs.db
 *.shape.ron.live
 *.lock.tmp
 *.live.tmp
+
+# Готовые модели кукера reyvec-cook (С.3в): собираются из исходников
+*.rmodel
