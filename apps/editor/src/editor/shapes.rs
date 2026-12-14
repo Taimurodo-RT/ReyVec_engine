@@ -139,8 +139,12 @@ pub(crate) struct ShapeView {
     pub name: String,
     /// Папка, где лежит `models`.
     pub root: PathBuf,
-    /// Время записи файла при последнем чтении.
+    /// Время записи файла при последнем чтении (пока модель правят в IsoClay — её
+    /// черновика, С.3а).
     modified: Option<SystemTime>,
+    /// Модель правят в IsoClay (живой замок рядом с файлом): здесь её только смотрят, а
+    /// на подставке и в дереве — её черновик до сохранения.
+    pub live: Option<String>,
     checked: Instant,
     /// Камера: поворот вокруг вертикали, наклон, расстояние до середины модели.
     yaw: f32,
@@ -210,6 +214,7 @@ impl ShapeView {
             name,
             root,
             modified: None,
+            live: None,
             checked: Instant::now(),
             yaw: HOME_YAW,
             pitch: HOME_PITCH,
@@ -240,8 +245,8 @@ impl ShapeView {
     /// Читает модель и собирает сцену подставки. `None` — в файле ошибка
     /// ([`ShapeView::error`]), движку отдавать нечего.
     pub(crate) fn load(&mut self) -> Option<String> {
-        self.modified = modified(&self.path);
-        match std::fs::read_to_string(&self.path) {
+        self.stamp();
+        match reyvec_sdf::model_live::read_model_text(&self.path) {
             Ok(t) => {
                 self.saved.clone_from(&t);
                 self.text = t;
@@ -400,6 +405,10 @@ impl ShapeView {
     /// как у [`ShapeView::load`]. Не записалось — текст остаётся прежним, ошибка в
     /// [`ShapeView::error`].
     pub(crate) fn write(&mut self, text: &str) -> Option<String> {
+        if let Err(busy) = self.check_free() {
+            self.error = Some(busy);
+            return None;
+        }
         if let Err(e) = crate::editor::disk::write(&self.path, text) {
             self.error = Some(format!("не записать файл: {e}"));
             return None;
@@ -424,6 +433,7 @@ impl ShapeView {
 
     /// Записать правки в файл (Ctrl+S).
     pub(crate) fn save(&mut self) -> Result<(), String> {
+        self.check_free()?;
         crate::editor::disk::write(&self.path, &self.text)
             .map_err(|e| format!("не записать файл: {e}"))?;
         self.saved.clone_from(&self.text);
@@ -463,7 +473,21 @@ impl ShapeView {
             return false;
         }
         self.checked = Instant::now();
-        modified(&self.path) != self.modified
+        let (stamp, live) = reyvec_sdf::model_live::watch_stamp(&self.path);
+        stamp != self.modified || live != self.live.is_some()
+    }
+
+    /// Запомнить, за чем следить: время файла (или черновика) и кто правит модель.
+    fn stamp(&mut self) {
+        let (stamp, _) = reyvec_sdf::model_live::watch_stamp(&self.path);
+        self.modified = stamp;
+        self.live = reyvec_sdf::model_live::lock_of(&self.path).map(|l| l.program);
+    }
+
+    /// Можно ли писать файл модели: её не правят в IsoClay (С.3а).
+    fn check_free(&self) -> Result<(), String> {
+        reyvec_sdf::model_live::check_free(&self.path, std::process::id())
+            .map_err(|b| format!("{b}: здесь только смотреть, правьте там"))
     }
 
     /// Камера этого кадра (с вращением подставки и плавным переездом к новому виду).
@@ -1298,6 +1322,52 @@ mod tests {
         view.save().unwrap();
         assert!(!view.dirty());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), edited);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Мост с IsoClay (С.3а): пока модель правят там (живой замок), «Формы» рисуют её
+    /// черновик и не пишут файл; закрыли IsoClay — снова файл, правка разрешена.
+    #[test]
+    fn model_open_in_isoclay_shows_its_draft_and_is_read_only() {
+        use reyvec_sdf::model_live::{LockInfo, live_path, lock_path, millis};
+        let dir = std::env::temp_dir().join(format!("reyvec-live-forms-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("models")).unwrap();
+        let path = dir.join("models").join("ведро.rshape");
+        let saved = std::fs::read_to_string(scenes().join("models/кузница/ведро.rshape")).unwrap();
+        std::fs::write(&path, &saved).unwrap();
+        let draft = saved.replacen("height: 0.3", "height: 0.6", 1);
+        assert_ne!(draft, saved);
+        let now = millis(SystemTime::now());
+        let lock = LockInfo {
+            program: "IsoClay".into(),
+            pid: std::process::id() + 1,
+            since: now,
+            touched: now,
+        };
+        std::fs::write(lock_path(&path), ron::to_string(&lock).unwrap()).unwrap();
+        std::fs::write(live_path(&path), &draft).unwrap();
+
+        let mut view = ShapeView::open(path.clone()).unwrap();
+        assert!(view.load().is_some(), "{:?}", view.error);
+        assert_eq!(view.live.as_deref(), Some("IsoClay"));
+        assert_eq!(view.text, draft, "в дереве — черновик");
+        let high = view.radius;
+        // Записать нельзя: файл прежний, причина видна.
+        assert!(view.write(&saved).is_none());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
+        assert!(view.error.as_deref().unwrap().contains("IsoClay"));
+
+        // IsoClay закрылся: замок и черновик убраны — «Формы» замечают и читают файл.
+        std::fs::remove_file(lock_path(&path)).unwrap();
+        std::fs::remove_file(live_path(&path)).unwrap();
+        view.checked = Instant::now() - CHECK_EVERY * 2;
+        assert!(view.changed());
+        assert!(view.load().is_some());
+        assert!(view.live.is_none());
+        assert_eq!(view.text, saved);
+        assert!(view.radius < high, "ведро снова прежней высоты");
+        assert!(view.write(&saved).is_some());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
