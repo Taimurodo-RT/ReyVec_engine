@@ -53,12 +53,12 @@ jobs:
           & "$env:RUNNER_TEMP\slang\bin\slangc.exe" -v
       - name: Format
         run: cargo fmt --all --check
-      # Редактор проверяет своя задача «Editor» ниже (decisions/0021): по ней сразу видно,
-      # сломала ли правка редактор или движок.
+      # Редактор и IsoClay проверяет своя задача «Editor» ниже (decisions/0021, 0027): по ней
+      # сразу видно, сломала ли правка редактор или движок.
       - name: Clippy
-        run: cargo clippy --workspace --all-targets --exclude reyvec-editor
+        run: cargo clippy --workspace --all-targets --exclude reyvec-editor --exclude isoclay
       - name: Tests
-        run: cargo test --workspace --exclude reyvec-editor
+        run: cargo test --workspace --exclude reyvec-editor --exclude isoclay
       # Сверка мира с эталоном Windows (Дт.1): только предупреждает, новые строки — в логе.
       - name: World fingerprints vs reference (Windows, warning only)
         continue-on-error: true
@@ -362,6 +362,20 @@ jobs:
           test -s "$RUNNER_TEMP/editor-assets.png"
           echo "--- PNG editor-assets ---"
           base64 -w 4000 "$RUNNER_TEMP/editor-assets.png"
+          echo "--- конец PNG ---"
+      # IsoClay (С.1в, decisions/0027): редактор моделей — проверки, окно с моделью на
+      # подставке и снимок в лог, как у редактора.
+      - name: Clippy and tests (IsoClay)
+        run: |
+          cargo clippy -p isoclay -p reyvec-shape-doc --all-targets -- -D warnings
+          cargo test -p isoclay -p reyvec-shape-doc
+      - name: IsoClay window with validation, snapshot
+        run: |
+          cargo build -p isoclay
+          xvfb-run -a -s "-screen 0 1920x1080x24" ./target/debug/isoclay "scenes/3d/models/завод/стеллаж.rshape" --validation --snapshot "$RUNNER_TEMP/isoclay.png" --snapshot-after 6
+          test -s "$RUNNER_TEMP/isoclay.png"
+          echo "--- PNG isoclay ---"
+          base64 -w 4000 "$RUNNER_TEMP/isoclay.png"
           echo "--- конец PNG ---"
 
   # Та же команда, что у EmbarkStudios/cargo-deny-action@v2, но без его

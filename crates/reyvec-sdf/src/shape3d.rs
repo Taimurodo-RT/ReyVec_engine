@@ -248,6 +248,20 @@ fn stack_live(edits: &[Edit]) -> impl Iterator<Item = &Edit> {
         .skip_while(|e| e.op != EditOp::Add)
 }
 
+/// Где кончается начало стопки, после которого идут только добавления без шва (номер
+/// последней правки начала среди видимых). `None` — хвоста нет, делить нечего.
+fn stack_hard_tail(edits: &[Edit]) -> Option<usize> {
+    let live: Vec<&Edit> = stack_live(edits).collect();
+    let head = live
+        .iter()
+        .enumerate()
+        .skip(1)
+        .rev()
+        .find(|(_, e)| e.op != EditOp::Add || e.smooth != 0.0)
+        .map_or(0, |(i, _)| i);
+    (head + 1 < live.len()).then_some(head)
+}
+
 fn one() -> f32 {
     1.0
 }
@@ -1207,6 +1221,25 @@ fn split_leaves(
         Shape3::Union { shapes, smooth } if *smooth == 0.0 && !shapes.is_empty() => {
             for s in shapes {
                 split_leaves(s, at, material, out);
+            }
+        }
+        // Хвост стопки из жёстких добавлений — то же объединение: начало стопки (до
+        // последнего выреза или шва) — одна деталь, каждое добавление хвоста — свои
+        // (IsoClay: старые модели открываются стопкой, и большая модель из деталей должна
+        // делиться так же).
+        Shape3::Stack { edits } if stack_hard_tail(edits).is_some() => {
+            let live: Vec<&Edit> = stack_live(edits).collect();
+            let head = stack_hard_tail(edits).unwrap_or(0);
+            if head == 0 {
+                split_leaves(&live[0].shape, at, material, out);
+            } else {
+                let start = Shape3::Stack {
+                    edits: live[..=head].iter().map(|e| (*e).clone()).collect(),
+                };
+                split_leaves(&start, at, material, out);
+            }
+            for e in &live[head + 1..] {
+                split_leaves(&e.shape, at, material, out);
             }
         }
         Shape3::Move {
