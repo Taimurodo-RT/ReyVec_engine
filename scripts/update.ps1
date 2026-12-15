@@ -173,5 +173,5 @@ if ($isoclayBuilt) {
     Write-Warn "IsoClay в этот раз не обновлён (см. выше)."
 }
 
-Write-Host "`nОбновление завершено. Запусти run.bat, чтобы открыть песочницу, editor.bat — редактор, isoclay.bat — редактор моделей." -ForegroundColor Green
+Write-Host "`nОбновление завершено. Запусти run.bat, чтобы открыть песочницу, editor.bat — редактор, isoclay.bat — редактор моделей. Или launcher.bat — всё кнопками." -ForegroundColor Green
 exit 0
