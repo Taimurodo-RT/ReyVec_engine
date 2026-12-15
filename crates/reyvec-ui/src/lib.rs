@@ -664,6 +664,10 @@ pub struct UiScreen {
     /// Тексты последней раскладки, которые не влезли в своё место (И.10б): перевод
     /// длиннее, чем блок для него.
     overflow: std::cell::RefCell<Vec<String>>,
+    /// Ст.4: дерево прошлой раскладки и то, от чего она зависела. Если ничего из этого
+    /// не поменялось (бегут буквы, играет анимация, мигает курсор), блоки стоят на
+    /// прежних местах: рисунок собирается заново, а раскладка — нет.
+    laid_tree: Option<(LayoutKey, TaffyTree<usize>, NodeId)>,
     /// На сколько прокручена каждая прокрутка (И.8б): номер экрана и путь блока →
     /// пиксели экрана 1920×1080 от верха.
     scroll: std::collections::HashMap<(usize, Vec<usize>), f32>,
@@ -1669,6 +1673,7 @@ impl UiScreen {
             tip_text: None,
             ghost_at: std::cell::Cell::new(None),
             overflow: std::cell::RefCell::new(Vec::new()),
+            laid_tree: None,
             scroll: std::collections::HashMap::new(),
             env: model::Env::default(),
             problem: None,
@@ -4009,7 +4014,7 @@ impl UiScreen {
     fn lay_out(&mut self, viewport: [f32; 2]) -> UiDraw {
         self.fx_live.set(false);
         self.gpu_live.set(false);
-        let mut out = UiDraw {
+        let out = UiDraw {
             quads: Vec::new(),
             targets: Vec::new(),
             solid: Vec::new(),
@@ -4028,7 +4033,6 @@ impl UiScreen {
             return out;
         }
         let scale = self.scale_for(viewport);
-        self.overflow.borrow_mut().clear();
         // Пока прежний экран уходит, виден он.
         let shown = self.leaving.unwrap_or(self.current);
         // Тексты экранов до показанного: номера их блоков идут раньше.
@@ -4036,6 +4040,17 @@ impl UiScreen {
         for s in &self.screens[..shown] {
             first_text += count_text(&s.root);
         }
+        // Ст.4: всё, от чего зависят места блоков, как в прошлый раз — прежнее дерево.
+        let key = self.layout_key(shown, first_text, viewport, scale);
+        if let Some((k, tree, node)) = self.laid_tree.take()
+            && k == key
+        {
+            self.cost.reused_layout();
+            let out = self.paint_laid(&tree, node, shown, first_text, scale, out);
+            self.laid_tree = Some((k, tree, node));
+            return out;
+        }
+        self.overflow.borrow_mut().clear();
         // Длинные тексты переносятся по ширине своего места (И.10б): раскладка, перенос
         // тех, что не влезли, и раскладка заново (не больше трёх раз).
         let mut laid = None;
@@ -4075,10 +4090,55 @@ impl UiScreen {
         let Some((tree, node)) = laid else {
             return out;
         };
+        // Ключ — после переносов: размеры текстов теперь те, под которые разложено.
+        let key = self.layout_key(shown, first_text, viewport, scale);
+        let out = self.paint_laid(&tree, node, shown, first_text, scale, out);
+        self.laid_tree = Some((key, tree, node));
+        out
+    }
+
+    /// Ст.4: от чего зависят места блоков показанного экрана — окно, масштаб, какой экран,
+    /// у каждого блока его раскладка, вид (столбец, текст…), число детей, `.follow`, и
+    /// размеры текстов. Цвет, прозрачность, сдвиг, поворот, анимации и буквы — не здесь:
+    /// они меняют только рисунок.
+    fn layout_key(
+        &self,
+        shown: usize,
+        first_text: usize,
+        viewport: [f32; 2],
+        scale: f32,
+    ) -> LayoutKey {
+        let mut blocks = Vec::new();
+        layout_blocks(&self.screens[shown].root, &mut blocks);
+        let texts = self
+            .text_ids
+            .iter()
+            .map(|id| self.text.get(*id).map_or((0.0, 0.0), |t| t.size()))
+            .collect();
+        LayoutKey {
+            viewport,
+            scale,
+            shown,
+            first_text,
+            blocks,
+            texts,
+        }
+    }
+
+    /// Рисунок по готовому дереву раскладки: блоки, тащимый блок, кнопки.
+    fn paint_laid(
+        &mut self,
+        tree: &TaffyTree<usize>,
+        node: NodeId,
+        shown: usize,
+        first_text: usize,
+        scale: f32,
+        mut out: UiDraw,
+    ) -> UiDraw {
         let root = &self.screens[shown].root;
         let mut next_text = first_text;
         self.paint(
-            &tree,
+            tree,
             node,
             root,
             [0.0, 0.0],
@@ -4106,7 +4166,7 @@ impl UiScreen {
             );
             let mut next = text;
             self.paint(
-                &tree,
+                tree,
                 at,
                 el,
                 parent,
@@ -6019,6 +6079,51 @@ enum Parent {
     Row,
     Stack,
     Grid,
+}
+
+/// Ст.4: от чего зависела раскладка (см. [`UiScreen::layout_key`]).
+#[derive(Clone, Debug, PartialEq)]
+struct LayoutKey {
+    viewport: [f32; 2],
+    scale: f32,
+    shown: usize,
+    first_text: usize,
+    blocks: Vec<LayoutBlock>,
+    texts: Vec<(f32, f32)>,
+}
+
+/// Что из блока читает [`build`]: раскладка, вид, `.follow`, число детей.
+#[derive(Clone, Debug, PartialEq)]
+struct LayoutBlock {
+    placement: model::Placement,
+    kind: u8,
+    columns: usize,
+    follow: bool,
+    children: usize,
+}
+
+fn layout_blocks(el: &Element, out: &mut Vec<LayoutBlock>) {
+    let (kind, columns) = match &el.kind {
+        Kind::Column => (0, 0),
+        Kind::Row => (1, 0),
+        Kind::Scroll => (2, 0),
+        Kind::Grid { columns } => (3, *columns as usize),
+        Kind::Stack => (4, 0),
+        Kind::Text(_) => (5, 0),
+        Kind::Spacer => (6, 0),
+        Kind::Bar => (7, 0),
+        Kind::Icon(_) => (8, 0),
+    };
+    out.push(LayoutBlock {
+        placement: el.placement,
+        kind,
+        columns,
+        follow: el.follow.is_some(),
+        children: el.children.len(),
+    });
+    for c in &el.children {
+        layout_blocks(c, out);
+    }
 }
 
 fn build(

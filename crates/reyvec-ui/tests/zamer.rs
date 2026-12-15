@@ -67,9 +67,35 @@ fn a_changing_number_restyles_only_its_block() {
     });
     assert_eq!(cost.frames, FRAMES);
     // Ст.3: стили пересчитываются только у текста с монетами — один блок за кадр, а не
-    // весь экран. Раскладка пока ещё всего экрана (следующая часть шага 3).
+    // весь экран. Раскладка здесь каждый кадр по делу: цифры разной ширины, и надпись
+    // «N из M» становится то шире, то уже (Ст.4 пересчитывает места, только если так).
     assert_eq!(cost.restyles, FRAMES, "{}", cost.line());
     assert_eq!(cost.restyled_blocks, FRAMES, "{}", cost.line());
     assert_eq!(cost.layouts, FRAMES, "{}", cost.line());
     assert_eq!(cost.rebuilds, 0, "{}", cost.line());
+}
+
+/// Ст.4: бегущие буквы и повторяющаяся анимация двигают только рисунок — места блоков
+/// те же, раскладка не пересчитывается, собирается только рисунок.
+#[test]
+fn letters_and_animations_do_not_lay_out_again() {
+    let mut s = UiScreen::parse(
+        r#"screen S { Column {
+            Text("{wave}Волна букв{/wave}")
+            Button("Жми").animation(pulse, 1, repeat)
+            Text("Монет: 5")
+        } }"#,
+    )
+    .expect("экран разбирается");
+    for _ in 0..3 {
+        s.advance(1.0 / 60.0);
+        s.draw(VIEW);
+    }
+    s.take_cost();
+    let cost = run(&mut s, |_, _| {});
+    assert_eq!(cost.frames, FRAMES);
+    // Каждый кадр рисунок новый (буквы бегут), но места блоков прежние.
+    assert_eq!(cost.layouts, FRAMES, "{}", cost.line());
+    assert_eq!(cost.reused_layouts, FRAMES, "{}", cost.line());
+    assert_eq!(cost.restyles, 0, "{}", cost.line());
 }
