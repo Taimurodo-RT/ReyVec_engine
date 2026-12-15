@@ -38,6 +38,8 @@ luau-analysis = "=0.739.0"
 luau-common = "=0.739.0"
 # Вкладка «Речь» (Рч.3): сервисы редактора диалоговой системы без интерфейса.
 dlg-studio.workspace = true
+# Дизайн-система инструментов: тема и значки, общие с IsoClay.
+reyvec-tool-theme.workspace = true
 reyvec-app.workspace = true
 # Таблицы данных игры (Д.1): папка data/ проекта.
 reyvec-data.workspace = true

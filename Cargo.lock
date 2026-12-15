@@ -2074,6 +2074,7 @@ dependencies = [
  "reyvec-sdf",
  "reyvec-shape-doc",
  "reyvec-space",
+ "reyvec-tool-theme",
  "ron",
  "tracing",
  "winit",
@@ -4115,6 +4116,7 @@ dependencies = [
  "reyvec-space",
  "reyvec-story",
  "reyvec-text",
+ "reyvec-tool-theme",
  "reyvec-ui",
  "reyvec-vector",
  "ron",
@@ -4342,6 +4344,16 @@ dependencies = [
  "reyvec-vector",
  "skrifa",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "reyvec-tool-theme"
+version = "0.1.0"
+dependencies = [
+ "egui",
+ "reyvec-files",
+ "reyvec-icons",
+ "reyvec-ui",
 ]
 
 [[package]]

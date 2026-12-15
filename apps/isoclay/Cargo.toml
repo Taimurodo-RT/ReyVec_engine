@@ -26,6 +26,8 @@ reyvec-gpu.workspace = true
 reyvec-sdf.workspace = true
 # Документ модели: стопка правок, команды, отмена, запись файла (С.1б).
 reyvec-shape-doc.workspace = true
+# Дизайн-система редактора: цвета, размеры, шрифты, значки Lucide (С.2и).
+reyvec-tool-theme.workspace = true
 
 [dev-dependencies]
 # Сцена подставки читается так же, как её прочтёт движок.
