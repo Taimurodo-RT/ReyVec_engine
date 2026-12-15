@@ -1,5 +1,5 @@
 ﻿# Запускает собранный редактор моделей IsoClay из папки dist.
-# Все параметры передаются ему как есть, например: isoclay.bat scenes\3d\models\кузница\ведро.rshape
+# Все параметры передаются ему как есть, например: tools\isoclay.bat scenes\3d\models\кузница\ведро.rshape
 
 $ErrorActionPreference = "Stop"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
