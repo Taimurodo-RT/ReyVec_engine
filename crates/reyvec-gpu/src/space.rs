@@ -1216,14 +1216,13 @@ mod tests {
     /// программой-упаковкой, и весь стенд из 15 моделей влезает в буфер сцены.
     #[test]
     fn modeller_bench_fits_with_brick_lists() {
-        use reyvec_sdf::brick_lists::BRICK_LISTS;
-        use std::sync::atomic::Ordering;
         let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
         let text = std::fs::read_to_string(dir.join("modeller-bench.rspace")).unwrap();
         let scene = reyvec_space::SpaceScene::parse_in(&text, Some(dir)).unwrap();
         let frame = scene.frame(0.0);
         let flags = shape_flags_lock();
-        BRICK_LISTS.store(true, Ordering::Relaxed);
+        // Только в этом потоке: общий переключатель задел бы соседние тесты упаковки.
+        let bricks = reyvec_sdf::brick_lists::force_in_thread(true);
         let mut cache = PackCache::default();
         let packed = pack_cached(
             &frame,
@@ -1234,7 +1233,7 @@ mod tests {
             &mut cache,
         );
         let programs = programs(&frame);
-        BRICK_LISTS.store(false, Ordering::Relaxed);
+        drop(bricks);
         drop(flags);
         assert!(
             packed.overflow.is_none(),

@@ -2414,8 +2414,6 @@ pub(crate) mod tests {
     #[test]
     #[ignore = "нужен драйвер Vulkan"]
     fn bricked_models_keep_the_frame() {
-        use reyvec_sdf::brick_lists::BRICK_LISTS;
-        use std::sync::atomic::Ordering;
         let options = GpuOptions {
             validation: true,
             gpu: None,
@@ -2448,9 +2446,10 @@ pub(crate) mod tests {
         let flags = crate::space::shape_flags_lock();
         SPACE_COUNTERS.set(true);
         let parts = render_headless(&options, &scene);
-        BRICK_LISTS.store(true, Ordering::Relaxed);
+        // Кадр рисуется в этом потоке: переключаем кирпичи только в нём.
+        let forced = reyvec_sdf::brick_lists::force_in_thread(true);
         let bricks = render_headless(&options, &scene);
-        BRICK_LISTS.store(false, Ordering::Relaxed);
+        drop(forced);
         drop(flags);
         SPACE_COUNTERS.set(false);
         assert_eq!(validation_error_count(), errors, "ошибки проверки Vulkan");
@@ -2487,9 +2486,7 @@ pub(crate) mod tests {
     #[test]
     #[ignore = "нужен драйвер Vulkan"]
     fn baked_field_matches_cpu_on_bricked_model() {
-        use reyvec_sdf::brick_lists::BRICK_LISTS;
         use reyvec_sdf::field3d::{FIELD_LEVELS, band, level_step, round_half, solid_distance};
-        use std::sync::atomic::Ordering;
         let options = GpuOptions {
             validation: true,
             gpu: None,
@@ -2517,13 +2514,13 @@ pub(crate) mod tests {
         };
         let errors = validation_error_count();
         let flags = crate::space::shape_flags_lock();
-        BRICK_LISTS.store(true, Ordering::Relaxed);
+        let forced = reyvec_sdf::brick_lists::force_in_thread(true);
         let img = render_headless(&options, &scene);
         let frame = reyvec_space::SpaceScene::parse_in(text, Some(&dir))
             .unwrap()
             .frame(0.0);
         let programs = crate::space::field_programs(&frame);
-        BRICK_LISTS.store(false, Ordering::Relaxed);
+        drop(forced);
         drop(flags);
         let img = img.expect("кадр без окна");
         assert_eq!(validation_error_count(), errors, "ошибки проверки Vulkan");

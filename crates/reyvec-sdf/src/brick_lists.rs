@@ -630,9 +630,32 @@ impl BrickLevels {
 /// панели и режим замера IsoClay. Пока выключен: включится, когда замер на ПК подтвердит.
 pub static BRICK_LISTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Включены ли кирпичи со списками ([`BRICK_LISTS`]).
+thread_local! {
+    /// Переключатель только этого потока ([`force_in_thread`]); `None` — общий.
+    static FORCED: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// Включены ли кирпичи со списками: в этом потоке, если их переключили
+/// [`force_in_thread`], иначе общий [`BRICK_LISTS`].
 pub fn brick_lists() -> bool {
-    BRICK_LISTS.load(std::sync::atomic::Ordering::Relaxed)
+    FORCED
+        .with(|f| f.get())
+        .unwrap_or_else(|| BRICK_LISTS.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// Включает или выключает кирпичи только в этом потоке, пока жив ответ. Для тестов:
+/// общий [`BRICK_LISTS`] задел бы упаковки тестов в соседних потоках.
+pub fn force_in_thread(on: bool) -> ForcedInThread {
+    ForcedInThread(FORCED.with(|f| f.replace(Some(on))))
+}
+
+/// Ответ [`force_in_thread`]: при сбросе возвращает прежний переключатель потока.
+pub struct ForcedInThread(Option<bool>);
+
+impl Drop for ForcedInThread {
+    fn drop(&mut self) {
+        FORCED.with(|f| f.set(self.0));
+    }
 }
 
 /// Сторона мелкого кирпича у модели до 2,6 м (на стенде лучше всего, С.0ж).
