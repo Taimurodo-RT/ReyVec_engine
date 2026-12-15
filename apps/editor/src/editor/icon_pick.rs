@@ -445,7 +445,11 @@ fn cell(ui: &mut Ui, i: &IconPick, name: &str, own: bool, size: f32, star: bool)
             None => ui.add(egui::Button::selectable(on, name)),
         }
     } else {
-        crate::editor::icons::button(ui, name, size, name, "", true)
+        // Проверка Д.3: «Размер» в библиотеке растит и сам значок, а не только клетку.
+        let icon = (size * 0.6)
+            .round()
+            .max(crate::editor::icons::SIZE.min(size - 4.0));
+        crate::editor::icons::button_drawn(ui, name, size, icon, name, "", true)
     };
     if star {
         ui.painter().text(

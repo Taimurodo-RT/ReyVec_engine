@@ -434,6 +434,17 @@ mod tests {
         let first = |q: &str| search(q, 5);
         assert!(first("меч").contains(&"sword"), "{:?}", first("меч"));
         assert!(first("мечи").contains(&"sword"), "другое окончание");
+        // Проверка Д.2: у блендера есть слово blade («лезвие») — к мечам он не относится.
+        assert!(
+            !search("меч", 50).iter().any(|n| n.contains("blender")),
+            "{:?}",
+            search("меч", 50)
+        );
+        assert!(
+            !phosphor::search(&shelf, "меч", 50)
+                .iter()
+                .any(|n| n.contains("blender"))
+        );
         assert!(search("сердце", 10).contains(&"heart"));
         assert!(search("Настройки", 10).contains(&"settings"));
         assert!(search("монет", 10).iter().any(|n| n.contains("coin")));

@@ -1046,6 +1046,12 @@ mod tests {
         bot.settle();
         let t = std::fs::read_to_string(&a).unwrap();
         assert!(!t.contains("Два") && t.contains("Один"), "{t}");
+        // «Новый слой» (проверка Г.3): прямо из меню холста, как «+ Слой» на панели.
+        bot.right_click_at(at);
+        bot.click("Новый слой");
+        bot.settle();
+        let t = std::fs::read_to_string(&a).unwrap();
+        assert!(t.contains("Layer(\"Слой 1\")"), "{t}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
