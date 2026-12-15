@@ -517,7 +517,7 @@ for k, (name, edits, prims, level, style, about) in enumerate(written):
 
 header = f"""// Стенд замеров IsoClay, этап С.0 (docs/roadmap/isoclay.md). Запуск:
 //     .\\run.bat --space-file scenes\\3d\\modeller-bench.rspace
-// потом клавиша I. Замер всех моделей сам: zamer-isoclay.bat (или в песочнице
+// потом клавиша I. Замер всех моделей сам: tools\zamer-isoclay.bat (или в песочнице
 // --isoclay-bench <файл.txt>): камера по очереди встаёт у каждой подставки с четырёх
 // точек, переключает режимы и пишет времена в файл.
 //
