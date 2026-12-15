@@ -12,6 +12,7 @@
 //! (реймарчинг теней не проскочит край), но точным оно бывает не везде.
 
 pub mod brick3d;
+pub mod brick_lists;
 pub mod camera3d;
 pub mod clay;
 pub mod field3d;

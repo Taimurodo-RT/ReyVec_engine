@@ -294,7 +294,7 @@ pub const MAX_REPEAT: u32 = 64;
 
 impl Shape3 {
     /// Копии формы у [`Shape3::Repeat`]: объединение сдвинутых форм.
-    fn repeat_union(count: u32, step: [f32; 3], smooth: f32, shape: &Shape3) -> Shape3 {
+    pub(crate) fn repeat_union(count: u32, step: [f32; 3], smooth: f32, shape: &Shape3) -> Shape3 {
         Shape3::Union {
             shapes: (0..count.clamp(1, MAX_REPEAT))
                 .map(|k| Shape3::Move {
@@ -1127,14 +1127,21 @@ pub fn compile(shape: &Shape3) -> Result<Program, CompileError> {
 
 /// То же с границами частей (М.1) или без них, как ни стоит [`PART_BOUNDS`].
 pub fn compile_with(shape: &Shape3, part_bounds: bool) -> Result<Program, CompileError> {
+    let program = compile_long(shape, part_bounds)?;
+    if program.words.len() > MAX_PROGRAM_WORDS {
+        return Err(CompileError::TooLong);
+    }
+    Ok(program)
+}
+
+/// Программа без предела длины: целиком её шейдер не выполняет, только выборки команд
+/// (кирпичи со списками, `crate::brick_lists`).
+pub fn compile_long(shape: &Shape3, part_bounds: bool) -> Result<Program, CompileError> {
     let mut out = Emit {
         part_bounds,
         ..Emit::default()
     };
     emit(shape, Placement::IDENTITY, 0, 0, &mut out)?;
-    if out.words.len() > MAX_PROGRAM_WORDS {
-        return Err(CompileError::TooLong);
-    }
     Ok(Program {
         words: out.words,
         bounds: shape.bounds(),
@@ -1808,80 +1815,141 @@ impl Program {
                 i += SKIP_WORDS;
             } else if code == op::PRIM {
                 prims += 1;
-                let kind = (w[i] >> 8) & 0xff;
-                let mut material = w[i + 1];
-                let m = |r: usize| Vec3::new(f(i + 2 + 4 * r), f(i + 3 + 4 * r), f(i + 4 + 4 * r));
-                let local = Vec3::new(
-                    m(0).dot(p) + f(i + 5),
-                    m(1).dot(p) + f(i + 9),
-                    m(2).dot(p) + f(i + 13),
-                );
-                let scale = f(i + 14);
-                let a = [f(i + 15), f(i + 16), f(i + 17), f(i + 18)];
-                let data = (w[i] >> 16) as usize;
-                let field = &w[(i + PRIM_WORDS).min(w.len())..];
-                let d = match kind {
-                    prim::SPHERE => sd_sphere(local, a[0]),
-                    prim::BOX => sd_box(local, Vec3::new(a[0], a[1], a[2]), a[3]),
-                    prim::CAPSULE => sd_capsule(local, a[0], a[1]),
-                    prim::CYLINDER => sd_cylinder(local, a[0], a[1], a[2]),
-                    prim::TORUS => sd_torus(local, a[0], a[1]),
-                    prim::CONE => sd_cone(local, a[0], a[1], a[2], a[3]),
-                    prim::EXTRUDE if data >= FIELD_HEADER_WORDS => sd_extrude(
-                        local,
-                        field_distance(field, Vec2::new(local.x, local.y)),
-                        a[0],
-                        a[1],
-                    ),
-                    prim::REVOLVE if data >= FIELD_HEADER_WORDS => {
-                        field_distance(field, revolve_point(local, a[0]))
-                    }
-                    prim::FIELD if data >= FIELD_PRIM_WORDS => {
-                        // Числа поля — из картинки, которую держит программа; без неё
-                        // (испорченная программа) поля нет: бесконечно далеко.
-                        match fields.next() {
-                            Some(f) => {
-                                let (d, m) = f.0.sample(local, a[0], a[1], material);
-                                material = m;
-                                d
-                            }
-                            None => f32::MAX,
-                        }
-                    }
-                    prim::BRICK if data >= BRICK_PRIM_WORDS => match bricks.next() {
-                        Some(b) => b.0.sample(local) + a[0],
-                        None => f32::MAX,
-                    },
-                    _ => {
-                        debug_assert!(kind == prim::PLANE, "неизвестный вид примитива {kind}");
-                        sd_plane(local, Vec3::new(a[0], a[1], a[2]), a[3])
-                    }
-                };
-                stack.push((d * scale, material));
-                i += PRIM_WORDS + data;
+                let (d, material, len) = prim_at(w, i, p, &mut fields, &mut bricks);
+                stack.push((d, material));
+                i += len;
             } else {
                 let k = f(i + 1);
                 let (b, a) = (
                     stack.pop().unwrap_or((f32::MAX, 0)),
                     stack.pop().unwrap_or((f32::MAX, 0)),
                 );
-                let d = match code {
-                    op::UNION => op_union(a.0, b.0, k),
-                    op::SUBTRACT => op_subtract(a.0, b.0, k),
-                    _ => op_intersect(a.0, b.0, k),
-                };
-                // Материал: у объединения — ближайшей части, иначе — основы.
-                let material = if code == op::UNION && b.0 < a.0 {
-                    b.1
-                } else {
-                    a.1
-                };
-                stack.push((d, material));
+                stack.push(combine(code, k, a, b));
                 i += OP_WORDS;
             }
         }
         (stack.pop().unwrap_or((f32::MAX, 0)), prims)
     }
+
+    /// Начала команд программы по порядку (номера первых слов).
+    pub fn commands(&self) -> Vec<u32> {
+        let w = &self.words;
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < w.len() {
+            out.push(i as u32);
+            i += match w[i] & 0xff {
+                op::PRIM => PRIM_WORDS + (w[i] >> 16) as usize,
+                op::SKIP => SKIP_WORDS,
+                _ => OP_WORDS,
+            };
+        }
+        out
+    }
+
+    /// Расстояние по выборке команд (кирпичи со списками, `crate::brick_lists`): `list` —
+    /// номера первых слов команд по порядку. Границ частей и полей в такой программе нет.
+    pub fn distance_listed(&self, list: &[u32], p: Vec3) -> ((f32, u32), usize) {
+        let w = &self.words;
+        let mut stack: Vec<(f32, u32)> = Vec::with_capacity(STACK);
+        let mut prims = 0;
+        let (mut fields, mut bricks) = (std::iter::empty(), std::iter::empty());
+        for &at in list {
+            let i = at as usize;
+            let code = w[i] & 0xff;
+            if code == op::PRIM {
+                prims += 1;
+                let (d, material, _) = prim_at(w, i, p, &mut fields, &mut bricks);
+                stack.push((d, material));
+            } else {
+                let k = f32::from_bits(w[i + 1]);
+                let (b, a) = (
+                    stack.pop().unwrap_or((f32::MAX, 0)),
+                    stack.pop().unwrap_or((f32::MAX, 0)),
+                );
+                stack.push(combine(code, k, a, b));
+            }
+        }
+        (stack.pop().unwrap_or((f32::MAX, 0)), prims)
+    }
+}
+
+/// Операция `code` с плавным швом `k` над двумя итогами стека (`a` — нижний).
+fn combine(code: u32, k: f32, a: (f32, u32), b: (f32, u32)) -> (f32, u32) {
+    let d = match code {
+        op::UNION => op_union(a.0, b.0, k),
+        op::SUBTRACT => op_subtract(a.0, b.0, k),
+        _ => op_intersect(a.0, b.0, k),
+    };
+    // Материал: у объединения — ближайшей части, иначе — основы.
+    let material = if code == op::UNION && b.0 < a.0 {
+        b.1
+    } else {
+        a.1
+    };
+    (d, material)
+}
+
+/// Примитив программы `w` со слова `i` в точке `p`: расстояние, материал и сколько слов
+/// он занимает. Поля слоя и кирпичи поля берутся по очереди из `fields` и `bricks`.
+fn prim_at<'a>(
+    w: &[u32],
+    i: usize,
+    p: Vec3,
+    fields: &mut impl Iterator<Item = &'a FieldRef>,
+    bricks: &mut impl Iterator<Item = &'a BrickRef>,
+) -> (f32, u32, usize) {
+    let f = |i: usize| f32::from_bits(w[i]);
+    let kind = (w[i] >> 8) & 0xff;
+    let mut material = w[i + 1];
+    let m = |r: usize| Vec3::new(f(i + 2 + 4 * r), f(i + 3 + 4 * r), f(i + 4 + 4 * r));
+    let local = Vec3::new(
+        m(0).dot(p) + f(i + 5),
+        m(1).dot(p) + f(i + 9),
+        m(2).dot(p) + f(i + 13),
+    );
+    let scale = f(i + 14);
+    let a = [f(i + 15), f(i + 16), f(i + 17), f(i + 18)];
+    let data = (w[i] >> 16) as usize;
+    let field = &w[(i + PRIM_WORDS).min(w.len())..];
+    let d = match kind {
+        prim::SPHERE => sd_sphere(local, a[0]),
+        prim::BOX => sd_box(local, Vec3::new(a[0], a[1], a[2]), a[3]),
+        prim::CAPSULE => sd_capsule(local, a[0], a[1]),
+        prim::CYLINDER => sd_cylinder(local, a[0], a[1], a[2]),
+        prim::TORUS => sd_torus(local, a[0], a[1]),
+        prim::CONE => sd_cone(local, a[0], a[1], a[2], a[3]),
+        prim::EXTRUDE if data >= FIELD_HEADER_WORDS => sd_extrude(
+            local,
+            field_distance(field, Vec2::new(local.x, local.y)),
+            a[0],
+            a[1],
+        ),
+        prim::REVOLVE if data >= FIELD_HEADER_WORDS => {
+            field_distance(field, revolve_point(local, a[0]))
+        }
+        prim::FIELD if data >= FIELD_PRIM_WORDS => {
+            // Числа поля — из картинки, которую держит программа; без неё
+            // (испорченная программа) поля нет: бесконечно далеко.
+            match fields.next() {
+                Some(f) => {
+                    let (d, m) = f.0.sample(local, a[0], a[1], material);
+                    material = m;
+                    d
+                }
+                None => f32::MAX,
+            }
+        }
+        prim::BRICK if data >= BRICK_PRIM_WORDS => match bricks.next() {
+            Some(b) => b.0.sample(local) + a[0],
+            None => f32::MAX,
+        },
+        _ => {
+            debug_assert!(kind == prim::PLANE, "неизвестный вид примитива {kind}");
+            sd_plane(local, Vec3::new(a[0], a[1], a[2]), a[3])
+        }
+    };
+    (d * scale, material, PRIM_WORDS + data)
 }
 
 /// Материал поверхности.
