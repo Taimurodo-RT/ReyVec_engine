@@ -32,6 +32,27 @@ pub(super) fn new_layer(screen: &UiScreen) -> String {
     format!("Layer({}) {{ }}", quoted(&name))
 }
 
+impl UiScreens {
+    /// Новый слой в конец экрана своего файла: «+ Слой» на панели и пункт меню холста.
+    pub(super) fn add_layer(&mut self) {
+        let Some((place, text)) =
+            self.open
+                .as_ref()
+                .and_then(|o| o.screen.as_ref())
+                .and_then(|s| {
+                    let root = s.root().filter(|r| r.pos.file == 0)?;
+                    Some((
+                        reyvec_ui::edit::Place::Inside(root.pos.line, root.pos.column),
+                        new_layer(s),
+                    ))
+                })
+        else {
+            return;
+        };
+        self.run(vec![Op::Insert(place, text)]);
+    }
+}
+
 impl Card<'_> {
     /// Раздел «Слой» у выбранного слоя: имя и «Мышь насквозь».
     pub(super) fn layer_section(

@@ -3472,6 +3472,59 @@ mod tests {
         out.textures_delta.clear();
     }
 
+    /// Проверка Д.4: SVG, брошенный в окно при открытой библиотеке значков, едет в
+    /// ui/icons, даже когда открыты «Ассеты» (они иначе кладут его к картинкам).
+    #[test]
+    fn dropped_svg_goes_to_the_open_icon_library_not_to_assets() {
+        #[derive(Debug)]
+        struct Dropped(std::path::PathBuf);
+        impl egui::DroppedFile for Dropped {
+            fn path(&self) -> &Path {
+                &self.0
+            }
+            fn bytes(&self) -> Result<Vec<u8>, String> {
+                std::fs::read(&self.0).map_err(|e| e.to_string())
+            }
+        }
+        let root = std::env::temp_dir().join(format!("reyvec-lib-drop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("scenes")).unwrap();
+        std::fs::create_dir_all(root.join("ui")).unwrap();
+        let svg = std::env::temp_dir().join(format!("reyvec-lib-drop-{}.svg", std::process::id()));
+        std::fs::write(&svg, r#"<svg><path d="M0 0L4 4"/></svg>"#).unwrap();
+        let ctx = new_ctx();
+        let mut ui = EditorUi::new(Some(&root));
+        let file = SceneFile::parse(reyvec_scene::EXAMPLE).unwrap();
+        let info = info(Some(&file), PlayState::Edit);
+        ui.open_workspace("Ассеты");
+        frame(&ctx, &mut ui, &info, Vec::new());
+        super::super::icon_library::ask_open(&ctx);
+        frame(&ctx, &mut ui, &info, Vec::new());
+        frame(&ctx, &mut ui, &info, Vec::new());
+        assert!(ui.icon_library().open, "библиотека открыта");
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0))),
+            dropped_files: vec![
+                std::sync::Arc::new(Dropped(svg.clone())) as egui::DroppedFileHandle
+            ],
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |u| ui.draw(u, &info));
+        out.textures_delta.clear();
+        frame(&ctx, &mut ui, &info, Vec::new());
+        let name = svg.file_name().unwrap();
+        assert!(
+            root.join("ui/icons").join(name).exists(),
+            "значок в ui/icons"
+        );
+        assert!(
+            !root.join("assets/pictures").join(name).exists(),
+            "не в картинках"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_file(&svg);
+    }
+
     fn new_ctx() -> egui::Context {
         let ctx = egui::Context::default();
         ctx.set_fonts(reyvec_app::for_editor::fonts());

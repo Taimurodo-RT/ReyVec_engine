@@ -850,6 +850,7 @@ impl UiScreens {
                 CanvasCmd::Paste => menu::send_cmd(ui.ctx(), menu::TextCmd::Paste),
                 CanvasCmd::CopyLook => self.copy_look(),
                 CanvasCmd::PasteLook => self.paste_look(),
+                CanvasCmd::NewLayer => self.add_layer(),
             }
         }
         let response = ui.allocate_rect(view, Sense::click_and_drag());
@@ -945,6 +946,8 @@ impl UiScreens {
             .filter(|p| !p.is_empty())
             .and_then(|p| screen.element(p))
             .map(|e| e.pos.file == 0);
+        // «Новый слой» (проверка Г.3): только у экрана из своего файла.
+        let root_own = screen.root().is_some_and(|r| r.pos.file == 0);
         let mut picked = None;
         let mut focus = false;
         menu::show(&response, |m| {
@@ -976,6 +979,15 @@ impl UiScreens {
                 .clicked()
             {
                 picked = Some(CanvasCmd::Paste);
+            }
+            if root_own {
+                m.separator();
+                if m.item("layers", "Новый слой")
+                    .hint("Слой поверх прежних: холст на всё окно (СЛ)")
+                    .clicked()
+                {
+                    picked = Some(CanvasCmd::NewLayer);
+                }
             }
             if let Some(own) = block {
                 m.separator();
@@ -1720,6 +1732,8 @@ pub(super) enum CanvasCmd {
     CopyLook,
     /// Оформление из буфера — выбранным (раунд 10).
     PasteLook,
+    /// Новый слой в конец экрана (проверка Г.3): то же, что «+ Слой» на панели.
+    NewLayer,
 }
 
 /// «Копировать оформление» и «Вставить оформление» (раунд 10) — в меню холста и дерева.
