@@ -136,7 +136,7 @@ Write-Step "Копирую программу в папку dist"
 $dist = Join-Path $Root "dist"
 New-Item -ItemType Directory -Force -Path $dist | Out-Null
 Copy-Item -Force (Join-Path $Root "target\release\reyvec-sandbox.exe") (Join-Path $dist "reyvec-sandbox.exe")
-# Программа игрока (Дм.8а): без окна консоли; из неё sobrat-igru.bat делает архив игры.
+# Программа игрока (Дм.8а): без окна консоли; из неё tools\sobrat-igru.bat делает архив игры.
 Copy-Item -Force (Join-Path $Root "target\release\reyvec-igra.exe") (Join-Path $dist "reyvec-igra.exe")
 if ($editorBuilt) {
     Copy-Item -Force (Join-Path $Root "target\release\reyvec-editor.exe") (Join-Path $dist "reyvec-editor.exe")
@@ -168,10 +168,10 @@ if ($editorBuilt) {
     Write-Warn "Редактор в этот раз не обновлён (см. выше)."
 }
 if ($isoclayBuilt) {
-    Write-Ok "IsoClay: dist\isoclay.exe (запуск — isoclay.bat)"
+    Write-Ok "IsoClay: dist\isoclay.exe (запуск — tools\isoclay.bat)"
 } else {
     Write-Warn "IsoClay в этот раз не обновлён (см. выше)."
 }
 
-Write-Host "`nОбновление завершено. Запусти run.bat, чтобы открыть песочницу, editor.bat — редактор, isoclay.bat — редактор моделей." -ForegroundColor Green
+Write-Host "`nОбновление завершено. Запусти run.bat, чтобы открыть песочницу, tools\editor.bat — редактор, tools\isoclay.bat — редактор моделей. Или launcher.bat — всё кнопками." -ForegroundColor Green
 exit 0

@@ -1,5 +1,5 @@
 ﻿# Запускает собранный редактор ReyVec из папки dist.
-# Все параметры передаются редактору как есть, например: editor.bat --window-frame
+# Все параметры передаются редактору как есть, например: tools\editor.bat --window-frame
 
 $ErrorActionPreference = "Stop"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
