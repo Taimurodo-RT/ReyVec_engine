@@ -224,3 +224,195 @@ fn bench_bricks_table() {
     }
     println!("{table}");
 }
+
+/// Кирпичи со своими списками правок (С.0ж, `reyvec_sdf::brick_lists`): сколько работы у
+/// лучей с кирпичами против сегодняшней программы, сколько разных программ и слов, и
+/// точность в полосе. Лучи 96×54 с тех же четырёх точек, что у замера в песочнице.
+/// Долго; цифры для `docs/roadmap/isoclay.md`:
+/// `cargo test --release -p reyvec-space bench_brick_lists -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn bench_brick_lists_table() {
+    use glam::Vec3;
+    use reyvec_sdf::Camera3D;
+    use reyvec_sdf::brick_lists::BrickLists;
+    let views = [
+        (35.0f32, 20.0f32, 1.0f32),
+        (125.0, 8.0, 1.0),
+        (240.0, 60.0, 1.0),
+        (320.0, 15.0, 0.5),
+    ];
+    let cameras: Vec<Camera3D> = views
+        .iter()
+        .map(|&(az, el, share)| {
+            let (az, el) = (az.to_radians(), el.to_radians());
+            let target = Vec3::new(0.0, 1.0, 0.0);
+            let dir = Vec3::new(el.cos() * az.sin(), el.sin(), el.cos() * az.cos());
+            Camera3D::looking_at(target + dir * 3.4 * share, target)
+        })
+        .collect();
+    // Лучи по полю `field`: (примитивов, шагов, лучей с попаданием).
+    let march = |field: &dyn Fn(Vec3) -> (f32, usize)| {
+        let (mut prims, mut steps, mut hits) = (0usize, 0usize, 0usize);
+        for c in &cameras {
+            for y in 0..54 {
+                for x in 0..96 {
+                    let s = [(x as f32 + 0.5) / 48.0 - 1.0, (y as f32 + 0.5) / 27.0 - 1.0];
+                    let (o, d) = c.ray(s, 16.0 / 9.0);
+                    let mut t = 0.0;
+                    for _ in 0..160 {
+                        let (dist, n) = field(o + d * t);
+                        prims += n;
+                        steps += 1;
+                        if dist < 1e-3 {
+                            hits += 1;
+                            break;
+                        }
+                        if t > 8.0 {
+                            break;
+                        }
+                        t += dist;
+                    }
+                }
+            }
+        }
+        (prims, steps, hits)
+    };
+    let side: f32 = std::env::var("BRICK_SIDE")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0.055);
+    let reach = side
+        * std::env::var("BRICK_REACH")
+            .ok()
+            .and_then(|v| v.parse::<f32>().ok())
+            .unwrap_or(0.5);
+    let mut table = format!(
+        "\nкирпич {:.1} см, полоса {:.1} см\nмодель | правок | примитивов на луч сейчас | с кирпичами | шагов на луч сейчас / с кирпичами | списков | слов (программа + списки) | длиннейший список, команд | ошибка в полосе, мм | сборка, мс\n",
+        side * 100.0,
+        reach * 100.0
+    );
+    for name in MODELS {
+        let (_, file) = read(name);
+        let edits = primitives(&file.shape);
+        let started = std::time::Instant::now();
+        let lists = BrickLists::build(&file.shape, side, reach).unwrap();
+        let build_ms = started.elapsed().as_secs_f64() * 1e3;
+        let (bp, bs, bh) = march(&|p| lists.distance_counted(p));
+        let rays = (cameras.len() * 96 * 54) as f64;
+        // Сегодня: одной программой с границами частей, а если не собирается — деталями
+        // (луч считает детали, в чью коробку попала точка, иначе ближайшую).
+        let now = match compile_with(&file.shape, true) {
+            Ok(p) => march(&|q| {
+                let ((d, _), n) = p.distance_counted(q);
+                (d, n)
+            }),
+            Err(_) => {
+                let parts = compile_parts(&file.shape).unwrap();
+                march(&|q| {
+                    let mut best = f32::MAX;
+                    let mut n = 0;
+                    for part in &parts {
+                        let inside = part
+                            .bounds_box
+                            .is_none_or(|(lo, hi)| q.cmpge(lo).all() && q.cmple(hi).all());
+                        if inside {
+                            let ((d, _), k) = part.distance_counted(q);
+                            best = best.min(d);
+                            n += k;
+                        }
+                    }
+                    if best == f32::MAX {
+                        let near = parts
+                            .iter()
+                            .min_by(|a, b| {
+                                let da = a.bounds.map_or(0.0, |(c, r)| (q - c).length() - r);
+                                let db = b.bounds.map_or(0.0, |(c, r)| (q - c).length() - r);
+                                da.total_cmp(&db)
+                            })
+                            .unwrap();
+                        let ((d, _), k) = near.distance_counted(q);
+                        best = d;
+                        n += k;
+                    }
+                    (best, n)
+                })
+            }
+        };
+        let (np, ns, nh) = now;
+        // Точность: точки в коробке модели, где поле модели в полосе.
+        let full = compile_parts(&file.shape).unwrap();
+        let model = |q: Vec3| {
+            full.iter()
+                .map(|p| p.distance(q).0)
+                .fold(f32::MAX, f32::min)
+        };
+        let (lo, hi) = file.shape.bounds_box().unwrap();
+        let mut err = 0.0f32;
+        let n = 24;
+        for i in 0..n * n * n {
+            let t = Vec3::new(
+                (i % n) as f32 + 0.37,
+                ((i / n) % n) as f32 + 0.61,
+                (i / (n * n)) as f32 + 0.13,
+            ) / n as f32;
+            let q = lo + (hi - lo) * t;
+            let want = model(q);
+            if want.abs() < reach * 0.9 {
+                err = err.max((lists.distance_counted(q).0 - want).abs());
+            }
+        }
+        let most = lists.longest();
+        let own = reyvec_sdf::shape3d::compile_long(&file.shape, false)
+            .unwrap()
+            .words
+            .len();
+        assert_eq!(lists.program.words.len(), own, "{name}: списки не выборка");
+        table.push_str(&format!(
+            "{name} | {edits} | {:.0} | {:.0} | {:.1} / {:.1} | {} | {} | {most} | {:.3} | {build_ms:.0}  (попаданий {nh} / {bh})\n",
+            np as f64 / rays,
+            bp as f64 / rays,
+            ns as f64 / rays,
+            bs as f64 / rays,
+            lists.lists.len(),
+            lists.words(),
+            err * 1000.0,
+        ));
+    }
+    println!("{table}");
+}
+
+/// Кирпичи со списками (С.0ж) на моделях стенда: поле кирпичей равно полю модели в
+/// полосе, за полосой не больше его, и каждый список — выборка из программы модели.
+#[test]
+fn brick_lists_match_bench_models() {
+    use glam::Vec3;
+    use reyvec_sdf::brick_lists::BrickLists;
+    for name in ["бочка", "механизм", "нагрузка-64-гладкая"] {
+        let (_, file) = read(name);
+        let (side, reach) = (0.055, 0.0275);
+        let lists = BrickLists::build(&file.shape, side, reach).unwrap();
+        let full = reyvec_sdf::shape3d::compile_long(&file.shape, false).unwrap();
+        assert_eq!(lists.program.words.len(), full.words.len(), "{name}");
+        let (lo, hi) = file.shape.bounds_box().unwrap();
+        let n = 18;
+        for i in 0..n * n * n {
+            let t = Vec3::new(
+                (i % n) as f32 + 0.37,
+                ((i / n) % n) as f32 + 0.61,
+                (i / (n * n)) as f32 + 0.13,
+            ) / n as f32;
+            let p = lo - Vec3::splat(0.1) + (hi - lo + Vec3::splat(0.2)) * t;
+            let want = full.distance(p).0;
+            let got = lists.distance_counted(p).0;
+            if want.abs() < reach * 0.99 {
+                assert!(
+                    (got - want).abs() < 1e-4,
+                    "{name} в {p}: {got} против {want}"
+                );
+            } else if want > 0.0 {
+                assert!(got <= want + 1e-4, "{name}: шаг больше расстояния в {p}");
+            }
+        }
+    }
+}

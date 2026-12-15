@@ -1,0 +1,629 @@
+//! Кирпичи со своими списками правок (скорость SDF, `docs/roadmap/isoclay.md`, С.0ж):
+//! эталон на процессоре.
+//!
+//! Сегодня каждый шаг луча у модели считает всю её программу: бочка из 20 правок стоит
+//! 1,4 мс на весь экран, модель из 1 024 правок — 9 мс. Но у любой точки модели рядом
+//! лишь несколько правок, остальные далеко и в расстоянии у поверхности ничего не меняют.
+//!
+//! Поэтому коробка модели делится на кубики-кирпичи (сторона `side`). Для каждого кирпича
+//! дерево формы **обрезается** ([`prune`]): выбрасывается всё, что в этом кирпиче не может
+//! изменить расстояние в полосе `±reach`. Обрезанное дерево — это выборка команд из
+//! программы всей модели (те же примитивы с теми же матрицами и те же операции, только не
+//! все), поэтому у кирпича хранится лишь **список номеров команд**, а сами команды — одни
+//! на модель. Одинаковые списки у разных кирпичей — один. Кирпич, где формы ближе
+//! `reach` нет вовсе, пустой: в нём хранится, сколько пустых кирпичей до ближайшего
+//! непустого, и луч перелетает их одним шагом.
+//!
+//! Главное свойство: **в полосе `±reach` поле кирпича равно полю всей модели** (с точностью
+//! до округления), а за полосой оба поля за ней же. Поэтому поверхность, нормали и швы
+//! между кирпичами те же, что у целой программы, а шаг `min(d, reach)` безопасен.
+//!
+//! Почему обрезка честная. Операции (наименьшее, наибольшее, плавные швы, минус у
+//! вырезания) монотонны и не растягивают расстояния. Значение формы в кирпиче не меньше
+//! расстояния от её коробки до кирпича. Если форма дальше полосы её операции, то:
+//! - жёсткое объединение и вырезание её не замечают, пока итог в полосе;
+//! - плавный шов шириной `k` смешивает только значения ближе `k` друг к другу и опускает
+//!   итог не больше чем на `k/4`, поэтому полосу для детей плавной операции расширяем на
+//!   `1,25 k` — но только если у операции осталось больше одного ребёнка;
+//! - пересечение с далёкой формой само далеко.
+
+use std::collections::HashMap;
+
+use glam::{IVec3, Vec3};
+
+use crate::shape3d::{CompileError, Edit, EditOp, Program, Shape3, compile_long, rotation};
+
+/// Расширение полосы детей плавной операции на ширину шва: шов смешивает значения ближе
+/// `k` друг к другу и опускает итог не больше чем на `k / 4`.
+const SEAM_REACH: f32 = 1.25;
+
+/// Расстояние между коробками (0, если пересекаются).
+fn boxes_distance(a: (Vec3, Vec3), b: (Vec3, Vec3)) -> f32 {
+    (b.0 - a.1).max(a.0 - b.1).max(Vec3::ZERO).length()
+}
+
+/// Форма дальше `reach` от области `region`: её значение там больше `reach`.
+fn far(shape: &Shape3, region: (Vec3, Vec3), reach: f32) -> bool {
+    shape
+        .bounds_box()
+        .is_some_and(|b| boxes_distance(b, region) > reach)
+}
+
+/// Коробка точек `points`.
+fn box_of(points: impl IntoIterator<Item = Vec3>) -> (Vec3, Vec3) {
+    points.into_iter().fold(
+        (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
+        |(lo, hi), p| (lo.min(p), hi.max(p)),
+    )
+}
+
+/// Углы коробки.
+fn corners((lo, hi): (Vec3, Vec3)) -> impl Iterator<Item = Vec3> {
+    (0..8).map(move |i| {
+        Vec3::new(
+            if i & 1 == 0 { lo.x } else { hi.x },
+            if i & 2 == 0 { lo.y } else { hi.y },
+            if i & 4 == 0 { lo.z } else { hi.z },
+        )
+    })
+}
+
+/// Обрезать дерево формы для области `region`: выбросить всё, что там не меняет
+/// расстояние в полосе `±reach`. `None` — форма в области дальше `reach` целиком.
+pub fn prune(shape: &Shape3, region: (Vec3, Vec3), reach: f32) -> Option<Shape3> {
+    if far(shape, region, reach) {
+        return None;
+    }
+    match shape {
+        Shape3::Union { shapes, smooth } => {
+            let wide = reach + SEAM_REACH * smooth.abs();
+            let near: Vec<&Shape3> = shapes.iter().filter(|c| !far(c, region, wide)).collect();
+            // Один ребёнок — объединение равно ему, шов не участвует.
+            let child_reach = if near.len() > 1 { wide } else { reach };
+            let mut kept: Vec<Shape3> = near
+                .into_iter()
+                .filter_map(|c| prune(c, region, child_reach))
+                .collect();
+            match kept.len() {
+                0 => None,
+                1 => kept.pop(),
+                _ => Some(Shape3::Union {
+                    shapes: kept,
+                    smooth: *smooth,
+                }),
+            }
+        }
+        Shape3::Subtract { base, cut, smooth } => {
+            let wide = reach + SEAM_REACH * smooth.abs();
+            let near: Vec<&Shape3> = cut.iter().filter(|c| !far(c, region, wide)).collect();
+            let child_reach = if near.is_empty() { reach } else { wide };
+            let base = prune(base, region, child_reach)?;
+            let cut: Vec<Shape3> = near
+                .into_iter()
+                .filter_map(|c| prune(c, region, child_reach))
+                .collect();
+            if cut.is_empty() {
+                Some(base)
+            } else {
+                Some(Shape3::Subtract {
+                    base: Box::new(base),
+                    cut,
+                    smooth: *smooth,
+                })
+            }
+        }
+        Shape3::Intersect { shapes, smooth } => {
+            let wide = reach + SEAM_REACH * smooth.abs();
+            let kept: Option<Vec<Shape3>> = shapes.iter().map(|c| prune(c, region, wide)).collect();
+            let mut kept = kept?;
+            if kept.len() == 1 {
+                kept.pop()
+            } else {
+                Some(Shape3::Intersect {
+                    shapes: kept,
+                    smooth: *smooth,
+                })
+            }
+        }
+        Shape3::Move {
+            at,
+            turn,
+            scale,
+            shape: inner,
+        } => {
+            // Область в осях формы: коробка повёрнутых углов (не меньше настоящей).
+            let inv = rotation(*turn).transpose() / *scale;
+            let local = box_of(corners(region).map(|p| inv * (p - Vec3::from(*at))));
+            prune(inner, local, reach / *scale).map(|s| Shape3::Move {
+                at: *at,
+                turn: *turn,
+                scale: *scale,
+                shape: Box::new(s),
+            })
+        }
+        Shape3::Paint {
+            material,
+            shape: inner,
+        } => prune(inner, region, reach).map(|s| Shape3::Paint {
+            material: *material,
+            shape: Box::new(s),
+        }),
+        Shape3::Mirror {
+            axis,
+            smooth,
+            shape: inner,
+        } => {
+            let mirrored = box_of(corners(region).map(|p| axis.reflect(p)));
+            let wide = reach + SEAM_REACH * smooth.abs();
+            let direct = !far(inner, region, wide);
+            let reflected = !far(inner, mirrored, wide);
+            match (direct, reflected) {
+                // Отражение далеко — зеркало в этой области равно самой форме.
+                (true, false) => prune(inner, region, reach),
+                (false, false) => None,
+                _ => {
+                    let both = (region.0.min(mirrored.0), region.1.max(mirrored.1));
+                    let reach = if direct { wide } else { reach };
+                    prune(inner, both, reach).map(|s| Shape3::Mirror {
+                        axis: *axis,
+                        smooth: *smooth,
+                        shape: Box::new(s),
+                    })
+                }
+            }
+        }
+        Shape3::Repeat {
+            count,
+            step,
+            smooth,
+            shape: inner,
+        } => prune(
+            &Shape3::repeat_union(*count, *step, *smooth, inner),
+            region,
+            reach,
+        ),
+        Shape3::Stack { edits } => prune_stack(edits, region, reach),
+        // Движение и всё остальное — целиком (лист дерева или то, что не делится).
+        _ => Some(shape.clone()),
+    }
+}
+
+/// Обрезка стопки правок. Идём с конца: каждая оставшаяся плавная правка расширяет полосу
+/// всего, что было до неё, а выброшенная — нет. Далёкое «оставить общее» делает далёким
+/// всё до себя.
+fn prune_stack(edits: &[Edit], region: (Vec3, Vec3), reach: f32) -> Option<Shape3> {
+    let live: Vec<&Edit> = edits
+        .iter()
+        .filter(|e| !e.hidden)
+        .skip_while(|e| e.op != EditOp::Add)
+        .collect();
+    // Оставшиеся правки с конца; `cut_off` — всё раньше этой правки далеко.
+    let mut kept_rev: Vec<Edit> = Vec::new();
+    let mut band = reach;
+    for e in live.iter().rev() {
+        let wide = band + SEAM_REACH * e.smooth.abs();
+        if far(&e.shape, region, wide) {
+            if e.op == EditOp::Keep {
+                // Общее с далёкой формой далеко: правки до этой ничего не дают.
+                break;
+            }
+            continue;
+        }
+        let Some(shape) = prune(&e.shape, region, wide) else {
+            if e.op == EditOp::Keep {
+                break;
+            }
+            continue;
+        };
+        let mut kept = (*e).clone();
+        kept.shape = shape;
+        kept_rev.push(kept);
+        band = wide;
+    }
+    kept_rev.reverse();
+    // Правки до первой «добавить» ничего не дают: начало стопки было далеко.
+    let start = kept_rev.iter().position(|e| e.op == EditOp::Add)?;
+    let mut kept: Vec<Edit> = kept_rev.split_off(start);
+    if kept.len() == 1 {
+        return kept.pop().map(|e| e.shape);
+    }
+    kept[0].smooth = 0.0;
+    Some(Shape3::Stack { edits: kept })
+}
+
+/// Пустой кирпич в [`BrickLists::cells`]: старший бит, в младших — сколько кирпичей до
+/// ближайшего непустого по Чебышёву.
+pub const EMPTY: u32 = 1 << 31;
+
+/// Модель кирпичами со своими списками команд.
+#[derive(Clone, Debug)]
+pub struct BrickLists {
+    /// Угол первого кирпича.
+    pub origin: Vec3,
+    /// Сторона кирпича.
+    pub side: f32,
+    /// Кирпичей по осям.
+    pub dims: IVec3,
+    /// Полоса, в которой поле кирпича равно полю модели.
+    pub reach: f32,
+    /// На кирпич: номер списка в [`Self::lists`] или [`EMPTY`] с числом пустых до
+    /// непустого. X быстрее всего, потом Y, потом Z.
+    pub cells: Vec<u32>,
+    /// Программа всей модели (без границ частей и без предела длины); в конце — команды
+    /// обрезанных деревьев, которые не нашлись в ней выборкой (не бывает, но так честно).
+    pub program: Program,
+    /// Разные списки команд: номера первых слов команд в [`Self::program`] по порядку.
+    pub lists: Vec<Vec<u32>>,
+}
+
+/// Команды программы по содержимому: где в ней встречается каждая (по порядку).
+struct CommandIndex {
+    by_words: HashMap<Vec<u32>, Vec<u32>>,
+}
+
+impl CommandIndex {
+    fn new(program: &Program) -> Self {
+        let starts = program.commands();
+        let mut by_words: HashMap<Vec<u32>, Vec<u32>> = HashMap::new();
+        for (n, &at) in starts.iter().enumerate() {
+            by_words
+                .entry(command_words(program, &starts, n).to_vec())
+                .or_default()
+                .push(at);
+        }
+        Self { by_words }
+    }
+}
+
+/// Слова `n`-й команды программы.
+fn command_words<'a>(program: &'a Program, starts: &[u32], n: usize) -> &'a [u32] {
+    let end = starts
+        .get(n + 1)
+        .map_or(program.words.len(), |&e| e as usize);
+    &program.words[starts[n] as usize..end]
+}
+
+impl BrickLists {
+    /// Разложить модель на кирпичи стороны `side` с полосой `reach`. Модель с полями слоя
+    /// или кирпичами поля так не раскладывается (у них свои картинки по порядку).
+    pub fn build(shape: &Shape3, side: f32, reach: f32) -> Result<Self, CompileError> {
+        let (lo, hi) = shape
+            .bounds_box()
+            .unwrap_or((Vec3::splat(-1.0), Vec3::splat(1.0)));
+        let pad = Vec3::splat(reach);
+        let origin = lo - pad;
+        let dims = ((hi + pad - origin) / side)
+            .ceil()
+            .as_ivec3()
+            .max(IVec3::ONE);
+        let program = compile_long(shape, false)?;
+        let mut out = Self {
+            origin,
+            side,
+            dims,
+            reach,
+            cells: vec![EMPTY; (dims.x * dims.y * dims.z) as usize],
+            program,
+            lists: Vec::new(),
+        };
+        let index = CommandIndex::new(&out.program);
+        let mut known: HashMap<Vec<u32>, u32> = HashMap::new();
+        // Делим область пополам, пока не дойдём до кирпича: обрезанное дерево области —
+        // уже обрезанное для её частей, и далёкая область пуста целиком.
+        out.split(shape, IVec3::ZERO, dims, &index, &mut known)?;
+        out.fill_empty();
+        Ok(out)
+    }
+
+    /// Список команд обрезанного дерева: каждая команда — первая такая же в программе
+    /// модели после предыдущей. Одинаковые слова выполняются одинаково, поэтому любая
+    /// выборка с теми же словами по порядку даёт то же расстояние.
+    fn listed(&mut self, tape: &Program, index: &CommandIndex) -> Vec<u32> {
+        let starts = tape.commands();
+        let mut out = Vec::with_capacity(starts.len());
+        let mut after = 0u32;
+        let mut found = true;
+        for n in 0..starts.len() {
+            let words = command_words(tape, &starts, n);
+            let at = index.by_words.get(words).and_then(|places| {
+                let k = places.partition_point(|&a| a < after);
+                places.get(k).copied()
+            });
+            match at {
+                Some(at) => {
+                    out.push(at);
+                    after = at + 1;
+                }
+                None => {
+                    found = false;
+                    break;
+                }
+            }
+        }
+        if found {
+            return out;
+        }
+        // Не выборка: команды обрезанного дерева дописываются в конец программы.
+        let base = self.program.words.len() as u32;
+        self.program.words.extend_from_slice(&tape.words);
+        starts.iter().map(|&s| base + s).collect()
+    }
+
+    fn split(
+        &mut self,
+        shape: &Shape3,
+        a: IVec3,
+        b: IVec3,
+        index: &CommandIndex,
+        known: &mut HashMap<Vec<u32>, u32>,
+    ) -> Result<(), CompileError> {
+        let region = (
+            self.origin + a.as_vec3() * self.side,
+            self.origin + b.as_vec3() * self.side,
+        );
+        let Some(pruned) = prune(shape, region, self.reach) else {
+            return Ok(());
+        };
+        let size = b - a;
+        if size == IVec3::ONE {
+            let tape = compile_long(&pruned, false)?;
+            let list = self.listed(&tape, index);
+            let next = self.lists.len() as u32;
+            let n = *known.entry(list.clone()).or_insert(next);
+            if n == next {
+                self.lists.push(list);
+            }
+            let i = self.index(a);
+            self.cells[i] = n;
+            return Ok(());
+        }
+        // Делим самую длинную сторону.
+        let axis = if size.x >= size.y && size.x >= size.z {
+            0
+        } else if size.y >= size.z {
+            1
+        } else {
+            2
+        };
+        let mid = a[axis] + size[axis] / 2;
+        let (mut b1, mut a2) = (b, a);
+        b1[axis] = mid;
+        a2[axis] = mid;
+        self.split(&pruned, a, b1, index, known)?;
+        self.split(&pruned, a2, b, index, known)
+    }
+
+    fn index(&self, c: IVec3) -> usize {
+        (c.x + self.dims.x * (c.y + self.dims.y * c.z)) as usize
+    }
+
+    /// Пустым кирпичам — расстояние по Чебышёву до ближайшего непустого (в кирпичах):
+    /// обход в ширину по 26 соседям даёт ровно его.
+    fn fill_empty(&mut self) {
+        let d = self.dims;
+        let mut dist = vec![u32::MAX; self.cells.len()];
+        let mut queue = std::collections::VecDeque::new();
+        for (i, &c) in self.cells.iter().enumerate() {
+            if c & EMPTY == 0 {
+                dist[i] = 0;
+                queue.push_back(i);
+            }
+        }
+        while let Some(i) = queue.pop_front() {
+            let i32_ = i as i32;
+            let c = IVec3::new(i32_ % d.x, (i32_ / d.x) % d.y, i32_ / (d.x * d.y));
+            for n in 0..27 {
+                let off = IVec3::new(n % 3 - 1, (n / 3) % 3 - 1, n / 9 - 1);
+                let q = c + off;
+                if q.cmplt(IVec3::ZERO).any() || q.cmpge(d).any() {
+                    continue;
+                }
+                let j = self.index(q);
+                if dist[j] == u32::MAX {
+                    dist[j] = dist[i] + 1;
+                    queue.push_back(j);
+                }
+            }
+        }
+        for (c, &m) in self.cells.iter_mut().zip(&dist) {
+            if *c & EMPTY != 0 {
+                // Непустых нет совсем — вся решётка пуста.
+                *c = EMPTY | m.min(EMPTY - 1);
+            }
+        }
+    }
+
+    /// Номер кирпича точки `p` или `None`, если она вне решётки.
+    pub fn cell_at(&self, p: Vec3) -> Option<IVec3> {
+        let c = ((p - self.origin) / self.side).floor().as_ivec3();
+        (c.cmpge(IVec3::ZERO).all() && c.cmplt(self.dims).all()).then_some(c)
+    }
+
+    /// Расстояние в точке и сколько примитивов посчитано. В полосе `±reach` — поле
+    /// модели; дальше — нижняя оценка, по которой можно шагать лучом.
+    pub fn distance_counted(&self, p: Vec3) -> (f32, usize) {
+        let Some(c) = self.cell_at(p) else {
+            // Вне решётки: до неё, плюс запас решётки вокруг коробки модели.
+            let lo = self.origin;
+            let hi = self.origin + self.dims.as_vec3() * self.side;
+            let out = (lo - p).max(p - hi).max(Vec3::ZERO).length();
+            return (out + self.reach, 0);
+        };
+        let cell = self.cells[self.index(c)];
+        if cell & EMPTY != 0 {
+            let n = (cell & !EMPTY) as f32;
+            return (self.reach.max((n - 1.0) * self.side), 0);
+        }
+        let ((d, _), prims) = self.program.distance_listed(&self.lists[cell as usize], p);
+        (d.min(self.reach), prims)
+    }
+
+    /// Слов всего: программа модели и все списки.
+    pub fn words(&self) -> usize {
+        self.program.words.len() + self.lists.iter().map(Vec::len).sum::<usize>()
+    }
+
+    /// Команд в самом длинном списке.
+    pub fn longest(&self) -> usize {
+        self.lists.iter().map(Vec::len).max().unwrap_or(0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sphere(r: f32, at: [f32; 3]) -> Shape3 {
+        Shape3::Sphere { radius: r }.at(at)
+    }
+
+    /// Точки в коробке решёткой.
+    fn points(lo: Vec3, hi: Vec3, n: usize) -> impl Iterator<Item = Vec3> {
+        (0..n * n * n).map(move |i| {
+            let t = Vec3::new(
+                (i % n) as f32 + 0.37,
+                ((i / n) % n) as f32 + 0.61,
+                (i / (n * n)) as f32 + 0.13,
+            ) / n as f32;
+            lo + (hi - lo) * t
+        })
+    }
+
+    /// Поле кирпичей совпадает с полем модели в полосе и не больше его за полосой.
+    fn check(shape: &Shape3, side: f32, reach: f32) -> BrickLists {
+        let lists = BrickLists::build(shape, side, reach).unwrap();
+        let (lo, hi) = shape.bounds_box().unwrap();
+        let full = crate::shape3d::compile_with(shape, false).unwrap();
+        // Каждый список — выборка из программы модели: ничего не дописано.
+        assert_eq!(lists.program.words.len(), full.words.len());
+        for p in points(lo - Vec3::splat(0.2), hi + Vec3::splat(0.2), 40) {
+            let want = full.distance(p).0;
+            let got = lists.distance_counted(p).0;
+            if want.abs() < reach * 0.99 {
+                assert!(
+                    (got - want).abs() < 1e-4,
+                    "в полосе в {p}: кирпичи {got}, модель {want}"
+                );
+            } else if want > 0.0 {
+                assert!(
+                    got <= want + 1e-4,
+                    "шаг больше расстояния в {p}: {got} > {want}"
+                );
+                assert!(got >= reach * 0.99 - 1e-4, "за полосой в {p}: {got}");
+            }
+        }
+        lists
+    }
+
+    #[test]
+    fn far_union_parts_are_dropped() {
+        let shape = Shape3::Union {
+            shapes: vec![sphere(0.3, [0.0; 3]), sphere(0.3, [2.0, 0.0, 0.0])],
+            smooth: 0.0,
+        };
+        let near = prune(&shape, (Vec3::splat(-0.1), Vec3::splat(0.1)), 0.05).unwrap();
+        assert!(matches!(near, Shape3::Move { .. }), "{near:?}");
+        assert!(prune(&shape, (Vec3::splat(5.0), Vec3::splat(5.1)), 0.05).is_none());
+    }
+
+    #[test]
+    fn far_keep_drops_everything_before_it() {
+        let edits = vec![
+            Edit::add(sphere(0.5, [0.0; 3])),
+            Edit::with(EditOp::Keep, 0.0, sphere(0.3, [3.0, 0.0, 0.0])),
+            Edit::add(sphere(0.2, [0.0, 0.25, 0.0])),
+        ];
+        let got = prune_stack(&edits, (Vec3::splat(-0.05), Vec3::splat(0.05)), 0.05).unwrap();
+        // Осталась только последняя правка: шар до «общего» пропал вместе с ним.
+        assert_eq!(got, sphere(0.2, [0.0, 0.25, 0.0]));
+    }
+
+    #[test]
+    fn hard_union_matches_model_in_band() {
+        let shape = Shape3::Union {
+            shapes: (0..12)
+                .map(|i| sphere(0.12, [i as f32 * 0.2 - 1.1, (i % 3) as f32 * 0.1, 0.0]))
+                .collect(),
+            smooth: 0.0,
+        };
+        let lists = check(&shape, 0.1, 0.05);
+        // У каждого кирпича не больше трёх шаров из двенадцати.
+        let most = lists.longest();
+        let all = lists.program.commands().len();
+        assert!(most * 3 <= all, "{most} из {all} команд");
+    }
+
+    #[test]
+    fn smooth_stack_with_cuts_matches_model_in_band() {
+        let mut edits = vec![Edit::add(Shape3::Box {
+            size: [1.2, 0.6, 0.6],
+            round: 0.05,
+        })];
+        for i in 0..10 {
+            let x = i as f32 * 0.12 - 0.55;
+            let op = if i % 3 == 2 { EditOp::Cut } else { EditOp::Add };
+            edits.push(Edit::with(
+                op,
+                0.06,
+                sphere(0.09, [x, 0.3, (i % 2) as f32 * 0.2 - 0.1]),
+            ));
+        }
+        edits.push(Edit::with(
+            EditOp::Keep,
+            0.04,
+            Shape3::Box {
+                size: [1.0, 2.0, 2.0],
+                round: 0.0,
+            },
+        ));
+        check(&Shape3::Stack { edits }, 0.08, 0.04);
+    }
+
+    #[test]
+    fn moved_mirrored_and_repeated_shapes_match_model_in_band() {
+        let leg = Shape3::Capsule {
+            height: 0.4,
+            radius: 0.05,
+        };
+        let shape = Shape3::Union {
+            shapes: vec![
+                Shape3::Box {
+                    size: [1.0, 0.1, 0.6],
+                    round: 0.02,
+                },
+                Shape3::Mirror {
+                    axis: crate::shape3d::Axis::X,
+                    smooth: 0.03,
+                    shape: Box::new(leg.clone().placed([0.4, -0.25, 0.2], [0.0, 0.0, 15.0])),
+                },
+                Shape3::Repeat {
+                    count: 5,
+                    step: [0.2, 0.0, 0.0],
+                    smooth: 0.0,
+                    shape: Box::new(sphere(0.04, [-0.4, 0.08, -0.2])),
+                },
+            ],
+            smooth: 0.02,
+        };
+        check(&shape, 0.06, 0.03);
+    }
+
+    #[test]
+    fn empty_bricks_let_rays_jump() {
+        let shape = sphere(0.1, [0.0; 3]);
+        let lists = BrickLists::build(
+            &Shape3::Union {
+                shapes: vec![shape, sphere(0.1, [1.5, 0.0, 0.0])],
+                smooth: 0.0,
+            },
+            0.05,
+            0.025,
+        )
+        .unwrap();
+        // Между шарами кирпичи пустые, и шаг в середине больше полосы.
+        let (d, prims) = lists.distance_counted(Vec3::new(0.75, 0.0, 0.0));
+        assert_eq!(prims, 0);
+        assert!(d > 0.3, "{d}");
+        assert!(d <= 0.65, "{d}");
+    }
+}
