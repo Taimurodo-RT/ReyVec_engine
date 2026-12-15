@@ -51,6 +51,12 @@ const LAYERS: &[(&str, u8, &[&str])] = &[
             "reyvec-vector",
         ],
     ),
+    // Дизайн-система инструментов (редактор, IsoClay): тема egui и значки по имени.
+    (
+        "reyvec-tool-theme",
+        1,
+        &["reyvec-files", "reyvec-icons", "reyvec-ui"],
+    ),
     ("reyvec-audio", 1, &[]),
     // Видео (Вд.1): ролики AV1 — файл, распаковка, цвет. Ни от чего в движке не зависит.
     ("reyvec-video", 1, &[]),
@@ -159,6 +165,8 @@ const LAYERS: &[(&str, u8, &[&str])] = &[
             "reyvec-gpu",
             "reyvec-sdf",
             "reyvec-shape-doc",
+            // Дизайн-система редактора: те же цвета, размеры и значки (С.2и).
+            "reyvec-tool-theme",
         ],
     ),
     (
@@ -180,6 +188,8 @@ const LAYERS: &[(&str, u8, &[&str])] = &[
             "reyvec-space",
             "reyvec-story",
             "reyvec-text",
+            // Тема и значки — общие с IsoClay.
+            "reyvec-tool-theme",
             "reyvec-ui",
             "reyvec-vector",
         ],

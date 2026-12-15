@@ -152,7 +152,8 @@ impl IsoClay {
             renderer.adapter().name
         );
         self.egui_ctx.set_fonts(reyvec_app::for_editor::fonts());
-        self.egui_ctx.set_visuals(egui::Visuals::dark());
+        // Тема — дизайн-система редактора (общий крейт `reyvec-tool-theme`).
+        reyvec_tool_theme::theme::apply(&self.egui_ctx, reyvec_app::for_editor::HEADING_FONT);
         self.egui_state = Some(egui_winit::State::new(
             self.egui_ctx.clone(),
             egui::ViewportId::ROOT,
