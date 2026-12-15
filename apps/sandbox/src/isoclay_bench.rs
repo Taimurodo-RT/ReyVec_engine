@@ -132,8 +132,10 @@ pub fn camera(station: usize, view: usize) -> Camera3D {
 struct Sample {
     frame: f64,
     march: f64,
-    /// Проход «поле», мс, и кубиков за кадр: всего и с формами рядом.
+    /// Проход «поле», мс, копирование кубиков в слои («поле: в слои»), мс, и кубиков за
+    /// кадр: всего и с формами рядом.
     field: f64,
+    field_copy: f64,
     bricks: f64,
     busy: f64,
 }
@@ -167,6 +169,39 @@ pub struct IsoclayBench {
     counted: u32,
     /// [режим][подставка][точка].
     results: Vec<Vec<Vec<Option<Sample>>>>,
+    /// Проходы видеокарты по режимам (С.0е): имя, сумма мс за учтённые кадры; имена в
+    /// порядке выполнения. Последний — «пустая подставка» (см. [`empty_stand`]).
+    passes: Vec<PassSums>,
+}
+
+/// Суммы проходов за кадры одного режима.
+#[derive(Clone, Debug, Default)]
+struct PassSums {
+    frames: u32,
+    ms: Vec<(&'static str, f64)>,
+}
+
+impl PassSums {
+    fn add(&mut self, t: &GpuFrameTimings) {
+        self.frames += 1;
+        for p in &t.passes {
+            match self.ms.iter_mut().find(|(name, _)| *name == p.name) {
+                Some((_, sum)) => *sum += p.ms,
+                None => self.ms.push((p.name, p.ms)),
+            }
+        }
+    }
+
+    fn mean(&self, name: &str) -> Option<f64> {
+        let (_, sum) = self.ms.iter().find(|(n, _)| *n == name)?;
+        Some(sum / f64::from(self.frames.max(1)))
+    }
+}
+
+/// Подставка пустая: модели 1 024 и 4 096 правок без деталей-предметов не собираются (больше
+/// 16 384 слов) — кадр стоит столько, сколько сама сцена стенда.
+fn empty_stand(mode: usize, station: usize) -> bool {
+    !MODES[mode].split_parts && station >= MODELS.len() - 4
 }
 
 impl IsoclayBench {
@@ -185,6 +220,7 @@ impl IsoclayBench {
             sum: Sample::default(),
             counted: 0,
             results: vec![vec![vec![None; VIEWS.len()]; MODELS.len()]; MODES.len()],
+            passes: vec![PassSums::default(); MODES.len() + 1],
         }
     }
 
@@ -262,6 +298,11 @@ impl IsoclayBench {
             self.sum.frame += t.total_ms;
             self.sum.march += pass("реймарчинг");
             self.sum.field += pass("поле");
+            self.sum.field_copy += pass("поле: в слои");
+            self.passes[self.mode].add(t);
+            if empty_stand(self.mode, self.station) {
+                self.passes[MODES.len()].add(t);
+            }
             self.sum.bricks += bricks.0 as f64;
             self.sum.busy += bricks.1 as f64;
             self.counted += 1;
@@ -276,6 +317,7 @@ impl IsoclayBench {
             frame: self.sum.frame / n,
             march: self.sum.march / n,
             field: self.sum.field / n,
+            field_copy: self.sum.field_copy / n,
             bricks: self.sum.bricks / n,
             busy: self.sum.busy / n,
         });
@@ -312,6 +354,45 @@ impl IsoclayBench {
             "{}Замер не закончен: сделано {done} из {total} точек.\n",
             self.report()
         )
+    }
+
+    /// Проходы видеокарты (С.0е): строка на проход в порядке выполнения, столбцы — режимы
+    /// (среднее по всем точкам режима) и пустая подставка; мс на кадр.
+    fn passes_table(&self) -> String {
+        let mut names: Vec<&'static str> = Vec::new();
+        for sums in &self.passes {
+            for (name, _) in &sums.ms {
+                if !names.contains(name) {
+                    names.push(name);
+                }
+            }
+        }
+        if names.is_empty() {
+            return String::new();
+        }
+        let mut out = String::from(
+            "\n\nПроходы видеокарты, мс на кадр — среднее по всем точкам режима; «пустая \
+             подставка» — модели 1 024 и 4 096 правок без деталей-предметов (сцена без модели):\n\
+             | Проход |",
+        );
+        for m in &MODES {
+            out.push_str(&format!(" {} |", m.label));
+        }
+        out.push_str(" пустая подставка |\n|---|");
+        for _ in 0..=MODES.len() {
+            out.push_str("---|");
+        }
+        let cell = |sums: &PassSums, name: &str| match sums.mean(name) {
+            Some(ms) if sums.frames > 0 => format!("{ms:.3}"),
+            _ => "—".into(),
+        };
+        for name in names {
+            out.push_str(&format!("\n| {name} |"));
+            for sums in &self.passes {
+                out.push_str(&format!(" {} |", cell(sums, name)));
+            }
+        }
+        out
     }
 
     /// Таблица: строка на модель, столбцы — режимы; в клетке среднее по четырём точкам и
@@ -357,29 +438,34 @@ impl IsoclayBench {
             out.push_str(
                 "\n\nПересчёт запечённого поля у модели каждый кадр (кубик 8×8×8 точек), \
                  среднее по 4 точкам:\n\
-                 | Модель | кубиков за кадр | из них с формами | проход «поле», мс | мкс на кубик с формами |\n\
-                 |---|---|---|---|---|",
+                 | Модель | кубиков за кадр | из них с формами | проход «поле», мс | мкс на кубик с формами | «поле: в слои», мс |\n\
+                 |---|---|---|---|---|---|",
             );
             for (s, name) in MODELS.iter().enumerate() {
                 let samples: Vec<Sample> = self.results[m][s].iter().flatten().copied().collect();
                 if samples.is_empty() {
-                    out.push_str(&format!("\n| {name} | нет замера | | | |"));
+                    out.push_str(&format!("\n| {name} | нет замера | | | | |"));
                     continue;
                 }
                 let n = samples.len() as f64;
                 let mean = |f: fn(&Sample) -> f64| samples.iter().map(f).sum::<f64>() / n;
-                let (bricks, busy, field) =
-                    (mean(|x| x.bricks), mean(|x| x.busy), mean(|x| x.field));
+                let (bricks, busy, field, copy) = (
+                    mean(|x| x.bricks),
+                    mean(|x| x.busy),
+                    mean(|x| x.field),
+                    mean(|x| x.field_copy),
+                );
                 let per = if busy > 0.0 {
                     format!("{:.2}", field * 1000.0 / busy)
                 } else {
                     "—".into()
                 };
                 out.push_str(&format!(
-                    "\n| {name} | {bricks:.0} | {busy:.0} | {field:.3} | {per} |"
+                    "\n| {name} | {bricks:.0} | {busy:.0} | {field:.3} | {per} | {copy:.3} |"
                 ));
             }
         }
+        out.push_str(&self.passes_table());
         out.push_str(
             "\n\nМодели на 1 024 и 4 096 правок в режиме «без деталей-предметов» не собираются \
              (больше 16 384 слов программы): там пустая подставка.\n",
@@ -436,9 +522,16 @@ mod tests {
             report.contains("| нагрузка-4096-гранёная | 15.00 / 15.00 | 7.50 |"),
             "{report}"
         );
-        // Поле: 0,1 мс на 4 кубика с формами — 25 мкс на кубик.
+        // Поле: 0,1 мс на 4 кубика с формами — 25 мкс на кубик; копирования в кадре нет.
         assert!(
-            report.contains("| бочка | 10 | 4 | 0.100 | 25.00 |"),
+            report.contains("| бочка | 10 | 4 | 0.100 | 25.00 | 0.000 |"),
+            "{report}"
+        );
+        // Проходы: «реймарчинг» — половина кадра; пустая подставка — подставки 12–15
+        // (кадр 12…15 мс), в среднем 13,5 мс, реймарчинг 6,75.
+        assert!(report.contains("| Проход | сейчас |"), "{report}");
+        assert!(
+            report.contains("| реймарчинг | 4.000 | 4.000 | 4.000 | 4.000 | 4.000 | 6.750 |"),
             "{report}"
         );
     }
