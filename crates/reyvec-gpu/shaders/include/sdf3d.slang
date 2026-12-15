@@ -519,3 +519,141 @@ float2 sdf_chain(uint* code, uint start, uint len, float3 p)
     }
     return acc;
 }
+
+// Модель кирпичами со своими списками команд (С.0ж, docs/roadmap/isoclay.md): зеркало
+// brick_lists::packed_distance. Слова с `start` — упаковка BrickLevels::pack: заголовок
+// BRICKS_HEADER_WORDS (размеров, где адреса команд, где программа), по BRICKS_LEVEL_WORDS
+// на размер кирпичей (угол решётки, сторона, кирпичей по осям, полоса, где кирпичи, адреса
+// списков, списки), потом данные размеров, адреса команд и программа модели. Кирпич по 16
+// бит: старший бит — пустой (в младших — сколько пустых до непустого), иначе номер списка;
+// список по 16 бит: длина (старший бит — цепочка), номера команд. Кирпич считает только
+// свои команды; в полосе ответ равен полю модели, дальше — оценка с материалом −1. Если
+// оценка ближе `near` (тени и углы считают полутень по настоящему расстоянию), спрашиваем
+// следующий размер — в 4 раза крупнее (полоса тоже полкирпича).
+static const uint BRICKS_HEADER_WORDS = 4; // как brick_lists::HEADER_WORDS
+static const uint BRICKS_LEVEL_WORDS = 10; // как brick_lists::LEVEL_WORDS
+
+uint bricks_half(uint* code, uint base, uint k)
+{
+    return (code[base + (k >> 1)] >> ((k & 1u) * 16u)) & 0xffffu;
+}
+
+// Один размер кирпичей: заголовок размера с `h` (адреса — от `start`).
+float2 bricks_level(uint* code, uint start, uint h, uint commands, uint program, float3 p)
+{
+    float3 origin = float3(asfloat(code[h]), asfloat(code[h + 1]), asfloat(code[h + 2]));
+    float side = asfloat(code[h + 3]);
+    uint packed = code[h + 4];
+    int3 dims = int3(int(packed & 1023u), int((packed >> 10) & 1023u), int(packed >> 20));
+    float reach = asfloat(code[h + 5]);
+    int3 c = int3(floor((p - origin) / side));
+    if (any(c < int3(0)) || any(c >= dims))
+    {
+        // Вне решётки: до неё плюс полоса (решётка шире коробки модели на полосу).
+        float3 hi = origin + float3(dims) * side;
+        return float2(length(max(max(origin - p, p - hi), 0.0)) + reach, -1.0);
+    }
+    uint cells = start + code[h + 6];
+    uint table = start + code[h + 7];
+    uint data = start + code[h + 8];
+    uint i = uint(c.x + dims.x * (c.y + dims.y * c.z));
+    uint cell = bricks_half(code, cells, i);
+    if ((cell & 0x8000u) != 0)
+        return float2(max(reach, (float(cell & 0x7fffu) - 1.0) * side), -1.0);
+    uint list = code[table + cell];
+    uint head = bricks_half(code, data, list);
+    uint len = head & 0x7fffu;
+    float2 result;
+    if ((head & 0x8000u) != 0)
+    {
+        // Цепочка: итог и следующая форма в регистрах, как sdf_chain.
+        float2 acc = float2(1e9, 0.0);
+        float2 next = float2(1e9, 0.0);
+        bool first = true;
+        for (uint k = 1; k <= len; k++)
+        {
+            uint at = program + code[commands + bricks_half(code, data, list + k)];
+            uint op = code[at] & 0xffu;
+            if (op == OP_PRIM)
+            {
+                float2 s = sdf_primitive(code, at, p);
+                if (first)
+                {
+                    acc = s;
+                    first = false;
+                }
+                else
+                    next = s;
+            }
+            else
+            {
+                float k2 = asfloat(code[at + 1]);
+                float d;
+                if (op == OP_UNION)
+                    d = op3_union(acc.x, next.x, k2);
+                else if (op == OP_SUBTRACT)
+                    d = op3_subtract(acc.x, next.x, k2);
+                else
+                    d = op3_intersect(acc.x, next.x, k2);
+                float material = (op == OP_UNION && next.x < acc.x) ? next.y : acc.y;
+                acc = float2(d, material);
+            }
+        }
+        result = acc;
+    }
+    else
+    {
+        float2 stack[SDF_STACK];
+        int top = 0;
+        for (uint k = 1; k <= len; k++)
+        {
+            uint at = program + code[commands + bricks_half(code, data, list + k)];
+            uint op = code[at] & 0xffu;
+            if (op == OP_PRIM)
+            {
+                float2 s = sdf_primitive(code, at, p);
+                if (top < int(SDF_STACK))
+                    stack[top] = s;
+                top++;
+            }
+            else
+            {
+                float k2 = asfloat(code[at + 1]);
+                top--;
+                float2 b = stack[max(top, 0)];
+                float2 a = stack[max(top - 1, 0)];
+                float d;
+                if (op == OP_UNION)
+                    d = op3_union(a.x, b.x, k2);
+                else if (op == OP_SUBTRACT)
+                    d = op3_subtract(a.x, b.x, k2);
+                else
+                    d = op3_intersect(a.x, b.x, k2);
+                float material = (op == OP_UNION && b.x < a.x) ? b.y : a.y;
+                stack[max(top - 1, 0)] = float2(d, material);
+            }
+        }
+        result = top > 0 ? stack[0] : float2(1e9, 0.0);
+    }
+    // За полосой — оценка (brick_lists::clamp_band): снаружи полоса, внутри само число.
+    if (result.x >= reach)
+        return float2(reach, -1.0);
+    if (result.x <= -reach)
+        return float2(result.x, -1.0);
+    return result;
+}
+
+float2 sdf_bricks(uint* code, uint start, float3 p, float near)
+{
+    uint count = code[start];
+    uint commands = start + code[start + 1];
+    uint program = start + code[start + 2];
+    float2 r = float2(1e9, -1.0);
+    for (uint l = 0; l < count; l++)
+    {
+        r = bricks_level(code, start, start + BRICKS_HEADER_WORDS + l * BRICKS_LEVEL_WORDS, commands, program, p);
+        if (r.y >= 0.0 || r.x >= near)
+            break;
+    }
+    return r;
+}

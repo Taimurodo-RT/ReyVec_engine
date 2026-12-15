@@ -1072,6 +1072,9 @@ pub struct Program {
     /// Кирпичи поля (8.15) в порядке примитивов `PRIM_BRICK`: по ним считает зеркало на
     /// процессоре.
     pub bricks: Vec<BrickRef>,
+    /// Слова — не программа, а модель кирпичами со списками (С.0ж,
+    /// [`crate::brick_lists::BrickLists::pack`]); флаг объекта [`OBJECT_BRICKS`].
+    pub bricked: bool,
 }
 
 /// Почему форму нельзя превратить в программу.
@@ -1151,6 +1154,7 @@ pub fn compile_long(shape: &Shape3, part_bounds: bool) -> Result<Program, Compil
         still: false,
         fields: out.fields,
         bricks: out.bricks,
+        bricked: false,
     })
 }
 
@@ -1209,6 +1213,7 @@ pub fn compile_parts(shape: &Shape3) -> Result<Vec<Program>, CompileError> {
                 still: false,
                 fields: out.fields,
                 bricks: out.bricks,
+                bricked: false,
             })
         })
         .collect()
@@ -1683,7 +1688,7 @@ fn single_primitive(shape: &Shape3) -> bool {
 }
 
 /// В форме есть поле слоя или кирпич поля.
-fn holds_textures(shape: &Shape3) -> bool {
+pub(crate) fn holds_textures(shape: &Shape3) -> bool {
     match shape {
         Shape3::Field { .. } | Shape3::Brick { .. } => true,
         Shape3::Union { shapes, .. } | Shape3::Intersect { shapes, .. } => {
@@ -1710,6 +1715,7 @@ impl Program {
     pub fn level_field(&self) -> bool {
         let w = &self.words;
         if self.bounds.is_some()
+            || self.bricked
             || self.shadow_only
             || self.no_shadow
             || self.fields.len() != 1
@@ -1729,7 +1735,7 @@ impl Program {
     /// `dot(n, p) + c` (`n` единичная). Такую форму луч глаза находит формулой (7.6и).
     pub fn plane(&self) -> Option<(Vec3, f32)> {
         let w = &self.words;
-        if w.len() != PRIM_WORDS || w[0] != op::PRIM | (prim::PLANE << 8) {
+        if self.bricked || w.len() != PRIM_WORDS || w[0] != op::PRIM | (prim::PLANE << 8) {
             return None;
         }
         let f = |i: usize| f32::from_bits(w[i]);
@@ -1752,6 +1758,9 @@ impl Program {
     /// никогда не больше двух значений. Шейдер считает такую без стека (`sdf_chain`).
     /// Одна форма без операций — не цепочка: её шейдер и так считает напрямую.
     pub fn chain(&self) -> bool {
+        if self.bricked {
+            return false;
+        }
         let w = &self.words;
         let mut depth = 0usize;
         let mut ops = 0usize;
@@ -1786,6 +1795,9 @@ impl Program {
 
     /// То же и сколько примитивов пришлось посчитать (М.1: счётчик «примитивов на шаг»).
     pub fn distance_counted(&self, p: Vec3) -> ((f32, u32), usize) {
+        if self.bricked {
+            return crate::brick_lists::packed_distance(&self.words, p, f32::INFINITY);
+        }
         let mut prims = 0;
         let w = &self.words;
         let f = |i: usize| f32::from_bits(w[i]);
@@ -1850,28 +1862,33 @@ impl Program {
     /// Расстояние по выборке команд (кирпичи со списками, `crate::brick_lists`): `list` —
     /// номера первых слов команд по порядку. Границ частей и полей в такой программе нет.
     pub fn distance_listed(&self, list: &[u32], p: Vec3) -> ((f32, u32), usize) {
-        let w = &self.words;
-        let mut stack: Vec<(f32, u32)> = Vec::with_capacity(STACK);
-        let mut prims = 0;
-        let (mut fields, mut bricks) = (std::iter::empty(), std::iter::empty());
-        for &at in list {
-            let i = at as usize;
-            let code = w[i] & 0xff;
-            if code == op::PRIM {
-                prims += 1;
-                let (d, material, _) = prim_at(w, i, p, &mut fields, &mut bricks);
-                stack.push((d, material));
-            } else {
-                let k = f32::from_bits(w[i + 1]);
-                let (b, a) = (
-                    stack.pop().unwrap_or((f32::MAX, 0)),
-                    stack.pop().unwrap_or((f32::MAX, 0)),
-                );
-                stack.push(combine(code, k, a, b));
-            }
-        }
-        (stack.pop().unwrap_or((f32::MAX, 0)), prims)
+        listed_distance(&self.words, list, p)
     }
+}
+
+/// Расстояние по выборке команд `list` (номера первых слов) из слов программы `w`; то же
+/// считает `sdf_bricks` в `include/sdf3d.slang`.
+pub fn listed_distance(w: &[u32], list: &[u32], p: Vec3) -> ((f32, u32), usize) {
+    let mut stack: Vec<(f32, u32)> = Vec::with_capacity(STACK);
+    let mut prims = 0;
+    let (mut fields, mut bricks) = (std::iter::empty(), std::iter::empty());
+    for &at in list {
+        let i = at as usize;
+        let code = w[i] & 0xff;
+        if code == op::PRIM {
+            prims += 1;
+            let (d, material, _) = prim_at(w, i, p, &mut fields, &mut bricks);
+            stack.push((d, material));
+        } else {
+            let k = f32::from_bits(w[i + 1]);
+            let (b, a) = (
+                stack.pop().unwrap_or((f32::MAX, 0)),
+                stack.pop().unwrap_or((f32::MAX, 0)),
+            );
+            stack.push(combine(code, k, a, b));
+        }
+    }
+    (stack.pop().unwrap_or((f32::MAX, 0)), prims)
 }
 
 /// Операция `code` с плавным швом `k` над двумя итогами стека (`a` — нижний).
@@ -2073,6 +2090,9 @@ pub const OBJECT_NO_SHADOW: u32 = 8;
 /// может браться из запечённой карты (опыт Р2, кэш солнца в `reyvec-gpu`), и тогда живой
 /// луч тени его пропускает.
 pub const OBJECT_STILL: u32 = 16;
+/// Флаг объекта: модель кирпичами со списками (С.0ж, [`Program::bricked`]): шейдер
+/// считает её `sdf_bricks`, а не машиной по всей программе.
+pub const OBJECT_BRICKS: u32 = 32;
 /// Больше плоскостей, считаемых формулой, не бывает (шейдер дальше не читает).
 pub const MAX_PLANES: usize = 8;
 /// Больше объектов шейдер не читает (`MAX_OBJECTS` в `include/space.slang`: число
@@ -2197,6 +2217,9 @@ pub fn pack_scene_cached(
         }
         if p.still && plane.is_none() {
             flags |= OBJECT_STILL;
+        }
+        if p.bricked {
+            flags |= OBJECT_BRICKS;
         }
         let (n, c) = plane.unwrap_or((Vec3::ZERO, 0.0));
         let spare = match plane {

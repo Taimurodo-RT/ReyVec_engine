@@ -72,6 +72,8 @@ pub(crate) enum PanelAction {
     PartBounds(bool),
     /// Детали тяжёлых моделей — отдельные предметы сетки отсева (склад).
     SplitParts(bool),
+    /// Тяжёлые неподвижные модели — кирпичами со своими списками правок (С.0ж).
+    BrickLists(bool),
     /// Шаг луча отсеивает предметы и по коробке (М.1в).
     ObjectBoxes(bool),
     /// Отражения у блестящих материалов (Л1).
@@ -234,6 +236,8 @@ pub(crate) struct PanelInfo<'a> {
     pub part_bounds: bool,
     /// Детали тяжёлых моделей — отдельные предметы сетки отсева.
     pub split_parts: bool,
+    /// Тяжёлые неподвижные модели — кирпичами со списками (С.0ж).
+    pub brick_lists: bool,
     /// Шаг луча отсеивает предметы и по коробке.
     pub object_boxes: bool,
     /// Отражения у блестящих материалов (Л1).
@@ -1096,6 +1100,7 @@ mod tests {
             brick_shadows: true,
             part_bounds: true,
             split_parts: true,
+            brick_lists: false,
             object_boxes: true,
             reflections: true,
             glossy: true,

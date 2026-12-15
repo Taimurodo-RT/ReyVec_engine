@@ -3,7 +3,7 @@
 # каждой из 15 моделей с четырёх точек, в пяти режимах, и дописывает таблицу в файл
 # dist\zamer-isoclay-*.txt. Окно закрывается само.
 # Запуск: zamer-isoclay.bat (RTX 5080), zamer-isoclay.bat -Gpu radeon.
-# Во время замера ничего не нажимай и не трогай мышь. Идёт 5–15 минут; цифры дописываются
+# Во время замера ничего не нажимай и не трогай мышь. Идёт 6–18 минут; цифры дописываются
 # в файл после каждой модели, так что окно, закрытое раньше конца, не уносит всё.
 
 param(
@@ -31,7 +31,7 @@ if (Test-Path $versionFile) {
 }
 
 Set-Location $Root
-Write-Host "Меряю стенд IsoClay: 15 моделей, 4 точки, 5 режимов (5–15 минут, окно закроется само)..." -ForegroundColor Cyan
+Write-Host "Меряю стенд IsoClay: 15 моделей, 4 точки, 6 режимов (6–18 минут, окно закроется само)..." -ForegroundColor Cyan
 & $exe --gpu $Gpu --no-vsync --no-tracy --no-hot-reload --maximized `
     --space-file (Join-Path $Root "scenes\3d\modeller-bench.rspace") `
     --isoclay-bench $out --report $out

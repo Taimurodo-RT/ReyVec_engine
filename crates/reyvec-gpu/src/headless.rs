@@ -2408,6 +2408,158 @@ pub(crate) mod tests {
         // Ускорение мерит 5080 (docs/roadmap/etap-8-masshtab.md, R5в).
     }
 
+    /// Модели стенда IsoClay кирпичами со своими списками (С.0ж) рисуются так же, как
+    /// деталями-предметами, а примитивов на расчёт сцены считается в разы меньше. Растение
+    /// (310 правок, плавные швы) и механизм (316, гранёный) рядом.
+    #[test]
+    #[ignore = "нужен драйвер Vulkan"]
+    fn bricked_models_keep_the_frame() {
+        use reyvec_sdf::brick_lists::BRICK_LISTS;
+        use std::sync::atomic::Ordering;
+        let options = GpuOptions {
+            validation: true,
+            gpu: None,
+        };
+        let text = r#"(format: "reyvec-space", version: 1,
+            camera: Some((eye: (0.4, 1.6, 3.2), look_at: (0.0, 0.9, 0.0))),
+            materials: [(name: "м", color: (0.6, 0.55, 0.5)), (name: "пол", color: (0.3, 0.3, 0.3))],
+            objects: [
+                (name: "пол", material: "пол", shape: Plane(normal: (0.0, 1.0, 0.0), offset: 0.0)),
+                (name: "растение", material: "м", at: (-1.1, 0.0, 0.0), shape: Use(model: "bench/растение")),
+                (name: "механизм", material: "м", at: (1.1, 0.0, 0.0), shape: Use(model: "bench/механизм")),
+            ])"#;
+        let scene = HeadlessScene {
+            width: 320,
+            height: 240,
+            time: 0.0,
+            shader_error: false,
+            scene: DemoScene::Space,
+            msaa: Msaa::X4,
+            perceptual_edges: false,
+            fill: crate::FillMode::default(),
+            zoom: false,
+            files: crate::UserFiles {
+                space: Some(text.into()),
+                space_dir: Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d").into()),
+                ..Default::default()
+            },
+        };
+        let errors = validation_error_count();
+        let flags = crate::space::shape_flags_lock();
+        SPACE_COUNTERS.set(true);
+        let parts = render_headless(&options, &scene);
+        BRICK_LISTS.store(true, Ordering::Relaxed);
+        let bricks = render_headless(&options, &scene);
+        BRICK_LISTS.store(false, Ordering::Relaxed);
+        drop(flags);
+        SPACE_COUNTERS.set(false);
+        assert_eq!(validation_error_count(), errors, "ошибки проверки Vulkan");
+        let parts = parts.expect("кадр с деталями-предметами");
+        let bricks = bricks.expect("кадр с кирпичами");
+        let (changed, worst, mean) = image_diff(&parts.image, &bricks.image);
+        eprintln!(
+            "кирпичи: отличается {changed} пикселей, наибольшая {worst}, в среднем {mean:.2}"
+        );
+        // Форма та же, но шаги луча другой длины, и луч останавливается в другой точке в
+        // пределах точности попадания: на тонких деталях (рёбра мотора, листья) меняются
+        // отдельные точки, как у деталей-предметов (на стенде 2026-12-15 — 1,2 % кадра,
+        // в среднем 0,22 ступени).
+        let pixels = (parts.image.width * parts.image.height) as usize;
+        assert!(
+            changed * 50 <= pixels && mean < 0.5,
+            "кирпичи: {changed} пикселей, {mean}"
+        );
+        let prims = |image: &HeadlessImage| {
+            let rays = image.space_stats.expect("счётчики").rays.expect("лучи");
+            let c = rays[crate::counters::PASS_MARCH];
+            c.prims as f64 / c.scene.max(1) as f64
+        };
+        let (p_parts, p_bricks) = (prims(&parts), prims(&bricks));
+        eprintln!("примитивов на расчёт сцены: детали {p_parts:.2}, кирпичи {p_bricks:.2}");
+        assert!(
+            p_bricks * 3.0 < p_parts,
+            "кирпичи считают {p_bricks:.2} примитива, детали {p_parts:.2}"
+        );
+    }
+
+    /// Поле, посчитанное видеокартой по модели кирпичами (`sdf_bricks`), совпадает с
+    /// процессором (`brick_lists::packed_distance`).
+    #[test]
+    #[ignore = "нужен драйвер Vulkan"]
+    fn baked_field_matches_cpu_on_bricked_model() {
+        use reyvec_sdf::brick_lists::BRICK_LISTS;
+        use reyvec_sdf::field3d::{FIELD_LEVELS, band, level_step, round_half, solid_distance};
+        use std::sync::atomic::Ordering;
+        let options = GpuOptions {
+            validation: true,
+            gpu: None,
+        };
+        let text = r#"(format: "reyvec-space", version: 1,
+            camera: Some((eye: (1.6, 1.4, 1.8), look_at: (0.0, 1.0, 0.0))),
+            materials: [(name: "м", color: (0.5, 0.5, 0.5))],
+            objects: [(name: "растение", material: "м", shape: Use(model: "bench/растение"))])"#;
+        let dir = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+        let scene = HeadlessScene {
+            width: 160,
+            height: 90,
+            time: 0.0,
+            shader_error: false,
+            scene: DemoScene::Space,
+            msaa: Msaa::Off,
+            perceptual_edges: false,
+            fill: crate::FillMode::default(),
+            zoom: false,
+            files: crate::UserFiles {
+                space: Some(text.into()),
+                space_dir: Some(dir.clone()),
+                ..Default::default()
+            },
+        };
+        let errors = validation_error_count();
+        let flags = crate::space::shape_flags_lock();
+        BRICK_LISTS.store(true, Ordering::Relaxed);
+        let img = render_headless(&options, &scene);
+        let frame = reyvec_space::SpaceScene::parse_in(text, Some(&dir))
+            .unwrap()
+            .frame(0.0);
+        let programs = crate::space::field_programs(&frame);
+        BRICK_LISTS.store(false, Ordering::Relaxed);
+        drop(flags);
+        let img = img.expect("кадр без окна");
+        assert_eq!(validation_error_count(), errors, "ошибки проверки Vulkan");
+        assert!(
+            programs.iter().any(|p| p.bricked),
+            "растение кирпичами: {} программ",
+            programs.len()
+        );
+        let field = img.field.expect("поле считалось");
+        let size = field.window.size;
+        let mut seed = 11u32;
+        let mut rnd = |n: i32| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            (seed % n as u32) as i32
+        };
+        let mut near_surface = 0;
+        for _ in 0..40000 {
+            let level = rnd(2) as usize % FIELD_LEVELS;
+            let w = field.window.corners[level] + glam::IVec3::new(rnd(size), rnd(size), rnd(size));
+            let step = level_step(level);
+            let b = band(level);
+            let cpu = round_half(solid_distance(&programs, w.as_vec3() * step, b).clamp(-b, b));
+            let gpu = field.value(level, w);
+            assert!(
+                (cpu - gpu).abs() <= 1e-3 + cpu.abs() / 1024.0,
+                "слой {level}, точка {w}: процессор {cpu}, видеокарта {gpu}"
+            );
+            if cpu.abs() < b {
+                near_surface += 1;
+            }
+        }
+        assert!(near_surface > 200, "точек у поверхности: {near_surface}");
+    }
+
     /// Склад из стеллажей по 59 деталей рисуется тремя способами: детали — отдельные
     /// предметы сетки отсева (как обычно), одним предметом с границами частей (М.1) и
     /// одним предметом без границ. Картинка та же, а деталей на расчёт сцены считается

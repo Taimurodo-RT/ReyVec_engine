@@ -31,7 +31,9 @@ use std::collections::HashMap;
 
 use glam::{IVec3, Vec3};
 
-use crate::shape3d::{CompileError, Edit, EditOp, Program, Shape3, compile_long, rotation};
+use crate::shape3d::{
+    CompileError, ESTIMATE_MATERIAL, Edit, EditOp, Program, Shape3, compile_long, rotation,
+};
 
 /// Расширение полосы детей плавной операции на ширину шва: шов смешивает значения ближе
 /// `k` друг к другу и опускает итог не больше чем на `k / 4`.
@@ -234,6 +236,8 @@ fn prune_stack(edits: &[Edit], region: (Vec3, Vec3), reach: f32) -> Option<Shape
 /// Пустой кирпич в [`BrickLists::cells`]: старший бит, в младших — сколько кирпичей до
 /// ближайшего непустого по Чебышёву.
 pub const EMPTY: u32 = 1 << 31;
+/// Больше стольких пустых кирпичей до непустого не считаем: в упаковке на это 15 бит.
+pub const MAX_EMPTY_RUN: u32 = 0x7fff;
 
 /// Модель кирпичами со своими списками команд.
 #[derive(Clone, Debug)]
@@ -428,7 +432,7 @@ impl BrickLists {
         for (c, &m) in self.cells.iter_mut().zip(&dist) {
             if *c & EMPTY != 0 {
                 // Непустых нет совсем — вся решётка пуста.
-                *c = EMPTY | m.min(EMPTY - 1);
+                *c = EMPTY | m.min(MAX_EMPTY_RUN);
             }
         }
     }
@@ -442,20 +446,40 @@ impl BrickLists {
     /// Расстояние в точке и сколько примитивов посчитано. В полосе `±reach` — поле
     /// модели; дальше — нижняя оценка, по которой можно шагать лучом.
     pub fn distance_counted(&self, p: Vec3) -> (f32, usize) {
+        let ((d, _), prims) = self.distance_material(p);
+        (d, prims)
+    }
+
+    /// То же с материалом. Где ответ — только нижняя оценка (пустой кирпич, вне решётки,
+    /// расстояние за полосой), материал — [`ESTIMATE_MATERIAL`].
+    pub fn distance_material(&self, p: Vec3) -> ((f32, u32), usize) {
         let Some(c) = self.cell_at(p) else {
-            // Вне решётки: до неё, плюс запас решётки вокруг коробки модели.
-            let lo = self.origin;
-            let hi = self.origin + self.dims.as_vec3() * self.side;
-            let out = (lo - p).max(p - hi).max(Vec3::ZERO).length();
-            return (out + self.reach, 0);
+            let d = outside_grid(self.origin, self.side, self.dims, self.reach, p);
+            return ((d, ESTIMATE_MATERIAL), 0);
         };
         let cell = self.cells[self.index(c)];
         if cell & EMPTY != 0 {
-            let n = (cell & !EMPTY) as f32;
-            return (self.reach.max((n - 1.0) * self.side), 0);
+            let d = empty_step(cell & !EMPTY, self.side, self.reach);
+            return ((d, ESTIMATE_MATERIAL), 0);
         }
-        let ((d, _), prims) = self.program.distance_listed(&self.lists[cell as usize], p);
-        (d.min(self.reach), prims)
+        let ((d, m), prims) = self.program.distance_listed(&self.lists[cell as usize], p);
+        clamp_band(d, m, self.reach, prims)
+    }
+
+    /// Список — цепочка «форма, форма, операция, форма, операция…» (или одна форма).
+    fn is_chain(&self, list: &[u32]) -> bool {
+        let mut depth = 0;
+        for &at in list {
+            if self.program.words[at as usize] & 0xff == crate::shape3d::op::PRIM {
+                depth += 1;
+                if depth > 2 {
+                    return false;
+                }
+            } else {
+                depth -= 1;
+            }
+        }
+        true
     }
 
     /// Слов всего: программа модели и все списки.
@@ -466,6 +490,281 @@ impl BrickLists {
     /// Команд в самом длинном списке.
     pub fn longest(&self) -> usize {
         self.lists.iter().map(Vec::len).max().unwrap_or(0)
+    }
+}
+
+/// Модель кирпичами нескольких размеров. Луч глаза довольствуется мелкими (полоса
+/// полкирпича): дальше полосы ему хватает нижней оценки. А тени и затенение в углах
+/// считают полутень по настоящему расстоянию до `near` (у тени до `max(0,15, 2t/k)`);
+/// если мелкий кирпич ответил только оценкой, а она ближе `near`, спрашиваем кирпичи в 4
+/// раза крупнее (полоса тоже полкирпича), и так до одного кирпича на всю модель. Так же
+/// у деталей-предметов: шар-граница дальше `near` — оценка, ближе — точный расчёт.
+#[derive(Clone, Debug)]
+pub struct BrickLevels {
+    /// От мелких к крупным; программа у всех одна и та же.
+    pub levels: Vec<BrickLists>,
+}
+
+impl BrickLevels {
+    /// Кирпичи стороны `side`, потом в 4, 16… раз крупнее, пока кирпич не станет больше
+    /// модели; полоса у всех — полкирпича.
+    pub fn build(shape: &Shape3, side: f32) -> Result<Self, CompileError> {
+        let extent = shape
+            .bounds_box()
+            .map_or(2.0, |(lo, hi)| (hi - lo).max_element());
+        let mut levels = vec![BrickLists::build(shape, side, side * 0.5)?];
+        let mut s = side;
+        while s < extent {
+            s *= 4.0;
+            levels.push(BrickLists::build(shape, s, s * 0.5)?);
+        }
+        Ok(Self { levels })
+    }
+
+    /// Расстояние, материал и сколько примитивов посчитано: точное, пока ближе `near`,
+    /// а дальше — нижняя оценка с материалом [`ESTIMATE_MATERIAL`] (как у шара-границы).
+    pub fn distance_near(&self, p: Vec3, near: f32) -> ((f32, u32), usize) {
+        let mut prims = 0;
+        let mut out = (f32::MAX, ESTIMATE_MATERIAL);
+        for level in &self.levels {
+            let (r, n) = level.distance_material(p);
+            prims += n;
+            out = r;
+            if r.1 != ESTIMATE_MATERIAL || r.0 >= near {
+                break;
+            }
+        }
+        (out, prims)
+    }
+
+    /// Программа для сцены: слова упакованы так, как читает шейдер (`sdf_bricks` в
+    /// `include/sdf3d.slang`, [`packed_distance`] здесь). `None` — модель не влезает в
+    /// 16-битные номера (больше 65 535 команд или 32 767 списков в размере) или в 1 023
+    /// кирпича по стороне.
+    pub fn to_program(&self) -> Option<Program> {
+        let first = self.levels.first()?;
+        Some(Program {
+            words: self.pack()?,
+            bounds: first.program.bounds,
+            bounds_box: first.program.bounds_box,
+            bricked: true,
+            ..Program::default()
+        })
+    }
+
+    /// Упаковка: заголовок [`HEADER_WORDS`] (размеров, где адреса команд, где программа),
+    /// по [`LEVEL_WORDS`] на размер, потом на каждый размер кирпичи по 16 бит, адреса
+    /// списков и списки по 16 бит (длина со старшим битом «цепочка», номера команд), в конце
+    /// адреса команд и программа модели. Адреса — от начала упаковки.
+    pub fn pack(&self) -> Option<Vec<u32>> {
+        let program = &self.levels.first()?.program;
+        let commands = program.commands();
+        if commands.len() > 0xffff {
+            return None;
+        }
+        let number: HashMap<u32, u16> = commands
+            .iter()
+            .enumerate()
+            .map(|(n, &at)| (at, n as u16))
+            .collect();
+        let mut out = vec![0u32; HEADER_WORDS + LEVEL_WORDS * self.levels.len()];
+        out[0] = self.levels.len() as u32;
+        for (l, level) in self.levels.iter().enumerate() {
+            let d = level.dims.as_uvec3();
+            if level.lists.len() > 0x7fff
+                || d.max_element() > 1023
+                || level.program.words != program.words
+            {
+                return None;
+            }
+            let mut halves: Vec<u16> = Vec::new();
+            let mut table = Vec::with_capacity(level.lists.len());
+            for list in &level.lists {
+                if list.len() > 0x7fff {
+                    return None;
+                }
+                table.push(halves.len() as u32);
+                // Старший бит длины — список цепочкой (на стеке не больше двух значений):
+                // шейдер считает такой без стека, в регистрах.
+                let chain = if level.is_chain(list) { 0x8000 } else { 0 };
+                halves.push(list.len() as u16 | chain);
+                halves.extend(list.iter().map(|at| number[at]));
+            }
+            let cells: Vec<u16> = level
+                .cells
+                .iter()
+                .map(|&c| {
+                    if c & EMPTY != 0 {
+                        0x8000 | (c & MAX_EMPTY_RUN) as u16
+                    } else {
+                        c as u16
+                    }
+                })
+                .collect();
+            let h = HEADER_WORDS + LEVEL_WORDS * l;
+            out[h..h + 3].copy_from_slice(&level.origin.to_array().map(f32::to_bits));
+            out[h + 3] = level.side.to_bits();
+            out[h + 4] = d.x | (d.y << 10) | (d.z << 20);
+            out[h + 5] = level.reach.to_bits();
+            out[h + 6] = out.len() as u32;
+            out.extend(pairs(&cells));
+            out[h + 7] = out.len() as u32;
+            out.extend(table);
+            out[h + 8] = out.len() as u32;
+            out.extend(pairs(&halves));
+        }
+        out[1] = out.len() as u32;
+        out.extend(commands);
+        out[2] = out.len() as u32;
+        out.extend(&program.words);
+        Some(out)
+    }
+
+    /// Слов в упаковке.
+    pub fn words(&self) -> usize {
+        self.pack().map_or(0, |w| w.len())
+    }
+}
+
+/// Рисовать тяжёлые неподвижные модели кирпичами со списками (С.0ж): переключатель на
+/// панели и режим замера IsoClay. Пока выключен: включится, когда замер на ПК подтвердит.
+pub static BRICK_LISTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Включены ли кирпичи со списками ([`BRICK_LISTS`]).
+pub fn brick_lists() -> bool {
+    BRICK_LISTS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Сторона мелкого кирпича у модели до 2,6 м (на стенде лучше всего, С.0ж).
+pub const SIDE: f32 = 0.055;
+/// У модели крупнее мелких кирпичей по самой длинной стороне не больше стольких: дом в
+/// 20 м иначе дал бы десятки миллионов кирпичей.
+pub const MAX_SIDE_BRICKS: f32 = 48.0;
+/// Модель меньше чем из стольких примитивов кирпичами не делится: ей и так дёшево.
+pub const MIN_PRIMS: usize = 8;
+
+/// Программа сцены для формы кирпичами со списками или `None`, если форма для них не
+/// годится: части движутся друг относительно друга, есть поля слоя или кирпичи поля, форма
+/// бесконечна, примитивов меньше [`MIN_PRIMS`] или модель не влезает в упаковку.
+pub fn scene_program(shape: &Shape3) -> Option<Program> {
+    if shape.morphs() || crate::shape3d::holds_textures(shape) {
+        return None;
+    }
+    let (lo, hi) = shape.bounds_box()?;
+    let program = compile_long(shape, false).ok()?;
+    let prims = program
+        .commands()
+        .iter()
+        .filter(|&&at| program.words[at as usize] & 0xff == crate::shape3d::op::PRIM)
+        .count();
+    if prims < MIN_PRIMS {
+        return None;
+    }
+    let side = SIDE.max((hi - lo).max_element() / MAX_SIDE_BRICKS);
+    BrickLevels::build(shape, side).ok()?.to_program()
+}
+
+/// Слов в заголовке упаковки ([`BrickLevels::pack`]): размеров, где адреса команд, где
+/// программа, 1 запасное. `BRICKS_HEADER_WORDS` в `include/sdf3d.slang` — менять вместе.
+pub const HEADER_WORDS: usize = 4;
+/// Слов на размер кирпичей: угол решётки (3), сторона, кирпичей по осям (по 10 бит),
+/// полоса, где кирпичи, адреса списков и списки, 1 запасное. `BRICKS_LEVEL_WORDS` в
+/// `include/sdf3d.slang`.
+pub const LEVEL_WORDS: usize = 10;
+
+/// Пары 16-битных чисел в слова: первое — в младших битах.
+fn pairs(h: &[u16]) -> Vec<u32> {
+    h.chunks(2)
+        .map(|c| u32::from(c[0]) | (u32::from(c.get(1).copied().unwrap_or(0)) << 16))
+        .collect()
+}
+
+/// Расстояние вне решётки: до неё плюс полоса (решётка шире коробки модели на полосу).
+fn outside_grid(origin: Vec3, side: f32, dims: IVec3, reach: f32, p: Vec3) -> f32 {
+    let hi = origin + dims.as_vec3() * side;
+    (origin - p).max(p - hi).max(Vec3::ZERO).length() + reach
+}
+
+/// Шаг в пустом кирпиче, от которого до непустого `n` кирпичей по Чебышёву: между ними
+/// `n − 1` целых пустых, а в самом пустом кирпиче формы нет ближе полосы.
+fn empty_step(n: u32, side: f32, reach: f32) -> f32 {
+    reach.max((n as f32 - 1.0) * side)
+}
+
+/// Расстояние по упакованным словам ([`BrickLevels::pack`]) — зеркало `sdf_bricks` в
+/// `include/sdf3d.slang`: расстояние, материал и сколько примитивов посчитано. Точное,
+/// пока ближе `near`; дальше — нижняя оценка с материалом [`ESTIMATE_MATERIAL`].
+pub fn packed_distance(w: &[u32], p: Vec3, near: f32) -> ((f32, u32), usize) {
+    let (count, commands_at, program_at) = (w[0] as usize, w[1] as usize, w[2] as usize);
+    let mut prims = 0;
+    let mut out = (f32::MAX, ESTIMATE_MATERIAL);
+    for l in 0..count {
+        let (r, n) = packed_level(
+            w,
+            HEADER_WORDS + LEVEL_WORDS * l,
+            commands_at,
+            program_at,
+            p,
+        );
+        prims += n;
+        out = r;
+        if r.1 != ESTIMATE_MATERIAL || r.0 >= near {
+            break;
+        }
+    }
+    (out, prims)
+}
+
+/// Один размер кирпичей упаковки: заголовок размера с `h`.
+fn packed_level(
+    w: &[u32],
+    h: usize,
+    commands_at: usize,
+    program_at: usize,
+    p: Vec3,
+) -> ((f32, u32), usize) {
+    let f = |i: usize| f32::from_bits(w[i]);
+    let origin = Vec3::new(f(h), f(h + 1), f(h + 2));
+    let (side, reach) = (f(h + 3), f(h + 5));
+    let packed = w[h + 4];
+    let dims = IVec3::new(
+        (packed & 1023) as i32,
+        ((packed >> 10) & 1023) as i32,
+        (packed >> 20) as i32,
+    );
+    let (cells_at, table_at, data_at) = (w[h + 6] as usize, w[h + 7] as usize, w[h + 8] as usize);
+    let c = ((p - origin) / side).floor().as_ivec3();
+    if c.cmplt(IVec3::ZERO).any() || c.cmpge(dims).any() {
+        let d = outside_grid(origin, side, dims, reach, p);
+        return ((d, ESTIMATE_MATERIAL), 0);
+    }
+    let half = |base: usize, k: usize| (w[base + k / 2] >> ((k % 2) * 16)) & 0xffff;
+    let i = (c.x + dims.x * (c.y + dims.y * c.z)) as usize;
+    let cell = half(cells_at, i);
+    if cell & 0x8000 != 0 {
+        return (
+            (empty_step(cell & 0x7fff, side, reach), ESTIMATE_MATERIAL),
+            0,
+        );
+    }
+    let list = w[table_at + cell as usize] as usize;
+    let len = (half(data_at, list) & 0x7fff) as usize;
+    let offsets: Vec<u32> = (1..=len)
+        .map(|k| w[commands_at + half(data_at, list + k) as usize])
+        .collect();
+    let ((d, m), prims) = crate::shape3d::listed_distance(&w[program_at..], &offsets, p);
+    clamp_band(d, m, reach, prims)
+}
+
+/// Ответ кирпича: в полосе `±reach` — поле модели; дальше снаружи — полоса, внутри — само
+/// число (настоящее тоже глубже полосы), и то и другое только оценка.
+fn clamp_band(d: f32, m: u32, reach: f32, prims: usize) -> ((f32, u32), usize) {
+    if d >= reach {
+        ((reach, ESTIMATE_MATERIAL), prims)
+    } else if d <= -reach {
+        ((d, ESTIMATE_MATERIAL), prims)
+    } else {
+        ((d, m), prims)
     }
 }
 
@@ -496,9 +795,36 @@ mod tests {
         let full = crate::shape3d::compile_with(shape, false).unwrap();
         // Каждый список — выборка из программы модели: ничего не дописано.
         assert_eq!(lists.program.words.len(), full.words.len());
+        let levels = BrickLevels::build(shape, side).unwrap();
+        let packed = levels.to_program().unwrap();
+        assert!(packed.bricked && !packed.chain() && packed.plane().is_none());
         for p in points(lo - Vec3::splat(0.2), hi + Vec3::splat(0.2), 40) {
             let want = full.distance(p).0;
             let got = lists.distance_counted(p).0;
+            // Упаковка для шейдера считает ровно то же, что размеры кирпичей.
+            for near in [0.0, side, 0.3, f32::INFINITY] {
+                assert_eq!(
+                    packed_distance(&packed.words, p, near),
+                    levels.distance_near(p, near),
+                    "в {p}, near {near}"
+                );
+                // Ближе `near` — точно, дальше — не больше настоящего.
+                let ((d, m), _) = levels.distance_near(p, near);
+                if want.abs() < near.min(0.5) {
+                    assert!(
+                        (d - want).abs() < 1e-4,
+                        "в {p}, near {near}: {d} против {want}"
+                    );
+                    assert_ne!(m, ESTIMATE_MATERIAL);
+                } else if want > 0.0 {
+                    assert!(
+                        d <= want + 1e-4,
+                        "оценка больше расстояния в {p}: {d} > {want}"
+                    );
+                }
+            }
+            // Программа сцены на процессоре — всё поле точно.
+            assert!((packed.distance(p).0 - want).abs() < 1e-4 || want > 0.5);
             if want.abs() < reach * 0.99 {
                 assert!(
                     (got - want).abs() < 1e-4,

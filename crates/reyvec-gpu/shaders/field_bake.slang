@@ -82,7 +82,9 @@ float bake_distance(uint* scene, uint list, uint count, float3 p, float near)
         uint len = min(scene[w + 1], BAKE_MAX_PROGRAM_WORDS);
         uint head = scene[start];
         float d;
-        if (len == PRIM_WORDS + (head >> 16) && (head & 0xff) == OP_PRIM)
+        if ((scene[w + 2] & 32) != 0) // OBJECT_BRICKS (С.0ж)
+            d = sdf_bricks(scene, start, p, near).x;
+        else if (len == PRIM_WORDS + (head >> 16) && (head & 0xff) == OP_PRIM)
             d = sdf_primitive(scene, start, p).x;
         else if ((scene[w + 2] & 4) != 0) // OBJECT_CHAIN
             d = sdf_chain(scene, start, len, p).x;

@@ -673,6 +673,19 @@ fn space_experiments(ui: &mut egui::Ui, info: &PanelInfo, actions: &mut Vec<Pane
         {
             actions.push(PanelAction::SplitParts(split));
         }
+        let mut bricks = info.brick_lists;
+        if ui
+            .checkbox(&mut bricks, "Модели кирпичами со списками (опыт)")
+            .on_hover_text(
+                "Тяжёлая неподвижная модель делится на кубики по 5,5 см, и каждый \
+             кубик помнит только правки рядом с собой: шаг луча считает их, а не \
+             всю модель. Вид тот же. Сравните время «лучей 3D» с выключенным \
+             (С.0ж, docs/roadmap/isoclay.md)",
+            )
+            .changed()
+        {
+            actions.push(PanelAction::BrickLists(bricks));
+        }
         let mut object_boxes = info.object_boxes;
         if ui
             .checkbox(&mut object_boxes, "Коробки предметов в шаге луча")

@@ -49,6 +49,7 @@ pub use reyvec_gpu::{
     GpuFrameTimings, GpuTimingAverage, PassTiming, RenderSettings, WindowRenderer,
 };
 pub use reyvec_sdf::Camera3D;
+pub use reyvec_sdf::brick_lists::BRICK_LISTS;
 pub use reyvec_sdf::shape3d::{PART_BOUNDS, SPLIT_PARTS};
 /// Клавиши (для [`Lab::scene_for_key`]).
 pub use winit::keyboard::KeyCode;
