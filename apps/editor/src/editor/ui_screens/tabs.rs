@@ -78,6 +78,18 @@ impl UiScreens {
             self.started = true;
             self.open_file(&first);
         }
+        // Файлы, которые экран дочитал уже при рисовании (свой эффект букв `{fx=…}`,
+        // картинки и значки из реплик), — тоже под слежкой: иначе их правка не видна
+        // до перезапуска (проверки на ПК, А.11).
+        if let Some(o) = self.open.as_mut()
+            && let Some(screen) = &o.screen
+        {
+            for f in screen.files() {
+                if !o.watched.iter().any(|(p, _)| p == f) {
+                    o.watched.push((f.clone(), modified(f)));
+                }
+            }
+        }
         let changed = self.open.as_ref().is_some_and(|o| {
             o.watched
                 .iter()

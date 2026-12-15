@@ -2113,7 +2113,11 @@ impl Editor {
         self.game_ui_shown = shown;
         let size = window.inner_size();
         // В правке и на паузе анимация сцены стоит: кадр тот же, движку меньше работы.
-        let time = self.anim.tick(self.play == PlayState::Playing);
+        // Но экран игры на холсте живёт всегда (проверка Б.7): живой фон и свои эффекты
+        // букв считает видеокарта по этому же времени.
+        let time = self
+            .anim
+            .tick(clock_runs(self.play == PlayState::Playing, shown));
         match renderer.render([size.width, size.height], time, Some(ui_frame)) {
             Ok(FrameStatus::Presented) => {
                 self.frames += 1;
@@ -2616,6 +2620,12 @@ impl Default for AnimClock {
     }
 }
 
+/// Идёт ли время кадра: в игре — всегда, в правке — пока виден экран игры (его живой фон
+/// и эффекты букв двигаются по времени), иначе стоит.
+fn clock_runs(playing: bool, screen_shown: bool) -> bool {
+    playing || screen_shown
+}
+
 impl AnimClock {
     /// Время для этого кадра; `running` — идёт ли сейчас время сцены.
     fn tick(&mut self, running: bool) -> f32 {
@@ -2682,6 +2692,15 @@ mod tests {
         // Стоп: время замирает и после не прыгает на простой.
         assert!((c.tick_at(at(5000), false) - 0.2).abs() < 1e-6);
         assert!((c.tick_at(at(5100), true) - 0.3).abs() < 1e-6);
+    }
+
+    /// Проверка Б.7: живой фон на холсте «Интерфейса» стоял — в правке время кадра не
+    /// шло, а видеокарта считает фон по нему. Пока экран виден, время идёт.
+    #[test]
+    fn the_shown_screen_keeps_its_clock_running_while_editing() {
+        assert!(!clock_runs(false, false));
+        assert!(clock_runs(false, true));
+        assert!(clock_runs(true, false));
     }
 
     #[test]

@@ -34,6 +34,8 @@ pub struct UiCost {
     pub rebuilds: u32,
     /// Сколько раз пересчитывались стили.
     pub restyles: u32,
+    /// Сколько блоков при этом пересчитано (Ст.3: только те, у кого что-то поменялось).
+    pub restyled_blocks: u32,
     /// Сколько раз шла раскладка.
     pub layouts: u32,
 }
@@ -49,6 +51,7 @@ impl UiCost {
         self.layout += other.layout;
         self.rebuilds += other.rebuilds;
         self.restyles += other.restyles;
+        self.restyled_blocks += other.restyled_blocks;
         self.layouts += other.layouts;
     }
 
@@ -76,7 +79,7 @@ impl UiCost {
         };
         format!(
             "Экраны: кадр {:.3} мс, худший {:.3} мс (бюджет {BUDGET_MS} мс){over}; \
-             за {} кадров: сборка {}× {:.2} мс, стили {}× {:.2} мс, раскладка {}× {:.2} мс",
+             за {} кадров: сборка {}× {:.2} мс, стили {}× {:.2} мс (блоков {}), раскладка {}× {:.2} мс",
             self.mean_ms(),
             self.worst_ms(),
             self.frames,
@@ -84,6 +87,7 @@ impl UiCost {
             ms(self.rebuild),
             self.restyles,
             ms(self.restyle),
+            self.restyled_blocks,
             self.layouts,
             ms(self.layout),
         )
@@ -124,6 +128,11 @@ impl CostMeter {
     pub(crate) fn spent(&mut self, since: Instant) {
         self.frame += since.elapsed();
         self.open = true;
+    }
+
+    /// Пересчитано стилей блоков (Ст.3).
+    pub(crate) fn blocks(&mut self, n: u32) {
+        self.span.restyled_blocks += n;
     }
 
     /// Прибавить время дорогой части (оно уже входит во время кадра).

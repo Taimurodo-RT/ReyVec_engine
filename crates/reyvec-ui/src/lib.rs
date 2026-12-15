@@ -630,6 +630,13 @@ pub struct UiScreen {
     focus: Option<Vec<usize>>,
     /// Состояния поменялись: вид блоков пересчитать перед рисованием.
     restyle: bool,
+    /// Ст.3: пути данных, поменявшиеся с прошлого пересчёта вида, — пересчитываются только
+    /// блоки, которые их читают.
+    restyle_paths: Vec<String>,
+    /// Ст.3: пересчитать вид всех блоков (другой экран).
+    restyle_all: bool,
+    /// Ст.3: окно, язык, ввод и «данных нет» при прошлом пересчёте: другое — всё заново.
+    restyle_env: Option<(f32, f32, String, String, bool)>,
     /// Поменялось число элементов списка у `for` или значение в условии `if` (И.8а):
     /// экраны собираются заново перед следующим рисованием.
     reshape: bool,
@@ -1106,13 +1113,17 @@ impl UiScreen {
         let id = image::intern(path);
         let lower = path.to_ascii_lowercase();
         let vector = lower.ends_with(".svg");
+        let file = reyvec_files::path_of(Some(dir), path);
         if self.images.contains_key(&id)
             || self.vectors.contains_key(&id)
             || self.effects.contains_key(&id)
         {
+            // Взято у прежней сборки (`share_with`): файл всё равно в списке слежки.
+            if !self.files.contains(&file) {
+                self.files.push(file);
+            }
             return Ok(());
         }
-        let file = reyvec_files::path_of(Some(dir), path);
         let bytes = std::fs::read(&file).map_err(|e| read_error(path, &file, &e));
         let read = if lower.ends_with(".slang") {
             bytes.and_then(|b| {
@@ -1629,6 +1640,9 @@ impl UiScreen {
             preview_states: Vec::new(),
             focus: None,
             restyle: false,
+            restyle_paths: Vec::new(),
+            restyle_all: false,
+            restyle_env: None,
             reshape: false,
             rehit: false,
             pointer_out: true,
@@ -3276,13 +3290,34 @@ impl UiScreen {
                 el.dynamic |= bit;
             }
         }
+        // Поле, в которое пишут, показывает набираемое поверх данных: считается всегда.
+        if let Some(p) = &typing
+            && let Some(el) = element_at_mut(&mut screen.root, p)
+        {
+            el.memo.forget();
+        }
+        // Ст.3: пересчитываются только блоки, у которых что-то поменялось.
+        let sig = (
+            self.env.width,
+            self.env.height,
+            self.env.lang.clone(),
+            self.env.input.clone(),
+            self.env.data.is_empty(),
+        );
+        let all = std::mem::take(&mut self.restyle_all) || self.restyle_env.as_ref() != Some(&sig);
+        self.restyle_env = Some(sig);
+        let paths = std::mem::take(&mut self.restyle_paths);
+        let mut blocks = 0;
         // Модификаторы проверены при сборке; ошибка бывает только от данных игры.
-        let done = model::restyle(
+        let done = model::restyle_changed(
             &mut screen.root,
             model::Ink::base(screen.base_font, screen.base_color),
             0,
             &self.env,
+            model::Changed { all, paths: &paths },
+            &mut blocks,
         );
+        self.cost.blocks(blocks);
         self.problem = done.err();
         // Наведение для скрипта (Вз.7): ушли с прежнего блока, пришли на новый.
         let now = self.hover.clone().map(|p| (self.current, p));
@@ -3442,6 +3477,9 @@ impl UiScreen {
     /// блоков (`for`, `if`), — собрать экраны заново.
     fn changed(&mut self, path: &str) {
         self.restyle = true;
+        if !self.restyle_paths.iter().any(|p| p == path) {
+            self.restyle_paths.push(path.to_owned());
+        }
         if self
             .screens
             .iter()
@@ -3732,6 +3770,8 @@ impl UiScreen {
         self.drag = None;
         self.carry = None;
         self.restyle = true;
+        // Блоки того экрана пересчитывались давно: данные с тех пор могли поменяться.
+        self.restyle_all = true;
         // Новый экран: кнопки найдутся после раскладки.
         self.draw.targets.clear();
     }
@@ -4581,6 +4621,8 @@ impl UiScreen {
             && w > 0.0
             && h > 0.0
         {
+            // Живой фон двигается по времени видеокарты: экран не «успокоился».
+            self.gpu_live.set(true);
             if opacity > 0.0 {
                 out.solid.push(rect);
             }
@@ -5027,6 +5069,10 @@ fn place(laid: &UiDraw, points: &std::collections::HashMap<String, ([f32; 2], bo
         for q in &mut out.quads[f.quads.clone()] {
             shift(&mut q.rect);
             shift_turn(&mut q.turn, [dx, dy]);
+            // Строка наклонных букв `{i}` — в пикселях окна: едет вместе с плашкой.
+            if let QuadKind::Glyph { skew, .. } = &mut q.kind {
+                skew[1] += dy;
+            }
             if dim {
                 q.color[3] *= FOLLOW_DIM;
             }
@@ -5641,21 +5687,23 @@ impl GlyphLayer {
 /// Слои под буквами снизу вверх: свечение, тень, обводки от толстой к тонкой.
 fn text_layers(fx: &model::TextFx, opacity: f32) -> Vec<GlyphLayer> {
     let mut layers = Vec::new();
+    // Свечение и тень начинаются от края самой толстой обводки: иначе обводка
+    // закрывает их собой (проверки на ПК, А.2 — свечения под обводкой не было видно).
+    let outer = fx.outlines[0].map_or(0.0, |(_, w)| w);
     if let Some((c, size)) = fx.glow {
         layers.push(GlyphLayer {
             color: faded(c, opacity),
             offset: [0.0; 2],
-            grow: 0.0,
+            grow: outer,
             soft: size,
         });
     }
     if let Some(sh) = fx.shadow {
         // Тень повторяет обводку: под толстой обводкой тень тоже толстая.
-        let grow = fx.outlines[0].map_or(0.0, |(_, w)| w);
         layers.push(GlyphLayer {
             color: faded(sh.color, opacity),
             offset: sh.offset,
-            grow,
+            grow: outer,
             soft: sh.blur,
         });
     }
@@ -6585,6 +6633,30 @@ mod tests {
     /// у своих букв — программа эффекта и номер буквы; раскладка каждый кадр не нужна,
     /// но кадр новый. Файла нет — буквы обычные и ошибки нет.
     #[test]
+    fn a_live_background_keeps_the_screen_moving() {
+        // Проверка Б.7: экран с живым фоном не «успокаивается» — фон двигается по времени
+        // видеокарты, и редактор должен рисовать его дальше.
+        let dir = std::env::temp_dir().join(format!("reyvec-ui-live-bg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("fx")).unwrap();
+        std::fs::write(dir.join("fx/f.slang"), "float4 effect() { return 1; }").unwrap();
+        std::fs::write(
+            dir.join("s.rui"),
+            r#"screen S { Rect().size(64, 64).background(shader("fx/f.slang")) }"#,
+        )
+        .unwrap();
+        let mut ui = UiScreen::load(&dir, "s.rui").unwrap();
+        let _ = ui.draw([400.0, 300.0]);
+        assert!(!ui.draw([400.0, 300.0]).effects.is_empty());
+        assert!(ui.advance(0.016), "живой фон — экран в движении");
+        std::fs::write(dir.join("s.rui"), r#"screen S { Rect().size(64, 64) }"#).unwrap();
+        let mut still = UiScreen::load(&dir, "s.rui").unwrap();
+        let _ = still.draw([400.0, 300.0]);
+        assert!(!still.advance(0.016));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn letter_shader_effect_is_read_and_drawn() {
         let dir = std::env::temp_dir().join(format!("reyvec-ui-letter-fx-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -6636,6 +6708,24 @@ mod tests {
             QuadKind::Glyph { effect: Some(_), grow, .. } if grow > 0.0
         )));
         assert!(ui.advance(0.1), "эффект идёт по времени — кадр новый");
+        // А.11: файл эффекта под слежкой, его правка доходит до новой сборки экрана.
+        let watched = |ui: &UiScreen| ui.files().iter().any(|f| f.ends_with("fx/blesk.slang"));
+        assert!(watched(&ui));
+        std::fs::write(
+            dir.join("fx/blesk.slang"),
+            "float4 letter(float4 c, float2 p, float i, float t) { return c * 0.5; }",
+        )
+        .unwrap();
+        let before = Before {
+            old: Some(&mut ui),
+            ..Before::default()
+        };
+        let mut again = UiScreen::load_before(&dir, "s.rui", None, before).unwrap();
+        again.draw([1920.0, 1080.0]);
+        let d = again.draw([1920.0, 1080.0]).clone();
+        assert_eq!(d.effects.len(), 1);
+        assert!(d.effects[0].source.contains("0.5"), "новый текст эффекта");
+        assert!(watched(&again), "и после перезагрузки под слежкой");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -7651,6 +7741,35 @@ mod tests {
         assert!(e.contains(".follow(enemy)"), "{e}");
     }
 
+    /// А.2: свечение начинается снаружи обводки и видно из-под неё.
+    #[test]
+    fn glow_starts_outside_the_outline() {
+        let mut ui = UiScreen::parse(
+            r##"screen S { Text("Т").font(120).text_outline(#000000, 12).text_glow(#F5A54A, 30) }"##,
+        )
+        .unwrap();
+        let mut layers: Vec<(f32, f32)> = ui
+            .draw([1920.0, 1080.0])
+            .quads
+            .iter()
+            .filter_map(|q| match q.kind {
+                QuadKind::Glyph { grow, soft, .. } => Some((grow, soft)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(layers.len(), 3, "свечение, обводка, буква");
+        let letter = layers.pop().unwrap();
+        let outline = layers.pop().unwrap();
+        let glow = layers.pop().unwrap();
+        assert_eq!(letter, (0.0, 0.0));
+        assert!(outline.0 > 0.0 && outline.1 == 0.0, "{outline:?}");
+        assert!(
+            (glow.0 - outline.0).abs() < 1e-4,
+            "свечение — от края обводки: {glow:?}"
+        );
+        assert!(glow.1 > 0.5, "и выходит за неё: {glow:?}");
+    }
+
     #[test]
     fn a_data_error_in_one_block_does_not_stop_the_others() {
         // Ст.2: у первого блока пути в данных нет, а второй всё равно слушается `.when`.
@@ -7675,6 +7794,84 @@ mod tests {
             .map(|b| b.rect[2] - b.rect[0])
             .collect();
         assert!(widths.contains(&50.0), "второй блок вырос: {widths:?}");
+    }
+
+    #[test]
+    fn a_number_restyles_only_the_blocks_that_read_it() {
+        // Ст.3: новое число пересчитывает вид только у блоков, которые его читают; условие
+        // другого блока всё равно срабатывает, когда меняется его путь.
+        let mut ui = UiScreen::parse(
+            "screen S { Column { \
+             Text(\"Монет: \\(game.a)\") \
+             Rect().size(10, 10).background(#000000).when(game.b) { .size(50, 50) } \
+             Rect().size(10, 10).background(#000000) \
+             Text(\"просто текст\") \
+             } }",
+        )
+        .unwrap();
+        let view = [1920.0, 1080.0];
+        ui.set_number("game.a", 1.0);
+        ui.set_flag("game.b", false);
+        ui.draw(view);
+        ui.take_cost();
+        ui.set_number("game.a", 7.0);
+        ui.draw(view);
+        assert_eq!(ui.take_cost().restyled_blocks, 1);
+        assert_eq!(ui.text_inside(&[0, 0]).as_deref(), Some("Монет: 7"));
+        ui.set_flag("game.b", true);
+        let draw = ui.draw(view).clone();
+        assert_eq!(ui.take_cost().restyled_blocks, 1);
+        let widths: Vec<f32> = blocks(&draw)
+            .iter()
+            .map(|b| b.rect[2] - b.rect[0])
+            .collect();
+        assert!(widths.contains(&50.0), "блок с условием вырос: {widths:?}");
+        // Ничего не поменялось — никто не пересчитан.
+        ui.set_number("game.a", 7.0);
+        ui.draw(view);
+        assert_eq!(ui.take_cost().restyled_blocks, 0);
+    }
+
+    #[test]
+    fn a_screen_shown_again_sees_data_changed_while_away() {
+        // Ст.3: данные поменялись, пока был открыт другой экран, — вернувшийся экран
+        // показывает новое, а не то, что запомнил.
+        let mut ui =
+            UiScreen::parse("screen A { Text(\"\\(game.a)\") } screen B { Text(\"b\") }").unwrap();
+        let view = [1920.0, 1080.0];
+        ui.set_number("game.a", 1.0);
+        ui.draw(view);
+        assert_eq!(ui.text_inside(&[0]).as_deref(), Some("1"));
+        assert!(ui.show("B"));
+        ui.draw(view);
+        ui.set_number("game.a", 5.0);
+        ui.draw(view);
+        assert!(ui.show("A"));
+        ui.draw(view);
+        assert_eq!(ui.text_inside(&[0]).as_deref(), Some("5"));
+    }
+
+    #[test]
+    fn a_missing_path_stays_reported_until_it_appears() {
+        // Ст.3: блок с ошибкой данных не пересчитывается каждый кадр, но ошибка видна,
+        // пока путь не появится; появился — блок пересчитан, ошибки нет.
+        let mut ui =
+            UiScreen::parse("screen S { Column { Text(\"\\(game.nety)\") Text(\"\\(game.a)\") } }")
+                .unwrap();
+        let view = [1920.0, 1080.0];
+        ui.set_number("game.a", 1.0);
+        ui.draw(view);
+        ui.set_number("game.a", 2.0);
+        ui.draw(view);
+        assert!(
+            ui.problem()
+                .is_some_and(|e| e.to_string().contains("game.nety"))
+        );
+        assert_eq!(ui.text_inside(&[0, 1]).as_deref(), Some("2"));
+        ui.set_number("game.nety", 3.0);
+        ui.draw(view);
+        assert!(ui.problem().is_none());
+        assert_eq!(ui.text_inside(&[0, 0]).as_deref(), Some("3"));
     }
 
     #[test]

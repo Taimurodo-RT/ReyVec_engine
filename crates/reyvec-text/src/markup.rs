@@ -174,6 +174,39 @@ pub const TYPING_TAGS: &[&str] = &["w", "p", "nw", "fast", "cps", "typed"];
 /// Теги-вставки (ТК.5): без закрывающего тега.
 pub const ATOM_TAGS: &[&str] = &["icon", "image", "key"];
 
+/// Незнакомый тег: коротко и, если есть похожий, «Может, {…}?» (проверки на ПК, А.4:
+/// раньше к ошибке приклеивалась справка по всем тегам на полэкрана). Вся справка —
+/// [`HELP`], её показывает редактор у «Разметки».
+fn unknown_tag(tag: &str, name: &str) -> String {
+    let near = TAGS
+        .iter()
+        .map(|t| (distance(name, t), *t))
+        .filter(|(d, t)| *d <= 2 && *d < t.chars().count())
+        .min_by_key(|(d, _)| *d);
+    match near {
+        Some((_, t)) => format!("незнакомый тег {{{tag}}}. Может, {{{t}}}?"),
+        None => format!("незнакомый тег {{{tag}}}"),
+    }
+}
+
+/// Сколько букв поменять, вставить или убрать, чтобы из `a` получилось `b`.
+fn distance(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.chars().enumerate() {
+        let mut prev = row[0];
+        row[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let next = (prev + usize::from(ca != *cb))
+                .min(row[j] + 1)
+                .min(row[j + 1] + 1);
+            prev = row[j + 1];
+            row[j + 1] = next;
+        }
+    }
+    row[b.len()]
+}
+
 /// Подсказка: как пишутся теги.
 pub const HELP: &str = "теги: {b}жирный{/b}, {i}, {u}, {s}, {color=#F5A54A}, {alpha=0.5}, {size=+8}, {font=Pixel}, {k=2}, {plain}, {cap}; вставки {icon=sword}, {image=images/coin.png}, {key=прыжок}; печать {w}, {w=0.5}, {p}, {nw}, {fast}, {cps=20}…{/cps}; эффекты {wave}, {shake}, {fade}, {grow}, {rainbow} (сила {wave=2}), свой {fx=имя} — файл ui/fx/имя.slang; ссылка {a=open(Settings)}…{/a}, {a=buy(\"меч\")}, {a=https://…}; фуригана {rb}漢字{/rb}{rt}かんじ{/rt}; озвучка {alt}только вслух{/alt}, {noalt}только видно{/noalt}; скобка — {{";
 
@@ -230,7 +263,7 @@ fn run(src: &str, strict: bool) -> Result<Rich, MarkupError> {
             if strict {
                 return Err(MarkupError {
                     at,
-                    message: format!("тег «{{» не закрыт «}}»; {HELP}"),
+                    message: "тег «{» не закрыт «}»".to_string(),
                 });
             }
             break;
@@ -251,7 +284,7 @@ fn run(src: &str, strict: bool) -> Result<Rich, MarkupError> {
                 None if strict => {
                     return Err(MarkupError {
                         at,
-                        message: format!("{{alt}} не закрыт {{/alt}}; {HELP}"),
+                        message: "{alt} не закрыт {/alt}".to_string(),
                     });
                 }
                 None => (after, rest.len()),
@@ -269,7 +302,7 @@ fn run(src: &str, strict: bool) -> Result<Rich, MarkupError> {
                 None if strict => {
                     return Err(MarkupError {
                         at,
-                        message: format!("{{rt}} не закрыт {{/rt}}; {HELP}"),
+                        message: "{rt} не закрыт {/rt}".to_string(),
                     });
                 }
                 None => (after, rest.len()),
@@ -292,7 +325,7 @@ fn run(src: &str, strict: bool) -> Result<Rich, MarkupError> {
                 None if strict => {
                     return Err(MarkupError {
                         at,
-                        message: format!("{{rt}} пишется сразу за словом {{rb}}…{{/rb}}; {HELP}"),
+                        message: "{rt} пишется сразу за словом {rb}…{/rb}".to_string(),
                     });
                 }
                 None => {
@@ -394,12 +427,12 @@ fn tag_step(
         None => (tag.trim(), None),
     };
     let Some(&known) = TAGS.iter().find(|t| **t == name) else {
-        return Err(format!("незнакомый тег {{{tag}}}; {HELP}"));
+        return Err(unknown_tag(tag, name));
     };
     let given = value.filter(|v| !v.is_empty());
-    let missing = || format!("у тега {{{name}}} нужно значение: {{{name}=…}}; {HELP}");
+    let missing = || format!("у тега {{{name}}} нужно значение: {{{name}=…}}");
     let none = |v: Option<&str>| match v {
-        Some(_) => Err(format!("у тега {{{name}}} нет значения; {HELP}")),
+        Some(_) => Err(format!("у тега {{{name}}} нет значения")),
         None => Ok(()),
     };
     let number = |v: &str| {
@@ -478,12 +511,10 @@ fn tag_step(
             none(value)?;
             SpanStyle::NoAlt
         }
-        "alt" => return Err(format!("{{/alt}} закрывает {{alt}}; {HELP}")),
+        "alt" => return Err("{/alt} закрывает {alt}".to_string()),
         // `{rt}` разбирает сам `run`: сюда попадает только лишний.
         "rt" => {
-            return Err(format!(
-                "{{rt}} пишется сразу за словом {{rb}}…{{/rb}}; {HELP}"
-            ));
+            return Err("{rt} пишется сразу за словом {rb}…{/rb}".to_string());
         }
         "icon" | "image" | "key" => {
             let v = given.ok_or_else(missing)?.trim_matches('"').to_owned();
@@ -646,6 +677,16 @@ fn hex(v: &str) -> Option<Color> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unknown_tag_error_is_short_and_suggests() {
+        let e = parse("ok {zap}").unwrap_err().to_string();
+        assert!(e.contains("незнакомый тег {zap}"), "{e}");
+        assert!(!e.contains("теги:"), "без справки на полэкрана: {e}");
+        assert!(e.len() < 120, "{e}");
+        let e = parse("{wav}волна{/wav}").unwrap_err().to_string();
+        assert!(e.contains("Может, {wave}?"), "{e}");
+    }
 
     /// Озвучка (ТК.10): `{alt}` только вслух, `{noalt}` только на экране, фуригана не
     /// читается второй раз.

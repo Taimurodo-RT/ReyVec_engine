@@ -167,7 +167,9 @@ impl Lens {
                     *blur *= z;
                 }
                 QuadKind::Effect { radius, .. } | QuadKind::Image { radius, .. } => *radius *= z,
-                QuadKind::Glyph { .. } => {}
+                // Наклон `{i}` считается от строки в пикселях окна: строка едет вместе
+                // с лупой, иначе наклонные буквы «ездят» при сдвиге и зуме (А.4).
+                QuadKind::Glyph { skew, .. } => skew[1] = skew[1] * z + o[1],
             }
         }
     }
@@ -197,6 +199,33 @@ mod tests {
         assert_eq!(at(1.3), 2.0);
         assert_eq!(at(3.0), 4.0);
         assert_eq!(at(40.0), 8.0);
+    }
+
+    /// А.4: наклонные буквы под лупой не «ездят»: строка, от которой считается наклон,
+    /// сдвигается и растёт вместе с буквами.
+    #[test]
+    fn italic_letters_follow_the_lens() {
+        let mut ui = reyvec_ui::UiScreen::parse(r#"screen S { Text("{i}Наклон{/i}") }"#).unwrap();
+        let draw = ui.draw([1920.0, 1080.0]).clone();
+        let lens = Lens {
+            scale: 2.5,
+            pan: egui::vec2(-130.0, 70.0),
+        };
+        let mut out = UiDraw::default();
+        lens.apply(&draw, 1.5, &mut out);
+        let mut seen = 0;
+        for (a, b) in draw.quads.iter().zip(&out.quads) {
+            if let (QuadKind::Glyph { skew: s0, .. }, QuadKind::Glyph { skew: s1, .. }) =
+                (&a.kind, &b.kind)
+            {
+                assert!(s0[0] > 0.1, "буква наклонная");
+                let before = a.rect[3] - s0[1];
+                let after = b.rect[3] - s1[1];
+                assert!((after - before * 2.5).abs() < 1e-3, "{before} → {after}");
+                seen += 1;
+            }
+        }
+        assert!(seen > 0);
     }
 
     #[test]
