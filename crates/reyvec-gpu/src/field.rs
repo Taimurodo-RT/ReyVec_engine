@@ -79,6 +79,12 @@ pub(crate) struct FieldFrame {
 /// Что скопировать из буфера поля в слои в этом кадре: по слою список кусков.
 pub(crate) type FieldCopies = std::sync::Arc<Vec<Vec<vk::BufferImageCopy>>>;
 
+/// Шейдеры, которые читают поле: лучи (пиксели) и вычислительные проходы.
+const SHADERS: vk::PipelineStageFlags2 = vk::PipelineStageFlags2::from_raw(
+    vk::PipelineStageFlags2::FRAGMENT_SHADER.as_raw()
+        | vk::PipelineStageFlags2::COMPUTE_SHADER.as_raw(),
+);
+
 /// Куски копирования буфера поля в слои-картинки: по куску на кубик, или весь слой, если
 /// кубик не помещается в слой целиком (на стыке кольца).
 fn brick_copies(jobs: &[BrickJob], size: i32) -> Vec<Vec<vk::BufferImageCopy>> {
@@ -301,34 +307,64 @@ impl SpaceField {
         })
     }
 
-    /// Записывает проход «поле»: барьер от чтения поля прошлым кадром, расчёт кубиков,
-    /// барьер до чтения этим кадром.
+    /// Записывает проход «поле»: барьер от чтения поля прошлым кадром и расчёт кубиков в
+    /// буфер. Копирование в слои — отдельный проход [`SpaceField::record_copy`] сразу
+    /// после, чтобы замер видеокарты показывал их по отдельности (С.0е: на RTX 5080 проход
+    /// стоил ~6 мс почти независимо от модели).
     ///
     /// # Safety
     /// `cmd` записывается; `pipeline` (`field_bake.slang`) и `layout` живы; буферы
     /// `frame` живы, пока кадр выполняется.
-    pub unsafe fn record(
+    pub unsafe fn record_bake(
         d: &ash::Device,
         cmd: vk::CommandBuffer,
         bindless: &Bindless,
         layout: vk::PipelineLayout,
         pipeline: vk::Pipeline,
         frame: &FieldFrame,
-        copies: &[Vec<vk::BufferImageCopy>],
     ) {
         if frame.count == 0 {
             return;
         }
-        let shaders =
-            vk::PipelineStageFlags2::FRAGMENT_SHADER | vk::PipelineStageFlags2::COMPUTE_SHADER;
         // До расчёта: прошлые кадры читали буфер поля (копирование в слои).
         let before = [vk::MemoryBarrier2::default()
-            .src_stage_mask(shaders | vk::PipelineStageFlags2::COPY)
+            .src_stage_mask(SHADERS | vk::PipelineStageFlags2::COPY)
             .src_access_mask(
                 vk::AccessFlags2::SHADER_STORAGE_READ | vk::AccessFlags2::TRANSFER_READ,
             )
             .dst_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER)
             .dst_access_mask(vk::AccessFlags2::SHADER_STORAGE_WRITE)];
+        let mut push = [0u8; 16];
+        push[..8].copy_from_slice(&frame.jobs.to_ne_bytes());
+        push[8..].copy_from_slice(&frame.field.to_ne_bytes());
+        // SAFETY: условия функции; барьер упорядочивает запись буфера с чтением прошлыми
+        // кадрами.
+        unsafe {
+            d.cmd_pipeline_barrier2(cmd, &vk::DependencyInfo::default().memory_barriers(&before));
+            // Формы читают общий список текстур: поле слоя (7.18б) лежит в картинке.
+            bindless.bind_compute(d, cmd);
+            d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, pipeline);
+            d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
+            d.cmd_dispatch(cmd, frame.count, 1, 1);
+        }
+    }
+
+    /// Записывает проход «поле: в слои» (сразу после [`SpaceField::record_bake`]): барьер
+    /// от расчёта, копирование кубиков из буфера в картинки слоёв, барьер до чтения этим
+    /// кадром.
+    ///
+    /// # Safety
+    /// `cmd` записывается; буфер и картинки `frame` живы, пока кадр выполняется; куски
+    /// `copies` лежат внутри буфера и слоёв (`brick_copies`).
+    pub unsafe fn record_copy(
+        d: &ash::Device,
+        cmd: vk::CommandBuffer,
+        frame: &FieldFrame,
+        copies: &[Vec<vk::BufferImageCopy>],
+    ) {
+        if frame.count == 0 {
+            return;
+        }
         // После расчёта: буфер поля читает копирование в слои (и чтение в тестах), а
         // слои, которые прошлые кадры читали шейдерами, перезаписывает копирование.
         let to_copy = [
@@ -338,7 +374,7 @@ impl SpaceField {
                 .dst_stage_mask(vk::PipelineStageFlags2::COPY)
                 .dst_access_mask(vk::AccessFlags2::TRANSFER_READ),
             vk::MemoryBarrier2::default()
-                .src_stage_mask(shaders)
+                .src_stage_mask(SHADERS)
                 .src_access_mask(vk::AccessFlags2::SHADER_SAMPLED_READ)
                 .dst_stage_mask(vk::PipelineStageFlags2::COPY)
                 .dst_access_mask(vk::AccessFlags2::TRANSFER_WRITE),
@@ -369,28 +405,19 @@ impl SpaceField {
             vk::MemoryBarrier2::default()
                 .src_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER)
                 .src_access_mask(vk::AccessFlags2::SHADER_STORAGE_WRITE)
-                .dst_stage_mask(shaders | vk::PipelineStageFlags2::COPY)
+                .dst_stage_mask(SHADERS | vk::PipelineStageFlags2::COPY)
                 .dst_access_mask(
                     vk::AccessFlags2::SHADER_STORAGE_READ | vk::AccessFlags2::TRANSFER_READ,
                 ),
             vk::MemoryBarrier2::default()
                 .src_stage_mask(vk::PipelineStageFlags2::COPY)
                 .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
-                .dst_stage_mask(shaders)
+                .dst_stage_mask(SHADERS)
                 .dst_access_mask(vk::AccessFlags2::SHADER_SAMPLED_READ),
         ];
-        let mut push = [0u8; 16];
-        push[..8].copy_from_slice(&frame.jobs.to_ne_bytes());
-        push[8..].copy_from_slice(&frame.field.to_ne_bytes());
-        // SAFETY: условия функции; барьеры упорядочивают буфер и слои поля с прошлым и
-        // этим кадром; куски копирования лежат внутри буфера и слоёв (brick_copies).
+        // SAFETY: условия функции; барьеры упорядочивают буфер и слои поля с расчётом,
+        // прошлыми кадрами и этим кадром.
         unsafe {
-            d.cmd_pipeline_barrier2(cmd, &vk::DependencyInfo::default().memory_barriers(&before));
-            // Формы читают общий список текстур: поле слоя (7.18б) лежит в картинке.
-            bindless.bind_compute(d, cmd);
-            d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, pipeline);
-            d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
-            d.cmd_dispatch(cmd, frame.count, 1, 1);
             d.cmd_pipeline_barrier2(
                 cmd,
                 &vk::DependencyInfo::default()
