@@ -12,6 +12,7 @@ publish.workspace = true
 dlg-types.workspace = true
 dlg-core.workspace = true
 dlg-build.workspace = true
+dlg-lang.workspace = true
 serde.workspace = true
 ron.workspace = true
 
