@@ -216,9 +216,17 @@ impl Demo {
                 // SAFETY: проход вне рисования; конвейер жив, пока жива сцена; буферы
                 // поля и задания кадра живы, пока кадр выполняется.
                 unsafe {
-                    crate::field::SpaceField::record(
-                        p.device, p.cmd, bindless, layout, bake, &field, &copies,
+                    crate::field::SpaceField::record_bake(
+                        p.device, p.cmd, bindless, layout, bake, &field,
                     );
+                }
+            });
+            // Отдельным проходом, чтобы замер видеокарты делил расчёт и копирование (С.0е).
+            graph.add_pass("поле: в слои", &[], move |p| {
+                // SAFETY: проход вне рисования, сразу после «поле»; буфер и слои поля
+                // живы, пока кадр выполняется.
+                unsafe {
+                    crate::field::SpaceField::record_copy(p.device, p.cmd, &field, &copies);
                 }
             });
         }
