@@ -33,6 +33,7 @@ reyvec-screen = { path = "crates/reyvec-screen" }
 reyvec-script = { path = "crates/reyvec-script" }
 reyvec-ui = { path = "crates/reyvec-ui" }
 reyvec-icons = { path = "crates/reyvec-icons" }
+reyvec-tool-theme = { path = "crates/reyvec-tool-theme" }
 reyvec-story = { path = "crates/reyvec-story" }
 reyvec-data = { path = "crates/reyvec-data" }
 reyvec-water = { path = "crates/reyvec-water" }

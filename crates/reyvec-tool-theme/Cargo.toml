@@ -1,0 +1,21 @@
+[package]
+name = "reyvec-tool-theme"
+description = "ReyVec: оформление программ-инструментов (редактор, IsoClay) — цвета, размеры, шрифты темы и значки Lucide для egui. Одна дизайн-система на все инструменты."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+egui.workspace = true
+# Полка движка `engine:/` — оттуда значки Phosphor (`ph:имя`).
+reyvec-files.workspace = true
+# Значки по имени: Lucide и Phosphor (И.14в).
+reyvec-icons.workspace = true
+# SVG значка → картинка (та же растеризация, что у картинок экранов игры).
+reyvec-ui.workspace = true
+
+[lints]
+workspace = true
