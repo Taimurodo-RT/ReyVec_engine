@@ -779,9 +779,9 @@ impl UiScreens {
                     });
                     if r.clicked()
                         && let Some(place) = target
-                        && let Some((.., text)) = LIBRARY.iter().find(|(n, ..)| *n == lib)
+                        && let Some(b) = LIBRARY.iter().find(|b| b.name == lib)
                     {
-                        ops.push(Op::Insert(place, (*text).to_owned()));
+                        ops.push(Op::Insert(place, b.text.to_owned()));
                     }
                 }
                 tool_sep(ui);

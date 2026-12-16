@@ -52,6 +52,7 @@ use crate::editor::ui::{paint_eye, paint_lock};
 use text::RuiText;
 
 pub(crate) mod actions;
+mod add_menu;
 mod args_card;
 mod behaviour_card;
 mod canvas;
@@ -93,6 +94,7 @@ mod theme_table;
 mod tree;
 mod view;
 
+pub(crate) use add_menu::AddGroup;
 use canvas::*;
 use edit::*;
 pub(crate) use files::screen_files;
@@ -117,92 +119,163 @@ const CONTAINERS: [&str; 9] = [
     "Column", "Row", "Grid", "Scroll", "Stack", "Rect", "Layer", "screen", "overlay",
 ];
 
-/// Библиотека: название, подсказка, текст блока для файла.
-pub(crate) const LIBRARY: [(&str, &str, &str); 16] = [
-    ("Текст", "Надпись", "Text(\"Текст\")"),
-    (
-        "Значок",
-        "Значок Lucide цветом букв; имя — Ctrl+щелчок по нему",
-        "Icon(\"star\").size(32)",
-    ),
-    (
-        "Кнопка",
-        "Нажатие пишет в консоль; действие правится в файле",
-        "Button(\"Кнопка\") { log(\"нажата\") }",
-    ),
-    (
-        "Кнопка со значком",
-        "Значок слева от надписи; значок — в панели «Стиль»",
-        "Button(\"Играть\", icon: \"play\") { log(\"нажата\") }",
-    ),
-    (
-        "Кнопка-значок",
-        "Только значок, без надписи",
-        "Button(icon: \"settings\") { log(\"нажата\") }",
-    ),
-    ("Столбец", "Блоки сверху вниз", "Column(spacing: 12) {\n}"),
-    ("Строка", "Блоки слева направо", "Row(spacing: 12) {\n}"),
-    ("Стопка", "Блоки друг на друге", "Stack {\n}"),
-    (
-        "Сетка",
-        "Ячейки по 3 в ряд",
-        "Grid(columns: 3, spacing: 8) {\n}",
-    ),
-    (
-        "Прокрутка",
-        "Что не влезло — прокручивается колесом",
-        "Scroll {\n}\n.height(300)",
-    ),
-    (
-        "Прямоугольник",
-        "Цветная плашка",
-        "Rect().size(200, 100).background(#3A3F4A)",
-    ),
-    ("Пустое место", "Раздвигает соседей", "Spacer()"),
-    (
-        "Полоска",
-        "Заполнена на долю: здоровье, загрузка",
-        "Bar(0.6).size(300, 16)",
-    ),
-    (
-        "Ползунок",
-        "Громкость из настроек игрока",
-        "Slider($settings.audio.volume, from: 0, to: 1, step: 0.05).width(200)",
-    ),
-    (
-        "Переключатель",
-        "Музыка из настроек игрока",
-        "Toggle($settings.audio.music)",
-    ),
-    (
-        "Поле ввода",
-        "Имя игрока из настроек",
-        "TextField($settings.player.name, max: 16)",
-    ),
+/// Блок библиотеки «Добавить блок»: название, подсказка, текст блока для файла, группа
+/// в меню и значок Lucide плитки.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Block {
+    pub(crate) name: &'static str,
+    pub(crate) hint: &'static str,
+    pub(crate) text: &'static str,
+    pub(crate) group: AddGroup,
+    pub(crate) icon: &'static str,
+}
+
+/// Библиотека: простые блоки.
+pub(crate) const LIBRARY: [Block; 16] = [
+    Block {
+        name: "Текст",
+        hint: "Надпись",
+        text: "Text(\"Текст\")",
+        group: AddGroup::Text,
+        icon: "type",
+    },
+    Block {
+        name: "Значок",
+        hint: "Значок Lucide цветом букв; имя — Ctrl+щелчок по нему",
+        text: "Icon(\"star\").size(32)",
+        group: AddGroup::Text,
+        icon: "star",
+    },
+    Block {
+        name: "Кнопка",
+        hint: "Нажатие пишет в консоль; действие правится в файле",
+        text: "Button(\"Кнопка\") { log(\"нажата\") }",
+        group: AddGroup::Buttons,
+        icon: "mouse-pointer-click",
+    },
+    Block {
+        name: "Кнопка со значком",
+        hint: "Значок слева от надписи; значок — в панели «Стиль»",
+        text: "Button(\"Играть\", icon: \"play\") { log(\"нажата\") }",
+        group: AddGroup::Buttons,
+        icon: "square-play",
+    },
+    Block {
+        name: "Кнопка-значок",
+        hint: "Только значок, без надписи",
+        text: "Button(icon: \"settings\") { log(\"нажата\") }",
+        group: AddGroup::Buttons,
+        icon: "settings",
+    },
+    Block {
+        name: "Столбец",
+        hint: "Блоки сверху вниз",
+        text: "Column(spacing: 12) {\n}",
+        group: AddGroup::Layout,
+        icon: "rows-3",
+    },
+    Block {
+        name: "Строка",
+        hint: "Блоки слева направо",
+        text: "Row(spacing: 12) {\n}",
+        group: AddGroup::Layout,
+        icon: "columns-3",
+    },
+    Block {
+        name: "Стопка",
+        hint: "Блоки друг на друге",
+        text: "Stack {\n}",
+        group: AddGroup::Layout,
+        icon: "layers",
+    },
+    Block {
+        name: "Сетка",
+        hint: "Ячейки по 3 в ряд",
+        text: "Grid(columns: 3, spacing: 8) {\n}",
+        group: AddGroup::Layout,
+        icon: "grid-3x3",
+    },
+    Block {
+        name: "Прокрутка",
+        hint: "Что не влезло — прокручивается колесом",
+        text: "Scroll {\n}\n.height(300)",
+        group: AddGroup::Layout,
+        icon: "scroll",
+    },
+    Block {
+        name: "Прямоугольник",
+        hint: "Цветная плашка",
+        text: "Rect().size(200, 100).background(#3A3F4A)",
+        group: AddGroup::Text,
+        icon: "rectangle-horizontal",
+    },
+    Block {
+        name: "Пустое место",
+        hint: "Раздвигает соседей",
+        text: "Spacer()",
+        group: AddGroup::Layout,
+        icon: "move-horizontal",
+    },
+    Block {
+        name: "Полоска",
+        hint: "Заполнена на долю: здоровье, загрузка",
+        text: "Bar(0.6).size(300, 16)",
+        group: AddGroup::Bars,
+        icon: "battery-medium",
+    },
+    Block {
+        name: "Ползунок",
+        hint: "Громкость из настроек игрока",
+        text: "Slider($settings.audio.volume, from: 0, to: 1, step: 0.05).width(200)",
+        group: AddGroup::Input,
+        icon: "sliders-horizontal",
+    },
+    Block {
+        name: "Переключатель",
+        hint: "Музыка из настроек игрока",
+        text: "Toggle($settings.audio.music)",
+        group: AddGroup::Input,
+        icon: "toggle-right",
+    },
+    Block {
+        name: "Поле ввода",
+        hint: "Имя игрока из настроек",
+        text: "TextField($settings.player.name, max: 16)",
+        group: AddGroup::Input,
+        icon: "text-cursor-input",
+    },
 ];
 
 /// Готовые наборы блоков.
-pub(crate) const READY: [(&str, &str, &str); 4] = [
-    (
-        "Меню",
-        "Заголовок и три кнопки столбцом",
-        "Column(spacing: 12, align: stretch) {\n    Text(\"Меню\").text_size(48)\n    Button(\"Играть\") { close() }\n    Button(\"Настройки\") { log(\"настройки\") }\n    Button(\"Выйти\") { quit() }\n}\n.padding(24)",
-    ),
-    (
-        "Окно",
-        "Плашка с заголовком и кнопкой «Закрыть»",
-        "Column(spacing: 16) {\n    Text(\"Заголовок\").text_size(32)\n    Text(\"Текст окна\")\n    Button(\"Закрыть\") { back() }\n}\n.padding(24)\n.radius(12)\n.background(#1E2230E6)",
-    ),
-    (
-        "Здоровье героя",
-        "Подпись и полоска от здоровья героя",
-        "Row(spacing: 8, align: center) {\n    Icon(\"heart\").color(#E5484D)\n    Text(\"Здоровье\")\n    Bar(game.hero.hp / game.hero.hp_max).size(240, 14)\n}",
-    ),
-    (
-        "Громкость",
-        "Подпись и ползунок громкости",
-        "Row(spacing: 12, align: center) {\n    Text(\"Громкость\")\n    Slider($settings.audio.volume, from: 0, to: 1, step: 0.05).width(200)\n}",
-    ),
+pub(crate) const READY: [Block; 4] = [
+    Block {
+        name: "Меню",
+        hint: "Заголовок и три кнопки столбцом",
+        text: "Column(spacing: 12, align: stretch) {\n    Text(\"Меню\").text_size(48)\n    Button(\"Играть\") { close() }\n    Button(\"Настройки\") { log(\"настройки\") }\n    Button(\"Выйти\") { quit() }\n}\n.padding(24)",
+        group: AddGroup::Ready,
+        icon: "menu",
+    },
+    Block {
+        name: "Окно",
+        hint: "Плашка с заголовком и кнопкой «Закрыть»",
+        text: "Column(spacing: 16) {\n    Text(\"Заголовок\").text_size(32)\n    Text(\"Текст окна\")\n    Button(\"Закрыть\") { back() }\n}\n.padding(24)\n.radius(12)\n.background(#1E2230E6)",
+        group: AddGroup::Ready,
+        icon: "app-window",
+    },
+    Block {
+        name: "Здоровье героя",
+        hint: "Подпись и полоска от здоровья героя",
+        text: "Row(spacing: 8, align: center) {\n    Icon(\"heart\").color(#E5484D)\n    Text(\"Здоровье\")\n    Bar(game.hero.hp / game.hero.hp_max).size(240, 14)\n}",
+        group: AddGroup::Ready,
+        icon: "heart",
+    },
+    Block {
+        name: "Громкость",
+        hint: "Подпись и ползунок громкости",
+        text: "Row(spacing: 12, align: center) {\n    Text(\"Громкость\")\n    Slider($settings.audio.volume, from: 0, to: 1, step: 0.05).width(200)\n}",
+        group: AddGroup::Ready,
+        icon: "volume-2",
+    },
 ];
 
 /// Новый файл экрана: пустой `head` и экран-холст. Холст — корень экрана: прозрачный,
@@ -523,6 +596,8 @@ pub(crate) struct UiScreens {
     tr_key: Option<String>,
     /// «В библиотеку…» (И.13ж): набираемое имя своего куска.
     piece_name: Option<String>,
+    /// Меню «Добавить блок»: группа, поиск, показанный справа пункт.
+    add_menu: add_menu::AddMenu,
     /// Буфер блоков (И.13и): тексты скопированных блоков, общий для всех экранов.
     clip: Vec<String>,
     /// Буфер оформления (раунд 10, Ctrl+Alt+C): модификаторы и состояния блока.
@@ -1187,7 +1262,7 @@ mod tests {
         // Новый файл: пустой head и холст со своими свойствами после «}».
         let empty = NEW_FILE;
         let root = UiScreen::parse(NEW_FILE).unwrap().root().unwrap().pos;
-        for (name, _, text) in LIBRARY.iter().chain(&READY) {
+        for Block { name, text, .. } in LIBRARY.iter().chain(&READY) {
             let p =
                 reyvec_ui::edit::insert_block(empty, Place::Inside(root.line, root.column), text)
                     .unwrap();

@@ -698,8 +698,7 @@ mod tests {
         bot.click("Создать экран");
         let file = dir.join("ui/new_screen.rui");
         let read = || std::fs::read_to_string(&file).unwrap();
-        bot.click("Добавить блок");
-        bot.pick("Кнопка");
+        bot.add_block("Кнопка");
         bot.settle();
         bot.ui_tab("Логика");
         bot.settle();

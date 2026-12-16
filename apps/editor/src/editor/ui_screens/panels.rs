@@ -208,52 +208,17 @@ impl UiScreens {
             }
         }
         if let Some(add) = open_lib {
-            egui::Popup::from_toggle_button_response(&add)
+            let done = egui::Popup::from_toggle_button_response(&add)
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                 .align(egui::RectAlign::RIGHT_START)
-                .width(300.0)
-                .show(|ui| self.library(ui));
+                .width(add_menu::WIDTH)
+                .show(|ui| self.add_menu(ui))
+                .is_some_and(|r| r.inner);
+            // Блок встал — меню закрывается: оно широкое и закрывает холст.
+            if done {
+                egui::Popup::close_id(ui.ctx(), egui::Popup::default_response_id(&add));
+            }
         }
-    }
-
-    /// Библиотека: простые блоки и готовые наборы. Щелчок — внутрь выбранного или после
-    /// него; можно перетащить на дерево или на экран.
-    pub(super) fn library(&mut self, ui: &mut Ui) {
-        let mut ops = Vec::new();
-        let Some(screen) = self.open.as_ref().and_then(|o| o.screen.as_ref()) else {
-            return;
-        };
-        let selected = self.open.as_ref().and_then(|o| o.selected.clone());
-        let target = default_place(screen, selected.as_deref());
-        ui.label(
-            RichText::new("Щелчок — внутрь выбранного или после него; можно перетащить")
-                .small()
-                .color(MUTED),
-        );
-        for (group, list) in [("Блоки", &LIBRARY[..]), ("Готовые", &READY[..])] {
-            ui.add_space(GAP_M);
-            ui.label(RichText::new(group).small().color(TEXT_DIM));
-            ui.horizontal_wrapped(|ui| {
-                for (name, hint, text) in list {
-                    let r = ui
-                        .add(
-                            egui::Button::new(*name)
-                                .small()
-                                .sense(Sense::click_and_drag()),
-                        )
-                        .on_hover_text(*hint);
-                    r.dnd_set_drag_payload(Dragged::New((*text).to_owned()));
-                    if r.clicked()
-                        && let Some(place) = target
-                    {
-                        ops.push(Op::Insert(place, (*text).to_owned()));
-                    }
-                }
-            });
-        }
-        self.lib_elements(ui, &mut ops, target);
-        self.own_pieces(ui, &mut ops, target);
-        self.run(ops);
     }
 
     /// Левая панель «Экран»: дерево блоков открытого экрана, как дерево папок в
