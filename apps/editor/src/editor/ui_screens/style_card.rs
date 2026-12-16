@@ -3310,7 +3310,7 @@ mod tests {
             ".hover { .offset(0, -4) }",
             ".pressed { .scale(0.96) }",
             ".animation(pulse, 1.2, repeat)",
-            ".transition(0.15)",
+            // `.transition` своя не нужна: у кнопки темы движка она уже есть.
             ".look(outlined)",
             ".state_layer(off)",
         ] {
@@ -3343,7 +3343,11 @@ mod tests {
         bot.settle();
         let file = dir.join("ui/new_screen.rui");
         let read = || std::fs::read_to_string(&file).unwrap();
-        assert!(read().contains("head {\n}"), "{}", read());
+        assert!(
+            read().contains("head {\n    theme(\"system:forge\")\n}"),
+            "{}",
+            read()
+        );
         bot.click("Холст «Main»");
         bot.settle();
         bot.find("Холст");

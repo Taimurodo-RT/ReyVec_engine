@@ -1014,7 +1014,8 @@ mod tests {
             "game.hero.hp / 5",
         );
         assert!(read().contains("Bar(game.hero.hp / 5)"), "{}", read());
-        assert!(reyvec_ui::UiScreen::parse(&read()).is_ok(), "{}", read());
+        let parsed = reyvec_ui::UiScreen::parse(&read());
+        assert!(parsed.is_ok(), "{:?}", parsed.err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

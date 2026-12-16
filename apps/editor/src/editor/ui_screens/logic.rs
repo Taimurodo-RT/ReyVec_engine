@@ -187,6 +187,11 @@ impl UiScreens {
             .as_ref()
             .map(|s| s.names().map(str::to_owned).collect())
             .unwrap_or_default();
+        // Другие файлы экранов рядом (витрина UI): `open("kalkulyator.rui")`.
+        let others: Vec<String> = super::files::rui_files(&open.dir)
+            .into_iter()
+            .filter(|f| *f != open.file)
+            .collect();
         let functions = open.functions.clone();
         let mut list = actions.clone();
         let mut new_fn = None;
@@ -238,6 +243,21 @@ impl UiScreens {
                 for n in &names {
                     if ui.button(n.as_str()).clicked() {
                         add = Some(format!("open({n})"));
+                    }
+                }
+                if !others.is_empty() {
+                    ui.separator();
+                    ui.label(RichText::new("Другие файлы").small().color(TEXT_DIM));
+                    for f in &others {
+                        if ui
+                            .button(f.as_str())
+                            .on_hover_text(format!(
+                                "open(\"{f}\"): первый экран того файла; «Назад» с него вернёт сюда"
+                            ))
+                            .clicked()
+                        {
+                            add = Some(format!("open(\"{f}\")"));
+                        }
                     }
                 }
             });
