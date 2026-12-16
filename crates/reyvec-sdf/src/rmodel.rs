@@ -57,6 +57,7 @@ impl CookedPart {
             still: false,
             fields: Vec::new(),
             bricks: Vec::new(),
+            bricked: false,
         }
     }
 }

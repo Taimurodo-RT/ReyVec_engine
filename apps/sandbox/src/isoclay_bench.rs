@@ -53,15 +53,18 @@ pub struct Mode {
     /// Пересчёт запечённого поля у модели каждый кадр (С.0г): время прохода «поле» на
     /// кубик 8³.
     pub field: bool,
+    /// Модели кирпичами со своими списками правок (С.0ж).
+    pub bricks: bool,
 }
 
-pub const MODES: [Mode; 5] = [
+pub const MODES: [Mode; 6] = [
     Mode {
         label: "сейчас",
         part_bounds: true,
         split_parts: true,
         triangles: false,
         field: false,
+        bricks: false,
     },
     Mode {
         label: "без границ частей",
@@ -69,6 +72,7 @@ pub const MODES: [Mode; 5] = [
         split_parts: true,
         triangles: false,
         field: false,
+        bricks: false,
     },
     Mode {
         label: "без деталей-предметов",
@@ -76,6 +80,7 @@ pub const MODES: [Mode; 5] = [
         split_parts: false,
         triangles: false,
         field: false,
+        bricks: false,
     },
     Mode {
         label: "треугольники",
@@ -83,6 +88,15 @@ pub const MODES: [Mode; 5] = [
         split_parts: true,
         triangles: true,
         field: false,
+        bricks: false,
+    },
+    Mode {
+        label: "кирпичи",
+        part_bounds: true,
+        split_parts: true,
+        triangles: false,
+        field: false,
+        bricks: true,
     },
     Mode {
         label: "пересчёт поля",
@@ -90,6 +104,7 @@ pub const MODES: [Mode; 5] = [
         split_parts: true,
         triangles: false,
         field: true,
+        bricks: false,
     },
 ];
 
@@ -396,7 +411,8 @@ impl IsoclayBench {
     }
 
     /// Таблица: строка на модель, столбцы — режимы; в клетке среднее по четырём точкам и
-    /// худшая точка (весь кадр видеокарты, мс), для режима «сейчас» ещё реймарчинг.
+    /// худшая точка (весь кадр видеокарты, мс), для режимов «сейчас» и «кирпичи» ещё
+    /// реймарчинг.
     fn report(&self) -> String {
         let mut out = String::from(
             "Замер IsoClay (С.0): весь кадр видеокарты, мс — среднее по 4 точкам / худшая точка\n",
@@ -405,14 +421,17 @@ impl IsoclayBench {
         out.push_str("| Модель | сейчас | реймарчинг сейчас |");
         for m in &MODES[1..draw] {
             out.push_str(&format!(" {} |", m.label));
+            if m.bricks {
+                out.push_str(" реймарчинг кирпичи |");
+            }
         }
         out.push_str("\n|---|---|---|");
-        for _ in &MODES[1..draw] {
-            out.push_str("---|");
+        for m in &MODES[1..draw] {
+            out.push_str(if m.bricks { "---|---|" } else { "---|" });
         }
         for (s, name) in MODELS.iter().enumerate() {
             out.push_str(&format!("\n| {name} |"));
-            for m in 0..draw {
+            for (m, mode) in MODES.iter().enumerate().take(draw) {
                 let samples: Vec<Sample> = self.results[m][s].iter().flatten().copied().collect();
                 let cell = if samples.is_empty() {
                     "нет замера".to_string()
@@ -423,7 +442,7 @@ impl IsoclayBench {
                     format!("{mean:.2} / {worst:.2}")
                 };
                 out.push_str(&format!(" {cell} |"));
-                if m == 0 {
+                if m == 0 || mode.bricks {
                     let march = if samples.is_empty() {
                         "нет замера".to_string()
                     } else {
@@ -531,7 +550,8 @@ mod tests {
         // (кадр 12…15 мс), в среднем 13,5 мс, реймарчинг 6,75.
         assert!(report.contains("| Проход | сейчас |"), "{report}");
         assert!(
-            report.contains("| реймарчинг | 4.000 | 4.000 | 4.000 | 4.000 | 4.000 | 6.750 |"),
+            report
+                .contains("| реймарчинг | 4.000 | 4.000 | 4.000 | 4.000 | 4.000 | 4.000 | 6.750 |"),
             "{report}"
         );
     }
@@ -579,7 +599,7 @@ mod tests {
         let text = bench.report_so_far();
         assert!(text.contains("| бочка | 2.00 / 2.00 | 1.00 |"), "{text}");
         assert!(text.contains("| здание | нет замера |"), "{text}");
-        assert!(text.contains("сделано 8 из 300 точек"), "{text}");
+        assert!(text.contains("сделано 8 из 360 точек"), "{text}");
     }
 
     #[test]

@@ -12,9 +12,10 @@ use reyvec_sdf::shape3d::{
 };
 use reyvec_space::SpaceFrame;
 
-/// Сколько слов помещается в буфер сцены кадра (8 МБ: треугольники 2.5D-вида, 7.9б; с
-/// 8.10б — ещё мелкая сетка отсева большого мира, с ней город занимает до 1 М слов).
-pub(crate) const MAX_WORDS: usize = 2 * 1024 * 1024;
+/// Сколько слов помещается в буфер сцены кадра (16 МБ: треугольники 2.5D-вида, 7.9б; с
+/// 8.10б — ещё мелкая сетка отсева большого мира, с ней город занимает до 1 М слов; с
+/// С.0ж — модели кирпичами со списками, стенд IsoClay из 15 моделей ими — 1,5 М слов).
+pub(crate) const MAX_WORDS: usize = 4 * 1024 * 1024;
 
 /// Предупреждения о пределах уже записаны в журнал (пишутся один раз, пока предел
 /// нарушен; панель показывает их каждый кадр, 7.18б).
@@ -350,6 +351,9 @@ pub(crate) struct PackCache {
     part_bounds: bool,
     /// Делились ли тяжёлые формы на детали ([`reyvec_sdf::shape3d::split_parts`]).
     split: bool,
+    /// Были ли тяжёлые неподвижные модели кирпичами со списками
+    /// ([`reyvec_sdf::brick_lists::brick_lists`]).
+    bricks: bool,
 }
 
 impl PackCache {
@@ -372,10 +376,12 @@ pub(crate) fn pack_cached(
     // Переключили границы частей (М.1) — запомненные программы и сетка собраны по-старому.
     let part_bounds = reyvec_sdf::shape3d::part_bounds();
     let split = reyvec_sdf::shape3d::split_parts();
-    if cache.part_bounds != part_bounds || cache.split != split {
+    let bricks = reyvec_sdf::brick_lists::brick_lists();
+    if cache.part_bounds != part_bounds || cache.split != split || cache.bricks != bricks {
         *cache = PackCache {
             part_bounds,
             split,
+            bricks,
             ..PackCache::default()
         };
     }
@@ -552,7 +558,18 @@ fn resolve(
     if let Some(cache) = cache.as_mut() {
         cache.truncate(total);
     }
-    let compile_one = |s: &Shape3| {
+    // Тяжёлая неподвижная модель — кирпичами со списками (С.0ж), если они включены:
+    // одна программа вместо деталей, шаг луча считает только команды своего кирпича.
+    // Движущуюся пришлось бы раскладывать заново каждый кадр.
+    let bricks = split && reyvec_sdf::brick_lists::brick_lists();
+    let still = |n: usize| n < frame.shapes.len() && frame.still.get(n).copied().unwrap_or(false);
+    let compile_one = |n: usize, s: &Shape3| {
+        if bricks
+            && still(n)
+            && let Some(p) = reyvec_sdf::brick_lists::scene_program(s)
+        {
+            return Ok(vec![p]);
+        }
         if split {
             reyvec_sdf::shape3d::compile_parts(s)
         } else {
@@ -563,14 +580,14 @@ fn resolve(
         .enumerate()
         .map(|(n, s)| {
             let Some(cache) = cache.as_mut() else {
-                return Some(compile_one(s));
+                return Some(compile_one(n, s));
             };
             if let Some(Some((source, _))) = cache.get(n)
                 && source == s
             {
                 return None;
             }
-            let programs = compile_one(s);
+            let programs = compile_one(n, s);
             // Формы с полем слоя (и с ошибкой) не запоминаются: копия держала бы поле, и
             // уровень не смог бы перепечь его на месте (`Arc::get_mut`, «поле занято
             // прошлым кадром»).
@@ -1194,6 +1211,46 @@ fn write_matrix(words: &mut [u32], at: usize, m: glam::Mat4) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Стенд IsoClay кирпичами со списками (С.0ж): тяжёлые модели становятся одной
+    /// программой-упаковкой, и весь стенд из 15 моделей влезает в буфер сцены.
+    #[test]
+    fn modeller_bench_fits_with_brick_lists() {
+        let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+        let text = std::fs::read_to_string(dir.join("modeller-bench.rspace")).unwrap();
+        let scene = reyvec_space::SpaceScene::parse_in(&text, Some(dir)).unwrap();
+        let frame = scene.frame(0.0);
+        let flags = shape_flags_lock();
+        // Только в этом потоке: общий переключатель задел бы соседние тесты упаковки.
+        let bricks = reyvec_sdf::brick_lists::force_in_thread(true);
+        let mut cache = PackCache::default();
+        let packed = pack_cached(
+            &frame,
+            &scene.materials,
+            true,
+            true,
+            GridOptions::default(),
+            &mut cache,
+        );
+        let programs = programs(&frame);
+        drop(bricks);
+        drop(flags);
+        assert!(
+            packed.overflow.is_none(),
+            "слов нужно {:?}",
+            packed.overflow
+        );
+        let bricked = programs.iter().filter(|p| p.bricked).count();
+        assert_eq!(bricked, 15, "моделей кирпичами: {bricked}");
+        let flagged = (0..packed.objects as usize)
+            .filter(|&o| {
+                packed.words[packed.words[1] as usize + o * reyvec_sdf::shape3d::OBJECT_WORDS + 2]
+                    & reyvec_sdf::shape3d::OBJECT_BRICKS
+                    != 0
+            })
+            .count();
+        assert_eq!(flagged, 15, "моделей кирпичами: {flagged}");
+    }
 
     /// Карта лампы сцены «3D» смотрит вниз, оси вида — как поворачивает нормаль шейдер.
     #[test]

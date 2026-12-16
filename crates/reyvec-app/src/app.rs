@@ -714,6 +714,14 @@ impl App {
                     if on { "вкл" } else { "выкл" }
                 );
             }
+            PanelAction::BrickLists(on) => {
+                reyvec_sdf::brick_lists::BRICK_LISTS
+                    .store(on, std::sync::atomic::Ordering::Relaxed);
+                tracing::info!(
+                    "Тяжёлые модели кирпичами со списками {}",
+                    if on { "вкл" } else { "выкл" }
+                );
+            }
             PanelAction::PartBounds(on) => {
                 reyvec_sdf::shape3d::PART_BOUNDS.store(on, std::sync::atomic::Ordering::Relaxed);
                 tracing::info!(
@@ -1291,6 +1299,7 @@ impl App {
                 brick_shadows: renderer.brick_shadows(),
                 part_bounds: reyvec_sdf::shape3d::part_bounds(),
                 split_parts: reyvec_sdf::shape3d::split_parts(),
+                brick_lists: reyvec_sdf::brick_lists::brick_lists(),
                 object_boxes: renderer.space_object_boxes(),
                 reflections: renderer.reflections(),
                 glossy: renderer.glossy(),

@@ -379,7 +379,18 @@ fn bench_brick_lists_table() {
             err * 1000.0,
         ));
     }
+    // Упаковка для сцены (все размеры кирпичей): весь стенд должен влезть в буфер сцены
+    // (4 М слов, `MAX_WORDS` в `reyvec-gpu/src/space.rs`) с запасом на остальное.
+    let mut total = 0;
+    for name in MODELS {
+        let (_, file) = read(name);
+        let p = reyvec_sdf::brick_lists::scene_program(&file.shape).expect(name);
+        table.push_str(&format!("{name}: упаковка {} слов\n", p.words.len()));
+        total += p.words.len();
+    }
+    table.push_str(&format!("весь стенд: {total} слов\n"));
     println!("{table}");
+    assert!(total < 3_000_000, "стенд кирпичами: {total} слов");
 }
 
 /// Кирпичи со списками (С.0ж) на моделях стенда: поле кирпичей равно полю модели в

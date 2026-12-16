@@ -90,6 +90,7 @@ static const uint OBJECT_NO_SHADOW = 8; // как shape3d::OBJECT_NO_SHADOW
 static const uint OBJECT_PLANE = 2; // как shape3d::OBJECT_PLANE
 static const uint OBJECT_CHAIN = 4; // как shape3d::OBJECT_CHAIN
 static const uint OBJECT_STILL = 16; // как shape3d::OBJECT_STILL
+static const uint OBJECT_BRICKS = 32; // как shape3d::OBJECT_BRICKS
 static const uint MAX_PLANES = 8; // как shape3d::MAX_PLANES
 // Флаги констант (pc.flags) сцены «3D», как SPACE_FLAG_* в demo.rs.
 static const uint SPACE_FLAG_MESHES = 1; // у «реймарчинга» есть буфер геометрии полигонов
@@ -343,16 +344,10 @@ float2 scene_walk<let PICK : int>(float3 p, float near, bool proxies, bool plane
         count_form();
         uint start = pc.scene[w];
         uint len = min(pc.scene[w + 1], MAX_PROGRAM_WORDS);
-        // Объект из одного примитива (шар, коробка, пол — их большинство) считается
-        // напрямую: без стека машины, который видеокарта держит в медленной памяти (7.6в).
-        float2 s;
-        uint head = pc.scene[start];
-        if (len == PRIM_WORDS + (head >> 16) && (head & 0xff) == OP_PRIM)
-            s = sdf_primitive(pc.scene, start, p);
-        else if ((flags & OBJECT_CHAIN) != 0)
-            s = sdf_chain(pc.scene, start, len, p);
-        else
-            s = sdf_program(pc.scene, start, len, p);
+        // Модель кирпичами: тени и углы (proxies) считают полутень по настоящему расстоянию
+        // до `near`; лучу глаза хватает оценки за полосой мелких кирпичей.
+        float2 s = sdf_object(pc.scene, start, len, (flags & OBJECT_CHAIN) != 0,
+                              (flags & OBJECT_BRICKS) != 0, p, proxies ? near : 0.0);
         if (PICK != 0)
         {
             if (s.x < best.x)

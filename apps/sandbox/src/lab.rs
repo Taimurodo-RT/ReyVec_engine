@@ -66,6 +66,7 @@ fn apply_mode(renderer: &mut WindowRenderer, mode: Mode, station: Option<usize>)
     use std::sync::atomic::Ordering::Relaxed;
     reyvec_app::PART_BOUNDS.store(mode.part_bounds, Relaxed);
     reyvec_app::SPLIT_PARTS.store(mode.split_parts, Relaxed);
+    reyvec_app::BRICK_LISTS.store(mode.bricks, Relaxed);
     renderer.settings_mut().space_triangles = mode.triangles;
     renderer.settings_mut().space_field = mode.field;
     renderer.set_space_field_stress(
@@ -82,6 +83,7 @@ fn current_mode(renderer: &mut WindowRenderer) -> Mode {
         label: "до замера",
         part_bounds: reyvec_app::PART_BOUNDS.load(Relaxed),
         split_parts: reyvec_app::SPLIT_PARTS.load(Relaxed),
+        bricks: reyvec_app::BRICK_LISTS.load(Relaxed),
         triangles: renderer.settings_mut().space_triangles,
         field: renderer.settings_mut().space_field,
     }
