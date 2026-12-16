@@ -36,6 +36,53 @@ pub struct ElementFact {
     pub in_row: bool,
 }
 
+impl ScreenFacts {
+    /// Проверка имён скрипта экрана (ЛЭ.7): обработчики `ui.on_*` (вид и имя) против
+    /// экранов и блоков `.id(…)` файла. Ответ — что сказать автору, по строке на ошибку.
+    pub fn check_handlers(&self, handlers: &[(&str, String)]) -> Vec<String> {
+        let mut out = Vec::new();
+        for (kind, key) in handlers {
+            let call = format!("ui.on_{kind}(\"{key}\")");
+            if matches!(*kind, "open" | "close") {
+                if !self.screens.iter().any(|s| s == key) {
+                    let known: Vec<&str> = self.screens.iter().map(String::as_str).collect();
+                    out.push(format!(
+                        "{call}: экрана «{key}» в файле нет.{}",
+                        maybe(key, &known)
+                    ));
+                }
+                continue;
+            }
+            let named: Vec<&ElementFact> = self.elements.iter().filter(|e| &e.id == key).collect();
+            if named.is_empty() {
+                let known: Vec<&str> = self.elements.iter().map(|e| e.id.as_str()).collect();
+                out.push(format!(
+                    "{call}: блока с .id({key}) на экранах файла нет — обработчик не сработает.{}",
+                    maybe(key, &known)
+                ));
+            } else if !named.iter().any(|e| e.events.contains(kind)) {
+                let e = named[0];
+                let sends = if e.events.is_empty() {
+                    "ничего не шлёт".to_owned()
+                } else {
+                    format!("шлёт {}", e.events.join(", "))
+                };
+                out.push(format!(
+                    "{call}: блок .id({key}) ({}) не шлёт {kind}, он {sends}",
+                    e.kind
+                ));
+            }
+        }
+        out
+    }
+}
+
+fn maybe(word: &str, known: &[&str]) -> String {
+    crate::model::suggest(word, known)
+        .map(|s| format!(" Может, {s}?"))
+        .unwrap_or_default()
+}
+
 /// Факты по объявлениям экранов файла.
 pub(crate) fn of(decls: &[ScreenDecl]) -> ScreenFacts {
     let mut out = ScreenFacts::default();
@@ -177,5 +224,45 @@ fn reads_in(v: &Value, out: &mut Vec<String>) {
 fn push_screen_path(p: &str, out: &mut Vec<String>) {
     if p.strip_prefix("screen.").is_some_and(|r| !r.is_empty()) {
         out.push(p.to_owned());
+    }
+}
+
+#[cfg(test)]
+mod check_tests {
+    use super::*;
+
+    /// ЛЭ.7: опечатка в имени обработчика, не тот вид события, чужой экран.
+    #[test]
+    fn handler_names_are_checked_against_blocks_and_screens() {
+        let doc = crate::syntax::parse_file(
+            "screen Shop {\n    Button(\"Купить\").id(buy)\n    Slider($screen.v).id(volume)\n    Text(\"x\").id(label)\n}\n",
+            0,
+        )
+        .unwrap();
+        let f = of(&doc.screens);
+        let h = |k: &'static str, n: &str| (k, n.to_owned());
+        let out = f.check_handlers(&[
+            h("click", "buy"),
+            h("change", "volume"),
+            h("open", "Shop"),
+            h("click", "by"),
+            h("change", "buy"),
+            h("close", "Shp"),
+            h("click", "label"),
+        ]);
+        assert_eq!(out.len(), 4, "{out:#?}");
+        assert!(
+            out[0].contains("ui.on_click(\"by\")") && out[0].contains("Может, buy?"),
+            "{out:?}"
+        );
+        assert!(
+            out[1].contains("не шлёт change") && out[1].contains("шлёт click"),
+            "{out:?}"
+        );
+        assert!(
+            out[2].contains("Shp") && out[2].contains("Может, Shop?"),
+            "{out:?}"
+        );
+        assert!(out[3].contains("ничего не шлёт"), "{out:?}");
     }
 }

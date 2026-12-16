@@ -26,6 +26,24 @@ impl UiScreens {
                 });
             }
         }
+        // ЛЭ.7: имена обработчиков скрипта экрана против блоков `.id(…)` и экранов.
+        if let Some(screen) = open.screen.as_ref()
+            && let Some(script) = screen.script()
+        {
+            let root = self.project.clone().unwrap_or_else(|| open.dir.clone());
+            let handlers = script_handlers(&root.join(script));
+            let handlers: Vec<(&str, String)> = handlers
+                .iter()
+                .map(|(k, n)| (k.as_str(), n.clone()))
+                .collect();
+            for m in screen.facts().check_handlers(&handlers) {
+                out.push(crate::editor::ui_screens::debug::Problem {
+                    level: crate::editor::ui_screens::debug::Level::Warn,
+                    text: format!("Скрипт {script}: {m}"),
+                    path: None,
+                });
+            }
+        }
         out
     }
 
@@ -388,4 +406,39 @@ fn read_data_schema(dir: &Path) -> reyvec_ui::schema::Schema {
         }
     }
     out
+}
+
+/// Обработчики `ui.on_*` файла скрипта экрана (ЛЭ.7): вид и имя. Файл разбирается тем же
+/// Luau, что в игре, и только когда он поменялся.
+fn script_handlers(path: &Path) -> std::rc::Rc<Vec<(String, String)>> {
+    type Cache = std::collections::HashMap<
+        PathBuf,
+        (
+            Option<std::time::SystemTime>,
+            std::rc::Rc<Vec<(String, String)>>,
+        ),
+    >;
+    thread_local! {
+        static CACHE: std::cell::RefCell<Cache> = std::cell::RefCell::default();
+    }
+    let changed = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    CACHE.with(|c| {
+        let mut c = c.borrow_mut();
+        if let Some((at, h)) = c.get(path)
+            && *at == changed
+        {
+            return h.clone();
+        }
+        let mut scripts = reyvec_script::Scripts::new();
+        let id = scripts.load_screen(path);
+        let h: std::rc::Rc<Vec<(String, String)>> = std::rc::Rc::new(
+            scripts
+                .screen_handlers(id)
+                .into_iter()
+                .map(|(k, n)| (k.to_owned(), n))
+                .collect(),
+        );
+        c.insert(path.to_path_buf(), (changed, h.clone()));
+        h
+    })
 }

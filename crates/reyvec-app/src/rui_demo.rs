@@ -343,6 +343,9 @@ struct Page {
     /// Пути данных экрана, которых нет в схеме игры (стабилизация UI, шаг 5): строки для
     /// панели F1, считаются при каждом чтении файла.
     data_problems: Vec<String>,
+    /// Ошибки имён скрипта экрана (ЛЭ.7): `ui.on_*` без блока или экрана. Считаются
+    /// при чтении экрана и правке скрипта.
+    name_problems: Vec<String>,
     /// Когда экран рисовался в прошлый раз: от этого идёт время переходов (И.4б).
     drawn: Option<Instant>,
     /// Ролики экрана (Вд.2б): их проигрыватели.
@@ -368,6 +371,7 @@ impl Page {
             checked: Instant::now(),
             problem: None,
             data_problems: Vec::new(),
+            name_problems: Vec::new(),
             drawn: None,
             videos: Default::default(),
             own_dir: None,
@@ -474,6 +478,7 @@ impl Page {
                     Some(host) => host.replace_ui(screen),
                     None => self.host = Some(ScreenHost::new(screen, &script_root(dir))),
                 }
+                self.check_names();
                 self.script_error = None;
                 self.videos.screen_replaced();
                 self.error = None;
@@ -489,6 +494,18 @@ impl Page {
                 }
                 self.show_error(&e);
             }
+        }
+    }
+
+    /// Проверка имён скрипта (ЛЭ.7) в `name_problems` и в лог.
+    fn check_names(&mut self) {
+        self.name_problems = self
+            .host
+            .as_ref()
+            .map(ScreenHost::name_problems)
+            .unwrap_or_default();
+        for p in &self.name_problems {
+            tracing::warn!("интерфейс: {p}");
         }
     }
 
@@ -542,7 +559,9 @@ impl Page {
         }
         if self.script_checked.elapsed() >= POLL {
             self.script_checked = Instant::now();
-            host.reload_changed();
+            if host.reload_changed() > 0 {
+                self.name_problems = host.name_problems();
+            }
         }
         let now = Instant::now();
         let dt = self
@@ -1198,7 +1217,13 @@ impl RuiDemo {
         let mut out: Vec<String> = [&self.demo, &self.hud, &self.pause, &self.story]
             .into_iter()
             .chain(self.world.iter().map(|(_, _, page)| page))
-            .flat_map(|page| page.problem.iter().chain(&page.data_problems).cloned())
+            .flat_map(|page| {
+                page.problem
+                    .iter()
+                    .chain(&page.data_problems)
+                    .chain(&page.name_problems)
+                    .cloned()
+            })
             .collect();
         out.dedup();
         out
@@ -3876,6 +3901,39 @@ mod tests {
         );
         assert!(
             !problems.iter().any(|p| p.contains("wheat")),
+            "{problems:?}"
+        );
+        let _ = std::fs::remove_dir_all(&project);
+    }
+
+    /// ЛЭ.7: опечатка в имени обработчика скрипта экрана — в панели F1 с подсказкой;
+    /// встроенные экраны песочницы (меню F3 со скриптом) ошибок имён не дают.
+    #[test]
+    fn a_typo_in_a_handler_name_is_reported() {
+        let demo = RuiDemo::new();
+        let builtin: Vec<String> = demo.problems();
+        assert!(!builtin.iter().any(|p| p.contains("ui.on_")), "{builtin:?}");
+        let project =
+            std::env::temp_dir().join(format!("reyvec-handler-names-{}", std::process::id()));
+        let ui = project.join("ui");
+        std::fs::create_dir_all(&ui).unwrap();
+        std::fs::write(
+            ui.join("hud.rui"),
+            "head { script(\"ui/hud.luau\") }\nlayer Hud {\n    Button(\"Купить\").id(buy)\n}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            ui.join("hud.luau"),
+            "ui.on_click(\"bye\", function() end)\n",
+        )
+        .unwrap();
+        let mut demo = RuiDemo::new();
+        demo.set_project(&project);
+        let problems = demo.problems();
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.contains("ui/hud.luau") && p.contains("Может, buy?")),
             "{problems:?}"
         );
         let _ = std::fs::remove_dir_all(&project);
