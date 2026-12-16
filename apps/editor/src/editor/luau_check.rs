@@ -34,6 +34,10 @@ const SCREEN_UI: &[(&str, &str)] = &[
     ("on_change", "(string, any) -> ()"),
     ("on_submit", "(string, any) -> ()"),
     ("on_drop", "(string, any) -> ()"),
+    ("on_hover", "(string, any) -> ()"),
+    ("on_leave", "(string, any) -> ()"),
+    ("on_hold", "(string, any) -> ()"),
+    ("on_key", "(string, any) -> ()"),
     ("get", "(string) -> any"),
 ];
 

@@ -48,8 +48,8 @@ ui.on_open("Main", function()
     show()
 end)
 
-ui.on_click("key", function(row)
-    local k = keys[row]
+-- Нажатие кнопки с подписью k: мышью или клавишей.
+local function press(k)
     if cur == "Ошибка" then
         cur = "0"
     end
@@ -84,4 +84,27 @@ ui.on_click("key", function(row)
         a, op, fresh = tonumber(cur), k, true
     end
     show()
+end
+
+ui.on_click("key", function(row)
+    press(keys[row])
 end)
+
+-- Клавиатура: цифры, точка, + − (и на цифровой части), X — умножить, / — делить,
+-- Enter или = — посчитать, Backspace — стереть цифру, Delete — сброс.
+-- Свой ui.on_key забирает клавишу: Enter не нажмёт кнопку, над которой стоит мышь.
+local by_key = {
+    period = ".", plus = "+", minus = "−", x = "×", slash = "÷",
+    enter = "=", equals = "=", backspace = "⌫", delete = "C",
+}
+for name, k in pairs(by_key) do
+    ui.on_key(name, function()
+        press(k)
+    end)
+end
+for d = 0, 9 do
+    local k = tostring(d)
+    ui.on_key(k, function()
+        press(k)
+    end)
+end

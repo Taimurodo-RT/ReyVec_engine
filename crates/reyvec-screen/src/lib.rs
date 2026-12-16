@@ -153,6 +153,15 @@ impl ScreenLogic {
         logic.scripts.screen_wake(&actor, self.clock);
         apply(ui, logic, &mut out);
         logic.actor = Some(actor);
+        // Свои `ui.on_key` забирают клавишу у навигации экрана (Вт.1).
+        let keys: Vec<String> = logic
+            .scripts
+            .screen_handlers(logic.id)
+            .into_iter()
+            .filter(|(kind, key)| *kind == "key" && key != "*")
+            .map(|(_, key)| key)
+            .collect();
+        ui.set_script_keys(keys);
         out
     }
 }
@@ -290,6 +299,10 @@ fn call_of(ev: ScreenEvent) -> ScreenCall {
         ScreenEvent::Hover { id, row } => ("hover", id, row, None),
         ScreenEvent::Leave { id, row } => ("leave", id, row, None),
         ScreenEvent::Hold { id, row } => ("hold", id, row, None),
+        ScreenEvent::Key { key } => {
+            let name = Value::Text(key.clone());
+            ("key", key, None, Some(name))
+        }
     };
     ScreenCall {
         kind,

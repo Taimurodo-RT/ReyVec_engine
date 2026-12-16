@@ -35,7 +35,7 @@ use reyvec_ui::schema::{self, Schema};
 use reyvec_ui::syntax::Value;
 use reyvec_ui::{Texts, UiAction, UiCost, UiDraw, UiError, UiEvent, UiKey, UiPad, UiScreen};
 use winit::event::{ElementState, Ime, MouseButton, WindowEvent};
-use winit::keyboard::{Key, NamedKey};
+use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 
 use crate::controls::MenuAction;
 use crate::gamepad::PadMenu;
@@ -130,6 +130,90 @@ const BUILT_IN_SCRIPT: &str = include_str!("../../../ui/demo.luau");
 /// Папка, от которой считается путь `script("ui/demo.luau")` экрана (ЛЭ.3): та, где
 /// лежит `ui/`. Папки `ui/` нет (программу унесли от проекта) — скрипт встроенного
 /// примера кладётся во временную папку, чтобы меню F3 работало и там.
+/// Имя клавиши для `ui.on_key` (Вт.1) по месту на клавиатуре: `w` — та же клавиша и в
+/// русской раскладке. `None` — клавиша, которой нет в `reyvec_ui::KEY_NAMES`.
+fn key_name(key: &winit::event::KeyEvent) -> Option<&'static str> {
+    let PhysicalKey::Code(code) = key.physical_key else {
+        return None;
+    };
+    use KeyCode as K;
+    Some(match code {
+        K::ArrowUp => "up",
+        K::ArrowDown => "down",
+        K::ArrowLeft => "left",
+        K::ArrowRight => "right",
+        K::Space => "space",
+        K::Enter | K::NumpadEnter => "enter",
+        K::Escape => "escape",
+        K::Tab => "tab",
+        K::Backspace => "backspace",
+        K::Delete => "delete",
+        K::Home => "home",
+        K::End => "end",
+        K::PageUp => "page_up",
+        K::PageDown => "page_down",
+        K::Insert => "insert",
+        K::ShiftLeft | K::ShiftRight => "shift",
+        K::ControlLeft | K::ControlRight => "ctrl",
+        K::AltLeft | K::AltRight => "alt",
+        K::F1 => "f1",
+        K::F2 => "f2",
+        K::F3 => "f3",
+        K::F4 => "f4",
+        K::F5 => "f5",
+        K::F6 => "f6",
+        K::F7 => "f7",
+        K::F8 => "f8",
+        K::F9 => "f9",
+        K::F10 => "f10",
+        K::F11 => "f11",
+        K::F12 => "f12",
+        K::Minus | K::NumpadSubtract => "minus",
+        K::NumpadAdd => "plus",
+        K::Equal => "equals",
+        K::Comma => "comma",
+        K::Period | K::NumpadDecimal => "period",
+        K::Slash | K::NumpadDivide => "slash",
+        K::Digit0 | K::Numpad0 => "0",
+        K::Digit1 | K::Numpad1 => "1",
+        K::Digit2 | K::Numpad2 => "2",
+        K::Digit3 | K::Numpad3 => "3",
+        K::Digit4 | K::Numpad4 => "4",
+        K::Digit5 | K::Numpad5 => "5",
+        K::Digit6 | K::Numpad6 => "6",
+        K::Digit7 | K::Numpad7 => "7",
+        K::Digit8 | K::Numpad8 => "8",
+        K::Digit9 | K::Numpad9 => "9",
+        K::KeyA => "a",
+        K::KeyB => "b",
+        K::KeyC => "c",
+        K::KeyD => "d",
+        K::KeyE => "e",
+        K::KeyF => "f",
+        K::KeyG => "g",
+        K::KeyH => "h",
+        K::KeyI => "i",
+        K::KeyJ => "j",
+        K::KeyK => "k",
+        K::KeyL => "l",
+        K::KeyM => "m",
+        K::KeyN => "n",
+        K::KeyO => "o",
+        K::KeyP => "p",
+        K::KeyQ => "q",
+        K::KeyR => "r",
+        K::KeyS => "s",
+        K::KeyT => "t",
+        K::KeyU => "u",
+        K::KeyV => "v",
+        K::KeyW => "w",
+        K::KeyX => "x",
+        K::KeyY => "y",
+        K::KeyZ => "z",
+        _ => return None,
+    })
+}
+
 fn script_root(dir: &Path) -> PathBuf {
     if dir.exists() {
         return dir.parent().unwrap_or(dir).to_path_buf();
@@ -1937,6 +2021,10 @@ impl RuiDemo {
                     if key.state == ElementState::Pressed
                         && key.logical_key == Key::Named(NamedKey::Escape) =>
                 {
+                    // Свой `ui.on_key("escape", …)` скрипта экрана забирает Esc (Вт.1).
+                    if !key.repeat && screen.press_key("escape") {
+                        return true;
+                    }
                     // Модальный экран сам идёт назад, а с первого экрана просит закрыть себя
                     // (`close()`): главное меню до начала игры так не закрыть (МЭ.6).
                     if screen.modal() {
@@ -1954,6 +2042,18 @@ impl RuiDemo {
                 WindowEvent::KeyboardInput { event: key, .. }
                     if key.state == ElementState::Pressed =>
                 {
+                    // Скрипту экрана — любая клавиша (`ui.on_key`, Вт.1). Клавиша со
+                    // своим `ui.on_key` — только его: навигация её не трогает.
+                    if let Some(name) = key_name(key) {
+                        let taken = if key.repeat {
+                            screen.script_takes(name)
+                        } else {
+                            screen.press_key(name)
+                        };
+                        if taken {
+                            return true;
+                        }
+                    }
                     let k = match &key.logical_key {
                         Key::Named(NamedKey::Tab) if shift => UiKey::Prev,
                         Key::Named(NamedKey::Tab | NamedKey::ArrowDown) => UiKey::Next,

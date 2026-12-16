@@ -174,3 +174,35 @@ fn handler_names_are_checked() {
     assert!(p.iter().any(|m| m.contains("Может, buy?")), "{p:?}");
     assert!(p.iter().any(|m| m.contains("Может, Shop?")), "{p:?}");
 }
+
+/// Вт.1: клавиша доходит до `ui.on_key`: свой обработчик забирает её у навигации
+/// экрана, `"*"` слышит остальные с именем клавиши.
+#[test]
+fn keys_reach_the_script() {
+    let dir = project();
+    std::fs::write(
+        dir.join("scenes/scripts/ekrany/shop.luau"),
+        "ui.on_key(\"enter\", function(key) game.heal(1) end)\n\
+         ui.on_key(\"*\", function(key) screen.note = key end)\n",
+    )
+    .unwrap();
+    let mut ui = UiScreen::parse(RUI).unwrap();
+    ui.set_text("screen.note", "");
+    let mut h = ScreenHost::new(ui, &dir);
+    h.step(0.016);
+    assert!(h.errors().is_empty(), "{:?}", h.errors());
+    assert!(
+        h.ui_mut().press_key("enter"),
+        "свой обработчик забирает Enter"
+    );
+    assert!(!h.ui_mut().press_key("w"), "«*» клавишу не забирает");
+    assert!(!h.ui_mut().press_key("нет-такой"));
+    let cmds = h.step(0.016);
+    assert!(h.errors().is_empty(), "{:?}", h.errors());
+    assert_eq!(cmds, [("game.heal".to_string(), vec![Value::Int(1)])]);
+    assert_eq!(
+        h.ui().data().get("screen.note"),
+        Some(&syntax::Value::Text("w".into()))
+    );
+    assert!(h.name_problems().is_empty(), "{:?}", h.name_problems());
+}

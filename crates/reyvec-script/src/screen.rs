@@ -7,7 +7,9 @@
 //!   `ui.on_submit("promo", function(text, row))`, `ui.on_drop("slot", function(what, row))`,
 //!   `ui.on_hover("card", function(row))`, `ui.on_leave("card", function(row))` — мышь
 //!   пришла на блок и ушла (Вз.7), `ui.on_hold("charge", function(row))` — блок держат
-//!   нажатым дольше 0,5 с.
+//!   нажатым дольше 0,5 с. `ui.on_key("up", function(key))` — нажата клавиша (Вт.1):
+//!   `up`, `space`, `w`… по месту на клавиатуре; `ui.on_key("*", f)` — любая, без своего
+//!   обработчика (имя — в `key`). Пока пишут в поле, клавиши его.
 //!   Номер строки `for` — с 1, как индексы Luau (`screen.items[row]`); вне списка `nil`.
 //! - Данные экрана: `screen.coins = 5`, `screen.items = { {name = "Меч", price = 3}, … }`.
 //!   Список разворачивается в `screen.items.count` и `screen.items.0.name` (строки экрана
@@ -39,7 +41,7 @@ use crate::{Actor, ScriptFile, ScriptId, Scripts};
 
 /// Какие обработчики бывают: имя в `ui.on_*` и ключ таблицы обработчиков файла.
 pub const SCREEN_HANDLERS: &[&str] = &[
-    "open", "close", "click", "change", "submit", "drop", "hover", "leave", "hold",
+    "open", "close", "click", "change", "submit", "drop", "hover", "leave", "hold", "key",
 ];
 
 /// Наибольшая длина списка в `screen.*`: опечатка не повесит экран.
@@ -148,7 +150,12 @@ impl Scripts {
     /// просыпаются уснувшие в `wait()`. Ошибка выключает этот обработчик до правки файла.
     pub fn screen_event(&mut self, actor: &Actor, call: &ScreenCall, now: f64) {
         let i = actor.script.0;
-        let Some(fun) = self.screen_handler(i, call.kind, &call.key) else {
+        let fun = self.screen_handler(i, call.kind, &call.key).or_else(|| {
+            (call.kind == "key")
+                .then(|| self.screen_handler(i, "key", "*"))
+                .flatten()
+        });
+        let Some(fun) = fun else {
             return;
         };
         let result = (|| -> mlua::Result<()> {
