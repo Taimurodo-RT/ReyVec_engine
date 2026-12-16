@@ -703,6 +703,41 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Ст.5: путь данных, которого нет в схеме игры, — в «Отладчике экрана» с местом и
+    /// подсказкой; свой путь проекта из `ui/dannye.ruid` — нет; в списке путей для
+    /// вставки — пути схемы, даже те, что экран ещё не читает.
+    #[test]
+    fn unknown_data_paths_show_in_the_debugger() {
+        let dir = std::env::temp_dir().join(format!("reyvec-ui-schema-{}", std::process::id()));
+        let ui_dir = dir.join("ui");
+        std::fs::create_dir_all(&ui_dir).unwrap();
+        std::fs::write(
+            ui_dir.join("main.rui"),
+            "screen Main {\n    Text(\"\\(game.hero.cions)\")\n    Text(\"\\(game.farm.wheat)\")\n}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            ui_dir.join(reyvec_ui::schema::FILE),
+            "game.farm.wheat: число\n",
+        )
+        .unwrap();
+        let mut s = UiScreens::default();
+        s.sync(Some(&dir));
+        s.open_file("main.rui");
+        let texts: Vec<String> = s.problems().into_iter().map(|p| p.text).collect();
+        assert!(
+            texts
+                .iter()
+                .any(|t| t.contains("строка 2") && t.contains("Может, game.hero.coins?")),
+            "{texts:?}"
+        );
+        assert!(!texts.iter().any(|t| t.contains("wheat")), "{texts:?}");
+        let found = args_card::known("", &ui_dir);
+        assert!(found.values.iter().any(|(p, _)| p == "game.boss.hp"));
+        assert!(found.values.iter().any(|(p, _)| p == "game.farm.wheat"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Вставка блока без новых букв не гонит атлас букв на видеокарту заново (Роман,
     /// 2026-12-07: «при добавлении кнопки в экран кадры падают»). Загрузка атласа ждёт
     /// видеокарту — это и был рывок; новая буква атлас, конечно, меняет.

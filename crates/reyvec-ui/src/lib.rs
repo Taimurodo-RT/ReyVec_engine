@@ -41,6 +41,7 @@ pub mod model;
 pub mod piece;
 pub mod repeat;
 pub mod scales;
+pub mod schema;
 pub mod style;
 pub mod syntax;
 #[cfg(test)]
@@ -3640,6 +3641,17 @@ impl UiScreen {
     /// Данные игры, которые видит экран.
     pub fn data(&self) -> &UiData {
         &self.env.data
+    }
+
+    /// Пути точек мира, которые игра дала экрану ([`Self::set_point`]).
+    pub fn point_paths(&self) -> impl Iterator<Item = &str> {
+        self.points.keys().map(String::as_str)
+    }
+
+    /// Пути данных в экранах файла, которых схема игры не знает (стабилизация UI, шаг 5):
+    /// место в файле экрана и что сказать. Пустая схема — проверки нет.
+    pub fn data_problems(&self, schema: &schema::Schema) -> Vec<(Pos, String)> {
+        schema.check_screens(&self.decls)
     }
 
     /// Ошибка последнего пересчёта по данным игры: путь, которого игра не даёт, или

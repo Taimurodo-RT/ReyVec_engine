@@ -611,7 +611,7 @@ impl UiScreens {
         }
         let look = el.look;
 
-        let found = super::args_card::known(&src);
+        let found = super::args_card::known(&src, &open.dir);
         let pictures = inline_pictures(&open.dir);
         let lang_keys = {
             let langs = self.shelf.langs(&open.dir);
