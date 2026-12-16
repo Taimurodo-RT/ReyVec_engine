@@ -4111,6 +4111,7 @@ dependencies = [
  "reyvec-gpu",
  "reyvec-icons",
  "reyvec-scene",
+ "reyvec-screen",
  "reyvec-script",
  "reyvec-sdf",
  "reyvec-space",

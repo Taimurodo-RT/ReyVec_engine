@@ -183,6 +183,8 @@ const LAYERS: &[(&str, u8, &[&str])] = &[
             // Значки редактора берутся из библиотеки, а не рисуются кодом (И.14в).
             "reyvec-icons",
             "reyvec-scene",
+            // «Симуляция» экрана запускает его скрипт тем же хозяином логики, что игра (ЛЭ.4).
+            "reyvec-screen",
             "reyvec-script",
             "reyvec-sdf",
             "reyvec-space",

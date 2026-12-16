@@ -590,6 +590,9 @@ pub(crate) struct UiScreens {
     sample_open: bool,
     /// Скрипты рядом с экраном на время «Симуляции» (И.13в).
     scripts: Option<live::LiveScripts>,
+    /// Скрипт экрана из `script(…)` на время «Симуляции» (`ui.on_*`, `screen.*`) — тот
+    /// же хозяин логики, что в игре, и ошибки, уже сказанные в «Консоль».
+    screen_logic: Option<(reyvec_screen::ScreenLogic, Vec<String>)>,
     /// «Сделать стилем…» (И.13д): набираемое имя нового стиля.
     style_name: Option<String>,
     /// «Сделать переводимым…» (И.13е): набираемый ключ.
