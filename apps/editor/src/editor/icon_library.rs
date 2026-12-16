@@ -23,6 +23,9 @@ fn ask_id() -> egui::Id {
     egui::Id::unique("reyvec-icon-library-asked")
 }
 
+/// Предпросмотр значка в библиотеке, точек.
+const PREVIEW: f32 = 100.0;
+
 /// Попросить каркас открыть библиотеку в этом или следующем кадре.
 pub(crate) fn ask_open(ctx: &egui::Context) {
     ctx.data_mut(|d| d.insert_temp(ask_id(), true));
@@ -147,6 +150,13 @@ impl IconLibrary {
     pub(crate) fn open_for(&mut self, project: Option<&Path>) {
         self.open = true;
         let dir = project.map(|p| p.join("ui"));
+        // Своя папка значков видна в «Ассетах» сразу (проверка Д.3): туда можно бросать
+        // SVG, по ней — правый щелчок «Библиотека значков».
+        if let Some(d) = &dir
+            && d.is_dir()
+        {
+            let _ = std::fs::create_dir_all(d.join("icons"));
+        }
         if dir != self.dir {
             self.pick.set_dir(dir.clone());
             self.dir = dir;
@@ -232,7 +242,8 @@ impl IconLibrary {
                     .stroke(egui::Stroke::new(LINE, BORDER_STRONG)),
             )
             .show_collapsible(ui, &mut open, |ui| act = self.body(ui));
-        self.open = open;
+        // Крестик внутри закрывает панель (проверка Д.6): его решение не перетирать.
+        self.open = open && self.open;
         act
     }
 
@@ -283,6 +294,22 @@ impl IconLibrary {
 
     fn body(&mut self, ui: &mut Ui) -> Option<LibraryAct> {
         let mut act = None;
+        // Проверка Д.4: пока SVG несут над окном, сказать, куда он ляжет.
+        let carried = ui.input(|i| {
+            i.raw.hovered_files.iter().any(|f| {
+                f.path
+                    .as_ref()
+                    .and_then(|p| p.extension())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("svg"))
+            })
+        });
+        if carried {
+            ui.label(
+                RichText::new("Отпустите — SVG ляжет в ui\\icons этого проекта, полка «Свои»")
+                    .strong()
+                    .color(GOOD),
+            );
+        }
         let height = ui.available_height();
         ui.horizontal_top(|ui| {
             // Слева категории на всю высоту.
@@ -364,12 +391,13 @@ impl IconLibrary {
         });
         let bare = reyvec_icons::phosphor::bare(&name);
         let shelf = reyvec_files::engine_root();
-        // Предпросмотр: каким значок будет в экране (размер — до клетки).
+        // Предпросмотр крупно (проверка Д.3: 100 точек, чтобы разглядеть линии); размер в
+        // экране — подписью и ползунком «Размер» ниже.
         ui.horizontal_top(|ui| {
-            let side = 84.0;
+            let side = PREVIEW + 8.0;
             let (rect, _) = ui.allocate_exact_size(vec2(side, side), egui::Sense::hover());
             ui.painter().rect_filled(rect, RADIUS_S, CARD);
-            let show = self.look.size.clamp(8.0, side - 8.0);
+            let show = PREVIEW;
             let img = if let Some(f) = &file {
                 super::ui_screens::quick_thumb(ui.ctx(), f)
                     .map(|t| egui::Image::new(&t).fit_to_exact_size(vec2(show, show)))

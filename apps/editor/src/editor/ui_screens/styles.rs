@@ -342,11 +342,25 @@ impl UiScreens {
             heading(ui, "ПОДХОДЯТ К БЛОКУ");
             for (f, fname, r, class) in &fitting {
                 ui.horizontal(|ui| {
+                    // Проверка Е.1: «Применить» делает блок таким, как стиль (класс вместо
+                    // прежних), а «+» — добавляет класс к прежним, как в CSS.
                     if mine
                         && ui
                             .small_button("Применить")
                             .on_hover_text(format!(
-                                "Дать блоку класс {class}: .class({class}). Стиль сразу подействует"
+                                "Сделать блок таким: .class({class}) вместо прежних классов. Стиль сразу подействует"
+                            ))
+                            .clicked()
+                    {
+                        apply = Some(Edit::Set("class", class.clone()));
+                    }
+                    if mine
+                        && !own_classes.is_empty()
+                        && ui
+                            .small_button("+")
+                            .on_hover_text(format!(
+                                "Добавить класс {class} к прежним: .class({}, {class}) — действуют оба стиля",
+                                own_classes.join(", ")
                             ))
                             .clicked()
                     {
@@ -588,6 +602,16 @@ mod tests {
         // Теперь стиль действует, а «подходящих» больше нет.
         assert!(bot.all("ПОДХОДЯТ К БЛОКУ").is_empty());
         bot.find("style card");
+        // Проверка Е.1: у блока уже есть класс, «Применить» другой — класс заменён, а не
+        // дописан; «+» — дописан.
+        std::fs::write(&file, read() + "\nstyle Rect.flat { .opacity(0.9) }\n").unwrap();
+        bot.settle();
+        bot.click("Откуда");
+        bot.find("ПОДХОДЯТ К БЛОКУ");
+        bot.click("Применить");
+        bot.settle();
+        assert!(read().contains(".class(flat)"), "{}", read());
+        assert!(!read().contains(".class(card, flat)"), "{}", read());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

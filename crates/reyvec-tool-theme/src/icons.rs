@@ -155,6 +155,20 @@ pub fn button(
     hint: &str,
     enabled: bool,
 ) -> egui::Response {
+    button_drawn(ui, name, size, SIZE.min(size - 4.0), label, hint, enabled)
+}
+
+/// Как [`button`], но значок рисуется размером `icon` (клетки библиотеки значков: крупнее
+/// клетка — крупнее и значок).
+pub fn button_drawn(
+    ui: &mut Ui,
+    name: &str,
+    size: f32,
+    icon: f32,
+    label: &str,
+    hint: &str,
+    enabled: bool,
+) -> egui::Response {
     let sense = if enabled {
         Sense::click()
     } else {
@@ -172,13 +186,7 @@ pub fn button(
     } else {
         TEXT_DIM
     };
-    paint_sized(
-        ui.painter(),
-        rect.center(),
-        SIZE.min(size - 4.0),
-        name,
-        color,
-    );
+    paint_sized(ui.painter(), rect.center(), icon, name, color);
     if hint.is_empty() {
         r.on_hover_text(label)
     } else {

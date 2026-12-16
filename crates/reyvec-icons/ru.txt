@@ -1,5 +1,5 @@
-меч,клинок|sword,swords,blade
-кинжал,нож|dagger,knife,blade
+меч,клинок|sword,swords
+кинжал,нож|dagger,knife
 топор|axe
 молот,молоток|hammer
 лук,стрела,стрелы|bow,arrow,target
