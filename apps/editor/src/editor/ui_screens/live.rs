@@ -21,6 +21,83 @@ pub(super) fn live_key(key: egui::Key, shift: bool) -> Option<UiKey> {
     })
 }
 
+/// Имя клавиши для `ui.on_key` (Вт.1), как в игре: по месту на клавиатуре.
+pub(super) fn key_name(key: egui::Key) -> Option<&'static str> {
+    use egui::Key as K;
+    Some(match key {
+        K::ArrowUp => "up",
+        K::ArrowDown => "down",
+        K::ArrowLeft => "left",
+        K::ArrowRight => "right",
+        K::Space => "space",
+        K::Enter => "enter",
+        K::Escape => "escape",
+        K::Tab => "tab",
+        K::Backspace => "backspace",
+        K::Delete => "delete",
+        K::Home => "home",
+        K::End => "end",
+        K::PageUp => "page_up",
+        K::PageDown => "page_down",
+        K::Insert => "insert",
+        K::Minus => "minus",
+        K::Plus => "plus",
+        K::Equals => "equals",
+        K::Comma => "comma",
+        K::Period => "period",
+        K::Slash => "slash",
+        K::F1 => "f1",
+        K::F2 => "f2",
+        K::F3 => "f3",
+        K::F4 => "f4",
+        K::F5 => "f5",
+        K::F6 => "f6",
+        K::F7 => "f7",
+        K::F8 => "f8",
+        K::F9 => "f9",
+        K::F10 => "f10",
+        K::F11 => "f11",
+        K::F12 => "f12",
+        K::Num0 => "0",
+        K::Num1 => "1",
+        K::Num2 => "2",
+        K::Num3 => "3",
+        K::Num4 => "4",
+        K::Num5 => "5",
+        K::Num6 => "6",
+        K::Num7 => "7",
+        K::Num8 => "8",
+        K::Num9 => "9",
+        K::A => "a",
+        K::B => "b",
+        K::C => "c",
+        K::D => "d",
+        K::E => "e",
+        K::F => "f",
+        K::G => "g",
+        K::H => "h",
+        K::I => "i",
+        K::J => "j",
+        K::K => "k",
+        K::L => "l",
+        K::M => "m",
+        K::N => "n",
+        K::O => "o",
+        K::P => "p",
+        K::Q => "q",
+        K::R => "r",
+        K::S => "s",
+        K::T => "t",
+        K::U => "u",
+        K::V => "v",
+        K::W => "w",
+        K::X => "x",
+        K::Y => "y",
+        K::Z => "z",
+        _ => return None,
+    })
+}
+
 /// Значение действия, как его пишут в файле: `3`, `"текст"`, `Settings`.
 pub(super) fn value_text(v: &reyvec_ui::syntax::Value) -> String {
     use reyvec_ui::syntax::Value;
@@ -33,6 +110,14 @@ pub(super) fn value_text(v: &reyvec_ui::syntax::Value) -> String {
     }
 }
 
+/// Один ли это файл (пути могут быть записаны по-разному).
+fn same_file(a: &Path, b: &Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    }
+}
+
 /// Скрипты `.luau` рядом с экраном на время «Симуляции» (И.13в): функции кнопок
 /// выполняются по-настоящему, их команды `ui.*` и `game.*` складываются в `sink`.
 pub(crate) struct LiveScripts {
@@ -42,7 +127,7 @@ pub(crate) struct LiveScripts {
 
 impl LiveScripts {
     /// Все скрипты `.luau` папки экрана; ошибки скриптов — строки для «Консоли».
-    pub(super) fn load(dir: &Path) -> (Self, Vec<(Color32, String)>) {
+    pub(super) fn load(dir: &Path, skip: Option<&Path>) -> (Self, Vec<(Color32, String)>) {
         let mut scripts = reyvec_script::Scripts::new();
         let sink = reyvec_script::CommandSink::default();
         // Команды экрана — как у игры, из каталога возможностей движка.
@@ -52,6 +137,7 @@ impl LiveScripts {
             .map(|r| {
                 r.filter_map(|e| e.ok().map(|e| e.path()))
                     .filter(|p| p.extension().is_some_and(|x| x == "luau"))
+                    .filter(|p| skip.is_none_or(|s| !same_file(p, s)))
                     .collect()
             })
             .unwrap_or_default();
@@ -202,6 +288,23 @@ fn command(screen: &mut UiScreen, name: &str, args: &[String]) -> Option<(Color3
     })
 }
 
+/// Команды скрипта экрана (`ui.close`, `ui.log`, `game.*`…) — строки «Консоли»: что
+/// сделала бы игра; язык и тема переключаются здесь же.
+fn host_said(
+    screen: &mut UiScreen,
+    commands: Vec<reyvec_screen::Command>,
+) -> Vec<(Color32, String)> {
+    commands
+        .into_iter()
+        .map(|(full, args)| {
+            let texts: Vec<String> = args.iter().map(script_text).collect();
+            let name = full.strip_prefix("ui.").unwrap_or(&full);
+            command(screen, name, &texts)
+                .unwrap_or((TEXT_DIM, format!("{full}({})", texts.join(", "))))
+        })
+        .collect()
+}
+
 /// Что сделало нажатие (И.11к, И.13в) — строки «Консоли». `open` и `back` экран уже
 /// сделал сам, язык и тема переключаются здесь же; функции скриптов рядом с экраном
 /// выполняются (`scripts`), а их команды `ui.*` и `game.*` делаются или изображаются.
@@ -277,11 +380,30 @@ impl UiScreens {
                 ),
             ));
             self.live = Some(name);
-            let (scripts, said) = LiveScripts::load(&open.dir);
+            // Скрипт экрана из `script(…)` — не модуль функций: его ведёт `ScreenLogic`.
+            let own = screen
+                .script()
+                .zip(self.project.as_deref())
+                .map(|(p, root)| root.join(p));
+            let (scripts, said) = LiveScripts::load(&open.dir, own.as_deref());
             self.scripts = Some(scripts);
             self.said.extend(said);
+            // Скрипт экрана, как в игре: старые события правки не в счёт, экран
+            // «открывается» заново — его `ui.on_open` пишет первые `screen.*`.
+            screen.take_events();
+            self.screen_logic = self
+                .project
+                .as_deref()
+                .and_then(|root| reyvec_screen::ScreenLogic::new(screen, root))
+                .map(|l| {
+                    self.said
+                        .push((TEXT_DIM, format!("скрипт экрана: {}", l.path())));
+                    (l, Vec::new())
+                });
+            screen.announce_opened();
         } else {
             self.scripts = None;
+            self.screen_logic = None;
             let start = self.live.take().unwrap_or_default();
             screen.pointer_leave();
             screen.show(&start);
@@ -355,16 +477,22 @@ impl UiScreens {
         // Клавиши — экрану, только если ни одно поле редактора их не ждёт.
         let free = ui.ctx().memory(|m| m.focused().is_none());
         let (down, up, scroll, keys, text, esc) = ui.input(|i| {
-            let keys: Vec<UiKey> = i
+            // Клавиша: имя для `ui.on_key` (только первое нажатие) и ход навигации.
+            let keys: Vec<(Option<&'static str>, Option<UiKey>, bool)> = i
                 .events
                 .iter()
                 .filter_map(|e| match e {
                     egui::Event::Key {
                         key,
+                        physical_key,
                         pressed: true,
+                        repeat,
                         modifiers,
-                        ..
-                    } => live_key(*key, modifiers.shift),
+                    } => Some((
+                        key_name(physical_key.unwrap_or(*key)),
+                        live_key(*key, modifiers.shift),
+                        *repeat,
+                    )),
                     _ => None,
                 })
                 .collect();
@@ -400,8 +528,19 @@ impl UiScreens {
             if typing && !text.is_empty() {
                 screen.type_text(&text);
             }
-            for k in keys {
-                if let Some(e) = screen.key(k) {
+            for (name, k, repeat) in keys {
+                // Свой `ui.on_key` скрипта забирает клавишу у навигации экрана (Вт.1).
+                let taken = name.is_some_and(|n| {
+                    if repeat {
+                        screen.script_takes(n)
+                    } else {
+                        screen.press_key(n)
+                    }
+                });
+                if !taken
+                    && let Some(k) = k
+                    && let Some(e) = screen.key(k)
+                {
                     events.push(e);
                 }
             }
@@ -412,6 +551,28 @@ impl UiScreens {
                 let lines = react(screen, a, &open.dir, self.scripts.as_mut());
                 self.said.extend(lines);
             }
+        }
+        // Скрипт экрана: обработчики `ui.on_*`, проснувшиеся `wait()`, записи `screen.*`.
+        if let Some((logic, said_errors)) = self.screen_logic.as_mut() {
+            if logic.reload_changed() > 0 {
+                self.said.push((
+                    TEXT_DIM,
+                    format!("скрипт экрана перечитан: {}", logic.path()),
+                ));
+                said_errors.clear();
+            }
+            let dt = f64::from(ui.input(|i| i.stable_dt));
+            let commands = logic.step(screen, dt);
+            self.said.extend(host_said(screen, commands));
+            for e in logic.errors() {
+                if !said_errors.contains(&e) {
+                    self.said.push((BAD, format!("скрипт экрана: {e}")));
+                    said_errors.push(e);
+                }
+            }
+        } else {
+            // Без скрипта событий некому слушать: очередь не копится.
+            screen.take_events();
         }
         // Плашка поверх экрана: идёт симуляция, а не правка.
         let painter = ui.painter_at(rect);
@@ -431,7 +592,7 @@ impl UiScreens {
             StrokeKind::Inside,
         );
         ui.ctx().request_repaint();
-        if esc && free && !typing {
+        if esc && free && !typing && !screen.script_takes("escape") {
             self.set_live(false);
         }
     }
@@ -439,6 +600,94 @@ impl UiScreens {
 
 #[cfg(test)]
 mod tests {
+    /// Витрина UI: в «Симуляции» работает скрипт экрана, как в игре: `ui.on_open`
+    /// пишет список кнопок `screen.keys`, `ui.on_click` с номером строки считает,
+    /// табло показывает `screen.shown`. Скрипт — калькулятор из инструкции Роману.
+    #[test]
+    fn simulation_runs_the_screen_script() {
+        use crate::editor::mouse_build::Bot;
+        let dir = std::env::temp_dir().join(format!("reyvec-live-host-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui/vitrina")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        std::fs::write(
+            dir.join("ui/vitrina/kalkulyator.rui"),
+            "head {\n    script(\"ui/vitrina/kalkulyator.luau\")\n}\n\nscreen Main {\n    \
+             Column(spacing: 12) {\n        Text(\"\\(screen.shown)\").text_size(48)\n        \
+             Grid(columns: 4, spacing: 8) {\n            for k in screen.keys {\n                \
+             Button(\"\\(k.label)\").id(key).size(64, 64)\n            }\n        }\n    }\n}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("ui/vitrina/kalkulyator.luau"),
+            include_str!("../../../tests/vitrina/kalkulyator.luau"),
+        )
+        .unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.click("Открыть");
+        bot.click("kalkulyator.rui");
+        bot.settle();
+        // Правка: скрипт не идёт, кнопок нет.
+        assert!(bot.ui.ui_button_at("7").is_none());
+        bot.click("Симуляция");
+        bot.settle();
+        let press = |bot: &mut Bot, label: &str| {
+            let at = bot
+                .ui
+                .ui_button_at(label)
+                .unwrap_or_else(|| panic!("на экране нет кнопки «{label}»"));
+            bot.click_at(at);
+            bot.settle();
+        };
+        let shown = |bot: &Bot| bot.ui.ui_screens().shown_value("screen.shown");
+        let text_v = |t: &str| Some(reyvec_ui::syntax::Value::Text(t.to_owned()));
+        assert_eq!(shown(&bot), text_v("0"));
+        for k in ["1", "2", "+", "3", "0", "×", "2", "="] {
+            press(&mut bot, k);
+        }
+        assert_eq!(shown(&bot), text_v("84"));
+        for k in ["÷", "0", "="] {
+            press(&mut bot, k);
+        }
+        assert_eq!(shown(&bot), text_v("Ошибка"));
+        // Вт.1: клавиатура доходит до `ui.on_key` скрипта.
+        press(&mut bot, "C");
+        let key = |bot: &mut Bot, k: egui::Key| {
+            for pressed in [true, false] {
+                bot.frame(vec![egui::Event::Key {
+                    key: k,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }]);
+            }
+            bot.settle();
+        };
+        for k in [
+            egui::Key::Num1,
+            egui::Key::Num2,
+            egui::Key::Plus,
+            egui::Key::Num3,
+        ] {
+            key(&mut bot, k);
+        }
+        key(&mut bot, egui::Key::Enter);
+        assert_eq!(shown(&bot), text_v("15"));
+        let log = bot.ui.log_lines().join("\n");
+        assert!(
+            log.contains("скрипт экрана: ui/vitrina/kalkulyator.luau"),
+            "{log}"
+        );
+        // Скрипт экрана не читается ещё раз как модуль функций кнопок.
+        assert!(!log.contains("скрипт не читается"), "{log}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// И.13в: в «Симуляции» функции скриптов выполняются: `game.heal` меняет здоровье в
     /// примере, `ui.open` переходит, ошибка функции — красной строкой в «Консоли».
     #[test]

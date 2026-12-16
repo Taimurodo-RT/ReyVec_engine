@@ -43,6 +43,16 @@ impl ScreenFacts {
         let mut out = Vec::new();
         for (kind, key) in handlers {
             let call = format!("ui.on_{kind}(\"{key}\")");
+            if *kind == "key" {
+                if *key != "*" && !crate::KEY_NAMES.contains(&key.as_str()) {
+                    let known: Vec<&str> = crate::KEY_NAMES.to_vec();
+                    out.push(format!(
+                        "{call}: такой клавиши нет — обработчик не сработает.{}",
+                        maybe(key, &known)
+                    ));
+                }
+                continue;
+            }
             if matches!(*kind, "open" | "close") {
                 if !self.screens.iter().any(|s| s == key) {
                     let known: Vec<&str> = self.screens.iter().map(String::as_str).collect();
@@ -264,5 +274,9 @@ mod check_tests {
             "{out:?}"
         );
         assert!(out[3].contains("ничего не шлёт"), "{out:?}");
+        // Вт.1: клавиши — по списку имён, без .id.
+        let out = f.check_handlers(&[h("key", "up"), h("key", "*"), h("key", "entr")]);
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert!(out[0].contains("Может, enter?"), "{out:?}");
     }
 }

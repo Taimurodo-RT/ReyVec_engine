@@ -34,10 +34,16 @@ pub type Command = (String, Vec<Value>);
 /// Экран и его скрипт.
 pub struct ScreenHost {
     ui: UiScreen,
-    logic: Option<Logic>,
+    logic: Option<ScreenLogic>,
     /// Папка проекта: от неё путь `script(…)`.
     root: PathBuf,
-    /// Часы хозяина, секунды: по ним просыпаются `wait()`.
+}
+
+/// Скрипт экрана без самого экрана: для того, кто держит `UiScreen` у себя («Симуляция»
+/// редактора). [`ScreenHost`] — экран и эта логика вместе.
+pub struct ScreenLogic {
+    logic: Logic,
+    /// Часы, секунды: по ним просыпаются `wait()`.
     clock: f64,
 }
 
@@ -69,15 +75,105 @@ impl Logic {
     }
 }
 
+impl ScreenLogic {
+    /// Скрипт из `script(…)` экрана `ui`, путь от папки проекта `root`. Нет строки
+    /// `script(…)` — `None`.
+    pub fn new(ui: &UiScreen, root: &Path) -> Option<Self> {
+        ui.script().map(|p| Self {
+            logic: Logic::new(root, p),
+            clock: 0.0,
+        })
+    }
+
+    /// Путь из `script(…)`, как написан в файле.
+    pub fn path(&self) -> &str {
+        &self.logic.path
+    }
+
+    /// Ошибки скрипта (по одной на файл): файл, экран или блок, текст.
+    pub fn errors(&self) -> Vec<String> {
+        self.logic.scripts.errors()
+    }
+
+    /// Проверка имён (ЛЭ.7): обработчики `ui.on_*` против экранов и блоков `.id(…)` `ui`.
+    pub fn name_problems(&self, ui: &UiScreen) -> Vec<String> {
+        let handlers = self.logic.scripts.screen_handlers(self.logic.id);
+        ui.facts()
+            .check_handlers(&handlers)
+            .into_iter()
+            .map(|m| format!("{}: {m}", self.logic.path))
+            .collect()
+    }
+
+    /// Скрипт для проверок и подсказок (обработчики, функции).
+    pub fn scripts(&self) -> &Scripts {
+        &self.logic.scripts
+    }
+
+    /// Перечитывает файл скрипта, если он изменился. Возвращает, сколько перечитано.
+    pub fn reload_changed(&mut self) -> usize {
+        self.logic.scripts.reload_changed()
+    }
+
+    /// Шаг кадра для экрана `ui`: события экрана → обработчики, `wait()`, записи
+    /// `screen.*`. Возвращает команды игре по порядку вызова (кроме `ui.open` и
+    /// `ui.back`, их сделал экран).
+    pub fn step(&mut self, ui: &mut UiScreen, dt: f64) -> Vec<Command> {
+        self.clock += dt.max(0.0);
+        let logic = &mut self.logic;
+        let Some(actor) = logic.actor.take() else {
+            ui.take_events();
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        let mut shared = logic.scripts.screen_due(&actor, self.clock);
+        if shared {
+            share_game_data(ui, &logic.scripts);
+        }
+        // Смена экрана из обработчика даёт новые события: их — следующим кругом. Что не
+        // успели за круги, остаётся в очереди экрана до следующего кадра.
+        for _ in 0..MAX_ROUNDS {
+            let events = ui.take_events();
+            if events.is_empty() {
+                break;
+            }
+            if !shared {
+                share_game_data(ui, &logic.scripts);
+                shared = true;
+            }
+            for ev in events {
+                if let ScreenEvent::Opened { .. } = ev {
+                    ui.clear_data("screen");
+                    logic.scripts.screen_reset(&actor);
+                }
+                logic.scripts.screen_event(&actor, &call_of(ev), self.clock);
+                apply(ui, logic, &mut out);
+            }
+        }
+        logic.scripts.screen_wake(&actor, self.clock);
+        apply(ui, logic, &mut out);
+        logic.actor = Some(actor);
+        // Свои `ui.on_key` забирают клавишу у навигации экрана (Вт.1).
+        let keys: Vec<String> = logic
+            .scripts
+            .screen_handlers(logic.id)
+            .into_iter()
+            .filter(|(kind, key)| *kind == "key" && key != "*")
+            .map(|(_, key)| key)
+            .collect();
+        ui.set_script_keys(keys);
+        out
+    }
+}
+
 impl ScreenHost {
     /// Экран `ui`; скрипт из его `script(…)` читается от папки проекта `root`.
     pub fn new(ui: UiScreen, root: &Path) -> Self {
-        let logic = ui.script().map(|p| Logic::new(root, p));
+        let logic = ScreenLogic::new(&ui, root);
         Self {
             ui,
             logic,
             root: root.to_path_buf(),
-            clock: 0.0,
         }
     }
 
@@ -98,28 +194,22 @@ impl ScreenHost {
     pub fn errors(&self) -> Vec<String> {
         self.logic
             .as_ref()
-            .map(|l| l.scripts.errors())
+            .map(ScreenLogic::errors)
             .unwrap_or_default()
     }
 
     /// Проверка имён (ЛЭ.7): обработчики `ui.on_*` скрипта против экранов и блоков
     /// `.id(…)` файла. Строки «путь скрипта: что не так»; нет скрипта — пусто.
     pub fn name_problems(&self) -> Vec<String> {
-        let Some(l) = &self.logic else {
-            return Vec::new();
-        };
-        let handlers = l.scripts.screen_handlers(l.id);
-        self.ui
-            .facts()
-            .check_handlers(&handlers)
-            .into_iter()
-            .map(|m| format!("{}: {m}", l.path))
-            .collect()
+        self.logic
+            .as_ref()
+            .map(|l| l.name_problems(&self.ui))
+            .unwrap_or_default()
     }
 
     /// Скрипт экрана для проверок и подсказок (обработчики, функции).
     pub fn scripts(&self) -> Option<&Scripts> {
-        self.logic.as_ref().map(|l| &l.scripts)
+        self.logic.as_ref().map(ScreenLogic::scripts)
     }
 
     /// Новая сборка того же файла (правка в редакторе, перечитанный файл): данные
@@ -133,62 +223,29 @@ impl ScreenHost {
                 _ => {}
             }
         }
-        let same = self.logic.as_ref().map(|l| l.path.as_str()) == ui.script();
+        let same = self.logic.as_ref().map(ScreenLogic::path) == ui.script();
         if !same {
-            self.logic = ui.script().map(|p| Logic::new(&self.root, p));
+            self.logic = ScreenLogic::new(&ui, &self.root);
         }
         self.ui = ui;
     }
 
     /// Перечитывает файл скрипта, если он изменился. Возвращает, сколько перечитано.
     pub fn reload_changed(&mut self) -> usize {
-        self.logic
-            .as_mut()
-            .map_or(0, |l| l.scripts.reload_changed())
+        self.logic.as_mut().map_or(0, ScreenLogic::reload_changed)
     }
 
     /// Шаг кадра: события экрана → обработчики, `wait()`, записи `screen.*`. Возвращает
     /// команды игре по порядку вызова (кроме `ui.open` и `ui.back`, их хозяин сделал).
     pub fn step(&mut self, dt: f64) -> Vec<Command> {
-        self.clock += dt.max(0.0);
-        let Some((logic, actor)) = self
-            .logic
-            .as_mut()
-            .and_then(|l| l.actor.take().map(|a| (l, a)))
-        else {
-            // Без скрипта события некому слушать: очередь не копится.
-            self.ui.take_events();
-            return Vec::new();
-        };
-        let mut out = Vec::new();
-        let mut shared = logic.scripts.screen_due(&actor, self.clock);
-        if shared {
-            share_game_data(&self.ui, &logic.scripts);
-        }
-        // Смена экрана из обработчика даёт новые события: их — следующим кругом. Что не
-        // успели за круги, остаётся в очереди экрана до следующего кадра.
-        for _ in 0..MAX_ROUNDS {
-            let events = self.ui.take_events();
-            if events.is_empty() {
-                break;
-            }
-            if !shared {
-                share_game_data(&self.ui, &logic.scripts);
-                shared = true;
-            }
-            for ev in events {
-                if let ScreenEvent::Opened { .. } = ev {
-                    self.ui.clear_data("screen");
-                    logic.scripts.screen_reset(&actor);
-                }
-                logic.scripts.screen_event(&actor, &call_of(ev), self.clock);
-                apply(&mut self.ui, logic, &mut out);
+        match self.logic.as_mut() {
+            Some(l) => l.step(&mut self.ui, dt),
+            None => {
+                // Без скрипта события некому слушать: очередь не копится.
+                self.ui.take_events();
+                Vec::new()
             }
         }
-        logic.scripts.screen_wake(&actor, self.clock);
-        apply(&mut self.ui, logic, &mut out);
-        logic.actor = Some(actor);
-        out
     }
 }
 
@@ -242,6 +299,10 @@ fn call_of(ev: ScreenEvent) -> ScreenCall {
         ScreenEvent::Hover { id, row } => ("hover", id, row, None),
         ScreenEvent::Leave { id, row } => ("leave", id, row, None),
         ScreenEvent::Hold { id, row } => ("hold", id, row, None),
+        ScreenEvent::Key { key } => {
+            let name = Value::Text(key.clone());
+            ("key", key, None, Some(name))
+        }
     };
     ScreenCall {
         kind,

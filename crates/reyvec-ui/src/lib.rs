@@ -376,7 +376,87 @@ pub enum ScreenEvent {
         row: Option<usize>,
         what: syntax::Value,
     },
+    /// Нажата клавиша (Вт.1): имя по месту на клавиатуре, а не по раскладке — `up`,
+    /// `space`, `w`, `7`, `f2` ([`KEY_NAMES`]). `ui.on_key("up", …)`.
+    Key { key: String },
 }
+
+/// Имена клавиш для `ui.on_key` (Вт.1). Буквы и цифры — латиницей по месту на
+/// клавиатуре: `w` — та же клавиша и в русской раскладке.
+pub const KEY_NAMES: &[&str] = &[
+    "up",
+    "down",
+    "left",
+    "right",
+    "space",
+    "enter",
+    "escape",
+    "tab",
+    "backspace",
+    "delete",
+    "home",
+    "end",
+    "page_up",
+    "page_down",
+    "insert",
+    "shift",
+    "ctrl",
+    "alt",
+    "f1",
+    "f2",
+    "f3",
+    "f4",
+    "f5",
+    "f6",
+    "f7",
+    "f8",
+    "f9",
+    "f10",
+    "f11",
+    "f12",
+    "a",
+    "b",
+    "c",
+    "d",
+    "e",
+    "f",
+    "g",
+    "h",
+    "i",
+    "j",
+    "k",
+    "l",
+    "m",
+    "n",
+    "o",
+    "p",
+    "q",
+    "r",
+    "s",
+    "t",
+    "u",
+    "v",
+    "w",
+    "x",
+    "y",
+    "z",
+    "0",
+    "1",
+    "2",
+    "3",
+    "4",
+    "5",
+    "6",
+    "7",
+    "8",
+    "9",
+    "minus",
+    "plus",
+    "equals",
+    "comma",
+    "period",
+    "slash",
+];
 
 /// Действие нажатой кнопки: `close()`, `log("…")`, `new_game(3)`.
 #[derive(Clone, Debug, PartialEq)]
@@ -632,6 +712,9 @@ pub struct UiScreen {
     /// Блоки, всегда показанные в состояниях (таблица темы в редакторе, раунд 9).
     preview_states: Vec<(Vec<usize>, u16)>,
     focus: Option<Vec<usize>>,
+    /// Клавиши, у которых в скрипте экрана свой `ui.on_key` (Вт.1): их не трогает
+    /// навигация экрана (Enter не нажимает кнопку под мышью).
+    script_keys: Vec<String>,
     /// Состояния поменялись: вид блоков пересчитать перед рисованием.
     restyle: bool,
     /// Ст.3: пути данных, поменявшиеся с прошлого пересчёта вида, — пересчитываются только
@@ -1653,6 +1736,7 @@ impl UiScreen {
             shown_state: None,
             preview_states: Vec::new(),
             focus: None,
+            script_keys: Vec::new(),
             restyle: false,
             restyle_paths: Vec::new(),
             restyle_all: false,
@@ -3133,6 +3217,30 @@ impl UiScreen {
     /// Enter в полях, броски, смена экранов. Игра отдаёт их скрипту из `script("…")`.
     pub fn take_events(&mut self) -> Vec<ScreenEvent> {
         std::mem::take(&mut self.events)
+    }
+
+    /// Клавиша `name` нажата (Вт.1): событие `Key` для `ui.on_key`. Пока пишут в поле,
+    /// клавиши его, а не скрипта. Возвращает, забрал ли клавишу скрипт своим
+    /// `ui.on_key("имя", …)` (см. [`Self::set_script_keys`]): тогда навигация экрана её
+    /// не трогает. `ui.on_key("*", …)` клавишу слышит, но не забирает.
+    pub fn press_key(&mut self, name: &str) -> bool {
+        if self.typing() || !KEY_NAMES.contains(&name) {
+            return false;
+        }
+        self.events.push(ScreenEvent::Key {
+            key: name.to_owned(),
+        });
+        self.script_takes(name)
+    }
+
+    /// Клавиши со своим обработчиком в скрипте экрана; их даёт хозяин скрипта.
+    pub fn set_script_keys(&mut self, keys: Vec<String>) {
+        self.script_keys = keys;
+    }
+
+    /// Забирает ли скрипт клавишу `name` (свой `ui.on_key`). Пока пишут в поле — нет.
+    pub fn script_takes(&self, name: &str) -> bool {
+        !self.typing() && self.script_keys.iter().any(|k| k == name)
     }
 
     /// Экран показан игрой впервые (или снова после `close()`): событие `Opened` для
