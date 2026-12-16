@@ -80,7 +80,7 @@ impl UiScreens {
             ui.label(RichText::new("Блок из другого файла: его правят там").color(MUTED));
             return;
         }
-        let found = super::args_card::known(&src);
+        let found = super::args_card::known(&src, &open.dir);
         ui.add_space(GAP_M);
         let mut card = Card::new(&own);
         if let Some(o) = self.open.as_mut() {

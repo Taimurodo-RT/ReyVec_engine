@@ -6,30 +6,43 @@ use super::sample::{Found, Sort};
 use super::style_card::Card;
 use super::*;
 
-/// Данные игры, которые есть почти в каждой игре: их видно в списках, даже если экран
-/// их ещё не читает.
-const COMMON: [(&str, Sort); 12] = [
-    ("game.hero.hp", Sort::Number),
-    ("game.hero.hp_max", Sort::Number),
-    ("game.hero.coins", Sort::Number),
-    ("game.hero.keys", Sort::Number),
-    ("game.hero.dead", Sort::Flag),
-    ("game.level.name", Sort::Text),
-    ("game.level.done", Sort::Flag),
-    ("settings.audio.volume", Sort::Number),
-    ("settings.audio.music", Sort::Flag),
-    ("settings.player.name", Sort::Text),
-    ("settings.lang", Sort::Text),
-    ("story.talking", Sort::Flag),
+/// Данные, которые есть почти в каждой игре: в списках путей они первыми, сразу за
+/// тем, что экран уже читает.
+const COMMON: [&str; 12] = [
+    "game.hero.hp",
+    "game.hero.hp_max",
+    "game.hero.coins",
+    "game.hero.keys",
+    "game.hero.dead",
+    "game.level.name",
+    "game.level.done",
+    "settings.audio.volume",
+    "settings.audio.music",
+    "settings.player.name",
+    "settings.lang",
+    "story.talking",
 ];
 
-/// Что экран читает и общие данные игры (без повторов): для списков путей.
-pub(super) fn known(src: &str) -> Found {
+/// Что экран читает, общие данные и все пути схемы данных игры (Ст.5; без повторов):
+/// для списков путей. Списки и пути с `*` схемы не попадают — их не вставить одной
+/// строкой.
+pub(super) fn known(src: &str, dir: &Path) -> Found {
+    use reyvec_ui::schema::DataKind;
     let mut found = super::sample::find(src);
-    for (p, sort) in COMMON {
-        if !found.values.iter().any(|(q, _)| q == p) {
-            found.values.push((p.to_owned(), sort));
+    let schema = super::panels::data_schema(dir);
+    let mut entries: Vec<_> = schema.entries().collect();
+    entries.sort_by_key(|(p, _)| COMMON.iter().position(|c| c == p).unwrap_or(usize::MAX));
+    for (p, e) in entries {
+        let sort = match e.kind {
+            DataKind::Number => Sort::Number,
+            DataKind::Flag => Sort::Flag,
+            DataKind::Text => Sort::Text,
+            DataKind::List | DataKind::Point => continue,
+        };
+        if p.contains("[]") || p.contains('*') || found.values.iter().any(|(q, _)| q == p) {
+            continue;
         }
+        found.values.push((p.to_owned(), sort));
     }
     found
 }

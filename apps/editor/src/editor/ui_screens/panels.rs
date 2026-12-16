@@ -15,7 +15,18 @@ impl UiScreens {
             size: open.size,
             settled: open.settled,
         };
-        crate::editor::ui_screens::debug::check(open.screen.as_ref(), &facts)
+        let mut out = crate::editor::ui_screens::debug::check(open.screen.as_ref(), &facts);
+        // Ст.5: пути данных, которых игра не даёт.
+        if let Some(screen) = open.screen.as_ref() {
+            for (pos, m) in screen.data_problems(&data_schema(&open.dir)) {
+                out.push(crate::editor::ui_screens::debug::Problem {
+                    level: crate::editor::ui_screens::debug::Level::Warn,
+                    text: format!("Данные, строка {}: {m}", pos.line),
+                    path: None,
+                });
+            }
+        }
+        out
     }
 
     /// Сколько проблем у открытого экрана (число на вкладке отладчика).
@@ -333,4 +344,48 @@ pub(super) fn bake_line(plan: &reyvec_ui::bake::BakePlan) -> String {
         _ => "картинок",
     };
     format!("Для сборки: запечь можно {baked} из {all} блоков — {pictures} {word}")
+}
+
+/// Схема данных игры для экранов из папки `dir` (Ст.5): схема движка и свой
+/// `dannye.ruid` проекта (в этой папке или выше, до папки `ui`). Нет схемы движка — пусто,
+/// проверки нет. Файлы перечитываются не чаще раза в секунду: схему спрашивают каждый
+/// кадр (отладчик, списки путей), а меняют её руками.
+pub(super) fn data_schema(dir: &Path) -> std::rc::Rc<reyvec_ui::schema::Schema> {
+    type Cache =
+        std::collections::HashMap<PathBuf, (Instant, std::rc::Rc<reyvec_ui::schema::Schema>)>;
+    thread_local! {
+        static CACHE: std::cell::RefCell<Cache> = std::cell::RefCell::default();
+    }
+    CACHE.with(|c| {
+        let mut c = c.borrow_mut();
+        if let Some((at, s)) = c.get(dir)
+            && at.elapsed() < std::time::Duration::from_secs(1)
+        {
+            return s.clone();
+        }
+        let s = std::rc::Rc::new(read_data_schema(dir));
+        c.insert(dir.to_path_buf(), (Instant::now(), s.clone()));
+        s
+    })
+}
+
+fn read_data_schema(dir: &Path) -> reyvec_ui::schema::Schema {
+    use reyvec_ui::schema::{FILE, Schema};
+    let engine = reyvec_files::engine_root().join("ui").join(FILE);
+    let mut out = std::fs::read_to_string(engine)
+        .ok()
+        .and_then(|t| Schema::parse(&t).ok())
+        .unwrap_or_default();
+    for d in dir.ancestors().take(4) {
+        if let Ok(t) = std::fs::read_to_string(d.join(FILE)) {
+            if let Ok(own) = Schema::parse(&t) {
+                out.merge(own);
+            }
+            break;
+        }
+        if d.file_name().is_some_and(|n| n == "ui") {
+            break;
+        }
+    }
+    out
 }

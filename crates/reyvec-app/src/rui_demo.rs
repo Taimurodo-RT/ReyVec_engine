@@ -31,6 +31,7 @@ use reyvec_screen::ScreenHost;
 use reyvec_story::Value as ScriptValue;
 use reyvec_text::GlyphAtlas;
 use reyvec_ui::model::Layer as UiLayer;
+use reyvec_ui::schema::{self, Schema};
 use reyvec_ui::syntax::Value;
 use reyvec_ui::{Texts, UiAction, UiCost, UiDraw, UiError, UiEvent, UiKey, UiPad, UiScreen};
 use winit::event::{ElementState, Ime, MouseButton, WindowEvent};
@@ -339,6 +340,9 @@ struct Page {
     checked: Instant,
     /// Последняя ошибка пересчёта по данным игры, уже показанная в логе.
     problem: Option<String>,
+    /// Пути данных экрана, которых нет в схеме игры (стабилизация UI, шаг 5): строки для
+    /// панели F1, считаются при каждом чтении файла.
+    data_problems: Vec<String>,
     /// Когда экран рисовался в прошлый раз: от этого идёт время переходов (И.4б).
     drawn: Option<Instant>,
     /// Ролики экрана (Вд.2б): их проигрыватели.
@@ -363,6 +367,7 @@ impl Page {
             watched: Vec::new(),
             checked: Instant::now(),
             problem: None,
+            data_problems: Vec::new(),
             drawn: None,
             videos: Default::default(),
             own_dir: None,
@@ -460,6 +465,10 @@ impl Page {
                     return self.show_error(&e);
                 }
                 tracing::info!("интерфейс: прочитан ui/{}", self.file);
+                self.data_problems = data_problems(&screen, engine, own.as_deref(), &self.file);
+                for p in &self.data_problems {
+                    tracing::warn!("интерфейс: {p}");
+                }
                 // Тот же файл перечитан: `screen.*` и скрипт остаются (правка на лету).
                 match self.host.as_mut() {
                     Some(host) => host.replace_ui(screen),
@@ -1189,7 +1198,7 @@ impl RuiDemo {
         let mut out: Vec<String> = [&self.demo, &self.hud, &self.pause, &self.story]
             .into_iter()
             .chain(self.world.iter().map(|(_, _, page)| page))
-            .filter_map(|page| page.problem.clone())
+            .flat_map(|page| page.problem.iter().chain(&page.data_problems).cloned())
             .collect();
         out.dedup();
         out
@@ -2445,6 +2454,41 @@ fn show_pause(s: &mut UiScreen, p: &PauseData, opened: bool) {
     let (note, bad) = p.note.clone().unwrap_or_default();
     s.set_text("settings.controls.note", &note);
     s.set_flag("settings.controls.bad", bad);
+}
+
+/// Схема данных движка, вшитая в программу: на случай, когда папки `ui` движка нет.
+const ENGINE_SCHEMA: &str = include_str!("../../../engine-content/ui/dannye.ruid");
+
+/// Схема данных игры для экранов (стабилизация UI, шаг 5): движка (файл в папке `ui`
+/// движка или вшитый) и свои пути проекта из его `ui/dannye.ruid`. Ошибка в файле
+/// проекта — второй строкой ответа.
+fn data_schema(engine: &Path, own: Option<&Path>) -> (Schema, Option<String>) {
+    let text = std::fs::read_to_string(engine.join(schema::FILE))
+        .unwrap_or_else(|_| ENGINE_SCHEMA.to_owned());
+    let mut out = Schema::parse(&text).unwrap_or_default();
+    let mut bad = None;
+    if let Some(dir) = own
+        && let Ok(text) = std::fs::read_to_string(dir.join(schema::FILE))
+    {
+        match Schema::parse(&text) {
+            Ok(own) => out.merge(own),
+            Err(e) => bad = Some(format!("ui/{}: {e}", schema::FILE)),
+        }
+    }
+    (out, bad)
+}
+
+/// Пути данных экрана `file`, которых нет в схеме: строки «где: что» для панели F1.
+fn data_problems(screen: &UiScreen, engine: &Path, own: Option<&Path>, file: &str) -> Vec<String> {
+    let (schema, bad) = data_schema(engine, own);
+    bad.into_iter()
+        .chain(
+            screen
+                .data_problems(&schema)
+                .into_iter()
+                .map(|(pos, m)| format!("ui/{file}, строка {}: {m}", pos.line)),
+        )
+        .collect()
 }
 
 /// Значение из скобок кнопки для Luau: числа, строки, да/нет.
@@ -3729,6 +3773,112 @@ mod tests {
             demo.take_requests(),
             [Request::Story(StoryAction::Choose(1))]
         );
+    }
+
+    /// Ст.5: всё, что игра кладёт в экраны (HUD с хозяином и подсказкой, пауза с
+    /// управлением, сумка, мишени, станки, главное меню, ключи разговора), есть в схеме
+    /// движка `engine-content/ui/dannye.ruid`. Новый путь в коде без строки в схеме
+    /// роняет тест с готовыми строками для файла.
+    #[test]
+    fn the_game_writes_only_paths_from_the_schema() {
+        let engine = Schema::parse(ENGINE_SCHEMA).expect("схема движка разбирается");
+        let mut demo = RuiDemo::new();
+        demo.set_main_menu("Демо");
+        demo.set_level(LevelData {
+            name: "Опушка".into(),
+            coins: 2,
+            coins_total: 5,
+            boss: Some(BossData {
+                name: "Хозяин горна".into(),
+                hp: 3,
+                hp_max: 5,
+            }),
+            time: 65.0,
+            hint: Some("Прыжок — пробел".into()),
+            ..LevelData::default()
+        });
+        demo.bag = vec![("меч".into(), 1), ("хлеб".into(), 3)];
+        demo.set_plates(&[Plate {
+            at: Some([10.0, 20.0]),
+            hp: 2,
+            hp_max: 3,
+        }]);
+        demo.set_machines(Some(vec![Machine {
+            name: "станок 1".into(),
+            at: Some([30.0, 40.0]),
+            seen: true,
+        }]));
+        let hero = HeroData {
+            hp: 3,
+            hp_max: 5,
+            coins: 1,
+            keys: 1,
+            hurt: false,
+            dead: false,
+        };
+        let pause = pause_data();
+        for _ in 0..2 {
+            demo.frame([1920.0, 1080.0], Some(hero), sound(), Some(&pause));
+        }
+        let mut missing = Vec::new();
+        let pages = [&demo.demo, &demo.hud, &demo.pause, &demo.space, &demo.story];
+        let mut seen = 0;
+        for page in pages {
+            let Some(host) = &page.host else { continue };
+            let ui = host.ui();
+            let learned = Schema::learn(ui.data(), ui.point_paths());
+            seen += learned.entries().count();
+            missing.extend(engine.missing(&learned));
+        }
+        // Ключи разговора: их список ведёт сам сюжет.
+        for k in reyvec_story::bridge::KEYS {
+            let path = k.path.replace(".N", ".0");
+            if engine.kind(&path).is_none() {
+                missing.push(k.path.replace(".N", "[]"));
+            }
+        }
+        missing.sort();
+        missing.dedup();
+        assert!(seen > 40, "игра дала экранам путей: {seen}");
+        assert!(
+            missing.is_empty(),
+            "дописать в engine-content/ui/dannye.ruid:\n{}",
+            missing.join("\n")
+        );
+    }
+
+    /// Ст.5: опечатка в пути данных видна в панели F1 сразу после чтения экрана, со
+    /// словом-подсказкой; свои пути проекта из его `ui/dannye.ruid` ошибкой не считаются.
+    #[test]
+    fn a_typo_in_a_data_path_is_reported_on_load() {
+        let project =
+            std::env::temp_dir().join(format!("reyvec-data-schema-{}", std::process::id()));
+        let ui = project.join("ui");
+        std::fs::create_dir_all(&ui).unwrap();
+        std::fs::write(
+            ui.join("hud.rui"),
+            "layer Hud {\n    Text(\"\\(game.hero.coinz)\")\n    Text(\"\\(game.farm.wheat)\")\n}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            ui.join(schema::FILE),
+            "game.farm.wheat: число  // пшеница\n",
+        )
+        .unwrap();
+        let mut demo = RuiDemo::new();
+        demo.set_project(&project);
+        let problems = demo.problems();
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.contains("строка 2") && p.contains("Может, game.hero.coins?")),
+            "{problems:?}"
+        );
+        assert!(
+            !problems.iter().any(|p| p.contains("wheat")),
+            "{problems:?}"
+        );
+        let _ = std::fs::remove_dir_all(&project);
     }
 
     fn pause_data() -> PauseData {
