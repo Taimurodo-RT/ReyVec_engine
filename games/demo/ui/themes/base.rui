@@ -58,7 +58,7 @@ theme Forge {
         .padding(12, var(gap_big))
         .background(var(button))
         .radius(var(radius))
-        .font(var(font))
+        .text_size(var(font))
         .color(var(text))
         .transition(0.12)
         .hover    { .background(var(button_hover)) .color(var(accent)) .glow(var(glow), 14) }
@@ -118,7 +118,7 @@ theme Forge {
         .background(var(field))
         .radius(var(radius))
         .border(var(line), 1)
-        .font(var(font))
+        .text_size(var(font))
         .color(var(text))
         .hover    { .border(var(muted), 1) }
         .focus    { .border(var(accent), 2) }
@@ -181,7 +181,7 @@ theme Ice {
         .padding(12, var(gap_big))
         .background(var(button))
         .radius(var(radius))
-        .font(var(font))
+        .text_size(var(font))
         .color(var(text))
         .transition(0.12)
         .hover    { .background(var(button_hover)) .color(var(accent)) .glow(var(glow), 14) }
@@ -241,7 +241,7 @@ theme Ice {
         .background(var(field))
         .radius(var(radius))
         .border(var(line), 1)
-        .font(var(font))
+        .text_size(var(font))
         .color(var(text))
         .hover    { .border(var(muted), 1) }
         .focus    { .border(var(accent), 2) }

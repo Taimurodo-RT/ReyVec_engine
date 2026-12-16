@@ -134,13 +134,13 @@ impl Card<'_> {
             }
         });
         ui.horizontal(|ui| {
-            Card::label(ui, "Слой");
+            Card::label(ui, "Ярус");
             word_combo(
                 self,
                 ui,
                 "ui-screen-layer",
-                "layer",
-                own_word(mods, "layer"),
+                "tier",
+                own_word(mods, "tier"),
                 &LAYERS,
                 "Что поверх чего: верхний слой забирает клавиши первым; окно, меню и панель останавливают ввод ниже",
             );

@@ -72,7 +72,7 @@ screen Demo {
     // Полоска выносливости в левом нижнем углу. Своё значение muted действует
     // только внутри этого столбца: подпись светлее, чем в меню.
     Column(spacing: 6) {
-        Text(tr("hud.stamina")).font(18).color(var(muted))
+        Text(tr("hud.stamina")).text_size(18).color(var(muted))
         Stack {
             Rect().size(190, 12).background(var(stamina)).radius(6).align(left)
         }
@@ -80,7 +80,7 @@ screen Demo {
         .background(#00000080)
         .radius(6)
         // {n} в тексте заменяется числом. Пока число записано здесь, связь с игрой — И.3.
-        Text(tr("hud.coins", n: 120)).font(18).color(var(muted))
+        Text(tr("hud.coins", n: 120)).text_size(18).color(var(muted))
     }
     .var(muted: #C8D0DC)
     .anchor(bottom_left, margin: 32)
@@ -173,8 +173,8 @@ screen Inventory {
             Grid(columns: 6, spacing: 10) {
                 for item in game.inventory.items {
                     Column(spacing: 4, align: center) {
-                        Text("\(item.name)").font(18)
-                        Text("×\(item.count)").font(22).color(var(accent))
+                        Text("\(item.name)").text_size(18)
+                        Text("×\(item.count)").text_size(22).color(var(accent))
                     }
                     .size(120, 96)
                     .background(#00000060)

@@ -22,12 +22,12 @@ style menu_column {
     .enter(left, 0.35)
 }
 style game_title {
-    .font(72)
+    .text_size(72)
     .weight(bold)
     .color(var(text))
 }
 style tagline {
-    .font(24)
+    .text_size(24)
     .color(var(leaf))
     .margin(0, 0, 24, 0)
 }
@@ -35,7 +35,7 @@ style tagline {
 // Кнопки меню: широкие, со значком слева, надпись по левому краю.
 style menu_button {
     .padding(16, 28)
-    .font(28)
+    .text_size(28)
     .radius(var(radius))
     .background(#FFFFFF0D)
     .border(#FFFFFF14, 1)
@@ -65,15 +65,15 @@ style window {
     .border(var(line), 1)
     .shadow(var(shadow), 48, y: 16)
     .color(var(text))
-    .font(26)
+    .text_size(26)
 }
 style window_title {
-    .font(48)
+    .text_size(48)
     .weight(bold)
     .color(var(ember))
     .margin(0, 0, 8, 0)
 }
-style setting_row { .spacing(16) .font(24) }
+style setting_row { .spacing(16) .text_size(24) }
 
 // Подпись версии внизу справа.
-style corner { .font(18) .color(var(muted)) .opacity(0.7) }
+style corner { .text_size(18) .color(var(muted)) .opacity(0.7) }

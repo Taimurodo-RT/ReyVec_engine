@@ -29,19 +29,19 @@ style portrait {
 }
 
 style talk_name {
-    .font(24)
+    .text_size(24)
     .weight(bold)
     .color(var(ember))
 }
 style talk_text {
-    .font(26)
+    .text_size(26)
     .color(var(text))
 }
 
 // Ответы: широкие строки, номер слева тёплым цветом, под мышью сдвигаются.
 style answer {
     .padding(10, 16)
-    .font(24)
+    .text_size(24)
     .radius(var(radius))
     .background(#FFFFFF0A)
     .border(#FFFFFF14, 1)
@@ -54,7 +54,7 @@ style answer {
 // Мелкие кнопки снизу: «История», «Пропуск», «Авто» — тихие, без фона.
 style small {
     .padding(6, 10)
-    .font(18)
+    .text_size(18)
     .background(#00000000)
     .border(#00000000, 0)
     .color(var(muted))
@@ -64,7 +64,7 @@ style small {
 // «Дальше»: тёплая кнопка справа.
 style next {
     .padding(8, 18)
-    .font(20)
+    .text_size(20)
     .background(var(ember))
     .color(#1A1206)
     .radius(var(radius))
@@ -81,4 +81,4 @@ style history_window {
     .border(var(talk_line), 1)
     .anchor(center)
 }
-style history_title { .font(32) .weight(bold) .color(var(ember)) }
+style history_title { .text_size(32) .weight(bold) .color(var(ember)) }

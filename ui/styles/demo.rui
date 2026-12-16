@@ -28,7 +28,7 @@ style Button {
     // растягиваются, края — только вдоль, середина — во все стороны.
     .background(frame("images/plate.png", slice: 16))
     .radius(var(radius))
-    .font(26)
+    .text_size(26)
     .transition(0.12)             // наведение и нажатие перетекают плавно (И.4б)
     .hover    {
         .background(frame("images/plate_hover.png", slice: 16)).color(var(accent)).glow(var(glow), 14)
@@ -66,14 +66,14 @@ style TextField {
     .background(#00000050)
     .radius(var(radius))
     .border(var(line), 1)
-    .font(24)
+    .text_size(24)
     .hover { .border(var(accent), 1) }
     .focus { .border(var(accent), 2) }
 }
-style Row { .font(26) }
+style Row { .text_size(26) }
 
-style title { .font(56).color(var(accent)) }
-style hint { .font(20).color(var(muted)) }
+style title { .text_size(56).color(var(accent)) }
+style hint { .text_size(20).color(var(muted)) }
 
 // Анимации с ключевыми кадрами (И.6д): в каждом кадре — как блок выглядит в этот миг
 // пути, от 0% до 100%. Кадра 0% или 100% нет — там блок такой, как без анимации.
@@ -100,6 +100,6 @@ style Inventory {
 }
 
 // Кнопка геймпада в подсказке (И.12): кружок с буквой цвета кнопки Xbox.
-style pad { .font(16).padding(2, 8).radius(12).color(#FFFFFF) }
+style pad { .text_size(16).padding(2, 8).radius(12).color(#FFFFFF) }
 style pad_a { .background(#3E9B4F) }
 style pad_b { .background(#C2453A) }

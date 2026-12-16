@@ -4991,7 +4991,7 @@ pub(crate) mod tests {
             screen Test {
                 Rect().size(400, 200).background(#FF0000).radius(80)
                     .border(#0000FF, 16).anchor(top_left, margin: 40)
-                Text("Ш").font(240).color(#FFFFFF).anchor(bottom_right, margin: 40)
+                Text("Ш").text_size(240).color(#FFFFFF).anchor(bottom_right, margin: 40)
             }
         "#;
         let options = GpuOptions {

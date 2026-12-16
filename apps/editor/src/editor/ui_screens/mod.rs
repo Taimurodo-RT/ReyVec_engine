@@ -114,7 +114,7 @@ const UNDO: usize = 100;
 
 /// Блоки, в которые кладут другие блоки (и сам экран).
 const CONTAINERS: [&str; 9] = [
-    "Column", "Row", "Grid", "Scroll", "Stack", "Rect", "Layer", "screen", "layer",
+    "Column", "Row", "Grid", "Scroll", "Stack", "Rect", "Layer", "screen", "overlay",
 ];
 
 /// Библиотека: название, подсказка, текст блока для файла.
@@ -123,7 +123,7 @@ pub(crate) const LIBRARY: [(&str, &str, &str); 16] = [
     (
         "Значок",
         "Значок Lucide цветом букв; имя — Ctrl+щелчок по нему",
-        "Icon(\"star\").font(32)",
+        "Icon(\"star\").size(32)",
     ),
     (
         "Кнопка",
@@ -186,12 +186,12 @@ pub(crate) const READY: [(&str, &str, &str); 4] = [
     (
         "Меню",
         "Заголовок и три кнопки столбцом",
-        "Column(spacing: 12, align: stretch) {\n    Text(\"Меню\").font(48)\n    Button(\"Играть\") { close() }\n    Button(\"Настройки\") { log(\"настройки\") }\n    Button(\"Выйти\") { quit() }\n}\n.padding(24)",
+        "Column(spacing: 12, align: stretch) {\n    Text(\"Меню\").text_size(48)\n    Button(\"Играть\") { close() }\n    Button(\"Настройки\") { log(\"настройки\") }\n    Button(\"Выйти\") { quit() }\n}\n.padding(24)",
     ),
     (
         "Окно",
         "Плашка с заголовком и кнопкой «Закрыть»",
-        "Column(spacing: 16) {\n    Text(\"Заголовок\").font(32)\n    Text(\"Текст окна\")\n    Button(\"Закрыть\") { back() }\n}\n.padding(24)\n.radius(12)\n.background(#1E2230E6)",
+        "Column(spacing: 16) {\n    Text(\"Заголовок\").text_size(32)\n    Text(\"Текст окна\")\n    Button(\"Закрыть\") { back() }\n}\n.padding(24)\n.radius(12)\n.background(#1E2230E6)",
     ),
     (
         "Здоровье героя",
@@ -890,6 +890,49 @@ mod tests {
         assert!((sum - area.area()).abs() < 1.0);
     }
 
+    /// Ст.6: файл со старыми словами языка переписывается по-новому при открытии
+    /// вкладки — сам экран и подключённые к нему стили; экран выглядит так же.
+    #[test]
+    fn old_words_are_rewritten_when_the_file_is_opened() {
+        let dir = std::env::temp_dir().join(format!("reyvec-ui-old-words-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ui_dir = dir.join("ui");
+        std::fs::create_dir_all(ui_dir.join("styles")).unwrap();
+        std::fs::write(
+            ui_dir.join("main.rui"),
+            "head { styles(\"styles/my\") }\n// мой HUD\nlayer Hud {\n    Text(\"Привет\").font(40, \"Inter\").class(big)\n}.layer(hud)\n",
+        )
+        .unwrap();
+        std::fs::write(ui_dir.join("styles/my.rui"), "style big { .font(50) }\n").unwrap();
+        let mut s = UiScreens::default();
+        s.sync(Some(&dir));
+        let open = s.open.as_ref().unwrap();
+        assert!(open.error.is_none(), "{:?}", open.error);
+        assert_eq!(
+            std::fs::read_to_string(ui_dir.join("main.rui")).unwrap(),
+            "head { styles(\"styles/my\") }\n// мой HUD\noverlay Hud {\n    Text(\"Привет\").text_size(40).font(\"Inter\").class(big)\n}.tier(hud)\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(ui_dir.join("styles/my.rui")).unwrap(),
+            "style big { .text_size(50) }\n"
+        );
+        assert!(
+            open.note
+                .as_deref()
+                .is_some_and(|n| n.contains("Обновил старые слова языка в файле (4)")),
+            "{:?}",
+            open.note
+        );
+        let screen = open.screen.as_ref().unwrap();
+        assert_eq!(
+            screen.element(&[0]).unwrap().font,
+            40.0,
+            "свой размер сильнее стиля"
+        );
+        assert!(screen.old_words().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn edits_go_into_the_file_line_by_line_and_undo() {
         let dir = std::env::temp_dir().join(format!("reyvec-ui-edit-{}", std::process::id()));
@@ -911,11 +954,11 @@ mod tests {
             .element(&[0, 0])
             .unwrap()
             .pos;
-        s.apply(&Edit::Set("font", "30".into()), pos);
+        s.apply(&Edit::Set("text_size", "30".into()), pos);
         s.apply(&Edit::Text("Здравствуй".into()), pos);
         let file = std::fs::read_to_string(ui_dir.join("main.rui")).unwrap();
         assert!(
-            file.contains("Text(\"Здравствуй\").font(30)   // заголовок"),
+            file.contains("Text(\"Здравствуй\").text_size(30)   // заголовок"),
             "{file}"
         );
         assert!(file.starts_with("// мой экран\n"), "комментарии на месте");
@@ -928,7 +971,7 @@ mod tests {
         assert_eq!(open.steps.len(), 2);
         assert_eq!(s.history().undo, Some("текст"));
         s.step_back(true);
-        assert_eq!(s.history().undo, Some("свойство «font»"));
+        assert_eq!(s.history().undo, Some("свойство «text_size»"));
         s.step_back(true);
         assert_eq!(
             std::fs::read_to_string(ui_dir.join("main.rui")).unwrap(),

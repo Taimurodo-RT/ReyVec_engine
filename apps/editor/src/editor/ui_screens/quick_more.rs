@@ -21,7 +21,8 @@ pub(crate) const HINTS: &[(&str, &str)] = &[
     ("border", "рамка: цвет и толщина"),
     ("opacity", "прозрачность"),
     ("color", "цвет текста"),
-    ("font", "размер букв"),
+    ("text_size", "размер букв"),
+    ("font", "шрифт: Inter или файл из ui/fonts"),
     ("weight", "толщина букв (у значка — толщина линий)"),
     ("text_align", "как ставить строки: слева, по центру, справа"),
     ("text_outline", "обводка букв"),
@@ -87,7 +88,7 @@ pub(crate) const HINTS: &[(&str, &str)] = &[
     ("held", "вид удерживаемого (дольше полсекунды) { … }"),
     ("drop_hover", "вид места, над которым несут { … }"),
     ("expand", "раскрывает тело: да/нет в данных"),
-    ("layer", "слой экрана: .layer(menu)"),
+    ("tier", "ярус экрана в стопке игры: .tier(menu)"),
     ("when", "вид при условии (…) { … }"),
 ];
 
@@ -149,12 +150,13 @@ pub(crate) fn hint_at(text: &str, at: usize) -> Option<Range<usize>> {
     (!hints_for(&text[start..at]).is_empty()).then_some(start..at)
 }
 
-/// Экраны файла: `screen Имя` и `layer Имя` верхнего уровня.
+/// Экраны файла: `screen Имя` и `overlay Имя` (старое `layer Имя`) верхнего уровня.
 pub(crate) fn screens_in(text: &str) -> Vec<String> {
     text.lines()
         .filter_map(|l| {
             let t = l
                 .strip_prefix("screen ")
+                .or_else(|| l.strip_prefix("overlay "))
                 .or_else(|| l.strip_prefix("layer "))?;
             let name = t.split(|c: char| c == '{' || c.is_whitespace()).next()?;
             (!name.is_empty()).then(|| name.to_owned())

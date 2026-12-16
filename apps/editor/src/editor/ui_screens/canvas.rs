@@ -886,7 +886,8 @@ mod tests {
         let t = read();
         let two = t.lines().find(|l| l.contains("Два")).unwrap();
         assert!(
-            two.contains(".color(#FF0000)") && two.contains(".font(30)"),
+            // Файл открылся со старым `.font(30)` — редактор переписал его (Ст.6).
+            two.contains(".color(#FF0000)") && two.contains(".text_size(30)"),
             "{t}"
         );
         assert!(!two.contains(".id("), "{t}");

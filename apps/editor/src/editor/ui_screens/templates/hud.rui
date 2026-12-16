@@ -12,18 +12,18 @@ style plate {
 screen Hud {
     Column(spacing: 10) {
         Row(spacing: 12, align: center) {
-            Text("Здоровье").font(20)
+            Text("Здоровье").text_size(20)
             Bar(game.hero.hp / game.hero.hp_max)
                 .size(260, 16)
                 .background(#00000099)
                 .fill(#E0473F)
                 .radius(8)
-            Text("\(game.hero.hp) / \(game.hero.hp_max)").font(20)
+            Text("\(game.hero.hp) / \(game.hero.hp_max)").text_size(20)
         }
         .class(plate)
         Row(spacing: 10, align: center) {
             Rect().size(18, 18).radius(9).background(#FFCD46)
-            Text("\(game.hero.coins)").font(22)
+            Text("\(game.hero.coins)").text_size(22)
         }
         .class(plate)
     }

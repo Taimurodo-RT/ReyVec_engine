@@ -1081,39 +1081,14 @@ impl UiScreens {
                 });
             }
             card.color_row(ui, "Цвет", "color", Some(el.color));
-            // Размер и шрифт (ТК.1) — один модификатор `.font(размер, "шрифт")`: правка
-            // одного не теряет другое.
-            let own_font = block
-                .as_ref()
-                .and_then(|b| b.mods.iter().rfind(|m| !m.inner && m.name == "font"))
-                .and_then(|m| m.args.clone())
-                .map(|r| reyvec_ui::edit::split_args(&src[r]))
-                .unwrap_or_default();
-            let own_family = own_font.iter().find_map(|(_, v)| {
-                v.trim()
-                    .strip_prefix('"')?
-                    .strip_suffix('"')
-                    .map(str::to_owned)
-            });
-            let own_size = own_font
-                .iter()
-                .find(|(_, v)| !v.trim_start().starts_with('"'))
-                .map(|(_, v)| v.trim().to_owned());
-            let font_args = |size: Option<&str>, family: Option<&str>| match (size, family) {
-                (Some(n), Some(f)) => format!("{n}, \"{f}\""),
-                (Some(n), None) => n.to_owned(),
-                (None, Some(f)) => format!("\"{f}\""),
-                (None, None) => String::new(),
-            };
+            // Размер букв — `.text_size(…)`, шрифт — `.font("…")` (Ст.6): два слова,
+            // правка одного не трогает другое.
             ui.horizontal(|ui| {
                 Card::label(ui, "Размер");
                 if let Some((v, done)) = Card::number(ui, el.font, 4.0..=200.0, "") {
-                    card.edits.push((
-                        Edit::Set("font", font_args(Some(&num(v)), own_family.as_deref())),
-                        done,
-                    ));
+                    card.edits.push((Edit::Set("text_size", num(v)), done));
                 }
-                card.chip(ui, "font");
+                card.chip(ui, "text_size");
             });
             let fonts = ui_dir
                 .as_deref()
@@ -1151,7 +1126,7 @@ impl UiScreens {
                                 && !n.eq_ignore_ascii_case(&now)
                             {
                                 card.edits.push((
-                                    Edit::Set("font", font_args(own_size.as_deref(), Some(n))),
+                                    Edit::Set("font", reyvec_ui::edit::quote(n)),
                                     true,
                                 ));
                             }
@@ -2645,7 +2620,11 @@ mod tests {
         let field = bot.numbers_right_of("Размер", 0)[0].clone();
         bot.set_number(&field, 40.0);
         bot.settle();
-        assert!(read().contains(".font(40, \"Mono\")"), "{}", read());
+        assert!(
+            read().contains(".font(\"Mono\")") && read().contains(".text_size(40)"),
+            "{}",
+            read()
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -3016,7 +2995,7 @@ mod tests {
         let t = read();
         assert!(
             t.contains("Icon(\"crown\")")
-                && t.contains(".font(40)")
+                && t.contains(".size(40)")
                 && t.contains(".weight(bold)")
                 && t.contains(".color(#FF0000)"),
             "{t}"

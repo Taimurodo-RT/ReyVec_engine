@@ -18,10 +18,11 @@ use super::*;
 
 /// Модификаторы оформления, которые «Сделать стилем» уносит в стиль. Размеры, место и
 /// имена остаются у блока.
-const MOVABLE: [&str; 12] = [
+const MOVABLE: [&str; 13] = [
     "background",
     "color",
     "font",
+    "text_size",
     "padding",
     "radius",
     "border",

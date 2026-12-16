@@ -1337,7 +1337,7 @@ mod tests {
         bot.click("Холст «Main»");
         bot.click("По роли");
         bot.click("Меню");
-        assert!(read().contains(".layer(menu)"), "{}", read());
+        assert!(read().contains(".tier(menu)"), "{}", read());
         bot.click("Нет");
         bot.click("Окно разговора");
         assert!(read().contains(".role(say)"), "{}", read());
