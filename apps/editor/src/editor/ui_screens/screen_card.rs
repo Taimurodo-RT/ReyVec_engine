@@ -39,6 +39,64 @@ const TONES: [(&str, &str); 5] = [
     ("primary", "Главный"),
 ];
 
+/// Заготовка нового скрипта экрана `file` с первым экраном `first`.
+fn new_script_text(file: &str, first: &str) -> String {
+    format!(
+        "-- Скрипт экрана {file}.\n\
+         -- Блок с .id(имя) шлёт события: ui.on_click(\"имя\", function(row) … end).\n\
+         -- Данные экрана: screen.имя = значение, а в .rui — \\(screen.имя).\n\
+         -- Клавиши: ui.on_key(\"enter\", function() … end).\n\
+         \n\
+         ui.on_open(\"{first}\", function()\n\
+         end)\n"
+    )
+}
+
+impl UiScreens {
+    /// Ссылки, которые открыть: их отдаёт `Tool::draw` каркасу.
+    pub(crate) fn take_go(&mut self) -> Vec<Link> {
+        std::mem::take(&mut self.go)
+    }
+
+    /// «Создать» у скрипта экрана (витрина UI): файл `<имя файла>.luau` рядом с
+    /// открытым `.rui`, с заготовкой; уже есть — берётся как есть. Ответ — путь для
+    /// `script(…)` от папки проекта. Файл открывается в редакторе кода.
+    pub(super) fn new_screen_script(&mut self) -> Option<String> {
+        let open = self.open.as_ref()?;
+        let Some(project) = self.project.clone() else {
+            self.said
+                .push((BAD, "скрипт не создан: экран вне проекта".to_owned()));
+            return None;
+        };
+        let stem = Path::new(&open.file)
+            .file_stem()?
+            .to_string_lossy()
+            .into_owned();
+        let file = open.dir.join(format!("{stem}.luau"));
+        let Ok(rel) = file.strip_prefix(&project) else {
+            self.said
+                .push((BAD, "скрипт не создан: экран вне папки проекта".to_owned()));
+            return None;
+        };
+        let rel = rel.to_string_lossy().replace('\\', "/");
+        if !file.exists() {
+            let first = open
+                .screen
+                .as_ref()
+                .map_or_else(|| "Main".to_owned(), |s| s.current().to_owned());
+            let text = new_script_text(&open.file, &first);
+            if let Err(e) = crate::editor::disk::write(&file, text) {
+                self.said.push((BAD, format!("скрипт не создан: {e}")));
+                return None;
+            }
+            self.said
+                .push((TEXT_DIM, format!("создан скрипт экрана {rel}")));
+        }
+        self.go.push(Link::file(file));
+        Some(rel)
+    }
+}
+
 /// Значение своего модификатора без скобок: `.role(say)` → `say`.
 fn own_word<'a>(mods: &'a [(String, String)], name: &str) -> &'a str {
     mods.iter()
@@ -84,7 +142,8 @@ fn word_combo(
 }
 
 impl Card<'_> {
-    /// Строки экрана в разделе «Холст»: роль, слой, скрипт экрана.
+    /// Строки экрана в разделе «Холст»: роль, слой, скрипт экрана. `true` — нажата
+    /// «Создать» у скрипта.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn screen_rows(
         &mut self,
@@ -93,7 +152,7 @@ impl Card<'_> {
         path: &[usize],
         mods: &[(String, String)],
         script: Option<&str>,
-    ) {
+    ) -> bool {
         let role = own_word(mods, "role");
         ui.horizontal(|ui| {
             Card::label(ui, "Роль");
@@ -145,9 +204,22 @@ impl Card<'_> {
                 "Что поверх чего: верхний слой забирает клавиши первым; окно, меню и панель останавливают ввод ниже",
             );
         });
+        let mut create = false;
         ui.horizontal(|ui| {
             Card::label(ui, "Скрипт");
             let now = script.unwrap_or_default();
+            // Витрина UI: скрипт с заготовкой рядом с экраном одним щелчком.
+            if script.is_none()
+                && ui
+                    .button("Создать")
+                    .on_hover_text(
+                        "Новый файл .luau рядом с экраном с заготовкой ui.on_open; \
+                         он сразу откроется в редакторе кода",
+                    )
+                    .clicked()
+            {
+                create = true;
+            }
             if let Some(t) = typed(
                 ui,
                 typing,
@@ -167,6 +239,7 @@ impl Card<'_> {
                 .small()
                 .color(MUTED),
         );
+        create
     }
 
     /// Раздел «Цвета темы»: свой тон и свои переменные темы у блока.
