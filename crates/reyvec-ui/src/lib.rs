@@ -4232,9 +4232,42 @@ impl UiScreen {
         out
     }
 
-    /// Рисует блок `el` и детей; блок с `.follow` (И.9) запоминает, что из списка его.
+    /// Рисует блок `el` и детей. Часть с `.show_on`, спрятанная сейчас (Ст.6б), мышь не
+    /// ловит: её места для мыши и детей убираются, рисуется она прозрачной.
     #[allow(clippy::too_many_arguments)]
     fn paint(
+        &self,
+        tree: &TaffyTree<usize>,
+        node: NodeId,
+        el: &Element,
+        origin: [f32; 2],
+        opacity: f32,
+        scale: f32,
+        next_text: &mut usize,
+        path: &mut Vec<usize>,
+        ghost: bool,
+        out: &mut UiDraw,
+    ) {
+        let (t0, s0, f0) = (out.targets.len(), out.solid.len(), out.follows.len());
+        self.paint_one(
+            tree, node, el, origin, opacity, scale, next_text, path, ghost, out,
+        );
+        if el.state_hidden {
+            if out.follows.len() == f0 {
+                out.targets.truncate(t0);
+                out.solid.truncate(s0);
+            } else {
+                // Внутри плашки над точками мира: их места в списках сдвигать нельзя.
+                for t in &mut out.targets[t0..] {
+                    t.disabled = true;
+                }
+            }
+        }
+    }
+
+    /// Рисует блок `el` и детей; блок с `.follow` (И.9) запоминает, что из списка его.
+    #[allow(clippy::too_many_arguments)]
+    fn paint_one(
         &self,
         tree: &TaffyTree<usize>,
         node: NodeId,
@@ -7501,6 +7534,54 @@ mod tests {
 
     /// СЛ.1: слой — холст на весь экран; непрозрачное в слое выше закрывает кнопки
     /// слоёв ниже от мыши, а слой `.passthrough()` пропускает нажатия насквозь.
+    /// Ст.6б: `.show_on(hover)` прячет часть, пока родитель не под мышью; спрятанная
+    /// часть место держит, но мышь не ловит — нажатие уходит к тому, что под ней.
+    #[test]
+    fn show_on_hover_hides_a_part_until_its_parent_is_hovered() {
+        let view = [1920.0, 1080.0];
+        let mut ui = UiScreen::parse(
+            r#"screen A {
+                Column {
+                    Stack {
+                        Button("Низ") { log("низ") }.size(200, 200)
+                        Button("Верх") { log("верх") }.size(200, 200).show_on(hover)
+                    }
+                    Button {
+                        Row {
+                            Text("Карта")
+                            Text("×").show_on(hover, focus).transition(0.2)
+                        }
+                    }.size(300, 60)
+                }.align(top_left)
+            }"#,
+        )
+        .unwrap();
+        ui.draw(view);
+        let cross = el(&ui, &[0, 1, 0, 1]);
+        assert!(cross.state_hidden && cross.look.opacity == 0.0);
+        assert!(el(&ui, &[0, 0, 1]).state_hidden, "у Stack нет наведения");
+        // Спрятанная «Верх» лежит поверх «Низ», но нажимается «Низ».
+        assert!(ui.pointer_move([100.0, 100.0]));
+        ui.draw(view);
+        assert!(ui.pointer_down());
+        let e = ui.pointer_up();
+        assert!(format!("{e:?}").contains("низ"), "{e:?}");
+        // Наведение на карточку показывает крестик.
+        assert!(ui.pointer_move([20.0, 230.0]));
+        ui.draw(view);
+        let cross = el(&ui, &[0, 1, 0, 1]);
+        assert!(!cross.state_hidden && cross.look.opacity == 1.0);
+        // Мышь ушла — крестик снова спрятан.
+        ui.pointer_move([1000.0, 1000.0]);
+        ui.draw(view);
+        assert!(el(&ui, &[0, 1, 0, 1]).state_hidden);
+        let err = UiScreen::parse("screen A { Text(\"a\").show_on(hovr) }")
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(err.contains(".show_on(состояние)"), "{err}");
+    }
+
     #[test]
     fn layers_cover_buttons_below_unless_passthrough() {
         let screen = |upper: &str| {
