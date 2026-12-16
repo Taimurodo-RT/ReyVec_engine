@@ -1867,7 +1867,7 @@ impl Program {
 }
 
 /// Расстояние по выборке команд `list` (номера первых слов) из слов программы `w`; то же
-/// считает `sdf_bricks` в `include/sdf3d.slang`.
+/// считает `sdf_object` в `include/sdf3d.slang`.
 pub fn listed_distance(w: &[u32], list: &[u32], p: Vec3) -> ((f32, u32), usize) {
     let mut stack: Vec<(f32, u32)> = Vec::with_capacity(STACK);
     let mut prims = 0;
@@ -2091,7 +2091,7 @@ pub const OBJECT_NO_SHADOW: u32 = 8;
 /// луч тени его пропускает.
 pub const OBJECT_STILL: u32 = 16;
 /// Флаг объекта: модель кирпичами со списками (С.0ж, [`Program::bricked`]): шейдер
-/// считает её `sdf_bricks`, а не машиной по всей программе.
+/// считает её `sdf_object`, а не машиной по всей программе.
 pub const OBJECT_BRICKS: u32 = 32;
 /// Больше плоскостей, считаемых формулой, не бывает (шейдер дальше не читает).
 pub const MAX_PLANES: usize = 8;

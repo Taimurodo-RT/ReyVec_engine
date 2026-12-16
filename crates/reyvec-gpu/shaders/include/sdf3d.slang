@@ -396,16 +396,61 @@ bool skip_part(uint* code, uint i, float3 p, float near, out float outside)
     return outside >= near + asfloat(code[i + 5]);
 }
 
+// Список команд кирпича (С.0ж): 16-битное число `k` с адреса `base`.
+uint bricks_half(uint* code, uint base, uint k)
+{
+    return (code[base + (k >> 1)] >> ((k & 1u) * 16u)) & 0xffffu;
+}
+
+// Откуда интерпретатор берёт команды: подряд `len` слов с `start` или, у модели
+// кирпичами, по списку кирпича (`listed`): номера команд с `data + list + 1` (их `count`),
+// адрес команды — `program + code[commands + номер]`. Список читает только машина со
+// стеком (sdf_program), и зовёт её одно место (sdf_object): своя копия интерпретатора для
+// кирпичей вдвое удлиняла сборку шейдеров (С.0ж, CI 2026-12-16).
+struct SdfWalk
+{
+    uint start;
+    uint len;
+    bool listed;
+    uint data;
+    uint list;
+    uint count;
+    uint commands;
+    uint program;
+};
+
+SdfWalk sdf_walk(uint start, uint len)
+{
+    SdfWalk w;
+    w.start = start;
+    w.len = len;
+    w.listed = false;
+    w.data = 0;
+    w.list = 0;
+    w.count = 0;
+    w.commands = 0;
+    w.program = 0;
+    return w;
+}
+
+// Адрес `k`-й команды списка (с 1).
+uint sdf_walk_at(uint* code, SdfWalk w, uint k)
+{
+    return w.program + code[w.commands + bricks_half(code, w.data, w.list + k)];
+}
+
 // Расстояние до формы (x) и материал ближайшей части (y, номер как float) по программе
-// из `len` слов, начиная с `start`.
-float2 sdf_program(uint* code, uint start, uint len, float3 p)
+// из `len` слов, начиная с `start` (или по списку кирпича, см. SdfWalk).
+float2 sdf_program(uint* code, SdfWalk walk, float3 p)
 {
     float2 stack[SDF_STACK];
     int top = 0;
-    uint i = start;
-    uint end = start + len;
-    while (i < end)
+    uint k = 1;
+    uint i = walk.listed ? sdf_walk_at(code, walk, 1) : walk.start;
+    uint end = walk.start + walk.len;
+    while (walk.listed ? k <= walk.count : i < end)
     {
+        uint from = i;
         uint word = code[i];
         uint op = word & 0xff;
         if (op == OP_PRIM)
@@ -427,7 +472,7 @@ float2 sdf_program(uint* code, uint start, uint len, float3 p)
                 float near = stack[top - 1].x;
                 for (int k = 2; k <= count; k++)
                     near = min(near, stack[top - k].x);
-                skip = skip_part(code, i, p, near, d);
+                skip = !walk.listed && skip_part(code, i, p, near, d);
             }
             i += SKIP_WORDS;
             if (skip)
@@ -457,6 +502,12 @@ float2 sdf_program(uint* code, uint start, uint len, float3 p)
             float material = (op == OP_UNION && b.x < a.x) ? b.y : a.y;
             stack[max(top - 1, 0)] = float2(d, material);
             i += OP_WORDS;
+        }
+        // По списку кирпича — следующая команда списка (пропусков частей в нём нет).
+        if (walk.listed)
+        {
+            k++;
+            i = k <= walk.count ? sdf_walk_at(code, walk, k) : from;
         }
     }
     return top > 0 ? stack[0] : float2(1e9, 0.0);
@@ -533,25 +584,24 @@ float2 sdf_chain(uint* code, uint start, uint len, float3 p)
 static const uint BRICKS_HEADER_WORDS = 4; // как brick_lists::HEADER_WORDS
 static const uint BRICKS_LEVEL_WORDS = 10; // как brick_lists::LEVEL_WORDS
 
-uint bricks_half(uint* code, uint base, uint k)
-{
-    return (code[base + (k >> 1)] >> ((k & 1u) * 16u)) & 0xffffu;
-}
-
-// Один размер кирпичей: заголовок размера с `h` (адреса — от `start`).
-float2 bricks_level(uint* code, uint start, uint h, uint commands, uint program, float3 p)
+// Кирпич размера с заголовком `h` под точкой `p` (как brick_lists::packed_level до
+// расчёта списка): `true` — ответ уже в `r` (вне решётки или пустой кирпич), иначе список
+// в `walk`.
+bool bricks_cell(uint* code, uint start, uint h, float3 p, inout SdfWalk walk, out float reach, out float2 r)
 {
     float3 origin = float3(asfloat(code[h]), asfloat(code[h + 1]), asfloat(code[h + 2]));
     float side = asfloat(code[h + 3]);
     uint packed = code[h + 4];
     int3 dims = int3(int(packed & 1023u), int((packed >> 10) & 1023u), int(packed >> 20));
-    float reach = asfloat(code[h + 5]);
+    reach = asfloat(code[h + 5]);
+    r = float2(1e9, -1.0);
     int3 c = int3(floor((p - origin) / side));
     if (any(c < int3(0)) || any(c >= dims))
     {
         // Вне решётки: до неё плюс полоса (решётка шире коробки модели на полосу).
         float3 hi = origin + float3(dims) * side;
-        return float2(length(max(max(origin - p, p - hi), 0.0)) + reach, -1.0);
+        r = float2(length(max(max(origin - p, p - hi), 0.0)) + reach, -1.0);
+        return true;
     }
     uint cells = start + code[h + 6];
     uint table = start + code[h + 7];
@@ -559,100 +609,57 @@ float2 bricks_level(uint* code, uint start, uint h, uint commands, uint program,
     uint i = uint(c.x + dims.x * (c.y + dims.y * c.z));
     uint cell = bricks_half(code, cells, i);
     if ((cell & 0x8000u) != 0)
-        return float2(max(reach, (float(cell & 0x7fffu) - 1.0) * side), -1.0);
+    {
+        r = float2(max(reach, (float(cell & 0x7fffu) - 1.0) * side), -1.0);
+        return true;
+    }
     uint list = code[table + cell];
     uint head = bricks_half(code, data, list);
-    uint len = head & 0x7fffu;
-    float2 result;
-    if ((head & 0x8000u) != 0)
-    {
-        // Цепочка: итог и следующая форма в регистрах, как sdf_chain.
-        float2 acc = float2(1e9, 0.0);
-        float2 next = float2(1e9, 0.0);
-        bool first = true;
-        for (uint k = 1; k <= len; k++)
-        {
-            uint at = program + code[commands + bricks_half(code, data, list + k)];
-            uint op = code[at] & 0xffu;
-            if (op == OP_PRIM)
-            {
-                float2 s = sdf_primitive(code, at, p);
-                if (first)
-                {
-                    acc = s;
-                    first = false;
-                }
-                else
-                    next = s;
-            }
-            else
-            {
-                float k2 = asfloat(code[at + 1]);
-                float d;
-                if (op == OP_UNION)
-                    d = op3_union(acc.x, next.x, k2);
-                else if (op == OP_SUBTRACT)
-                    d = op3_subtract(acc.x, next.x, k2);
-                else
-                    d = op3_intersect(acc.x, next.x, k2);
-                float material = (op == OP_UNION && next.x < acc.x) ? next.y : acc.y;
-                acc = float2(d, material);
-            }
-        }
-        result = acc;
-    }
-    else
-    {
-        float2 stack[SDF_STACK];
-        int top = 0;
-        for (uint k = 1; k <= len; k++)
-        {
-            uint at = program + code[commands + bricks_half(code, data, list + k)];
-            uint op = code[at] & 0xffu;
-            if (op == OP_PRIM)
-            {
-                float2 s = sdf_primitive(code, at, p);
-                if (top < int(SDF_STACK))
-                    stack[top] = s;
-                top++;
-            }
-            else
-            {
-                float k2 = asfloat(code[at + 1]);
-                top--;
-                float2 b = stack[max(top, 0)];
-                float2 a = stack[max(top - 1, 0)];
-                float d;
-                if (op == OP_UNION)
-                    d = op3_union(a.x, b.x, k2);
-                else if (op == OP_SUBTRACT)
-                    d = op3_subtract(a.x, b.x, k2);
-                else
-                    d = op3_intersect(a.x, b.x, k2);
-                float material = (op == OP_UNION && b.x < a.x) ? b.y : a.y;
-                stack[max(top - 1, 0)] = float2(d, material);
-            }
-        }
-        result = top > 0 ? stack[0] : float2(1e9, 0.0);
-    }
-    // За полосой — оценка (brick_lists::clamp_band): снаружи полоса, внутри само число.
-    if (result.x >= reach)
-        return float2(reach, -1.0);
-    if (result.x <= -reach)
-        return float2(result.x, -1.0);
-    return result;
+    walk.listed = true;
+    walk.data = data;
+    walk.list = list;
+    walk.count = head & 0x7fffu; // старший бит (цепочка) шейдеру не нужен, см. SdfWalk
+    return false;
 }
 
-float2 sdf_bricks(uint* code, uint start, float3 p, float near)
+// Расстояние и материал объекта сцены с программой `len` слов с `start`: один примитив
+// напрямую, цепочка (`chain`, 7.6т) или машина со стеком; модель кирпичами (`bricks`,
+// С.0ж) — по размерам кирпичей, пока ответ — оценка ближе `near`. Единственное место,
+// где шейдер зовёт интерпретаторы программ: каждый вызов — своя копия кода.
+float2 sdf_object(uint* code, uint start, uint len, bool chain, bool bricks, float3 p, float near)
 {
-    uint count = code[start];
-    uint commands = start + code[start + 1];
-    uint program = start + code[start + 2];
-    float2 r = float2(1e9, -1.0);
-    for (uint l = 0; l < count; l++)
+    uint head = code[start];
+    // Объект из одного примитива (шар, коробка, пол — их большинство) считается
+    // напрямую: без стека машины, который видеокарта держит в медленной памяти (7.6в).
+    if (!bricks && len == PRIM_WORDS + (head >> 16) && (head & 0xff) == OP_PRIM)
+        return sdf_primitive(code, start, p);
+    SdfWalk walk = sdf_walk(start, len);
+    uint levels = 1;
+    if (bricks)
     {
-        r = bricks_level(code, start, start + BRICKS_HEADER_WORDS + l * BRICKS_LEVEL_WORDS, commands, program, p);
-        if (r.y >= 0.0 || r.x >= near)
+        levels = code[start];
+        walk.commands = start + code[start + 1];
+        walk.program = start + code[start + 2];
+    }
+    float2 r = float2(1e9, -1.0);
+    for (uint l = 0; l < levels; l++)
+    {
+        float reach = 0.0;
+        bool done = false;
+        if (bricks)
+            done = bricks_cell(code, start, start + BRICKS_HEADER_WORDS + l * BRICKS_LEVEL_WORDS, p, walk, reach, r);
+        if (!done)
+        {
+            // Список кирпича — машиной со стеком даже у цепочки: режим списка только у
+            // неё, второй такой режим (в sdf_chain) тоже удлинял сборку шейдеров.
+            r = (chain && !bricks) ? sdf_chain(code, start, len, p) : sdf_program(code, walk, p);
+            // За полосой — оценка (brick_lists::clamp_band): снаружи полоса, внутри само число.
+            if (bricks && r.x >= reach)
+                r = float2(reach, -1.0);
+            else if (bricks && r.x <= -reach)
+                r.y = -1.0;
+        }
+        if (!bricks || r.y >= 0.0 || r.x >= near)
             break;
     }
     return r;

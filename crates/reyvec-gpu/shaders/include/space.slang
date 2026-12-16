@@ -344,20 +344,10 @@ float2 scene_walk<let PICK : int>(float3 p, float near, bool proxies, bool plane
         count_form();
         uint start = pc.scene[w];
         uint len = min(pc.scene[w + 1], MAX_PROGRAM_WORDS);
-        // Объект из одного примитива (шар, коробка, пол — их большинство) считается
-        // напрямую: без стека машины, который видеокарта держит в медленной памяти (7.6в).
-        float2 s;
-        uint head = pc.scene[start];
-        if ((flags & OBJECT_BRICKS) != 0)
-            // Тени и углы (proxies) считают полутень по настоящему расстоянию до `near`;
-            // лучу глаза хватает оценки за полосой мелких кирпичей.
-            s = sdf_bricks(pc.scene, start, p, proxies ? near : 0.0);
-        else if (len == PRIM_WORDS + (head >> 16) && (head & 0xff) == OP_PRIM)
-            s = sdf_primitive(pc.scene, start, p);
-        else if ((flags & OBJECT_CHAIN) != 0)
-            s = sdf_chain(pc.scene, start, len, p);
-        else
-            s = sdf_program(pc.scene, start, len, p);
+        // Модель кирпичами: тени и углы (proxies) считают полутень по настоящему расстоянию
+        // до `near`; лучу глаза хватает оценки за полосой мелких кирпичей.
+        float2 s = sdf_object(pc.scene, start, len, (flags & OBJECT_CHAIN) != 0,
+                              (flags & OBJECT_BRICKS) != 0, p, proxies ? near : 0.0);
         if (PICK != 0)
         {
             if (s.x < best.x)
