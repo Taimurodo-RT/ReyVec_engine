@@ -119,6 +119,25 @@ impl Scripts {
         self.screen_handler(script.0, kind, key).is_some()
     }
 
+    /// Все обработчики скрипта экрана: вид (`click`, `open`…) и имя, по порядку вида и
+    /// имени. Для проверки имён против блоков `.id(…)` (ЛЭ.7).
+    pub fn screen_handlers(&self, script: ScriptId) -> Vec<(&'static str, String)> {
+        let Some(t) = self.files.get(script.0).and_then(|f| f.handlers.as_ref()) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for kind in SCREEN_HANDLERS {
+            let Ok(by_key) = t.raw_get::<Table>(*kind) else {
+                continue;
+            };
+            for (key, _) in by_key.pairs::<String, Function>().flatten() {
+                out.push((*kind, key));
+            }
+        }
+        out.sort();
+        out
+    }
+
     fn screen_handler(&self, file: usize, kind: &str, key: &str) -> Option<Function> {
         let t = self.files.get(file)?.handlers.as_ref()?;
         let by_key: Table = t.raw_get(kind).ok()?;

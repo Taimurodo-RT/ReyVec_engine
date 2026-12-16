@@ -1262,7 +1262,7 @@ fn meaning(pos: Pos, message: impl Into<String>) -> UiError {
 }
 
 /// Самое похожее имя из списка, если оно правда похоже: для подсказки при опечатке.
-pub(crate) fn suggest<'a>(word: &str, known: &[&'a str]) -> Option<&'a str> {
+pub fn suggest<'a>(word: &str, known: &[&'a str]) -> Option<&'a str> {
     let distance = |a: &str, b: &str| {
         let a: Vec<char> = a.to_lowercase().chars().collect();
         let b: Vec<char> = b.to_lowercase().chars().collect();

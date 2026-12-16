@@ -48,6 +48,7 @@ struct Logic {
     sink: CommandSink,
     /// Путь из `script(…)`, как написан в файле.
     path: String,
+    id: ScriptId,
 }
 
 impl Logic {
@@ -63,6 +64,7 @@ impl Logic {
             actor,
             sink,
             path: path.to_owned(),
+            id,
         }
     }
 }
@@ -98,6 +100,21 @@ impl ScreenHost {
             .as_ref()
             .map(|l| l.scripts.errors())
             .unwrap_or_default()
+    }
+
+    /// Проверка имён (ЛЭ.7): обработчики `ui.on_*` скрипта против экранов и блоков
+    /// `.id(…)` файла. Строки «путь скрипта: что не так»; нет скрипта — пусто.
+    pub fn name_problems(&self) -> Vec<String> {
+        let Some(l) = &self.logic else {
+            return Vec::new();
+        };
+        let handlers = l.scripts.screen_handlers(l.id);
+        self.ui
+            .facts()
+            .check_handlers(&handlers)
+            .into_iter()
+            .map(|m| format!("{}: {m}", l.path))
+            .collect()
     }
 
     /// Скрипт экрана для проверок и подсказок (обработчики, функции).

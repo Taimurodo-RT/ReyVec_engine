@@ -150,3 +150,27 @@ fn a_rebuilt_screen_keeps_screen_values() {
     ));
     assert!(h.has_logic());
 }
+
+/// ЛЭ.7: в правильном скрипте ошибок имён нет; опечатка в `ui.on_click` видна строкой с
+/// путём скрипта и подсказкой.
+#[test]
+fn handler_names_are_checked() {
+    let h = host();
+    assert!(h.name_problems().is_empty(), "{:?}", h.name_problems());
+    let dir = project();
+    std::fs::write(
+        dir.join("scenes/scripts/ekrany/shop.luau"),
+        "ui.on_click(\"bye\", function() end)\nui.on_open(\"Shopp\", function() end)\n",
+    )
+    .unwrap();
+    let h = ScreenHost::new(UiScreen::parse(RUI).unwrap(), &dir);
+    let p = h.name_problems();
+    assert_eq!(p.len(), 2, "{p:?}");
+    assert!(
+        p.iter()
+            .all(|m| m.starts_with("scenes/scripts/ekrany/shop.luau: ")),
+        "{p:?}"
+    );
+    assert!(p.iter().any(|m| m.contains("Может, buy?")), "{p:?}");
+    assert!(p.iter().any(|m| m.contains("Может, Shop?")), "{p:?}");
+}

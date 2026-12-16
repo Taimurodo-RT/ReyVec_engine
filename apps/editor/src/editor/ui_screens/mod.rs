@@ -738,6 +738,36 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// ЛЭ.7: `ui.on_click` с именем, которого нет у блоков, — в «Отладчике экрана» с
+    /// подсказкой; правка скрипта видна без перечитывания экрана.
+    #[test]
+    fn handler_names_show_in_the_debugger() {
+        let dir = std::env::temp_dir().join(format!("reyvec-ui-handlers-{}", std::process::id()));
+        let ui_dir = dir.join("ui");
+        std::fs::create_dir_all(&ui_dir).unwrap();
+        std::fs::write(
+            ui_dir.join("main.rui"),
+            "head { script(\"ui/main.luau\") }\nscreen Main {\n    Button(\"Купить\").id(buy)\n}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            ui_dir.join("main.luau"),
+            "ui.on_click(\"bye\", function() end)\n",
+        )
+        .unwrap();
+        let mut s = UiScreens::default();
+        s.sync(Some(&dir));
+        s.open_file("main.rui");
+        let texts: Vec<String> = s.problems().into_iter().map(|p| p.text).collect();
+        assert!(
+            texts
+                .iter()
+                .any(|t| t.contains("Скрипт ui/main.luau") && t.contains("Может, buy?")),
+            "{texts:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Вставка блока без новых букв не гонит атлас букв на видеокарту заново (Роман,
     /// 2026-12-07: «при добавлении кнопки в экран кадры падают»). Загрузка атласа ждёт
     /// видеокарту — это и был рывок; новая буква атлас, конечно, меняет.
