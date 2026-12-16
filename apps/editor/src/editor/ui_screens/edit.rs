@@ -288,7 +288,7 @@ impl UiScreens {
             "Icon" => {
                 let mut edits = vec![Edit::First(quoted)];
                 if let Some(l) = look {
-                    edits.push(Edit::Set("font", reyvec_ui::edit::number(l.size.round())));
+                    edits.push(Edit::Set("size", reyvec_ui::edit::number(l.size.round())));
                     let file = name.starts_with(crate::editor::icon_collection::PREFIX)
                         || screen_icon_file(Some(open.dir.as_path()), name);
                     if !file {

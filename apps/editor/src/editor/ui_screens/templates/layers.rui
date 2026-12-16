@@ -14,7 +14,7 @@ style plate {
 screen Hud {
     Layer("Полоса игры") {
         Row(spacing: 12, align: center) {
-            Text("Здоровье").font(20)
+            Text("Здоровье").text_size(20)
             Bar(game.hero.hp / game.hero.hp_max)
                 .size(260, 16)
                 .background(#00000099)
@@ -30,7 +30,7 @@ screen Hud {
     .padding(24)
     Layer("Подсказки") {
         Text("Подойдите к двери и нажмите E")
-            .font(22)
+            .text_size(22)
             .class(plate)
             .align(bottom)
     }
@@ -39,8 +39,8 @@ screen Hud {
     Layer("Сумка") {
         Rect().background(#00000099)
         Column(spacing: 16) {
-            Text("Сумка").font(32)
-            Text("Пока пусто").font(20).opacity(0.7)
+            Text("Сумка").text_size(32)
+            Text("Пока пусто").text_size(20).opacity(0.7)
             Button("Закрыть").toggle($screen.bag)
         }
         .class(plate)

@@ -10,12 +10,12 @@ style panel {
     .shadow(#000000A0, 40, y: 12)
     .color(#E8ECF2)
 }
-style title { .font(48).color(#F5A54A) }
+style title { .text_size(48).color(#F5A54A) }
 style Button {
     .padding(12, 24)
     .background(#262B36)
     .radius(10)
-    .font(24)
+    .text_size(24)
     .transition(0.12)
     .hover { .background(#343B4A).color(#F5A54A) }
     .focus { .border(#F5A54A, 2) }
@@ -39,7 +39,7 @@ screen Pause {
 screen Confirm {
     Rect().size(100%, 100%).background(#00000096)
     Column(spacing: 18, align: stretch) {
-        Text("Выйти в главное меню?").font(30)
+        Text("Выйти в главное меню?").text_size(30)
         Text("Несохранённое пропадёт").color(#9AA3B5)
         Row(spacing: 12) {
             Button("Выйти") { log("в меню") }.color(#E5484D)

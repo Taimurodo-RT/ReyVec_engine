@@ -28,7 +28,7 @@ screen Main {
     .anchor(left)
 
     Text("ReyVec").class(corner).anchor(bottom_right, margin: 24)
-}.layer(menu)
+}.tier(menu)
 
 screen Settings {
     Rect().size(100%, 100%).class(backdrop)
@@ -87,7 +87,7 @@ screen Settings {
     .width(620)
     .anchor(center)
     .enter(right, 0.3)
-}.layer(menu)
+}.tier(menu)
 
 // Авторы — те же титры, что после последнего уровня (games/demo/ui/hud.rui).
 screen Credits {
@@ -107,4 +107,4 @@ screen Credits {
     .anchor(center)
     .spacing(10)
     .enter(bottom, 0.4)
-}.layer(menu)
+}.tier(menu)

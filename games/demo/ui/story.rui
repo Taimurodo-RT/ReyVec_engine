@@ -47,7 +47,7 @@ screen Say {
                         .when(story.say.waiting == false) { .opacity(0.4) }
                 }
                 // Ошибка разговора (нет карточки, сломан скрипт) — чтобы её было видно.
-                Text("\(story.problem)").font(16).color(var(danger))
+                Text("\(story.problem)").text_size(16).color(var(danger))
                     .visible(story.problem != "")
             }
             .width(970)
@@ -65,11 +65,11 @@ screen History {
             Column(spacing: 8, align: stretch) {
                 for said in story.history {
                     Row(spacing: 8) {
-                        Text("\(said.name):").font(20).color(var(ember))
+                        Text("\(said.name):").text_size(20).color(var(ember))
                             .visible(said.chosen == false)
-                        Text("—").font(20).color(var(muted))
+                        Text("—").text_size(20).color(var(muted))
                             .visible(said.chosen)
-                        Text("\(said.text)").font(20).color(var(text))
+                        Text("\(said.text)").text_size(20).color(var(text))
                             .when(said.chosen) { .color(var(muted)) }
                     }
                 }
@@ -85,9 +85,9 @@ screen History {
 screen Bubble {
     if story.talking == true {
         Column(spacing: 2, align: start) {
-            Text("\(story.say.name)").font(16).weight(bold).color(#A0601E)
+            Text("\(story.say.name)").text_size(16).weight(bold).color(#A0601E)
                 .visible(story.say.name != "")
-            Text("\(story.say.shown)").alt("\(story.say.name) \(story.say.text)").announce().font(18).color(#1B1E24)
+            Text("\(story.say.shown)").alt("\(story.say.name) \(story.say.text)").announce().text_size(18).color(#1B1E24)
         }
         .padding(10, 14)
         .background(#F2EEE4)
@@ -100,7 +100,7 @@ screen Bubble {
 // Голос за кадром: только текст, как субтитр.
 screen Voiceover {
     if story.talking == true {
-        Text("\(story.say.shown)").alt("\(story.say.name) \(story.say.text)").announce().font(24).color(var(text))
+        Text("\(story.say.shown)").alt("\(story.say.name) \(story.say.text)").announce().text_size(24).color(var(text))
             .padding(8, 18)
             .background(#000000A8)
             .radius(6)

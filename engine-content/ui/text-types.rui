@@ -1,9 +1,9 @@
 // Типы текста (как H1, H2, p в вебе): Text("…").look(h1). Движок держит их всегда, слабее
 // всего остального: тема или файл стилей задают свои — style Text.h1 { … } — и они
 // сильнее этих. Размеры — пиксели экрана высотой 1080.
-style Text.h1 { .font(64) .weight(bold) .line_height(1.15) }
-style Text.h2 { .font(48) .weight(bold) .line_height(1.2) }
-style Text.h3 { .font(36) .weight(600) .line_height(1.25) }
-style Text.p { .font(26) .line_height(1.4) }
-style Text.small { .font(20) .line_height(1.35) }
-style Text.caption { .font(16) .opacity(0.7) .letter_spacing(0.5) }
+style Text.h1 { .text_size(64) .weight(bold) .line_height(1.15) }
+style Text.h2 { .text_size(48) .weight(bold) .line_height(1.2) }
+style Text.h3 { .text_size(36) .weight(600) .line_height(1.25) }
+style Text.p { .text_size(26) .line_height(1.4) }
+style Text.small { .text_size(20) .line_height(1.35) }
+style Text.caption { .text_size(16) .opacity(0.7) .letter_spacing(0.5) }

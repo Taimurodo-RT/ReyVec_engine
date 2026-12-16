@@ -2503,7 +2503,8 @@ fn data_schema(engine: &Path, own: Option<&Path>) -> (Schema, Option<String>) {
     (out, bad)
 }
 
-/// Пути данных экрана `file`, которых нет в схеме: строки «где: что» для панели F1.
+/// Пути данных экрана `file`, которых нет в схеме, и старые слова языка: строки
+/// «где: что» для панели F1.
 fn data_problems(screen: &UiScreen, engine: &Path, own: Option<&Path>, file: &str) -> Vec<String> {
     let (schema, bad) = data_schema(engine, own);
     bad.into_iter()
@@ -2512,6 +2513,14 @@ fn data_problems(screen: &UiScreen, engine: &Path, own: Option<&Path>, file: &st
                 .data_problems(&schema)
                 .into_iter()
                 .map(|(pos, m)| format!("ui/{file}, строка {}: {m}", pos.line)),
+        )
+        // Старые слова языка (Ст.6): экран работает, но файл стоит открыть в редакторе —
+        // он перепишет их по-новому.
+        .chain(
+            screen
+                .old_word_problems()
+                .into_iter()
+                .map(|m| format!("ui/{file}: {m}")),
         )
         .collect()
 }
@@ -2676,8 +2685,8 @@ fn error_screen(message: &str) -> String {
     format!(
         "screen Error {{\n\
          Column(spacing: 8) {{\n\
-         Text(\"Ошибка в файлах интерфейса (папка ui)\").font(22).color(#FFB4B4)\n\
-         Text(\"{}\").font(20)\n\
+         Text(\"Ошибка в файлах интерфейса (папка ui)\").text_size(22).color(#FFB4B4)\n\
+         Text(\"{}\").text_size(20)\n\
          }}\n\
          .padding(16, 24).background(#3A1418F0).radius(10).border(#E5484D, 2)\n\
          .anchor(top, margin: 24)\n\
@@ -3901,6 +3910,13 @@ mod tests {
         );
         assert!(
             !problems.iter().any(|p| p.contains("wheat")),
+            "{problems:?}"
+        );
+        // `layer Hud` — старое слово (Ст.6): экран работает, F1 подсказывает новое.
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.contains("строка 1") && p.contains("overlay Имя")),
             "{problems:?}"
         );
         let _ = std::fs::remove_dir_all(&project);

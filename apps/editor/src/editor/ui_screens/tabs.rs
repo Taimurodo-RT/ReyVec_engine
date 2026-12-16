@@ -244,6 +244,49 @@ impl UiScreens {
             free_drag: None,
         });
         self.reload();
+        self.modernize_open();
+    }
+
+    /// Старые слова языка (Ст.6: `.font(30)`, `layer Hud`, `.layer(menu)`) в файле
+    /// открытой вкладки и в подключённых к нему файлах — переписать по-новому. Экран от
+    /// этого не меняется; заметка вкладки говорит, сколько слов заменено. Делается при
+    /// открытии вкладки, а не на каждое перечитывание: текст, который сейчас печатают,
+    /// не трогается.
+    pub(super) fn modernize_open(&mut self) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let mut files = vec![Self::path_of(open)];
+        if let Some(s) = &open.screen {
+            files.extend(s.files().iter().cloned());
+        }
+        let mut n = 0;
+        for f in files {
+            let rui = f
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| matches!(e, "rui" | "ruit" | "ruis"));
+            if !rui {
+                continue;
+            }
+            let Ok(src) = std::fs::read_to_string(&f) else {
+                continue;
+            };
+            if let Some((out, k)) = reyvec_ui::lexicon::modernize(&src)
+                && crate::editor::disk::write(&f, out).is_ok()
+            {
+                n += k;
+            }
+        }
+        if n == 0 {
+            return;
+        }
+        self.reload();
+        if let Some(o) = self.open.as_mut() {
+            o.note = Some(format!(
+                "Обновил старые слова языка в файле ({n}): .font(30) → .text_size(30), layer → overlay, .layer(…) → .tier(…)"
+            ));
+        }
     }
 
     /// Закрыть вкладку `id`: видимой становится соседняя.

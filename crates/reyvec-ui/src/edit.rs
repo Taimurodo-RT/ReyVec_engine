@@ -58,7 +58,7 @@ pub fn block_at(src: &str, line: u32, column: u32) -> Option<BlockSource> {
     let kind = src[start..name_end].to_owned();
     let mut at = name_end;
     // `screen Main { … }`: после слова — имя экрана, потом дети.
-    if kind == "screen" || kind == "layer" {
+    if kind == "screen" || kind == "overlay" || kind == "layer" {
         let p = s.skip_space(at);
         at = s.ident(p)?;
     }
@@ -957,7 +957,7 @@ fn not_found() -> String {
 }
 
 /// Байт строки `line` и столбца `column` (с единицы; столбец — в буквах).
-fn offset(src: &str, line: u32, column: u32) -> Option<usize> {
+pub(crate) fn offset(src: &str, line: u32, column: u32) -> Option<usize> {
     let mut at = 0;
     for _ in 1..line {
         at += src[at..].find('\n')? + 1;

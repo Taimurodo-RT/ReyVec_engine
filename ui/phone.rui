@@ -29,20 +29,20 @@ style Button {
     .radius(var(radius) * 2)
     .background(var(button))
     .border(var(line), 1)
-    .font(30)
+    .text_size(30)
     .hover { .background(var(button_hover)).color(var(accent)) }
 }
 
 screen Phone {
     Column(spacing: 18, align: stretch) {
         Row(spacing: 8) {
-            Text("ReyVec Mobile").font(22).color(var(muted))
+            Text("ReyVec Mobile").text_size(22).color(var(muted))
             Spacer()
-            Text("87 %").font(22).color(var(muted))
+            Text("87 %").text_size(22).color(var(muted))
         }
         Rect().height(40)
-        Text("12:30").font(150).align(center)
-        Text("воскресенье, 29 ноября").font(28).color(var(muted)).align(center)
+        Text("12:30").text_size(150).align(center)
+        Text("воскресенье, 29 ноября").text_size(28).color(var(muted)).align(center)
         Spacer()
         Row(spacing: 24, justify: center) {
             Rect().class(app)
@@ -65,8 +65,8 @@ screen Phone {
 screen Call {
     Column(spacing: 18, align: stretch) {
         Rect().height(120)
-        Text("Звоним…").font(30).color(var(muted)).align(center)
-        Text("Кузнец Борис").font(64).align(center)
+        Text("Звоним…").text_size(30).color(var(muted)).align(center)
+        Text("Кузнец Борис").text_size(64).align(center)
         Spacer()
         Button("Положить трубку") { back() }.background(#B3362C)
         Rect().height(20)
@@ -78,7 +78,7 @@ screen Call {
 // Карта: пока просто клетки цехов.
 screen Map {
     Column(spacing: 18, align: stretch) {
-        Text("Карта кузницы").font(40)
+        Text("Карта кузницы").text_size(40)
         Row(spacing: 12, justify: center) {
             Rect().class(app)
             Rect().class(app)

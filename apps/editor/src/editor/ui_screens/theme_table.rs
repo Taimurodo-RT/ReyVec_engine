@@ -23,7 +23,7 @@ pub(super) fn is_theme_file(path: &Path) -> bool {
         Some("ruit") => true,
         Some("rui") => std::fs::read_to_string(path).is_ok_and(|t| {
             let starts = |w: &str| t.lines().any(|l| l.trim_start().starts_with(w));
-            starts("theme ") && !starts("screen ") && !starts("layer ")
+            starts("theme ") && !starts("screen ") && !starts("overlay ") && !starts("layer ")
         }),
         _ => false,
     }
@@ -33,10 +33,13 @@ pub(super) fn is_theme_file(path: &Path) -> bool {
 /// подпись слева. Состояния: обычное и выключенное рядом, наведение — мышью.
 pub(super) fn table_text(file: &str) -> String {
     let rows: [(&str, &str); PLAIN_ROWS] = [
-        ("Текст", r#"Text("Обычный текст") Text("Крупный").font(36)"#),
+        (
+            "Текст",
+            r#"Text("Обычный текст") Text("Крупный").text_size(36)"#,
+        ),
         (
             "Значок",
-            r#"Icon("star") Icon("heart").font(36) Button { Icon("settings") }"#,
+            r#"Icon("star") Icon("heart").size(36) Button { Icon("settings") }"#,
         ),
         (
             "Кнопка",
@@ -82,7 +85,7 @@ pub(super) fn table_text(file: &str) -> String {
                 block.to_owned()
             };
             s.push_str(&format!(
-                " Column(spacing: 6, align: center) {{ {block} Text(\"{label}\").font(16).opacity(0.5) }}"
+                " Column(spacing: 6, align: center) {{ {block} Text(\"{label}\").text_size(16).opacity(0.5) }}"
             ));
         }
         s.push_str(" }\n");

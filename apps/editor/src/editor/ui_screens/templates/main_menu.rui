@@ -11,13 +11,13 @@ style panel {
     .shadow(#000000A0, 48, y: 16)
     .color(#E8ECF2)
 }
-style title { .font(56).color(#F5A54A) }
-style hint { .font(18).color(#9AA3B5) }
+style title { .text_size(56).color(#F5A54A) }
+style hint { .text_size(18).color(#9AA3B5) }
 style Button {
     .padding(14, 28)
     .background(#262B36)
     .radius(10)
-    .font(26)
+    .text_size(26)
     .transition(0.12)
     .hover { .background(#343B4A).color(#F5A54A).glow(#F5A54A55, 12) }
     .pressed { .background(#1C2028) }

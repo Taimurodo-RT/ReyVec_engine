@@ -158,13 +158,13 @@ pub(super) fn move_into_ui(project: &Path, rel: &Path) -> String {
     done.report()
 }
 
-/// В файле есть экран или слой (`screen Имя {`, `layer Имя {`), а не только стили или
-/// тема.
+/// В файле есть экран (`screen Имя {`, `overlay Имя {`, старое `layer Имя {`), а не
+/// только стили или тема.
 pub(super) fn has_screen(path: &Path) -> bool {
     std::fs::read_to_string(path).is_ok_and(|t| {
         t.lines().any(|l| {
             let l = l.trim_start();
-            l.starts_with("screen ") || l.starts_with("layer ")
+            l.starts_with("screen ") || l.starts_with("overlay ") || l.starts_with("layer ")
         })
     })
 }
@@ -398,6 +398,7 @@ pub(super) fn screen_names(path: &Path) -> Vec<String> {
             let l = l.trim_start();
             let rest = l
                 .strip_prefix("screen ")
+                .or_else(|| l.strip_prefix("overlay "))
                 .or_else(|| l.strip_prefix("layer "))?;
             let name: String = rest
                 .trim_start()

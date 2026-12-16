@@ -17,33 +17,33 @@ style hud {
 
 // Платформер (демо Дм.5): сердца, монеты, ключи.
 style heart {
-    .font(30)
+    .text_size(30)
     .color(var(health))
 }
 
 style heart_lost {
-    .font(30)
+    .text_size(30)
     .color(var(heart_lost))
 }
 
 style coin_icon {
-    .font(24)
+    .text_size(24)
     .color(var(coin))
 }
 
 style key_icon {
-    .font(24)
+    .text_size(24)
     .color(var(key))
 }
 
 style counter {
-    .font(22)
+    .text_size(22)
     .weight(bold)
     .color(#FFFFFF)
 }
 
 style label {
-    .font(18)
+    .text_size(18)
     .color(var(text))
 }
 
@@ -56,20 +56,20 @@ style Bar.health {
 
 // «Все монеты!» на экране «Уровень пройден» (Дм.8х).
 style all_coins {
-    .font(22)
+    .text_size(22)
     .weight(bold)
     .color(var(coin))
 }
 
 // Подсказка таблички (Дм.8с).
 style hint_text {
-    .font(22)
+    .text_size(22)
     .color(#FFFFFF)
 }
 
 // Хозяин уровня (Дм.8): имя и большая полоска сверху.
 style boss_name {
-    .font(20)
+    .text_size(20)
     .weight(bold)
     .color(#FFFFFF)
 }
@@ -92,13 +92,13 @@ style Bar.plate {
 }
 
 style plate_text {
-    .font(14)
+    .text_size(14)
     .color(var(text))
 }
 
 // Значки над станками в 3D (И.9б).
 style machine_alert {
-    .font(13)
+    .text_size(13)
     .color(#FFFFFF)
     .padding(2, 8)
     .radius(8)
@@ -123,18 +123,18 @@ style end_card {
 }
 
 style end_title {
-    .font(48)
+    .text_size(48)
     .weight(bold)
     .color(#FFFFFF)
 }
 
 style end_name {
-    .font(24)
+    .text_size(24)
     .color(var(muted))
 }
 
 style end_icon {
-    .font(64)
+    .text_size(64)
     .color(var(health))
 }
 
@@ -143,7 +143,7 @@ style Button {
     .background(var(accent))
     .color(#1A1206)
     .radius(14)
-    .font(24)
+    .text_size(24)
     .weight(bold)
     .transition(0.12)
     .hover    { .scale(1.05) }
@@ -159,8 +159,8 @@ style Button.quiet {
 
 // Титры (Дм.5): ночное небо, крупное название, роли бледнее имён.
 style credits_backdrop { .background(gradient(#0B1A12F0, #020604FA)) }
-style credits_title { .font(64) .weight(bold) .color(var(coin)) }
-style credits_line  { .font(24) .color(var(muted)) }
-style credits_role  { .font(22) .color(var(muted)) }
-style credits_name  { .font(34) .color(var(text)) }
-style credits_thanks { .font(40) .weight(bold) .color(var(accent)) }
+style credits_title { .text_size(64) .weight(bold) .color(var(coin)) }
+style credits_line  { .text_size(24) .color(var(muted)) }
+style credits_role  { .text_size(22) .color(var(muted)) }
+style credits_name  { .text_size(34) .color(var(text)) }
+style credits_thanks { .text_size(40) .weight(bold) .color(var(accent)) }

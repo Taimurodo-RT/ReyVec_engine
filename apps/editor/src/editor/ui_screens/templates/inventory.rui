@@ -21,7 +21,7 @@ style Button {
     .padding(10, 22)
     .background(#262B36)
     .radius(10)
-    .font(22)
+    .text_size(22)
     .hover { .background(#343B4A) }
     .focus { .border(#F5A54A, 2) }
 }
@@ -29,7 +29,7 @@ style Button {
 screen Inventory {
     Column(spacing: 16, align: stretch) {
         Row(align: center) {
-            Text("Сумка").font(44).color(#F5A54A)
+            Text("Сумка").text_size(44).color(#F5A54A)
             Spacer()
             Text("\(game.bag.count) предм.").color(#9AA3B5)
         }
@@ -37,8 +37,8 @@ screen Inventory {
             Grid(columns: 5, spacing: 10) {
                 for item in game.bag {
                     Column(spacing: 4, align: center) {
-                        Text("\(item.name)").font(18)
-                        Text("×\(item.count)").font(22).color(#F5A54A)
+                        Text("\(item.name)").text_size(18)
+                        Text("×\(item.count)").text_size(22).color(#F5A54A)
                     }
                     .class(cell)
                 }

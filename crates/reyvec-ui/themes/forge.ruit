@@ -54,7 +54,7 @@ theme Forge {
         .background(var(button))
         .radius(var(radius))
         .border(var(outline_variant), 1)
-        .font(var(font))
+        .text_size(var(font))
         .color(var(text))
         .transition(var(motion_short_3))
         .hover    { .color(var(accent)) .glow(var(glow), 14) }
@@ -108,7 +108,7 @@ theme Forge {
         .background(var(field))
         .radius(var(radius))
         .border(var(outline_variant), 1)
-        .font(var(font))
+        .text_size(var(font))
         .color(var(text))
         .hover { .border(var(outline), 1) }
         .focus { .border(var(accent), 2) }

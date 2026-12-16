@@ -47,8 +47,8 @@ screen Say {
         Column(spacing: 4, align: start) {
             for line in story.heard {
                 Row(spacing: 6) {
-                    Text("\(line.name):").font(18).color(var(accent)).color(line.color)
-                    Text("\(line.text)").font(18).color(var(text))
+                    Text("\(line.name):").text_size(18).color(var(accent)).color(line.color)
+                    Text("\(line.text)").text_size(18).color(var(text))
                 }
             }
         }
@@ -62,20 +62,20 @@ screen Say {
     // Журнал заданий: клавиша J или кнопка «Журнал».
     if story.journal == true {
         Column(spacing: 8, align: stretch) {
-            Text("Журнал").font(24).color(var(text))
+            Text("Журнал").text_size(24).color(var(text))
             if story.quests.count == 0 {
-                Text("Заданий пока нет.").font(18).color(var(muted))
+                Text("Заданий пока нет.").text_size(18).color(var(muted))
             }
             for quest in story.quests {
                 Column(spacing: 2, align: start) {
-                    Text("\(quest.title)").font(20).color(var(text))
+                    Text("\(quest.title)").text_size(20).color(var(text))
                         .when(quest.status == "done") { .color(#78C878) }
                         .when(quest.status == "failed") { .color(var(danger)) }
-                    Text("\(quest.text)").font(17).color(var(text))
+                    Text("\(quest.text)").text_size(17).color(var(text))
                         .visible(quest.text != "")
                     for goal in quest.goals {
                         Text("• \(goal.text): \(goal.done) из \(goal.need)")
-                            .font(16).color(var(muted))
+                            .text_size(16).color(var(muted))
                     }
                 }
             }
@@ -92,9 +92,9 @@ screen Say {
     if story.talking == true {
         Column(spacing: 8, align: stretch) {
             // Цвет имени — цвет персонажа из «Сюжета»; своего нет — цвет темы.
-            Text("\(story.say.name)").font(20).color(var(accent)).color(story.say.color)
+            Text("\(story.say.name)").text_size(20).color(var(accent)).color(story.say.color)
                 .visible(story.say.name != "")
-            Text("\(story.say.shown)").alt("\(story.say.name) \(story.say.text)").announce().font(22).color(var(text))
+            Text("\(story.say.shown)").alt("\(story.say.name) \(story.say.text)").announce().text_size(22).color(var(text))
             Rect().height(4)
             for choice in story.choices {
                 Button("\(choice.index + 1). \(choice.text)") { story_choose(choice.index) }
@@ -121,7 +121,7 @@ screen Say {
                     .when(story.say.waiting == false) { .opacity(0.4) }
             }
             // Ошибка разговора (нет карточки, сломан скрипт) — чтобы её было видно.
-            Text("\(story.problem)").font(14).color(var(danger))
+            Text("\(story.problem)").text_size(14).color(var(danger))
                 .visible(story.problem != "")
         }
         .width(760)
@@ -137,16 +137,16 @@ screen History {
     Rect().size(100%, 100%).background(#00000096)
 
     Column(spacing: 10, align: stretch) {
-        Text("История").font(24).color(var(text))
+        Text("История").text_size(24).color(var(text))
         Scroll {
             Column(spacing: 6, align: stretch) {
                 for said in story.history {
                     Row(spacing: 8) {
-                        Text("\(said.name):").font(18).color(var(accent))
+                        Text("\(said.name):").text_size(18).color(var(accent))
                             .visible(said.chosen == false)
-                        Text("—").font(18).color(var(muted))
+                        Text("—").text_size(18).color(var(muted))
                             .visible(said.chosen)
-                        Text("\(said.text)").font(18).color(var(text))
+                        Text("\(said.text)").text_size(18).color(var(text))
                             .when(said.chosen) { .color(var(muted)) }
                     }
                 }
@@ -169,9 +169,9 @@ screen History {
 screen Bubble {
     if story.talking == true {
         Column(spacing: 2, align: start) {
-            Text("\(story.say.name)").font(16).color(var(accent)).color(story.say.color)
+            Text("\(story.say.name)").text_size(16).color(var(accent)).color(story.say.color)
                 .visible(story.say.name != "")
-            Text("\(story.say.shown)").alt("\(story.say.name) \(story.say.text)").announce().font(18).color(#1B1E24)
+            Text("\(story.say.shown)").alt("\(story.say.name) \(story.say.text)").announce().text_size(18).color(#1B1E24)
         }
         .padding(10, 14)
         .background(#F2F0EA)
@@ -184,7 +184,7 @@ screen Bubble {
 // Голос за кадром (вид «за кадром»): только текст, как субтитр, без имени и кнопок.
 screen Voiceover {
     if story.talking == true {
-        Text("\(story.say.shown)").alt("\(story.say.name) \(story.say.text)").announce().font(22).color(var(text))
+        Text("\(story.say.shown)").alt("\(story.say.name) \(story.say.text)").announce().text_size(22).color(var(text))
             .padding(8, 16)
             .background(#000000A0)
             .radius(6)

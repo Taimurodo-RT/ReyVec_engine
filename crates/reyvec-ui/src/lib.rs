@@ -5,7 +5,7 @@
 //! ```text
 //! screen Demo {
 //!     Column(spacing: 16, align: center) {
-//!         Text("ReyVec").font(48)
+//!         Text("ReyVec").text_size(48)
 //!         Rect().size(240, 12).background(#7FD36B).radius(6)
 //!     }
 //!     .padding(32)
@@ -37,6 +37,7 @@ pub mod facts;
 pub mod fonts;
 pub mod image;
 pub mod lang;
+pub mod lexicon;
 pub mod model;
 pub mod piece;
 pub mod repeat;
@@ -559,6 +560,8 @@ const CARRY_START: f32 = 6.0;
 /// Экран из файла `.rui`, готовый к рисованию.
 pub struct UiScreen {
     decls: Vec<syntax::ScreenDecl>,
+    /// Старые слова языка в файле экрана и подключённых файлах (Ст.6).
+    old_words: Vec<lexicon::OldWord>,
     /// Элементы библиотеки, которые видит файл (Б.1): системные, свои, файла.
     pieces: piece::Pieces,
     styles: style::StyleSet,
@@ -575,7 +578,7 @@ pub struct UiScreen {
     /// Запасные шрифты (И.10б): из них берутся буквы, которых нет в шрифте текста.
     /// Библиотека текста новая при каждой сборке, шрифты добавляются в неё заново.
     fallback_fonts: Vec<std::sync::Arc<Vec<u8>>>,
-    /// Свои шрифты игры из `ui/fonts` (ТК.1): `.font(32, "Pixel")`.
+    /// Свои шрифты игры из `ui/fonts` (ТК.1): `.text_size(32).font("Pixel")`.
     project_fonts: Vec<std::sync::Arc<fonts::ProjectFont>>,
     /// Названия клавиш действий для `{key=…}` в текстах (ТК.5), их даёт игра.
     key_names: std::sync::Arc<std::collections::BTreeMap<String, String>>,
@@ -1442,6 +1445,7 @@ impl UiScreen {
     ) -> Result<Self, UiError> {
         let mut doc = syntax::parse_file(src, 0)?;
         let script = doc.script.take();
+        let mut old_words = std::mem::take(&mut doc.old_words);
         if doc.screens.is_empty() {
             return Err(UiError::Empty);
         }
@@ -1493,6 +1497,7 @@ impl UiScreen {
             let id = u16::try_from(names.len()).unwrap_or(u16::MAX);
             names.push(file.clone());
             let part = syntax::parse_file(&text, id)?;
+            old_words.extend(&part.old_words);
             let bad = |pos: Pos, what: &str| UiError::Meaning {
                 pos,
                 message: format!("{what} пишется в файле экрана, а это подключённый файл"),
@@ -1582,10 +1587,12 @@ impl UiScreen {
         };
         // Переменные библиотек `vars { }` — слабее всех: и темы, и `vars` файлов.
         let mut lib_vars: Vec<(String, syntax::Value, Pos)> = Vec::new();
+        let mut lib_old: Vec<lexicon::OldWord> = Vec::new();
         let mut add_lib = |text: &str, name: &str, pieces: &mut piece::Pieces| {
             let id = u16::try_from(names.len()).unwrap_or(u16::MAX);
             names.push(name.to_owned());
             let part = syntax::parse_file(text, id)?;
+            lib_old.extend(&part.old_words);
             if let Some(s) = part.screens.first() {
                 return Err(UiError::Meaning {
                     pos: s.pos,
@@ -1614,11 +1621,13 @@ impl UiScreen {
         clash(&doc.pieces)?;
         pieces.add(std::mem::take(&mut doc.pieces));
         styles.defaults.splice(0..0, lib_vars);
+        old_words.extend(lib_old);
         for d in &mut doc.screens {
             d.children = pieces.expand(&d.children)?;
         }
         let ui = Self {
             cost: cost::CostMeter::default(),
+            old_words,
             pieces,
             decls: doc.screens,
             styles,
@@ -2457,7 +2466,7 @@ impl UiScreen {
         )
     }
 
-    /// Слой экрана, который сейчас рисуется (МЭ.6): `.layer(…)` или по роли.
+    /// Слой экрана, который сейчас рисуется (МЭ.6): `.tier(…)` или по роли.
     pub fn layer(&self) -> model::Layer {
         self.screens
             .get(self.current)
@@ -3652,6 +3661,27 @@ impl UiScreen {
     /// место в файле экрана и что сказать. Пустая схема — проверки нет.
     pub fn data_problems(&self, schema: &schema::Schema) -> Vec<(Pos, String)> {
         schema.check_screens(&self.decls)
+    }
+
+    /// Старые слова языка (Ст.6) в файле экрана и подключённых файлах: работают, но
+    /// редактор перепишет их по-новому ([`lexicon::modernize`]).
+    pub fn old_words(&self) -> &[lexicon::OldWord] {
+        &self.old_words
+    }
+
+    /// Предупреждения о старых словах: имя файла (кроме самого экрана) и что поменять.
+    pub fn old_word_problems(&self) -> Vec<String> {
+        self.old_words
+            .iter()
+            .map(|w| match w.from.file {
+                0 => w.message(),
+                f => format!(
+                    "{}, {}",
+                    self.names.get(usize::from(f)).map_or("?", String::as_str),
+                    w.message()
+                ),
+            })
+            .collect()
     }
 
     /// Ошибка последнего пересчёта по данным игры: путь, которого игра не даёт, или
@@ -6000,7 +6030,7 @@ const CAP_FILL: f32 = 0.12;
 /// Файлов встроенных шрифтов в новой библиотеке текста: Inter обычный и полужирный.
 const BUILT_IN_FONT_FILES: usize = 2;
 
-/// Каждый свой шрифт текстов (`.font(32, "Pixel")`) есть: встроенный или в `ui/fonts`.
+/// Каждый свой шрифт текстов (`.font("Pixel")`) есть: встроенный или в `ui/fonts`.
 fn check_fonts(el: &Element, fonts: &[std::sync::Arc<fonts::ProjectFont>]) -> Result<(), UiError> {
     // Разметка текста (ТК.3): ошибка тега видна сразу. Текст из данных игры не
     // проверяется — ошибочный тег там остаётся текстом.
@@ -8366,9 +8396,9 @@ mod tests {
         ui.draw([1920.0, 1080.0]);
         assert_eq!(bg(el(&ui, &[0, 0])), [0, 255, 0], "раскрыто — open");
         let e = |src: &str| UiScreen::parse(src).err().unwrap().to_string();
-        assert!(e("screen S { }.layer(top)").contains("слой экрана — system, popup"));
+        assert!(e("screen S { }.layer(top)").contains("ярус экрана в стопке игры — system, popup"));
         assert!(e("screen S { Row { }.layer(menu) }").contains("только у экрана"));
-        assert!(e("screen S { }.layer(menu).layer(hud)").contains("один слой"));
+        assert!(e("screen S { }.layer(menu).layer(hud)").contains("один ярус"));
         // Окно затемняет мир под собой.
         let dialog = UiScreen::parse("screen Ask { Text(\"Выйти?\") }.layer(dialog)").unwrap();
         let scrim = dialog.screens[0].root.look.background.unwrap();
@@ -9326,7 +9356,7 @@ mod tests {
     fn state_mistakes_are_found_when_the_file_is_saved() {
         let e = |src: &str| UiScreen::parse(src).err().unwrap().to_string();
         let m = e("screen S { Button(\"a\").hover { .font(30) } }");
-        assert!(m.contains(".font в состоянии пока нельзя"), "{m}");
+        assert!(m.contains(".text_size в состоянии пока нельзя"), "{m}");
         let m = e("screen S { Button(\"a\").hover { .backgrund(#000000) } }");
         assert!(m.contains("Может, .background?"), "{m}");
         let m = e("screen S { Button(\"a\").hover }");

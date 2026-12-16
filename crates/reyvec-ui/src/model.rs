@@ -288,7 +288,7 @@ pub struct TextSpec {
     /// Толщина букв, 100–900 (`.weight(bold)`), и выравнивание строк (`.text_align`).
     pub weight: u16,
     pub align: TextAlign,
-    /// Свой шрифт (`.font(32, "Pixel")`, ТК.1); `None` — встроенный.
+    /// Свой шрифт (`.font("Pixel")`, ТК.1); `None` — встроенный.
     pub family: Option<crate::fonts::FontName>,
     /// Строки и буквы (ТК.4): интервалы, отступ, «не больше N строк», регистр, перенос.
     pub lines: TextLines,
@@ -984,12 +984,12 @@ pub struct Screen {
     /// Роль экрана для сюжета (МС.3): `screen Say { … }.role(say)` — этот экран
     /// показывает реплики с видом «окно»; своя роль — любое слово, `role(phone)`.
     pub role: Option<String>,
-    /// Слой экрана (МЭ.6): `.layer(menu)` или по роли.
+    /// Слой экрана (МЭ.6): `.tier(menu)` (старое слово `.layer`) или по роли.
     pub layer: Layer,
 }
 
 /// Слои экранов сверху вниз (МЭ.6, одна таблица с сюжетными): верхний первым получает
-/// клавиши и мышь. Слой задаёт `.layer(…)` у экрана; без него экран сюжетной роли — в
+/// клавиши и мышь. Слой задаёт `.tier(…)` у экрана; без него экран сюжетной роли — в
 /// `story` (пузырь `bubble` — в `world`), остальные — в `hud`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Layer {
@@ -1014,7 +1014,7 @@ pub enum Layer {
     World,
 }
 
-/// Слои по порядку сверху вниз и их слова для `.layer(…)`.
+/// Слои по порядку сверху вниз и их слова для `.tier(…)`.
 pub const LAYERS: [(Layer, &str); 9] = [
     (Layer::System, "system"),
     (Layer::Popup, "popup"),
@@ -1028,7 +1028,7 @@ pub const LAYERS: [(Layer, &str); 9] = [
 ];
 
 impl Layer {
-    /// Слово слоя, как в `.layer(…)`.
+    /// Слово слоя, как в `.tier(…)`.
     pub fn word(self) -> &'static str {
         LAYERS
             .iter()
@@ -1055,11 +1055,11 @@ impl Layer {
     }
 }
 
-/// Слой экрана из его модификаторов: `.layer(menu)`; без него — по роли.
+/// Слой экрана из его модификаторов: `.tier(menu)`; без него — по роли.
 pub(crate) fn layer_of(modifiers: &[Modifier], role: Option<&str>) -> Result<Layer, UiError> {
     let help = || {
         format!(
-            ".layer: слой экрана — {}; пишется после экрана: screen Pause {{ … }}.layer(menu)",
+            ".tier: ярус экрана в стопке игры — {}; пишется после экрана: screen Pause {{ … }}.tier(menu)",
             LAYERS
                 .iter()
                 .map(|(_, w)| *w)
@@ -1068,7 +1068,7 @@ pub(crate) fn layer_of(modifiers: &[Modifier], role: Option<&str>) -> Result<Lay
         )
     };
     let mut out = None;
-    for m in modifiers.iter().filter(|m| m.name == "layer") {
+    for m in modifiers.iter().filter(|m| m.name == "tier") {
         let layer = match &m.args[..] {
             [
                 Arg {
@@ -1084,7 +1084,7 @@ pub(crate) fn layer_of(modifiers: &[Modifier], role: Option<&str>) -> Result<Lay
             _ => return Err(meaning(m.pos, help())),
         };
         if out.is_some() {
-            return Err(meaning(m.pos, "у экрана один слой: .layer(…) уже есть"));
+            return Err(meaning(m.pos, "у экрана один ярус: .tier(…) уже есть"));
         }
         out = Some(layer);
     }
@@ -1172,6 +1172,7 @@ pub(crate) const MODIFIERS: &[&str] = &[
     "scale",
     "animation",
     "font",
+    "text_size",
     "color",
     "weight",
     "text_align",
@@ -1217,7 +1218,7 @@ pub(crate) const MODIFIERS: &[&str] = &[
     "open",
     "held",
     "drop_hover",
-    "layer",
+    "tier",
     "expand",
     "first",
     "last",
@@ -1423,7 +1424,7 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
                 | "var"
                 | "tone"
                 | "state_layer"
-                | "layer"
+                | "tier"
                 | "id"
                 | "drag"
                 | "drop"
@@ -2030,20 +2031,20 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
         }
         // У контейнера — для текстов внутри него (наследование, как в CSS).
         "font" => {
-            // `.font(32)`, `.font("Pixel")` или `.font(32, "Pixel")` (ТК.1).
-            count(1..=2)?;
-            let help = ".font(размер), .font(\"шрифт\") или .font(размер, \"шрифт\"): шрифт — Inter или файл из ui/fonts без окончания";
-            for a in &m.args {
-                match &a.value {
-                    Value::Text(t) if !t.trim().is_empty() => {
-                        el.family = Some(crate::fonts::intern(t.trim()));
-                    }
-                    _ if m.args.len() == 1 || std::ptr::eq(a, &m.args[0]) => {
-                        el.font = number(a, help)?.max(1.0);
-                    }
-                    _ => return Err(meaning(a.pos, help)),
+            // `.font("Pixel")` — только шрифт (Ст.6); размер — `.text_size(32)`. Старое
+            // `.font(32)` разбор уже перевёл в `.text_size(32)` ([`crate::lexicon`]).
+            count(1..=1)?;
+            let help = ".font(\"шрифт\"): Inter или файл из ui/fonts без окончания; размер букв — .text_size(32)";
+            match &m.args[0].value {
+                Value::Text(t) if !t.trim().is_empty() => {
+                    el.family = Some(crate::fonts::intern(t.trim()));
                 }
+                _ => return Err(meaning(m.args[0].pos, help)),
             }
+        }
+        "text_size" => {
+            count(1..=1)?;
+            el.font = number(&m.args[0], ".text_size(32): размер букв в пикселях")?.max(1.0);
         }
         "color" => {
             count(1..=1)?;
@@ -2686,7 +2687,7 @@ fn run(
             | "tone"
             | "state_layer"
             | "look"
-            | "layer"
+            | "tier"
             | crate::piece::MARK
     ) || BEHAVIOURS.contains(&m.name.as_str())
     {
@@ -2953,10 +2954,13 @@ fn check_states(m: &Modifier, el: &Element) -> Result<(), UiError> {
     let mut scratch: Option<Element> = None;
     for i in inner {
         match i.name.as_str() {
-            "font" => {
+            "text_size" | "font" => {
                 return Err(meaning(
                     i.pos,
-                    ".font в состоянии пока нельзя: размер текста раскладывается заранее. Цвет (.color) — можно",
+                    format!(
+                        ".{} в состоянии пока нельзя: текст раскладывается заранее. Цвет (.color) — можно",
+                        i.name
+                    ),
                 ));
             }
             "text_align" | "line_height" | "letter_spacing" | "indent" | "max_lines"
@@ -2981,7 +2985,7 @@ fn check_states(m: &Modifier, el: &Element) -> Result<(), UiError> {
                     | "tone"
                     | "state_layer"
                     | "look"
-                    | "layer"
+                    | "tier"
                     | "class"
                     | "id"
                     | "drag"
@@ -4300,11 +4304,11 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
     if let Some((m, _)) = from_styles
         .iter()
         .chain(own.iter())
-        .find(|(m, _)| m.name == "layer")
+        .find(|(m, _)| m.name == "tier")
     {
         return Err(meaning(
             m.pos,
-            "слой бывает только у экрана: screen Pause { … }.layer(menu)",
+            "ярус (.tier) бывает только у экрана: screen Pause { … }.tier(menu)",
         ));
     }
     let vars = own_vars(
@@ -4515,7 +4519,7 @@ pub fn screen(
         ));
     }
     for (m, from) in from_styles.iter().chain(own.iter()) {
-        if m.name == "role" || m.name == "layer" {
+        if m.name == "role" || m.name == "tier" {
             continue;
         }
         if matches!(

@@ -105,11 +105,12 @@ pub struct Node {
     pub pos: Pos,
 }
 
-/// Чем объявлен экран: `screen` (экран со стопкой «Назад») или `layer` (слой поверх игры).
+/// Чем объявлен экран: `screen` (экран со стопкой «Назад») или `overlay` (экран поверх
+/// игры, без стопки; старое слово — `layer`, Ст.6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScreenKind {
     Screen,
-    Layer,
+    Overlay,
 }
 
 /// Объявление верхнего уровня: `screen Имя { блоки }` и модификаторы экрана.
@@ -252,6 +253,9 @@ pub struct Document {
     pub vars: Vec<(String, Value, Pos)>,
     /// Элементы библиотеки `piece Имя(…) { … }` (Б.1).
     pub pieces: Vec<PieceDecl>,
+    /// Старые слова языка, которые разбор понял по-новому (Ст.6): предупреждения и
+    /// правка файла редактором ([`crate::lexicon::modernize`]).
+    pub old_words: Vec<crate::lexicon::OldWord>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -719,12 +723,12 @@ impl Parser {
         loop {
             match self.peek().clone() {
                 Tok::Eof => return Ok(doc),
-                Tok::Ident(word) if word == "screen" || word == "layer" => {
+                Tok::Ident(word) if word == "screen" || word == "overlay" => {
                     let pos = self.next().1;
                     let kind = if word == "screen" {
                         ScreenKind::Screen
                     } else {
-                        ScreenKind::Layer
+                        ScreenKind::Overlay
                     };
                     let (name, _) = self.ident("имя экрана после «screen»")?;
                     let children = self.children()?;
@@ -1481,8 +1485,156 @@ pub fn parse(src: &str) -> Result<Document, UiError> {
 
 /// Разбирает текст файла `.rui`; `file` попадает в места ошибок ([`Pos::file`]).
 pub fn parse_file(src: &str, file: u16) -> Result<Document, UiError> {
-    let toks = lex(src, file)?;
-    Parser { toks, at: 0 }.document()
+    let mut toks = lex(src, file)?;
+    let old_words = renew(&mut toks);
+    let mut doc = Parser { toks, at: 0 }.document()?;
+    doc.old_words = old_words;
+    Ok(doc)
+}
+
+/// Старые слова языка (Ст.6) переводятся в новые прямо в потоке знаков, до разбора:
+/// дальше весь движок и редактор знают только новые слова. Что переведено — в ответе,
+/// с местом в файле.
+///
+/// - `layer Имя { }` верхнего уровня → `overlay Имя { }`;
+/// - `.layer(menu)` → `.tier(menu)`;
+/// - `.font(30)` → `.text_size(30)`, `.font(30, "Pixel")` → `.text_size(30).font("Pixel")`;
+///   `.font("Pixel")` остаётся — это и есть новое значение слова.
+///
+/// Модификатор узнаётся по точке после `)` или `}` или после `{` (стиль, состояние):
+/// путь `game.font` или вызов `game.layer()` в действии стоят после имени.
+fn renew(toks: &mut Vec<(Tok, Pos)>) -> Vec<crate::lexicon::OldWord> {
+    use crate::lexicon::{Change, OldWord};
+    let mut out = Vec::new();
+    let mut depth = 0i32;
+    let mut i = 0;
+    while i < toks.len() {
+        let prev = i.checked_sub(1).map(|p| &toks[p].0);
+        match &toks[i].0 {
+            Tok::LBrace => depth += 1,
+            Tok::RBrace => depth -= 1,
+            Tok::Ident(w)
+                if w == "layer"
+                    && depth == 0
+                    && !matches!(prev, Some(Tok::Dot))
+                    && matches!(toks.get(i + 1), Some((Tok::Ident(_), _))) =>
+            {
+                let pos = toks[i].1;
+                toks[i].0 = Tok::Ident("overlay".into());
+                out.push(OldWord {
+                    from: pos,
+                    to: Pos {
+                        column: pos.column + 4,
+                        ..pos
+                    },
+                    change: Change::Overlay,
+                });
+            }
+            Tok::Dot if matches!(prev, Some(Tok::RParen | Tok::RBrace | Tok::LBrace)) => {
+                let word = match toks.get(i + 1) {
+                    Some((Tok::Ident(w), _)) if w == "layer" || w == "font" => w.clone(),
+                    _ => {
+                        i += 1;
+                        continue;
+                    }
+                };
+                if toks.get(i + 2).map(|t| &t.0) != Some(&Tok::LParen) {
+                    i += 1;
+                    continue;
+                }
+                // Закрывающая скобка и значения через запятую на верхнем уровне скобок.
+                let mut level = 0;
+                let mut close = None;
+                let mut parts: Vec<Vec<(Tok, Pos)>> = vec![Vec::new()];
+                for (j, t) in toks.iter().enumerate().skip(i + 2) {
+                    match t.0 {
+                        Tok::LParen => {
+                            level += 1;
+                            if level == 1 {
+                                continue;
+                            }
+                        }
+                        Tok::RParen => {
+                            level -= 1;
+                            if level == 0 {
+                                close = Some(j);
+                                break;
+                            }
+                        }
+                        Tok::Comma if level == 1 => {
+                            parts.push(Vec::new());
+                            continue;
+                        }
+                        Tok::Eof => break,
+                        _ => {}
+                    }
+                    parts.last_mut().expect("есть").push(t.clone());
+                }
+                let Some(close) = close else {
+                    i += 1;
+                    continue;
+                };
+                let from = toks[i].1;
+                let to = toks[close].1;
+                if word == "layer" {
+                    toks[i + 1].0 = Tok::Ident("tier".into());
+                    out.push(OldWord {
+                        from,
+                        to,
+                        change: Change::Tier,
+                    });
+                    i += 2;
+                    continue;
+                }
+                let is_family = |p: &Vec<(Tok, Pos)>| matches!(&p[..], [(Tok::Text(_), _)]);
+                let (family, size): (Vec<_>, Vec<_>) = parts
+                    .into_iter()
+                    .filter(|p| !p.is_empty())
+                    .partition(is_family);
+                if size.is_empty() {
+                    i += 1;
+                    continue;
+                }
+                let dot = toks[i].1;
+                let mut fresh = vec![
+                    (Tok::Dot, dot),
+                    (Tok::Ident("text_size".into()), toks[i + 1].1),
+                    (Tok::LParen, toks[i + 2].1),
+                ];
+                for (k, p) in size.into_iter().enumerate() {
+                    if k > 0 {
+                        fresh.push((Tok::Comma, p[0].1));
+                    }
+                    fresh.extend(p);
+                }
+                fresh.push((Tok::RParen, to));
+                if !family.is_empty() {
+                    fresh.push((Tok::Dot, to));
+                    fresh.push((Tok::Ident("font".into()), to));
+                    fresh.push((Tok::LParen, to));
+                    for (k, p) in family.into_iter().enumerate() {
+                        if k > 0 {
+                            fresh.push((Tok::Comma, p[0].1));
+                        }
+                        fresh.extend(p);
+                    }
+                    fresh.push((Tok::RParen, to));
+                }
+                let n = fresh.len();
+                toks.splice(i..=close, fresh);
+                out.push(OldWord {
+                    from,
+                    to,
+                    change: Change::TextSize,
+                });
+                i += n;
+                continue;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    out
 }
 
 #[cfg(test)]
@@ -1528,7 +1680,13 @@ mod tests {
         assert_eq!(rect.modifiers[0].args[1].value, Value::Percent(50.0));
         let hover = rect.modifiers[1].inner.as_ref().unwrap();
         assert_eq!(hover[0].args[0].value, Value::Color([255, 255, 255, 0x80]));
-        assert_eq!(doc.screens[1].kind, ScreenKind::Layer);
+        assert_eq!(doc.screens[1].kind, ScreenKind::Overlay);
+        assert!(
+            doc.old_words
+                .iter()
+                .any(|w| w.change == crate::lexicon::Change::Overlay),
+            "layer Hud — старое слово"
+        );
     }
 
     #[test]

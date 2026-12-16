@@ -119,7 +119,8 @@ const MODIFIERS: &[(&str, &str)] = &[
     ("border", ".border(#цвет, толщина)"),
     ("opacity", ".opacity(0…1)"),
     ("color", ".color(#цвет)"),
-    ("font", ".font(размер, \"шрифт\")"),
+    ("text_size", ".text_size(размер)   размер букв"),
+    ("font", ".font(\"шрифт\")   Inter или файл из ui/fonts"),
     (
         "weight",
         ".weight(regular | medium | semibold | bold | 100…900; у значка — 0.5…4)",
@@ -257,8 +258,8 @@ const MODIFIERS: &[(&str, &str)] = &[
         ".expand($путь)   заголовок раскрывает тело: тело .visible(путь)",
     ),
     (
-        "layer",
-        "screen … { }.layer(menu)   слой экрана: system, popup, toast, dialog, menu, panel, story, hud, world",
+        "tier",
+        "screen … { }.tier(menu)   ярус экрана в стопке игры: system, popup, toast, dialog, menu, panel, story, hud, world",
     ),
     (
         "dragged",
@@ -310,7 +311,6 @@ const WORDS: &[(&str, &str, &str)] = &[
         "overlay Имя { блоки }",
         "экран поверх игры, игра идёт",
     ),
-    ("layer", "layer Имя { блоки }", "слой интерфейса"),
     (
         "piece",
         "piece Имя(значение, $связь, имя: по умолчанию) { Блок }",

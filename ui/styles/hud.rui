@@ -17,33 +17,33 @@ style hud {
 
 // Платформер (демо Дм.5): сердца, монеты, ключи.
 style heart {
-    .font(30)
+    .text_size(30)
     .color(var(health))
 }
 
 style heart_lost {
-    .font(30)
+    .text_size(30)
     .color(var(heart_lost))
 }
 
 style coin_icon {
-    .font(24)
+    .text_size(24)
     .color(var(coin))
 }
 
 style key_icon {
-    .font(24)
+    .text_size(24)
     .color(var(key))
 }
 
 style counter {
-    .font(22)
+    .text_size(22)
     .weight(bold)
     .color(#FFFFFF)
 }
 
 style label {
-    .font(18)
+    .text_size(18)
     .color(var(text))
 }
 
@@ -64,13 +64,13 @@ style Bar.plate {
 }
 
 style plate_text {
-    .font(14)
+    .text_size(14)
     .color(var(text))
 }
 
 // Значки над станками в 3D (И.9б).
 style machine_alert {
-    .font(13)
+    .text_size(13)
     .color(#FFFFFF)
     .padding(2, 8)
     .radius(8)

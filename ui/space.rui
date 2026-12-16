@@ -15,7 +15,7 @@ head {
     styles("styles/hud")
 }
 
-layer Machines {
+overlay Machines {
     for machine in game.machines {
         Column(spacing: 2, align: center) {
             if machine.coal {
