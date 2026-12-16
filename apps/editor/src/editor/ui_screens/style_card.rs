@@ -2611,8 +2611,7 @@ mod tests {
         bot.click("Создать экран");
         let file = dir.join("ui/new_screen.rui");
         let read = || std::fs::read_to_string(&file).unwrap();
-        bot.click("Добавить блок");
-        bot.pick("Текст");
+        bot.add_block("Текст");
         bot.settle();
         bot.choose("Inter", "Mono");
         bot.settle();
@@ -2644,8 +2643,7 @@ mod tests {
         bot.click("Создать экран");
         let file = dir.join("ui/new_screen.rui");
         let read = || std::fs::read_to_string(&file).unwrap();
-        bot.click("Добавить блок");
-        bot.pick("Текст");
+        bot.add_block("Текст");
         bot.settle();
         bot.click("Строки и буквы");
         bot.settle();
@@ -2708,8 +2706,7 @@ mod tests {
         bot.click("Создать экран");
         let file = dir.join("ui/new_screen.rui");
         let read = || std::fs::read_to_string(&file).unwrap();
-        bot.click("Добавить блок");
-        bot.pick("Текст");
+        bot.add_block("Текст");
         bot.settle();
         bot.click("Ж");
         bot.settle();
@@ -2748,8 +2745,7 @@ mod tests {
         bot.click("Создать экран");
         let file = dir.join("ui/new_screen.rui");
         let read = || std::fs::read_to_string(&file).unwrap();
-        bot.click("Добавить блок");
-        bot.pick("Текст");
+        bot.add_block("Текст");
         bot.settle();
         bot.click("+ Вставить ▾");
         bot.click("Значок");
@@ -2905,8 +2901,7 @@ mod tests {
         bot.click("Создать экран");
         let file = dir.join("ui/new_screen.rui");
         let read = || std::fs::read_to_string(&file).unwrap();
-        bot.click("Добавить блок");
-        bot.pick("Кнопка");
+        bot.add_block("Кнопка");
         bot.settle();
         bot.click("▾");
         bot.click("Поиск значка");
@@ -2952,8 +2947,7 @@ mod tests {
         bot.click("Создать экран");
         let file = dir.join("ui/new_screen.rui");
         let read = || std::fs::read_to_string(&file).unwrap();
-        bot.click("Добавить блок");
-        bot.pick("Кнопка");
+        bot.add_block("Кнопка");
         bot.settle();
         bot.click("▾");
         bot.click("Библиотека значков…");
@@ -2981,8 +2975,7 @@ mod tests {
         bot.settle();
         assert!(crate::editor::icon_pick::is_favourite("crown"));
         // Значку — с настройкой справа: размер, толщина, свой цвет.
-        bot.click("Добавить блок");
-        bot.pick("Значок");
+        bot.add_block("Значок");
         bot.settle();
         bot.click("Толщина bold");
         {
@@ -3045,8 +3038,7 @@ mod tests {
         bot.click("Создать экран");
         let file = dir.join("ui/new_screen.rui");
         let read = || std::fs::read_to_string(&file).unwrap();
-        bot.click("Добавить блок");
-        bot.pick("Текст");
+        bot.add_block("Текст");
         bot.settle();
         bot.click("Тип текста: Заголовок 1");
         bot.settle();
@@ -3094,8 +3086,7 @@ mod tests {
         bot.click("Создать экран");
         let file = dir.join("ui/new_screen.rui");
         let read = || std::fs::read_to_string(&file).unwrap();
-        bot.click("Добавить блок");
-        bot.pick("Текст");
+        bot.add_block("Текст");
         bot.settle();
         bot.click("Эффект ▾");
         bot.click("Волна");
@@ -3149,8 +3140,7 @@ mod tests {
         bot.click("Создать экран");
         let file = dir.join("ui/new_screen.rui");
         let read = || std::fs::read_to_string(&file).unwrap();
-        bot.click("Добавить блок");
-        bot.pick("Текст");
+        bot.add_block("Текст");
         bot.settle();
         bot.click("+ Обводка букв");
         bot.settle();

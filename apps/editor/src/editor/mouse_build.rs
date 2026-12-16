@@ -355,6 +355,34 @@ impl Bot {
         self.settle();
     }
 
+    /// Открывает «Добавить блок» (если закрыто) и набирает `name` в поиске (курсор там,
+    /// пока не стоит в другом поле), без Enter: плитка блока видна, какая бы группа ни
+    /// была выбрана.
+    pub fn find_block(&mut self, name: &str) {
+        let open = self
+            .widgets
+            .iter()
+            .any(|w| w.label == "Элементы библиотеки" && w.role == Role::Button);
+        if !open {
+            self.click("Добавить блок");
+        }
+        self.frame(vec![Event::Key {
+            key: Key::A,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::COMMAND,
+        }]);
+        self.frame(vec![Event::Text(name.to_owned())]);
+        self.settle();
+    }
+
+    /// Ставит блок `name` из «Добавить блок»: поиск и щелчок по плитке.
+    pub fn add_block(&mut self, name: &str) {
+        self.find_block(name);
+        self.pick(name);
+    }
+
     /// Печатает `text` в поле, где стоит курсор (старое содержимое — выделено и заменено).
     pub fn type_text(&mut self, text: &str) {
         self.frame(vec![Event::Key {
@@ -829,6 +857,49 @@ mod tests {
     /// Раунд 9: кнопка со значком из библиотеки, значок меняется полем «Значок» в
     /// панели «Стиль» и убирается крестиком; кнопка-значок — без надписи.
     #[test]
+    fn add_menu_has_groups_search_recent_and_favourites() {
+        let dir = std::env::temp_dir().join(format!("reyvec-mouse-addmenu-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.click("Создать");
+        bot.click("Создать экран");
+        let file = dir.join("ui/new_screen.rui");
+        let read = || std::fs::read_to_string(&file).unwrap();
+        let tile = |bot: &Bot, name: &str| {
+            bot.widgets
+                .iter()
+                .any(|w| w.label == name && w.role == Role::Button)
+        };
+
+        // Пусто в «Недавних» — открыта «Раскладка»; щелчок по группе меняет плитки.
+        bot.click("Добавить блок");
+        assert!(tile(&bot, "Столбец") && !tile(&bot, "Кнопка"));
+        bot.click("Кнопки");
+        assert!(tile(&bot, "Кнопка") && tile(&bot, "Кнопка-значок"));
+        assert!(!tile(&bot, "Столбец"));
+
+        // Поиск сразу под курсором, Enter ставит первый найденный и закрывает меню.
+        bot.type_text("полос");
+        assert!(read().contains("Bar(0.6)"), "{}", read());
+        assert!(!tile(&bot, "Элементы библиотеки"), "меню закрылось");
+
+        // Снова открыть — «Недавние» с полоской; ★ — она и в «Избранном».
+        bot.click("Добавить блок");
+        assert!(tile(&bot, "Полоска") && !tile(&bot, "Столбец"));
+        bot.click("В избранное");
+        bot.click("Избранное");
+        assert!(tile(&bot, "Полоска"));
+        bot.find("Убрать из избранного");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn button_icon_is_set_with_the_mouse() {
         let dir = std::env::temp_dir().join(format!("reyvec-mouse-icon-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -841,10 +912,9 @@ mod tests {
         bot.click("Интерфейс");
         bot.click("Создать");
         bot.click("Создать экран");
-        bot.click("Добавить блок");
         let file = dir.join("ui/new_screen.rui");
         let read = || std::fs::read_to_string(&file).unwrap();
-        bot.pick("Кнопка со значком");
+        bot.add_block("Кнопка со значком");
         assert!(
             read().contains("Button(\"Играть\", icon: \"play\")"),
             "{}",
@@ -881,8 +951,7 @@ mod tests {
             .expect("«×» у значка");
         bot.click_at(clear.rect.center());
         assert!(read().contains("Button(\"Играть\") {"), "{}", read());
-        bot.click("Добавить блок");
-        bot.pick("Кнопка-значок");
+        bot.add_block("Кнопка-значок");
         assert!(read().contains("Button(icon: \"settings\")"), "{}", read());
         assert!(reyvec_ui::UiScreen::parse(&read()).is_ok());
         let _ = std::fs::remove_dir_all(&dir);
@@ -906,8 +975,7 @@ mod tests {
         let file = dir.join("ui/new_screen.rui");
         let read = || std::fs::read_to_string(&file).unwrap();
         let set = |bot: &mut Bot, block: &str, field: &str, now: &str, typed: &str| {
-            bot.click("Добавить блок");
-            bot.pick(block);
+            bot.add_block(block);
             let w = bot
                 .widgets
                 .iter()
@@ -1012,8 +1080,7 @@ mod tests {
         bot.find("Показать: Слой «Окно»");
         assert_eq!(read(), src, "глаз файл не меняет");
         bot.select_ui("Слой «Низ»");
-        bot.click("Добавить блок");
-        bot.pick("Текст");
+        bot.add_block("Текст");
         bot.settle();
         let mut s = reyvec_ui::UiScreen::parse(&read()).unwrap();
         s.show("Main");
@@ -1085,8 +1152,7 @@ mod tests {
         bot.click("Создать экран");
         let file = dir.join("ui/new_screen.rui");
         let read = || std::fs::read_to_string(&file).unwrap();
-        bot.click("Добавить блок");
-        bot.pick("Кнопка");
+        bot.add_block("Кнопка");
         bot.ui_tab("Логика");
         bot.click("повторять, пока держат");
         bot.settle();
@@ -1124,8 +1190,7 @@ mod tests {
         bot.click("Создать экран");
         let file = dir.join("ui/new_screen.rui");
         let read = || std::fs::read_to_string(&file).unwrap();
-        bot.click("Добавить блок");
-        bot.pick("Прямоугольник");
+        bot.add_block("Прямоугольник");
         // Поведение — во вкладке «Логика» интерфейса (И1), нижней из двух «Логик».
         bot.ui_tab("Логика");
         bot.click("Ничего");
@@ -1199,8 +1264,7 @@ mod tests {
         bot.click("Создать экран");
         let file = dir.join("ui/new_screen.rui");
         let read = || std::fs::read_to_string(&file).unwrap();
-        bot.click("Добавить блок");
-        bot.pick("Текст");
+        bot.add_block("Текст");
         bot.click("+ Данные игры ▾");
         bot.click("game.hero.coins");
         assert!(
@@ -1256,8 +1320,7 @@ mod tests {
         bot.click("Создать экран");
         let file = dir.join("ui/new_screen.rui");
         let read = || std::fs::read_to_string(&file).unwrap();
-        bot.click("Добавить блок");
-        bot.pick("Текст");
+        bot.add_block("Текст");
         bot.click("+ Данные игры ▾");
         bot.click("game.hero.coins");
         bot.settle();
@@ -1378,8 +1441,7 @@ mod tests {
         bot.click("Создать экран");
         let file = dir.join("ui/new_screen.rui");
         let read = || std::fs::read_to_string(&file).unwrap();
-        bot.click("Добавить блок");
-        bot.pick("Текст");
+        bot.add_block("Текст");
         bot.click("+ Повтор…");
         bot.settle();
         assert!(
@@ -1427,7 +1489,6 @@ mod tests {
         bot.click("Интерфейс");
         bot.click("Создать");
         bot.click("Создать экран");
-        bot.click("Добавить блок");
         let file = dir.join("ui/new_screen.rui");
         let read = || {
             let src = std::fs::read_to_string(&file).unwrap();
@@ -1437,9 +1498,9 @@ mod tests {
         assert_eq!(read().0, "Main");
 
         // Готовое меню, внутрь него — текст, он едет вверх и получает свои слова.
-        bot.pick("Меню");
+        bot.add_block("Меню");
         assert_eq!(read().0, "Main(Column(Text Button Button Button))");
-        bot.pick("Текст");
+        bot.add_block("Текст");
         assert_eq!(read().0, "Main(Column(Text Button Button Button Text))");
         bot.click("Выше");
         assert_eq!(read().0, "Main(Column(Text Button Button Text Button))");
@@ -1455,8 +1516,14 @@ mod tests {
 
         // Полоску тащат из библиотеки (она открыта справа от дерева) и бросают на верх
         // строки «Играть» — встаёт перед ней.
-        bot.click("Добавить блок");
-        let bar = bot.find("Полоска").rect.center();
+        bot.find_block("Полоска");
+        let bar = bot
+            .widgets
+            .iter()
+            .find(|w| w.label == "Полоска" && w.role == Role::Button)
+            .expect("плитка «Полоска»")
+            .rect
+            .center();
         let row = bot.find("Button «Играть»").rect;
         bot.drag(bar, pos2(row.center().x, row.top() + 2.0));
         assert_eq!(read().0, "Main(Column(Text Bar Button Button Text Button))");
@@ -1505,9 +1572,8 @@ mod tests {
         bot.click("Открыть все экраны во вкладках");
         bot.find("new_screen.rui · Main");
         bot.find("new_screen.rui · Screen2");
-        bot.click("Добавить блок");
         assert!(read().1.contains("screen Screen2 {"), "{}", read().1);
-        bot.pick("Окно");
+        bot.add_block("Окно");
         let src = read().1;
         let mut s = reyvec_ui::UiScreen::parse(&src).unwrap();
         s.show("Screen2");

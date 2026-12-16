@@ -241,41 +241,6 @@ impl UiScreens {
         }
     }
 
-    /// Группа «Мои куски» в библиотеке «Добавить блок».
-    pub(super) fn own_pieces(&mut self, ui: &mut Ui, ops: &mut Vec<Op>, target: Option<Place>) {
-        let Some(dir) = self.dir.clone() else {
-            return;
-        };
-        let list = pieces(&dir);
-        ui.add_space(GAP_M);
-        ui.label(RichText::new("Мои куски").small().color(TEXT_DIM));
-        if list.is_empty() {
-            ui.label(
-                RichText::new("Пока нет: выберите блок и «В библиотеку…» справа")
-                    .small()
-                    .color(MUTED),
-            );
-            return;
-        }
-        ui.horizontal_wrapped(|ui| {
-            for p in list {
-                let r = ui
-                    .add(
-                        egui::Button::new(p.name.as_str())
-                            .small()
-                            .sense(Sense::click_and_drag()),
-                    )
-                    .on_hover_text(format!("ui/{PIECES}/{}.rui", p.name));
-                r.dnd_set_drag_payload(Dragged::New(p.text.clone()));
-                if r.clicked()
-                    && let Some(place) = target
-                {
-                    ops.push(Op::Insert(place, p.text.clone()));
-                }
-            }
-        });
-    }
-
     /// «В библиотеку…» у выбранного блока: имя и запись куска.
     pub(super) fn piece_from_block(&mut self, ui: &mut Ui) {
         let Some(dir) = self.dir.clone() else {
