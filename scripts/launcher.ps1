@@ -47,6 +47,7 @@ trap {
 $Actions = @(
     @{ Group = "run"; Title = "Песочница"; Hint = "Сцены движка, всё новое видно здесь"; Bat = "run.bat"; Args = ""; Needs = "reyvec-sandbox.exe"; Lock = $true },
     @{ Group = "run"; Title = "Демо-игра"; Hint = "Платформер «Лес и мастерская» с меню"; Bat = "run.bat"; Args = "--project games\demo"; Needs = "reyvec-sandbox.exe"; Lock = $true },
+    @{ Group = "run"; Title = "Витрина"; Hint = "Приложение из папки games\vitrina"; Bat = "run.bat"; Args = "--project games\vitrina"; Needs = "reyvec-sandbox.exe"; Lock = $true },
     @{ Group = "run"; Title = "Редактор"; Hint = "Редактор движка"; Bat = "tools\editor.bat"; Args = ""; Needs = "reyvec-editor.exe"; Lock = $true },
     @{ Group = "run"; Title = "IsoClay"; Hint = "Редактор 3D-моделей"; Bat = "tools\isoclay.bat"; Args = ""; Needs = "isoclay.exe"; Lock = $true },
     @{ Group = "run"; Title = "Разговоры с жителями"; Hint = "Диалоги в окне консоли"; Bat = "tools\rech.bat"; Args = ""; Needs = ""; Lock = $true },
@@ -59,6 +60,7 @@ $Actions = @(
     @{ Group = "zamer"; Title = "IsoClay на Radeon"; Hint = "Стенд моделей, 5–15 минут"; Bat = "tools\zamer-isoclay.bat"; Args = "-Gpu radeon"; Needs = "reyvec-sandbox.exe"; Lock = $true },
 
     @{ Group = "misc"; Title = "Собрать игру в архив"; Hint = "Демо в zip для другого ПК"; Bat = "tools\sobrat-igru.bat"; Args = ""; Needs = ""; Lock = $true },
+    @{ Group = "misc"; Title = "Собрать витрину в архив"; Hint = "Приложение games\vitrina в zip"; Bat = "tools\sobrat-igru.bat"; Args = "-Game games\vitrina -ExeName vitrina"; Needs = ""; Lock = $true },
     @{ Group = "misc"; Title = "Папка dist"; Hint = "Собранные программы и журналы"; Special = "dist" },
     @{ Group = "misc"; Title = "Журнал песочницы"; Hint = "dist\reyvec.log — прислать, если упало"; Special = "log" },
     @{ Group = "misc"; Title = "Проверки на ПК"; Hint = "Список того, что ждёт проверки"; Special = "checks" },

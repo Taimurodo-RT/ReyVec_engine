@@ -27,6 +27,42 @@ pub struct ProjectFile {
     /// Правило игры (Дм.8д): пока идёт разговор, мир стоит — враги, снаряды, платформы
     /// и скрипты ждут, пока игрок дочитает. Нет в файле — мир идёт, как раньше.
     pub talk_pauses_world: bool,
+    /// Приложение (витрина UI): вместо уровня и главного меню сразу открывается экран,
+    /// окно своего размера. Нет в файле — обычная игра.
+    pub app: Option<AppFile>,
+}
+
+/// Запись `app: (…)` в `project.ron`: проект — приложение на одном экране.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct AppFile {
+    /// Файл экрана от папки проекта, в папке `ui`: `"ui/kalkulyator.rui"`.
+    pub screen: String,
+    /// Размер окна при запуске в точках экрана: `(360, 560)`. Нет — как у игры.
+    pub size: Option<(u32, u32)>,
+    /// Можно ли тянуть окно за край. По умолчанию можно.
+    pub resizable: bool,
+}
+
+impl Default for AppFile {
+    fn default() -> Self {
+        Self {
+            screen: String::new(),
+            size: None,
+            resizable: true,
+        }
+    }
+}
+
+/// Приложение открытого проекта.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProjectApp {
+    /// Файл экрана от папки `ui` проекта: `"kalkulyator.rui"`.
+    pub screen: String,
+    /// Размер окна при запуске; `None` — как у игры.
+    pub size: Option<[u32; 2]>,
+    /// Можно ли тянуть окно за край.
+    pub resizable: bool,
 }
 
 /// Какой файл открывает игру.
@@ -60,10 +96,12 @@ pub struct Project {
     pub dir: PathBuf,
     /// Имя игры; пустое в файле — имя папки.
     pub name: String,
-    /// Первая сцена: полный путь и вид.
-    pub first: (PathBuf, SceneKind),
+    /// Первая сцена: полный путь и вид. `None` — у приложения: оно открывается экраном.
+    pub first: Option<(PathBuf, SceneKind)>,
     /// Разговор останавливает мир ([`ProjectFile::talk_pauses_world`]).
     pub talk_pauses_world: bool,
+    /// Проект — приложение: открывается сразу экран ([`ProjectFile::app`]).
+    pub app: Option<ProjectApp>,
 }
 
 impl Project {
@@ -93,14 +131,47 @@ impl Project {
                 .unwrap_or_else(|| "Игра".into()),
             name => name.to_owned(),
         };
-        let first = first_scene(dir, file.first_scene.as_deref())?;
+        let app = file.app.as_ref().map(|a| app_of(dir, a)).transpose()?;
+        // Приложение открывается экраном: сцена ему не нужна, даже названная.
+        let first = match app {
+            Some(_) => None,
+            None => Some(first_scene(dir, file.first_scene.as_deref())?),
+        };
         Ok(Self {
             dir: dir.to_owned(),
             name,
             first,
             talk_pauses_world: file.talk_pauses_world,
+            app,
         })
     }
+}
+
+/// Приложение из записи `app`: экран — файл `.rui` в папке `ui` проекта.
+fn app_of(dir: &Path, app: &AppFile) -> Result<ProjectApp, String> {
+    let rel = app.screen.trim().replace('\\', "/");
+    let Some(screen) = rel.strip_prefix("ui/").filter(|s| s.ends_with(".rui")) else {
+        return Err(format!(
+            "приложение: экран «{rel}» — нужен файл .rui в папке ui, например \"ui/glavnyj.rui\""
+        ));
+    };
+    if !dir.join(&rel).is_file() {
+        return Err(format!(
+            "приложение: экрана «{rel}» в проекте нет — положите его в папку ui"
+        ));
+    }
+    if let Some((w, h)) = app.size
+        && (w < 100 || h < 100 || w > 8192 || h > 8192)
+    {
+        return Err(format!(
+            "приложение: размер окна ({w}, {h}) — нужно от 100 до 8192 точек"
+        ));
+    }
+    Ok(ProjectApp {
+        screen: screen.to_owned(),
+        size: app.size.map(|(w, h)| [w, h]),
+        resizable: app.resizable,
+    })
 }
 
 /// Папка проекта, в котором лежит файл `file`: ближайшая папка выше него с файлом
@@ -194,8 +265,9 @@ mod tests {
             assert!(!p.talk_pauses_world, "без правила мир в разговоре идёт");
             assert_eq!(
                 p.first,
-                (dir.join("scenes/3d/hall.rspace"), SceneKind::Volume)
+                Some((dir.join("scenes/3d/hall.rspace"), SceneKind::Volume))
             );
+            assert_eq!(p.app, None);
         }
     }
 
@@ -206,10 +278,13 @@ mod tests {
         std::fs::write(dir.join("scenes/a.rscene"), "").unwrap();
         let p = Project::open(&dir).unwrap();
         assert!(p.name.starts_with("reyvec-project-plain"), "{}", p.name);
-        assert_eq!(p.first, (dir.join("scenes/a.rscene"), SceneKind::Sheet));
+        assert_eq!(
+            p.first,
+            Some((dir.join("scenes/a.rscene"), SceneKind::Sheet))
+        );
         std::fs::write(dir.join(DEFAULT_SCENE), "").unwrap();
         assert_eq!(
-            Project::open(&dir).unwrap().first.0,
+            Project::open(&dir).unwrap().first.unwrap().0,
             dir.join(DEFAULT_SCENE)
         );
     }
@@ -241,13 +316,46 @@ mod tests {
         );
     }
 
+    /// Витрина UI: проект-приложение открывается без сцен, сразу экраном.
+    #[test]
+    fn app_project_needs_no_scenes() {
+        let dir = temp("app");
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::write(
+            dir.join(FILE),
+            r#"(name: "Калькулятор", app: (screen: "ui/kalk.rui", size: (360, 560)))"#,
+        )
+        .unwrap();
+        let err = Project::open(&dir).unwrap_err();
+        assert!(err.contains("экрана «ui/kalk.rui» в проекте нет"), "{err}");
+        std::fs::write(dir.join("ui/kalk.rui"), "screen Main {}").unwrap();
+        let p = Project::open(&dir).unwrap();
+        assert_eq!(p.first, None);
+        assert_eq!(
+            p.app,
+            Some(ProjectApp {
+                screen: "kalk.rui".into(),
+                size: Some([360, 560]),
+                resizable: true,
+            })
+        );
+        std::fs::write(dir.join(FILE), r#"(app: (screen: "scenes/kalk.rui"))"#).unwrap();
+        assert!(Project::open(&dir).unwrap_err().contains("папке ui"));
+        std::fs::write(
+            dir.join(FILE),
+            r#"(app: (screen: "ui/kalk.rui", size: (10, 560)))"#,
+        )
+        .unwrap();
+        assert!(Project::open(&dir).unwrap_err().contains("от 100"));
+    }
+
     /// Пример движка в корне репозитория — проект: его открывает `--project`.
     #[test]
     fn engine_example_is_a_project() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let p = Project::open(&root).unwrap();
         assert_eq!(p.name, "Пример движка");
-        assert_eq!(p.first.1, SceneKind::Sheet);
+        assert_eq!(p.first.unwrap().1, SceneKind::Sheet);
     }
 
     #[test]

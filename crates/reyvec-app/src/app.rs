@@ -79,6 +79,8 @@ pub struct AppConfig {
     /// Разговор останавливает мир (Дм.8д, правило проекта `talk_pauses_world`): пока на
     /// экране разговор, логика сцены на паузе, как под меню.
     pub talk_pauses_world: bool,
+    /// Проект — приложение (витрина UI): сразу его экран, окно своего размера, мира нет.
+    pub app: Option<reyvec_files::project::ProjectApp>,
 }
 
 /// Итог работы окна.
@@ -132,6 +134,12 @@ pub fn run_with(
         game.set_world(world);
     }
     let main_menu = config.main_menu.clone();
+    let app_screen = config.app.as_ref().map(|a| {
+        (
+            a.screen.clone(),
+            config.game_name.clone().unwrap_or_default(),
+        )
+    });
     let project_dir = config.project_dir.clone();
     let save_path = game_save_path(config.game_name.as_deref());
     let first_level_name = config
@@ -212,7 +220,9 @@ pub fn run_with(
             if let Some(dir) = &project_dir {
                 ui.set_project(dir);
             }
-            if let Some(name) = &main_menu {
+            if let Some((screen, name)) = &app_screen {
+                ui.set_app(screen, name);
+            } else if let Some(name) = &main_menu {
                 ui.set_main_menu(name);
                 ui.set_saved(save_path.is_file());
             }
@@ -384,10 +394,19 @@ impl App {
     }
 
     fn create_window(&mut self, event_loop: &ActiveEventLoop) -> Result<(), AppError> {
+        // Приложение задаёт своё окно (витрина UI): размер и можно ли его тянуть.
+        let size = self
+            .config
+            .app
+            .as_ref()
+            .and_then(|a| a.size)
+            .map_or([1280.0, 720.0], |[w, h]| [f64::from(w), f64::from(h)]);
+        let resizable = self.config.app.as_ref().is_none_or(|a| a.resizable);
         let attributes = Window::default_attributes()
             .with_title(&self.config.title)
-            .with_inner_size(LogicalSize::new(1280.0, 720.0))
+            .with_inner_size(LogicalSize::new(size[0], size[1]))
             .with_min_inner_size(LogicalSize::new(160.0, 120.0))
+            .with_resizable(resizable)
             .with_maximized(self.config.maximized);
         let window = Arc::new(
             event_loop

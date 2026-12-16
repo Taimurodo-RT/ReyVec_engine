@@ -820,6 +820,8 @@ pub(crate) struct RuiDemo {
     demo: Page,
     /// Главное меню (Пр.4): имя игры; `None` — песочница без проекта, меню — пример F3.
     main_menu: Option<String>,
+    /// Проект — приложение (витрина UI): его экран модальный, какой бы слой ни назвал.
+    app: bool,
     /// «Новая игра» уже нажата: меню можно закрыть и вернуться в игру.
     game_started: bool,
     /// Есть файл сохранения игры (Пр.5): «Продолжить» видна и до начала игры.
@@ -893,6 +895,7 @@ impl RuiDemo {
             shown: false,
             demo: Page::new("demo.rui", 1),
             main_menu: None,
+            app: false,
             game_started: false,
             game_saved: false,
             hud: Page::new("hud.rui", 2),
@@ -996,6 +999,18 @@ impl RuiDemo {
         self.demo = Page::new("menu.rui", 1).with_project(self.project_ui.as_deref());
         self.demo.load(&self.dir, &self.choice);
         self.main_menu = Some(name.to_owned());
+        self.game_started = false;
+        self.shown = true;
+    }
+
+    /// Приложение (витрина UI): экран `screen` (файл от папки `ui` проекта) открыт сразу
+    /// и спрятать его нельзя, как главное меню до начала игры: за ним ничего нет.
+    /// Звать после [`Self::set_project`].
+    pub(crate) fn set_app(&mut self, screen: &str, name: &str) {
+        self.demo = Page::new(screen, 1).with_project(self.project_ui.as_deref());
+        self.demo.load(&self.dir, &self.choice);
+        self.main_menu = Some(name.to_owned());
+        self.app = true;
         self.game_started = false;
         self.shown = true;
     }
@@ -1964,12 +1979,13 @@ impl RuiDemo {
     pub(crate) fn modal_open(&self) -> bool {
         self.shown
             && self.demo.error.is_none()
-            && self
-                .demo
-                .host
-                .as_ref()
-                .map(ScreenHost::ui)
-                .is_some_and(UiScreen::modal)
+            && (self.app
+                || self
+                    .demo
+                    .host
+                    .as_ref()
+                    .map(ScreenHost::ui)
+                    .is_some_and(UiScreen::modal))
     }
 
     fn demo_event(&mut self, event: &WindowEvent, offset: [f32; 2], shift: bool) -> bool {
@@ -2033,8 +2049,9 @@ impl RuiDemo {
                             None => return true,
                         }
                     } else {
+                        // Главное меню до начала игры и приложение Esc не прячет.
                         if !screen.back() {
-                            self.shown = false;
+                            self.shown = self.menu_locked();
                         }
                         return true;
                     }
@@ -3465,6 +3482,70 @@ mod tests {
         assert_eq!(demo.demo.own_dir.as_deref(), Some(ui.as_path()));
         assert!(demo.hud.own_dir.is_none(), "hud.rui у проекта нет — общий");
         assert!(demo.hud.ready());
+        let _ = std::fs::remove_dir_all(&project);
+    }
+
+    /// Витрина UI: приложение открывается своим экраном со скриптом, спрятать его нельзя
+    /// (`close()`, F3), клавиша доходит до `ui.on_key`.
+    #[test]
+    fn app_opens_its_screen_and_keeps_it() {
+        let project =
+            std::env::temp_dir().join(format!("reyvec-app-screen-{}", std::process::id()));
+        let ui = project.join("ui");
+        std::fs::create_dir_all(&ui).unwrap();
+        std::fs::write(
+            ui.join("kalk.rui"),
+            "head {\n    script(\"ui/kalk.luau\")\n}\n\nscreen Main {\n    Text(\"\\(screen.shown)\")\n}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            ui.join("kalk.luau"),
+            "ui.on_open(\"Main\", function() screen.shown = \"0\" end)\n\
+             ui.on_key(\"1\", function() screen.shown = \"1\" end)\n",
+        )
+        .unwrap();
+        let mut demo = RuiDemo::new();
+        demo.set_project(&project);
+        demo.set_app("kalk.rui", "Калькулятор");
+        assert!(demo.demo.has_logic(), "{:?}", demo.demo.problem);
+        assert!(
+            demo.main_menu_shown() && demo.modal_open(),
+            "мир за приложением стоит"
+        );
+        let sound = SoundSettings {
+            volume: 1.0,
+            buses: [1.0; 3],
+            music: true,
+        };
+        let shown = |demo: &RuiDemo| {
+            demo.demo
+                .host
+                .as_ref()
+                .map(ScreenHost::ui)
+                .and_then(|s| s.data().get("screen.shown").cloned())
+        };
+        demo.frame([360.0, 560.0], None, sound, None);
+        assert_eq!(
+            shown(&demo),
+            Some(reyvec_ui::syntax::Value::Text("0".into()))
+        );
+        let screen = demo.demo.host.as_mut().map(ScreenHost::ui_mut).unwrap();
+        assert!(screen.press_key("1"), "свой ui.on_key забирает клавишу");
+        demo.frame([360.0, 560.0], None, sound, None);
+        assert_eq!(
+            shown(&demo),
+            Some(reyvec_ui::syntax::Value::Text("1".into()))
+        );
+        demo.toggle();
+        demo.run(
+            &[UiAction {
+                name: "close".into(),
+                args: Vec::new(),
+                pos: Default::default(),
+            }],
+            None,
+        );
+        assert!(demo.main_menu_shown(), "приложение не прячется");
         let _ = std::fs::remove_dir_all(&project);
     }
 
