@@ -346,6 +346,9 @@ fn read_world(path: &str) -> Result<reyvec_app::WorldFile, String> {
     Ok(world)
 }
 
+/// Пустой лист за экраном приложения (витрина UI).
+const EMPTY_SHEET: &str = "(format: \"reyvec-scene\", version: 1, nodes: [])";
+
 fn user_file(
     own: &Option<String>,
     example: &str,
@@ -688,9 +691,25 @@ pub(crate) fn run(player: bool) -> ExitCode {
         None => None,
         Some(dir) => match reyvec_app::Project::open(std::path::Path::new(dir)) {
             Ok(project) => {
-                let (path, kind) = &project.first;
-                tracing::info!("Проект «{}»: первая сцена {}", project.name, path.display());
-                if args.scene_file.is_none()
+                match (&project.first, &project.app) {
+                    (Some((path, _)), _) => {
+                        tracing::info!(
+                            "Проект «{}»: первая сцена {}",
+                            project.name,
+                            path.display()
+                        );
+                    }
+                    (None, Some(app)) => {
+                        tracing::info!(
+                            "Проект «{}»: приложение, экран ui/{}",
+                            project.name,
+                            app.screen
+                        );
+                    }
+                    (None, None) => {}
+                }
+                if let Some((path, kind)) = &project.first
+                    && args.scene_file.is_none()
                     && args.space_file.is_none()
                     && args.world_file.is_none()
                 {
@@ -731,9 +750,15 @@ pub(crate) fn run(player: bool) -> ExitCode {
             }
         },
     };
-    let (scene_file, scene_text) = match user_file(&args.scene_file, "scenes/first-room.rscene") {
-        Ok(found) => found,
-        Err(code) => return code,
+    // Приложение (витрина UI): мира нет, за экраном — пустой лист.
+    let app = project.as_ref().and_then(|p| p.app.clone());
+    let (scene_file, scene_text) = if app.is_some() && args.scene_file.is_none() {
+        (None, Some(std::sync::Arc::from(EMPTY_SHEET)))
+    } else {
+        match user_file(&args.scene_file, "scenes/first-room.rscene") {
+            Ok(found) => found,
+            Err(code) => return code,
+        }
     };
     let (space_file, space_text) = match user_file(&args.space_file, "scenes/3d/space.rspace") {
         Ok(found) => found,
@@ -766,7 +791,7 @@ pub(crate) fn run(player: bool) -> ExitCode {
             args.scene = Some(reyvec_app::DemoScene::File);
         } else if args.space_file.is_some() {
             args.scene = Some(reyvec_app::DemoScene::Space);
-        } else if args.scene_file.is_some() {
+        } else if args.scene_file.is_some() || app.is_some() {
             args.scene = Some(reyvec_app::DemoScene::File);
         } else if files.motif.is_some() {
             args.scene = Some(reyvec_app::DemoScene::Motif);
@@ -814,9 +839,10 @@ pub(crate) fn run(player: bool) -> ExitCode {
         scene_file,
         space_file,
         // Главное меню (Пр.4): у игры с проектом и сценой 2D; `--no-menu` — сразу в сцену.
+        // У приложения вместо меню свой экран.
         main_menu: project
             .as_ref()
-            .filter(|_| !args.no_menu && args.scene_file.is_some())
+            .filter(|p| p.app.is_none() && !args.no_menu && args.scene_file.is_some())
             .map(|p| p.name.clone()),
         project_dir: project.as_ref().map(|p| p.dir.clone()),
         game_name: project.as_ref().map(|p| p.name.clone()),
@@ -825,6 +851,7 @@ pub(crate) fn run(player: bool) -> ExitCode {
         maximized: args.maximized,
         player,
         talk_pauses_world: project.as_ref().is_some_and(|p| p.talk_pauses_world),
+        app,
     };
 
     if args.isoclay_bench.is_some() && args.space_file.is_none() {

@@ -598,6 +598,8 @@ impl UiScreens {
         let mut lang_font: Option<(std::path::PathBuf, String, Option<String>)> = None;
         // Новый слой (СЛ.3): где и каким текстом.
         let mut add_layer: Option<(Place, String)> = None;
+        // «Создать» у скрипта экрана (витрина UI).
+        let mut make_script = false;
         if table {
             heading(ui, &format!("БАЗОВЫЙ СТИЛЬ: {}", el.type_name));
             ui.label(
@@ -1285,7 +1287,8 @@ impl UiScreens {
                     "",
                 );
                 // Экран (СВ.5): роль, слой, скрипт.
-                card.screen_rows(ui, &mut open.typing_arg, &path, &own_mods, screen.script());
+                make_script =
+                    card.screen_rows(ui, &mut open.typing_arg, &path, &own_mods, screen.script());
                 // Слои (СЛ.3): новый — в конец экрана, поверх прежних.
                 if el.pos.file == 0
                     && ui
@@ -2075,7 +2078,10 @@ impl UiScreens {
         }
         ui.add_space(GAP_L);
         let pos = el.pos;
-        let edits = card.edits;
+        let mut edits = card.edits;
+        if make_script && let Some(rel) = self.new_screen_script() {
+            edits.push((Edit::Head("script", Some(rel)), true));
+        }
         if let Some((file, from, to)) = lang_font {
             let text = self.shelf.text(&file).unwrap_or_default();
             match super::langs::set_lang_font(&text, &from, to.as_deref())
@@ -3304,7 +3310,7 @@ mod tests {
             ".hover { .offset(0, -4) }",
             ".pressed { .scale(0.96) }",
             ".animation(pulse, 1.2, repeat)",
-            ".transition(0.15)",
+            // `.transition` своя не нужна: у кнопки темы движка она уже есть.
             ".look(outlined)",
             ".state_layer(off)",
         ] {
@@ -3337,7 +3343,11 @@ mod tests {
         bot.settle();
         let file = dir.join("ui/new_screen.rui");
         let read = || std::fs::read_to_string(&file).unwrap();
-        assert!(read().contains("head {\n}"), "{}", read());
+        assert!(
+            read().contains("head {\n    theme(\"system:forge\")\n}"),
+            "{}",
+            read()
+        );
         bot.click("Холст «Main»");
         bot.settle();
         bot.find("Холст");

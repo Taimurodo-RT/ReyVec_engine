@@ -1014,7 +1014,8 @@ mod tests {
             "game.hero.hp / 5",
         );
         assert!(read().contains("Bar(game.hero.hp / 5)"), "{}", read());
-        assert!(reyvec_ui::UiScreen::parse(&read()).is_ok(), "{}", read());
+        let parsed = reyvec_ui::UiScreen::parse(&read());
+        assert!(parsed.is_ok(), "{:?}", parsed.err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1055,6 +1056,55 @@ mod tests {
         bot.find("ui.on_click(\"buy\", function(row) end)");
         bot.find("ui.on_hover(\"buy\", function(row) end)");
         bot.find("ui.on_hold(\"buy\", function(row) end)");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Витрина UI: «Создать» у скрипта экрана — файл рядом с экраном с заготовкой,
+    /// `script(…)` в `head`, файл открыт в редакторе кода.
+    #[test]
+    fn screen_script_is_created_from_the_card() {
+        let dir =
+            std::env::temp_dir().join(format!("reyvec-mouse-new-script-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui/vitrina")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let file = dir.join("ui/vitrina/kalk.rui");
+        std::fs::write(&file, "screen Main {\n    Text(\"0\")\n}\n").unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.click("Открыть");
+        bot.click("kalk.rui");
+        bot.settle();
+        bot.select_ui("Холст «Main»");
+        // «Создать» есть и в верхней строке: нужна та, что в строке «Скрипт».
+        let field = bot.find("Скрипт экрана").rect;
+        let at = bot
+            .widgets
+            .iter()
+            .find(|w| {
+                w.role == Role::Button
+                    && w.label == "Создать"
+                    && (w.rect.center().y - field.center().y).abs() < 4.0
+            })
+            .expect("«Создать» у скрипта")
+            .rect
+            .center();
+        bot.click_at(at);
+        bot.settle();
+        let script = dir.join("ui/vitrina/kalk.luau");
+        let made = std::fs::read_to_string(&script)
+            .unwrap_or_else(|_| panic!("скрипт не создан: {}", bot.ui.log_lines().join("\n")));
+        assert!(made.contains("ui.on_open(\"Main\", function()"), "{made}");
+        let rui = std::fs::read_to_string(&file).unwrap();
+        assert!(rui.contains("script(\"ui/vitrina/kalk.luau\")"), "{rui}");
+        assert_eq!(
+            bot.ui.code.as_ref().map(|c| c.path.clone()),
+            Some(script.clone()),
+            "скрипт открыт в редакторе кода"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

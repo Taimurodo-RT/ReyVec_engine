@@ -404,6 +404,7 @@ impl UiScreens {
         } else {
             self.scripts = None;
             self.screen_logic = None;
+            self.live_trail.clear();
             let start = self.live.take().unwrap_or_default();
             screen.pointer_leave();
             screen.show(&start);
@@ -592,9 +593,64 @@ impl UiScreens {
             StrokeKind::Inside,
         );
         ui.ctx().request_repaint();
+        let go = screen.take_file_go();
         if esc && free && !typing && !screen.script_takes("escape") {
             self.set_live(false);
+        } else if let Some(go) = go {
+            self.follow_file(go);
         }
+    }
+
+    /// Переход в другой файл экранов в «Симуляции» (витрина UI), как в игре:
+    /// `open("kalkulyator.rui")` открывает тот файл вкладкой и продолжает симуляцию в
+    /// нём, `back()` с его первого экрана возвращает в прежний.
+    fn follow_file(&mut self, go: reyvec_ui::FileGo) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let (dir, file) = (open.dir.clone(), open.file.clone());
+        let mut trail = std::mem::take(&mut self.live_trail);
+        let (to, screen) = match &go {
+            reyvec_ui::FileGo::To(target) => {
+                let Some((f, screen)) = reyvec_ui::screen_file(target) else {
+                    return;
+                };
+                let path = dir.join(f);
+                if !path.is_file() {
+                    self.said.push((
+                        BAD,
+                        format!("open(\"{target}\"): файла {} нет", path.display()),
+                    ));
+                    self.live_trail = trail;
+                    return;
+                }
+                trail.push(dir.join(&file));
+                (path, screen.map(str::to_owned))
+            }
+            reyvec_ui::FileGo::Back => match trail.pop() {
+                Some(p) => (p, None),
+                None => return,
+            },
+        };
+        let (Some(to_dir), Some(to_file)) = (
+            to.parent().map(Path::to_path_buf),
+            to.file_name().map(|n| n.to_string_lossy().into_owned()),
+        ) else {
+            self.live_trail = trail;
+            return;
+        };
+        self.said
+            .push((ACCENT, format!("→ переход в файл {to_file}")));
+        self.set_live(false);
+        self.open_at(&to_dir, &to_file);
+        if let Some(s) = self.open.as_mut().and_then(|o| o.screen.as_mut()) {
+            if let Some(name) = &screen {
+                s.show(name);
+            }
+            s.set_came_from_file(!trail.is_empty());
+        }
+        self.set_live(true);
+        self.live_trail = trail;
     }
 }
 
@@ -685,6 +741,55 @@ mod tests {
         );
         // Скрипт экрана не читается ещё раз как модуль функций кнопок.
         assert!(!log.contains("скрипт не читается"), "{log}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Витрина UI: `open("файл.rui")` в «Симуляции» открывает экран другого файла и
+    /// симуляция идёт дальше в нём; «Назад» с него возвращает.
+    #[test]
+    fn simulation_goes_to_another_screen_file() {
+        use crate::editor::mouse_build::Bot;
+        let dir = std::env::temp_dir().join(format!("reyvec-live-files-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        std::fs::write(
+            dir.join("ui/main_menu.rui"),
+            "screen MainMenu {\n    Button(\"Калькулятор\") { open(\"calculator.rui\") }.size(200, 50)\n}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("ui/calculator.rui"),
+            "screen Main {\n    Button(\"В меню\") { back() }.size(200, 50)\n}\n",
+        )
+        .unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.click("Открыть");
+        bot.click("main_menu.rui");
+        bot.settle();
+        bot.click("Симуляция");
+        bot.settle();
+        let press = |bot: &mut Bot, label: &str| {
+            let at = bot
+                .ui
+                .ui_button_at(label)
+                .unwrap_or_else(|| panic!("на экране нет кнопки «{label}»"));
+            bot.click_at(at);
+            bot.settle();
+        };
+        press(&mut bot, "Калькулятор");
+        assert!(bot.ui.ui_screens().live(), "симуляция идёт дальше");
+        assert!(
+            bot.ui.ui_button_at("В меню").is_some(),
+            "открыт файл калькулятора"
+        );
+        press(&mut bot, "В меню");
+        assert!(bot.ui.ui_screens().live());
+        assert!(bot.ui.ui_button_at("Калькулятор").is_some(), "назад в меню");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -226,7 +226,13 @@ impl Tool for super::ui_screens::UiScreens {
         let rect = self.frame_rect(ui, full);
         let ppp = ui.ctx().pixels_per_point();
         self.view(ui, rect, ppp);
-        self.take_said().into_iter().map(Request::from).collect()
+        let go = self.take_go();
+        let mut out: Vec<Request> = self.take_said().into_iter().map(Request::from).collect();
+        if !go.is_empty() {
+            out.push(Request::FilesChanged);
+        }
+        out.extend(go.into_iter().map(Request::Go));
+        out
     }
     fn save_dirty(&mut self) {
         // Правки мышью пишутся сразу; текст с ошибкой не пишется вовсе.

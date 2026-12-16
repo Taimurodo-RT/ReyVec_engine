@@ -214,6 +214,22 @@ fn key_name(key: &winit::event::KeyEvent) -> Option<&'static str> {
     })
 }
 
+/// Путь файла от папки `ui` без `.` и `..`; `None` — выходит за папку.
+fn tidy_path(p: &Path) -> Option<String> {
+    let mut parts: Vec<String> = Vec::new();
+    for c in p.components() {
+        match c {
+            std::path::Component::Normal(s) => parts.push(s.to_string_lossy().into_owned()),
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                parts.pop()?;
+            }
+            _ => return None,
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join("/"))
+}
+
 fn script_root(dir: &Path) -> PathBuf {
     if dir.exists() {
         return dir.parent().unwrap_or(dir).to_path_buf();
@@ -437,6 +453,11 @@ struct Page {
     /// Папка `ui` проекта игры, если в ней есть свой файл этого экрана (Дм.1): тогда
     /// экран читается оттуда, а не из папки примера движка.
     own_dir: Option<PathBuf>,
+    /// Папка `ui` проекта: от неё ищутся и файлы переходов `open("x.rui")`.
+    project_ui: Option<PathBuf>,
+    /// Файлы, из которых пришли переходами `open("x.rui")` (витрина UI): `back()` с
+    /// первого экрана возвращает в последний.
+    trail: Vec<String>,
 }
 
 impl Page {
@@ -459,12 +480,15 @@ impl Page {
             drawn: None,
             videos: Default::default(),
             own_dir: None,
+            project_ui: None,
+            trail: Vec::new(),
         }
     }
 
     /// Свой файл экрана у проекта (Дм.1): если в папке `ui` проекта есть файл с тем же
     /// именем, экран читается оттуда.
     fn with_project(mut self, project_ui: Option<&Path>) -> Self {
+        self.project_ui = project_ui.map(Path::to_path_buf);
         self.own_dir = project_ui
             .filter(|ui| ui.join(&self.file).is_file())
             .map(Path::to_path_buf);
@@ -619,6 +643,57 @@ impl Page {
         self.error = UiScreen::parse(&error_screen(message)).ok();
     }
 
+    /// Переход в другой файл экранов (витрина UI): `open("kalkulyator.rui")` читает тот
+    /// файл на место этого (путь от папки нынешнего), `back()` с его первого экрана —
+    /// обратно. Скрипт нового файла узнаёт `on_open`; прежний `on_close` не получает.
+    fn follow_file(&mut self, engine: &Path, choice: &Choice) {
+        let Some(go) = self.host.as_mut().and_then(|h| h.ui_mut().take_file_go()) else {
+            return;
+        };
+        let mut trail = self.trail.clone();
+        let (file, screen) = match &go {
+            reyvec_ui::FileGo::To(target) => {
+                let Some((file, screen)) = reyvec_ui::screen_file(target) else {
+                    return;
+                };
+                let base = Path::new(&self.file).parent().unwrap_or(Path::new(""));
+                let Some(file) = tidy_path(&base.join(file)) else {
+                    tracing::warn!("интерфейс: open(\"{target}\") — файл вне папки ui");
+                    return;
+                };
+                (file, screen.map(str::to_owned))
+            }
+            reyvec_ui::FileGo::Back => match trail.pop() {
+                Some(file) => (file, None),
+                None => return,
+            },
+        };
+        let dir = self
+            .project_ui
+            .as_deref()
+            .filter(|ui| ui.join(&file).is_file());
+        if dir.is_none() && !engine.join(&file).is_file() {
+            tracing::warn!("интерфейс: перехода нет — файла ui/{file} нет");
+            self.name_problems
+                .push(format!("{}: перехода нет — файла ui/{file} нет", self.file));
+            return;
+        }
+        if matches!(go, reyvec_ui::FileGo::To(_)) {
+            trail.push(self.file.clone());
+        }
+        let mut fresh = Page::new(&file, self.slot).with_project(self.project_ui.as_deref());
+        fresh.load(engine, choice);
+        if let Some(ui) = fresh.host.as_mut().map(ScreenHost::ui_mut) {
+            if let Some(s) = &screen {
+                ui.show(s);
+            }
+            ui.set_came_from_file(!trail.is_empty());
+        }
+        fresh.trail = trail;
+        tracing::info!("интерфейс: переход в ui/{file}");
+        *self = fresh;
+    }
+
     /// Шаг скрипта экрана (ЛЭ.3): `visible` — рисуется ли экран в этом кадре. Перемену
     /// скрипт узнаёт как `on_open`/`on_close`; спрятанный экран не шагает. Возвращает
     /// команды скрипта игре по порядку (`ui.close`, `game.*`).
@@ -692,6 +767,7 @@ impl Page {
     /// Список рисования, атлас и ключ атласа. Ошибку пересчёта по данным игры
     /// показывает плашкой, пока её не исправят.
     fn frame(&mut self, dir: &Path, viewport: [f32; 2], choice: &Choice) -> Draw<'_> {
+        self.follow_file(dir, choice);
         self.poll(dir, false, choice);
         // Плавные переходы: время с прошлого кадра (не больше 0.1 с, если экран прятали).
         let now = Instant::now();
@@ -820,6 +896,8 @@ pub(crate) struct RuiDemo {
     demo: Page,
     /// Главное меню (Пр.4): имя игры; `None` — песочница без проекта, меню — пример F3.
     main_menu: Option<String>,
+    /// Проект — приложение (витрина UI): его экран модальный, какой бы слой ни назвал.
+    app: bool,
     /// «Новая игра» уже нажата: меню можно закрыть и вернуться в игру.
     game_started: bool,
     /// Есть файл сохранения игры (Пр.5): «Продолжить» видна и до начала игры.
@@ -893,6 +971,7 @@ impl RuiDemo {
             shown: false,
             demo: Page::new("demo.rui", 1),
             main_menu: None,
+            app: false,
             game_started: false,
             game_saved: false,
             hud: Page::new("hud.rui", 2),
@@ -996,6 +1075,18 @@ impl RuiDemo {
         self.demo = Page::new("menu.rui", 1).with_project(self.project_ui.as_deref());
         self.demo.load(&self.dir, &self.choice);
         self.main_menu = Some(name.to_owned());
+        self.game_started = false;
+        self.shown = true;
+    }
+
+    /// Приложение (витрина UI): экран `screen` (файл от папки `ui` проекта) открыт сразу
+    /// и спрятать его нельзя, как главное меню до начала игры: за ним ничего нет.
+    /// Звать после [`Self::set_project`].
+    pub(crate) fn set_app(&mut self, screen: &str, name: &str) {
+        self.demo = Page::new(screen, 1).with_project(self.project_ui.as_deref());
+        self.demo.load(&self.dir, &self.choice);
+        self.main_menu = Some(name.to_owned());
+        self.app = true;
         self.game_started = false;
         self.shown = true;
     }
@@ -1964,12 +2055,13 @@ impl RuiDemo {
     pub(crate) fn modal_open(&self) -> bool {
         self.shown
             && self.demo.error.is_none()
-            && self
-                .demo
-                .host
-                .as_ref()
-                .map(ScreenHost::ui)
-                .is_some_and(UiScreen::modal)
+            && (self.app
+                || self
+                    .demo
+                    .host
+                    .as_ref()
+                    .map(ScreenHost::ui)
+                    .is_some_and(UiScreen::modal))
     }
 
     fn demo_event(&mut self, event: &WindowEvent, offset: [f32; 2], shift: bool) -> bool {
@@ -2033,8 +2125,9 @@ impl RuiDemo {
                             None => return true,
                         }
                     } else {
+                        // Главное меню до начала игры и приложение Esc не прячет.
                         if !screen.back() {
-                            self.shown = false;
+                            self.shown = self.menu_locked();
                         }
                         return true;
                     }
@@ -3465,6 +3558,139 @@ mod tests {
         assert_eq!(demo.demo.own_dir.as_deref(), Some(ui.as_path()));
         assert!(demo.hud.own_dir.is_none(), "hud.rui у проекта нет — общий");
         assert!(demo.hud.ready());
+        let _ = std::fs::remove_dir_all(&project);
+    }
+
+    /// Витрина UI: приложение открывается своим экраном со скриптом, спрятать его нельзя
+    /// (`close()`, F3), клавиша доходит до `ui.on_key`.
+    #[test]
+    fn app_opens_its_screen_and_keeps_it() {
+        let project =
+            std::env::temp_dir().join(format!("reyvec-app-screen-{}", std::process::id()));
+        let ui = project.join("ui");
+        std::fs::create_dir_all(&ui).unwrap();
+        std::fs::write(
+            ui.join("kalk.rui"),
+            "head {\n    script(\"ui/kalk.luau\")\n}\n\nscreen Main {\n    Text(\"\\(screen.shown)\")\n}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            ui.join("kalk.luau"),
+            "ui.on_open(\"Main\", function() screen.shown = \"0\" end)\n\
+             ui.on_key(\"1\", function() screen.shown = \"1\" end)\n",
+        )
+        .unwrap();
+        let mut demo = RuiDemo::new();
+        demo.set_project(&project);
+        demo.set_app("kalk.rui", "Калькулятор");
+        assert!(demo.demo.has_logic(), "{:?}", demo.demo.problem);
+        assert!(
+            demo.main_menu_shown() && demo.modal_open(),
+            "мир за приложением стоит"
+        );
+        let sound = SoundSettings {
+            volume: 1.0,
+            buses: [1.0; 3],
+            music: true,
+        };
+        let shown = |demo: &RuiDemo| {
+            demo.demo
+                .host
+                .as_ref()
+                .map(ScreenHost::ui)
+                .and_then(|s| s.data().get("screen.shown").cloned())
+        };
+        demo.frame([360.0, 560.0], None, sound, None);
+        assert_eq!(
+            shown(&demo),
+            Some(reyvec_ui::syntax::Value::Text("0".into()))
+        );
+        let screen = demo.demo.host.as_mut().map(ScreenHost::ui_mut).unwrap();
+        assert!(screen.press_key("1"), "свой ui.on_key забирает клавишу");
+        demo.frame([360.0, 560.0], None, sound, None);
+        assert_eq!(
+            shown(&demo),
+            Some(reyvec_ui::syntax::Value::Text("1".into()))
+        );
+        demo.toggle();
+        demo.run(
+            &[UiAction {
+                name: "close".into(),
+                args: Vec::new(),
+                pos: Default::default(),
+            }],
+            None,
+        );
+        assert!(demo.main_menu_shown(), "приложение не прячется");
+        let _ = std::fs::remove_dir_all(&project);
+    }
+
+    /// Витрина UI: `open("файл.rui")` открывает экран другого файла на том же месте,
+    /// `back()` с его первого экрана возвращает; скрипт нового файла узнаёт `on_open`.
+    #[test]
+    fn open_goes_to_another_screen_file_and_back() {
+        let project = std::env::temp_dir().join(format!("reyvec-app-files-{}", std::process::id()));
+        let ui = project.join("ui");
+        std::fs::create_dir_all(ui.join("apps")).unwrap();
+        std::fs::write(
+            ui.join("main.rui"),
+            "screen Main {\n    Button(\"Калькулятор\") { open(\"apps/kalk.rui#Second\") }\n}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            ui.join("apps/kalk.rui"),
+            "head {\n    script(\"ui/apps/kalk.luau\")\n}\n\nscreen First {\n}\n\nscreen Second {\n    Text(\"\\(screen.shown)\")\n}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            ui.join("apps/kalk.luau"),
+            "ui.on_open(\"Second\", function() screen.shown = \"открыт\" end)\n",
+        )
+        .unwrap();
+        let mut demo = RuiDemo::new();
+        demo.set_project(&project);
+        demo.set_app("main.rui", "Витрина");
+        let sound = SoundSettings {
+            volume: 1.0,
+            buses: [1.0; 3],
+            music: true,
+        };
+        demo.frame([800.0, 600.0], None, sound, None);
+        fn ui_of(demo: &mut RuiDemo) -> &mut UiScreen {
+            demo.demo.host.as_mut().map(ScreenHost::ui_mut).unwrap()
+        }
+        assert!(!ui_of(&mut demo).back(), "с первого файла назад некуда");
+        // Как кнопка: действие `open("…")`.
+        ui_of(&mut demo).draw([800.0, 600.0]);
+        let t = ui_of(&mut demo).draw([800.0, 600.0]).targets[0].rect;
+        let s = ui_of(&mut demo);
+        s.pointer_move([(t[0] + t[2]) / 2.0, (t[1] + t[3]) / 2.0]);
+        s.pointer_down();
+        s.pointer_up();
+        for _ in 0..2 {
+            demo.frame([800.0, 600.0], None, sound, None);
+        }
+        assert_eq!(demo.demo.file, "apps/kalk.rui");
+        assert_eq!(ui_of(&mut demo).current(), "Second");
+        let errors = demo.demo.host.as_ref().map(ScreenHost::errors);
+        assert_eq!(
+            ui_of(&mut demo).data().get("screen.shown").cloned(),
+            Some(reyvec_ui::syntax::Value::Text("открыт".into())),
+            "{errors:?}"
+        );
+        assert!(ui_of(&mut demo).back(), "назад — в прежний файл");
+        demo.frame([800.0, 600.0], None, sound, None);
+        assert_eq!(demo.demo.file, "main.rui");
+        assert!(!ui_of(&mut demo).back());
+        // Нет файла — переход не случается, строка для F1.
+        ui_of(&mut demo).open("nety.rui");
+        demo.frame([800.0, 600.0], None, sound, None);
+        assert_eq!(demo.demo.file, "main.rui");
+        assert!(
+            demo.problems().iter().any(|p| p.contains("nety.rui")),
+            "{:?}",
+            demo.problems()
+        );
         let _ = std::fs::remove_dir_all(&project);
     }
 

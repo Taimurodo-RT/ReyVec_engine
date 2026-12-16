@@ -381,6 +381,26 @@ pub enum ScreenEvent {
     Key { key: String },
 }
 
+/// Переход между файлами экранов (витрина UI), его делает хозяин экрана.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FileGo {
+    /// `open("kalkulyator.rui")` или `open("menu.rui#Settings")`: файл от папки
+    /// нынешнего файла, после `#` — экран в нём.
+    To(String),
+    /// `back()` с первого экрана файла, открытого переходом: в прежний файл.
+    Back,
+}
+
+/// Файл и экран из `open("файл.rui#Экран")`: `None` — это не файл экрана.
+pub fn screen_file(target: &str) -> Option<(&str, Option<&str>)> {
+    let (file, screen) = match target.split_once('#') {
+        Some((f, s)) => (f, Some(s.trim()).filter(|s| !s.is_empty())),
+        None => (target, None),
+    };
+    let file = file.trim();
+    (file.len() > 4 && file.ends_with(".rui")).then_some((file, screen))
+}
+
 /// Имена клавиш для `ui.on_key` (Вт.1). Буквы и цифры — латиницей по месту на
 /// клавиатуре: `w` — та же клавиша и в русской раскладке.
 pub const KEY_NAMES: &[&str] = &[
@@ -712,6 +732,10 @@ pub struct UiScreen {
     /// Блоки, всегда показанные в состояниях (таблица темы в редакторе, раунд 9).
     preview_states: Vec<(Vec<usize>, u16)>,
     focus: Option<Vec<usize>>,
+    /// Просьба хозяину перейти в другой файл экранов (витрина UI).
+    file_go: Option<FileGo>,
+    /// Файл открыт переходом из другого: `back()` с первого экрана — туда.
+    came_from_file: bool,
     /// Клавиши, у которых в скрипте экрана свой `ui.on_key` (Вт.1): их не трогает
     /// навигация экрана (Enter не нажимает кнопку под мышью).
     script_keys: Vec<String>,
@@ -1737,6 +1761,8 @@ impl UiScreen {
             preview_states: Vec::new(),
             focus: None,
             script_keys: Vec::new(),
+            file_go: None,
+            came_from_file: false,
             restyle: false,
             restyle_paths: Vec::new(),
             restyle_all: false,
@@ -2416,7 +2442,7 @@ impl UiScreen {
         }
         for a in &actions {
             match (a.name.as_str(), a.args.first()) {
-                ("open", Some(syntax::Value::Name(to))) => {
+                ("open", Some(syntax::Value::Name(to) | syntax::Value::Text(to))) => {
                     self.open(to);
                 }
                 ("back", _) => {
@@ -3276,7 +3302,14 @@ impl UiScreen {
 
     /// Открывает экран `name` этого файла так, что `back()` вернёт на текущий.
     /// `false` — такого экрана нет.
+    ///
+    /// Имя файла (`"kalkulyator.rui"`, `"menu.rui#Settings"`, путь от папки этого файла)
+    /// — переход в другой файл: экран просит его у хозяина ([`Self::take_file_go`]).
     pub fn open(&mut self, name: &str) -> bool {
+        if screen_file(name).is_some() {
+            self.file_go = Some(FileGo::To(name.to_owned()));
+            return true;
+        }
         let from = self.current;
         if !self.show(name) {
             return false;
@@ -3288,14 +3321,32 @@ impl UiScreen {
     }
 
     /// Назад на экран, с которого ушли через `open`. `false` — уходить некуда.
+    /// С первого экрана файла, в который пришли из другого файла, — назад в тот файл
+    /// (просьба хозяину, [`Self::take_file_go`]).
     pub fn back(&mut self) -> bool {
         match self.history.pop() {
             Some(i) => {
                 self.switch(i);
                 true
             }
+            None if self.came_from_file => {
+                self.file_go = Some(FileGo::Back);
+                true
+            }
             None => false,
         }
+    }
+
+    /// Переход в другой файл экранов, о котором экран просит хозяина: `open("x.rui")`
+    /// или `back()` с первого экрана файла, открытого так. Хозяин читает новый файл.
+    pub fn take_file_go(&mut self) -> Option<FileGo> {
+        self.file_go.take()
+    }
+
+    /// Хозяин открыл этот файл переходом из другого: `back()` с первого экрана просит
+    /// вернуться туда.
+    pub fn set_came_from_file(&mut self, yes: bool) {
+        self.came_from_file = yes;
     }
 
     /// Имя экрана, который сейчас рисуется.
@@ -9398,6 +9449,20 @@ mod tests {
         assert_eq!(ui.files().len(), 2);
         assert!(ui.files()[1].ends_with("styles/s.rui"));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Витрина UI: новый экран редактора берёт системную тему — кнопка сразу кнопка
+    /// (с фоном), а не надпись.
+    #[test]
+    fn a_new_screen_with_the_system_theme_has_real_buttons() {
+        let src = "head {\n    theme(\"system:forge\")\n}\nscreen Main {\n    Button(\"Да\")\n}\n";
+        let mut ui = UiScreen::parse(src).unwrap();
+        assert_eq!(ui.theme(), Some("Forge"));
+        let draw = ui.draw([800.0, 600.0]);
+        assert!(
+            draw.quads.iter().any(|q| q.color[3] > 0.0),
+            "у кнопки есть фон"
+        );
     }
 
     /// Полка движка (Дв.2): заготовка экрана читается по пути `engine:/…` из любой папки.

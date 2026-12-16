@@ -934,7 +934,11 @@ pub struct Action {
 
 /// Команды движка: имя и сколько значений в скобках. Другие имена — функции Luau.
 pub const COMMANDS: &[(&str, usize, &str)] = &[
-    ("open", 1, "открыть экран этого файла: open(Settings)"),
+    (
+        "open",
+        1,
+        "открыть экран: open(Settings) — этого файла, open(\"kalkulyator.rui\") — другого файла",
+    ),
     ("back", 0, "вернуться на прошлый экран: back()"),
     ("close", 0, "спрятать интерфейс: close()"),
     ("quit", 0, "выйти из игры: quit()"),
@@ -3720,10 +3724,25 @@ fn action(c: &Node, vars: &Vars, screens: &[String]) -> Result<Action, UiError> 
             return Err(meaning(c.pos, format!("{}: {help}", c.kind)));
         }
         if c.kind == "open" {
+            // Другой файл (витрина UI): `open("kalkulyator.rui")`, `open("menu.rui#Settings")`.
+            if let Value::Text(t) = &args[0].value {
+                if crate::screen_file(t).is_none() {
+                    return Err(meaning(
+                        args[0].pos,
+                        "open: в кавычках — файл экрана: open(\"kalkulyator.rui\") или \
+                         open(\"menu.rui#Settings\"); экран этого файла — без кавычек",
+                    ));
+                }
+                return Ok(Action {
+                    name: c.kind.clone(),
+                    args,
+                    pos: c.pos,
+                });
+            }
             let Value::Name(to) = &args[0].value else {
                 return Err(meaning(
                     args[0].pos,
-                    "open: имя экрана без кавычек, open(Settings)",
+                    "open: имя экрана без кавычек, open(Settings), или файл в кавычках",
                 ));
             };
             if !screens.contains(to) {

@@ -4,7 +4,8 @@
 #
 # Запуск: tools\sobrat-igru.bat (демо «Лес и мастерская» из games\demo).
 # Параметры:
-#   -Game <папка>     папка проекта игры (с project.ron), по умолчанию games\demo.
+#   -Game <папка>     папка проекта игры (с project.ron), по умолчанию games\demo. Можно
+#                     полный путь: проект-приложение витрины лежит где угодно.
 #   -ExeName <имя>    имя программы и архива латиницей, по умолчанию les-i-masterskaya.
 #   -NoBuild          не собирать заново, взять dist\reyvec-igra.exe (проверка в CI).
 #
@@ -30,7 +31,7 @@ function Stop-WithError([string]$Text) {
     exit 1
 }
 
-$gameDir = Join-Path $Root $Game
+$gameDir = if ([System.IO.Path]::IsPathRooted($Game)) { $Game } else { Join-Path $Root $Game }
 if (-not (Test-Path (Join-Path $gameDir "project.ron"))) {
     Stop-WithError "в папке $Game нет project.ron: это не проект игры."
 }
