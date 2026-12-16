@@ -183,4 +183,30 @@ mod tests {
             .collect();
         assert!(old.is_empty(), "{}", old.join("\n"));
     }
+
+    /// Словарь `docs/rui-slovar.md` полный: в нём каждый модификатор и блок языка.
+    #[test]
+    fn every_word_of_the_language_is_in_the_dictionary() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/rui-slovar.md");
+        let doc = std::fs::read_to_string(path).unwrap();
+        let missing: Vec<String> = crate::model::MODIFIERS
+            .iter()
+            .map(|m| format!("`.{m}`"))
+            .chain(crate::model::KINDS.iter().map(|k| format!("`{k}`")))
+            .chain(
+                [
+                    "head", "theme", "styles", "screen", "overlay", "style", "vars", "piece",
+                ]
+                .iter()
+                .map(|w| format!("`{w}`")),
+            )
+            .filter(|w| !doc.contains(w.as_str()))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "нет в docs/rui-slovar.md: {}",
+            missing.join(", ")
+        );
+    }
 }

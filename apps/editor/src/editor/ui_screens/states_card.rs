@@ -502,11 +502,12 @@ impl UiScreens {
                 );
             }
         });
-        // Показать часть (Вз.2): дочерний блок виден, только пока родитель в состоянии —
-        // у него `.opacity(0)` и `.<состояние> { .opacity(1) }` (состояния наследуются).
+        // Показать часть (Вз.2, Ст.6б): дочерний блок виден, только пока родитель в
+        // состоянии — `.show_on(состояние)` (состояния наследуются). Старая запись
+        // `.opacity(0)` + `.<состояние> { .opacity(1) }` тоже узнаётся и снимается.
         let mut parts_edits: Vec<(Edit, reyvec_ui::Pos)> = Vec::new();
         if UiScreen::state_bit(&state).is_some() {
-            let parts: Vec<(String, reyvec_ui::Pos, bool)> = el
+            let parts: Vec<(String, reyvec_ui::Pos, bool, bool)> = el
                 .children
                 .iter()
                 .enumerate()
@@ -524,9 +525,20 @@ impl UiScreens {
                         reyvec_ui::edit::state_modifiers(&src, ch.pos.line, ch.pos.column, &state)
                             .iter()
                             .any(|(n, a)| n == "opacity" && a.trim() == "1");
+                    let show_on = b
+                        .mods
+                        .iter()
+                        .filter(|m| m.name == "show_on" && !m.inner)
+                        .filter_map(|m| m.args.clone())
+                        .any(|r| src[r].split(',').any(|w| w.trim() == state));
                     let mut p = path.clone();
                     p.push(i);
-                    Some((title(ch, screen, &p), ch.pos, hidden && shown))
+                    Some((
+                        title(ch, screen, &p),
+                        ch.pos,
+                        show_on || (hidden && shown),
+                        hidden && shown,
+                    ))
                 })
                 .collect();
             if !parts.is_empty() {
@@ -536,22 +548,21 @@ impl UiScreens {
                             .small()
                             .color(MUTED),
                     );
-                    for (name, pos, on) in parts {
+                    for (name, pos, on, legacy) in parts {
                         let mut now = on;
                         if ui
                             .checkbox(&mut now, name)
                             .on_hover_text(format!(
-                                "Часть прозрачна, а в .{state} — видна (.opacity)"
+                                "Часть спрятана и не ловит мышь, а в .{state} — видна (.show_on({state}))"
                             ))
                             .changed()
                         {
                             if now {
-                                parts_edits.push((Edit::Set("opacity", "0".into()), pos));
-                                parts_edits.push((
-                                    Edit::StateSet(state.clone(), "opacity", "1".into()),
-                                    pos,
-                                ));
+                                parts_edits.push((Edit::Set("show_on", state.clone()), pos));
                             } else {
+                                parts_edits.push((Edit::Remove("show_on"), pos));
+                            }
+                            if legacy {
                                 parts_edits
                                     .push((Edit::StateRemove(state.clone(), "opacity"), pos));
                                 parts_edits.push((Edit::Remove("opacity"), pos));
@@ -761,10 +772,7 @@ mod tests {
         bot.click_at(part.rect.center());
         bot.settle();
         let src = read();
-        assert!(
-            src.contains(".opacity(0)") && src.contains(".hover { .opacity(1) }"),
-            "{src}"
-        );
+        assert!(src.contains(".show_on(hover)"), "{src}");
         assert!(reyvec_ui::UiScreen::parse(&src).is_ok(), "{src}");
         // Снять галочку — часть видна всегда.
         let part = bot
@@ -776,7 +784,7 @@ mod tests {
         bot.click_at(part.rect.center());
         bot.settle();
         let src = read();
-        assert!(!src.contains(".opacity("), "{src}");
+        assert!(!src.contains(".show_on("), "{src}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -551,6 +551,13 @@ pub struct Element {
     /// `.passthrough()` у слоя (СЛ.1): его плашки не ловят мышь — нажатие уходит к
     /// слоям ниже и в игру. Кнопки самого слоя нажимаются как обычно.
     pub passthrough: bool,
+    /// `.show_on(hover)` (Ст.6б): биты состояний, в которых часть видна; 0 — видна
+    /// всегда. Состояния берутся с родителя: часть кнопки появляется при наведении на
+    /// кнопку.
+    pub show_on: u16,
+    /// Часть с `.show_on` сейчас спрятана: прозрачна, место держит, мышь не ловит (ни
+    /// она, ни её дети). Считается в каждом пересчёте вида.
+    pub state_hidden: bool,
     /// `.modal()` у слоя (СЛ.5): пока слой виден, мышь и клавиши достаются только ему и
     /// тому, что над ним; слои ниже не нажимаются, нажатие мимо в игру не уходит.
     pub modal: bool,
@@ -1198,6 +1205,7 @@ pub(crate) const MODIFIERS: &[&str] = &[
     "alt",
     "announce",
     "passthrough",
+    "show_on",
     "modal",
     "repeat",
     "hold",
@@ -1434,6 +1442,7 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
                 | "alt"
                 | "announce"
                 | "passthrough"
+                | "show_on"
                 | "modal"
                 | "repeat"
                 | "hold"
@@ -2520,6 +2529,26 @@ fn state_on(m: &Modifier, el: &Element, states: u16, env: &Env) -> Result<bool, 
     })
 }
 
+/// `.show_on(hover)` или `.show_on(hover, focus)` (Ст.6б): в каких состояниях часть
+/// видна. Пишется у самого блока, не в стиле.
+fn show_on_of(modifiers: &[Modifier]) -> Result<u16, UiError> {
+    let help = ".show_on(состояние): часть видна, только пока блок или его родитель в состоянии — hover, pressed, focus, checked, selected, held, open, dragged, drop_hover, disabled";
+    let mut bits = 0;
+    for m in modifiers.iter().filter(|m| m.name == "show_on") {
+        if m.args.is_empty() || m.inner.is_some() {
+            return Err(meaning(m.pos, help));
+        }
+        for a in &m.args {
+            bits |= match &a.value {
+                Value::Name(n) if a.name.is_none() => state_bit(n),
+                _ => None,
+            }
+            .ok_or_else(|| meaning(a.pos, help))?;
+        }
+    }
+    Ok(bits)
+}
+
 /// Бит состояния взаимодействия по имени: для `.when(hover, …)`.
 pub(crate) fn state_bit(name: &str) -> Option<u16> {
     Some(match name {
@@ -2682,6 +2711,7 @@ fn run(
             | "alt"
             | "announce"
             | "passthrough"
+            | "show_on"
             | "modal"
             | "role"
             | "tone"
@@ -2772,6 +2802,12 @@ fn replay(el: &mut Element, ink: Ink, states: u16, env: &Env) -> Result<(), UiEr
     el.script = script;
     keep(keyframe_looks(el, states, env));
     lay_state(el, states);
+    // `.show_on(hover)` (Ст.6б): вне своих состояний часть прозрачна (с `.transition`
+    // проявляется плавно) и не ловит мышь — это смотрит рисование по `state_hidden`.
+    el.state_hidden = el.show_on != 0 && states & el.show_on == 0;
+    if el.state_hidden {
+        el.look.opacity = 0.0;
+    }
     // Значок без своего размера — размером с буквы.
     if let Kind::Icon(_) = el.kind {
         for len in [&mut el.placement.width, &mut el.placement.height] {
@@ -2996,6 +3032,7 @@ fn check_states(m: &Modifier, el: &Element) -> Result<(), UiError> {
                     | "alt"
                     | "announce"
                     | "passthrough"
+                    | "show_on"
                     | "modal"
                     | "role"
             ) || BEHAVIOURS.contains(&n) =>
@@ -4258,6 +4295,8 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
         sounds: Vec::new(),
         sound_was: None,
         passthrough: flag(&node.modifiers, "passthrough")?,
+        show_on: show_on_of(&node.modifiers)?,
+        state_hidden: false,
         modal: flag(&node.modifiers, "modal")?,
         repeat: seconds_of(&node.modifiers, "repeat", REPEAT_SECS)?,
         hold: seconds_of(&node.modifiers, "hold", HOLD_PRESS_SECS)?,
@@ -4464,6 +4503,8 @@ pub fn screen(
         hotkey: None,
         layer_name: None,
         passthrough: false,
+        show_on: 0,
+        state_hidden: false,
         modal: false,
         repeat: None,
         hold: None,
