@@ -35,6 +35,7 @@ pub mod catalog;
 pub use catalog::{Field, Func};
 mod data;
 pub mod graph;
+pub mod graph_more;
 mod params;
 pub use params::{Declared, ParamDecl, ParamKind, ParamProblem, resolve as resolve_params};
 mod scene;

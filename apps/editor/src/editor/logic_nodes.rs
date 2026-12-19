@@ -265,7 +265,7 @@ impl LNode {
     fn base(&self) -> Base {
         if self.spec.event {
             Base::Event
-        } else if self.kind == "flow.if" {
+        } else if matches!(self.kind.as_str(), "flow.if" | "flow.each" | "flow.repeat") {
             Base::Branch
         } else if self.spec.pure {
             Base::Value
@@ -297,6 +297,19 @@ fn icon(kind: &str) -> &'static str {
         "value.pick" => "split",
         "value.param" => "sliders-horizontal",
         "wait" => "timer",
+        "value.formula" => "sigma",
+        "value.template" => "text-cursor-input",
+        "value.number" => "hash",
+        "value.text" => "type",
+        "value.screen" => "monitor",
+        "set.screen" => "monitor-up",
+        "value.field" | "set.field" => "brackets",
+        "flow.each" => "list-ordered",
+        "flow.repeat" => "repeat",
+        k if k.starts_with("ui.on_") => "mouse-pointer-click",
+        k if k.starts_with("list.") => "list",
+        k if k.starts_with("ui.") => "app-window",
+        k if k.starts_with("game.") => "gamepad",
         k if k.starts_with("handlers.") => "zap",
         k if k.starts_with("value.") => "variable",
         k if k.starts_with("scene.") => "box",
@@ -320,6 +333,17 @@ fn pin_title(name: &str) -> &str {
         "dt" => "шаг, с",
         "yes" => "если да",
         "no" => "если нет",
+        "item" => "элемент",
+        "index" => "номер",
+        "list" => "список",
+        "count" => "сколько раз",
+        "body" => "каждый раз",
+        "row" => "строка",
+        "text" => "текст",
+        "by" => "разделитель",
+        "of" => "запись",
+        "key" => "клавиша",
+        "what" => "что",
         other => other,
     }
 }
@@ -358,6 +382,31 @@ pub(crate) fn about(kind: &str) -> String {
             "Посчитать два числа: + − × ÷, меньшее или большее. Деление на 0 даёт бесконечность — делите на то, что не бывает нулём"
         }
         "value.pick" => "Одно из двух значений: если условие верно — первое, иначе второе",
+        "value.formula" => {
+            "Посчитать по формуле: a * 2 + b, max(a, 0). Буквы a, b, c, d — входы узла"
+        }
+        "value.template" => "Текст по шаблону: «{a} из {b}» — вместо {a} встаёт вход a",
+        "value.number" => "Текст в число: «12» → 12, не число → 0",
+        "value.text" => "Число или да/нет в текст",
+        "value.screen" => "Прочитать данные экрана: то, что экран показывает через \\(screen.имя)",
+        "set.screen" => "Записать данные экрана: экран сразу покажет новое (screen.имя = …)",
+        "value.field" => "Поле записи: у строки списка {label = \"7\"} поле label",
+        "set.field" => "Поменять поле записи",
+        "list.new" => "Пустой список",
+        "list.split" => {
+            "Список из текста: «7 8 9 +» → четыре элемента (по пробелам или своему разделителю)"
+        }
+        "list.get" => "Элемент списка по номеру (с 1); нет такого — пусто",
+        "list.count" => "Сколько элементов в списке",
+        "list.add" => "Тот же список и ещё один элемент в конце (сам список не меняется)",
+        "list.remove" => "Тот же список без элемента с этим номером",
+        "list.replace" => "Тот же список, где элемент с этим номером заменён",
+        "list.find" => "Номер элемента в списке (с 1); нет — 0",
+        "flow.each" => "Для каждого элемента списка — ветка «каждый раз», потом дальше",
+        "flow.repeat" => "Повторить ветку «каждый раз» N раз, потом дальше",
+        k if k.starts_with("ui.on_") => {
+            "Событие экрана: имя — экран (для открылся/закрылся), .id блока или клавиша"
+        }
         _ => "",
     };
     if !own.is_empty() {
@@ -1811,7 +1860,10 @@ impl SnarlViewer<LNode> for Viewer<'_> {
             GPin::Flow => {}
             GPin::Value(ty) => {
                 ui.horizontal(|ui| {
-                    let label = if p.optional {
+                    let letters = matches!(node.kind.as_str(), "value.formula" | "value.template");
+                    let label = if letters {
+                        p.name.clone()
+                    } else if p.optional {
                         format!("{} (можно пусто)", pin_title(&p.name))
                     } else {
                         pin_title(&p.name).to_owned()
@@ -2190,15 +2242,30 @@ fn setting(ui: &mut Ui, n: &mut LNode, key: &str, params: &[GraphParam], labeled
         }
         _ => {
             let mut text = now.clone();
-            let label = match (n.kind.as_str(), key) {
-                ("set.me" | "clear.me" | "value.me" | "value.hero", "name") => "поле",
+            let kind = n.kind.as_str();
+            let label = match (kind, key) {
+                (
+                    "set.me" | "clear.me" | "value.me" | "value.hero" | "value.field" | "set.field",
+                    "name",
+                ) => "поле",
+                ("ui.on_open" | "ui.on_close", "name") => "экран",
+                ("ui.on_key", "name") => "клавиша",
+                (k, "name") if k.starts_with("ui.on_") => "блок .id",
+                ("value.screen" | "set.screen", "name") => "screen.",
                 (_, "name") => "имя",
+                (_, "expr") => "формула",
+                (_, "text") => "шаблон",
                 _ => key,
+            };
+            let (width, hint) = match key {
+                "expr" => (160.0, "a * 2 + b"),
+                "text" => (160.0, "{a} из {b}"),
+                _ => (90.0, "имя"),
             };
             row(ui, label, &mut |ui| {
                 ui.add_sized(
-                    [90.0, 20.0],
-                    egui::TextEdit::singleline(&mut text).hint_text("имя"),
+                    [width, 20.0],
+                    egui::TextEdit::singleline(&mut text).hint_text(hint),
                 )
             });
             set_text(n, key, &text, &now)
