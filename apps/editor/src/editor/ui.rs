@@ -692,8 +692,11 @@ impl EditorUi {
                     // Не открылся: почему — `show_script` уже написал в консоль.
                     return None;
                 }
-                if let (Some(c), At::Line(n)) = (self.code.as_mut(), &link.at) {
-                    c.go_line(*n);
+                if let Some(c) = self.code.as_mut() {
+                    c.refresh();
+                    if let At::Line(n) = &link.at {
+                        c.go_line(*n);
+                    }
                 }
             }
             Opens::Table | Opens::Screen | Opens::Story => {

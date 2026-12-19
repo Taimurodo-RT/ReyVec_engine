@@ -348,6 +348,19 @@ impl CodeEditor {
         }
     }
 
+    /// Файл поменяли из другой вкладки редактора (помощник «В скрипт» дописал
+    /// обработчик, Вт.6): без своих правок новый текст берётся сразу, не через секунду.
+    pub(crate) fn refresh(&mut self) {
+        if self.dirty() {
+            return;
+        }
+        if let Ok(t) = std::fs::read_to_string(&self.path)
+            && t != self.saved
+        {
+            self.take_disk(t);
+        }
+    }
+
     fn take_disk(&mut self, text: String) {
         if is_nodes(&self.path) {
             let view = self.nodes.as_ref().map(|g| g.view);

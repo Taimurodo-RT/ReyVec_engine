@@ -70,6 +70,7 @@ mod live;
 mod logic;
 mod panels;
 mod screen_card;
+mod script_help;
 // Показ экрана для «Сюжета» (МС.5): им пользуется «Тест» сюжета, следующим PR.
 #[allow(dead_code)]
 pub(crate) mod preview;
