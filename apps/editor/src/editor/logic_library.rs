@@ -18,7 +18,7 @@ use super::luau_text::{FUNC_TABLES, HERO, Hint, ME};
 use super::theme::*;
 
 /// Группа библиотеки: название и чем она помогает.
-pub(crate) const GROUPS: [(&str, &str); 12] = [
+pub(crate) const GROUPS: [(&str, &str); 13] = [
     (
         "События",
         "С чего начинается поведение: касание, вход, сигнал, каждый шаг",
@@ -48,6 +48,10 @@ pub(crate) const GROUPS: [(&str, &str); 12] = [
         "Списки и циклы",
         "Список из текста, элемент, добавить, убрать; «Для каждого», «Повторить N раз»",
     ),
+    (
+        "Свои узлы",
+        "Свой узел: начало, «Вернуть», вызвать. Быстрее — выделить узлы и «Сделать узлом»",
+    ),
     ("Общее", "Остальное"),
 ];
 
@@ -57,6 +61,7 @@ pub(crate) fn group_of(kind: &str) -> usize {
     match (table, name) {
         ("handlers", _) => 0,
         ("flow", "each" | "repeat") => 10,
+        ("fn", _) => 11,
         ("flow", _) | ("", "wait") => 1,
         ("value", "compare" | "not" | "const" | "math" | "pick" | "formula" | "template")
         | ("value", "number" | "text") => 2,
@@ -68,7 +73,7 @@ pub(crate) fn group_of(kind: &str) -> usize {
         ("scene", _) => 4,
         ("input", _) => 7,
         ("story" | "quest" | "npc", _) => 8,
-        _ => 11,
+        _ => 12,
     }
 }
 
