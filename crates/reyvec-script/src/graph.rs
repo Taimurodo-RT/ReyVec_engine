@@ -481,6 +481,8 @@ struct Ctx<'a> {
     loops: Vec<u32>,
     /// Помощники Luau, которые понадобились (виды узлов из `graph_more::HELPERS`).
     helpers: BTreeSet<&'static str>,
+    /// Свои узлы графа (Вт.9): имя → имя функции Luau.
+    functions: BTreeMap<String, String>,
 }
 
 /// Путь данных экрана: слова латиницей через точку (`shown`, `player.hp`).
@@ -645,6 +647,27 @@ impl Ctx<'_> {
         text
     }
 
+    /// Вызов своего узла: `__fn1(a, b, c, d)`; лишние пустые входы в конце не пишутся.
+    fn own_call(&mut self, id: u32, spec: &NodeSpec, seen: &mut BTreeSet<u32>) -> String {
+        let name = self.setting(id, "name").unwrap_or_default();
+        let Some(f) = self.functions.get(&name).cloned() else {
+            self.err(Some(id), format!("своего узла «{name}» в графе нет"));
+            return "nil".to_owned();
+        };
+        let args: Vec<Option<String>> = spec
+            .ins
+            .iter()
+            .filter(|p| p.kind != PinKind::Flow)
+            .map(|p| self.input(id, p, seen))
+            .collect();
+        let last = args.iter().rposition(Option::is_some).map_or(0, |i| i + 1);
+        let list: Vec<String> = args[..last]
+            .iter()
+            .map(|a| a.clone().unwrap_or_else(|| "nil".to_owned()))
+            .collect();
+        format!("{f}({})", list.join(", "))
+    }
+
     /// Узлы-значения экранов, списков, формулы и шаблона (Вт.7).
     fn more_value(
         &mut self,
@@ -662,6 +685,7 @@ impl Ctx<'_> {
             self.helpers.insert(helper.0);
         }
         match kind {
+            "fn.get" => self.own_call(id, spec, seen),
             "value.screen" => {
                 let name = self.setting(id, "name").unwrap_or_default();
                 if !is_path(&name) {
@@ -803,6 +827,24 @@ impl Ctx<'_> {
                     }
                     out.line(depth, &format!("me.{name} = nil"), Some(cur));
                 }
+                "fn.do" => {
+                    let call = self.own_call(cur, &spec, &mut seen);
+                    out.line(depth, &call, Some(cur));
+                }
+                "fn.return" => {
+                    let inside = self
+                        .handler
+                        .and_then(|h| self.nodes.get(&h))
+                        .is_some_and(|(n, _)| n.kind == "fn.start");
+                    if !inside {
+                        self.err(Some(cur), "«Вернуть» — только в теле своего узла");
+                    }
+                    match self.input(cur, &spec.ins[1], &mut seen) {
+                        Some(v) => out.line(depth, &format!("return {v}"), Some(cur)),
+                        None => out.line(depth, "return", Some(cur)),
+                    }
+                    return;
+                }
                 "set.screen" => {
                     let name = self.setting(cur, "name").unwrap_or_default();
                     if !is_path(&name) {
@@ -871,6 +913,7 @@ pub fn to_luau(g: &Graph) -> Result<Luau, Vec<GraphError>> {
         handler_hero: false,
         loops: Vec::new(),
         helpers: BTreeSet::new(),
+        functions: BTreeMap::new(),
     };
     for n in &g.nodes {
         match spec(&n.kind) {
@@ -984,16 +1027,32 @@ pub fn to_luau(g: &Graph) -> Result<Luau, Vec<GraphError>> {
             .collect();
         out.line(0, &format!("emits {{ {} }}", list.join(", ")), None);
     }
-    let events: Vec<(u32, String)> = ctx
+    let mut events: Vec<(u32, String)> = ctx
         .nodes
         .iter()
         .filter(|(_, (_, s))| s.event)
         .map(|(id, (n, _))| (*id, n.kind.clone()))
         .collect();
+    // Свои узлы — первыми: обработчики ниже их зовут.
+    events.sort_by_key(|(_, k)| k != "fn.start");
+    for (id, kind) in &events {
+        if kind == "fn.start" {
+            let name = ctx.setting(*id, "name").unwrap_or_default();
+            if name.trim().is_empty() {
+                ctx.err(Some(*id), "у своего узла нет имени");
+            }
+            let n = ctx.functions.len() + 1;
+            if ctx.functions.insert(name, format!("__fn{n}")).is_some() {
+                ctx.err(Some(*id), "свой узел с таким именем уже есть");
+            }
+        }
+    }
     let mut names = BTreeSet::new();
     let screen = events.iter().any(|(_, k)| k.starts_with("ui.on_"));
     for (id, kind) in &events {
-        let key = if kind.starts_with("ui.on_") {
+        let key = if kind == "fn.start" {
+            format!("{kind}:{id}")
+        } else if kind.starts_with("ui.on_") {
             let name = ctx
                 .nodes
                 .get(id)
@@ -1019,6 +1078,24 @@ pub fn to_luau(g: &Graph) -> Result<Luau, Vec<GraphError>> {
         out.line(0, "end", None);
     }
     for (id, kind) in events {
+        if kind == "fn.start" {
+            let name = ctx.setting(id, "name").unwrap_or_default();
+            let f = ctx.functions.get(&name).cloned().unwrap_or_default();
+            out.line(0, "", None);
+            out.line(
+                0,
+                &format!("-- свой узел «{}»", name.replace('\n', " ")),
+                Some(id),
+            );
+            out.line(0, &format!("local function {f}(a, b, c, d)"), Some(id));
+            ctx.handler = Some(id);
+            ctx.handler_hero = false;
+            let first = ctx.next.get(&(id, "next")).copied();
+            ctx.chain(first, 1, &mut out, &mut BTreeSet::new());
+            ctx.handler = None;
+            out.line(0, "end", Some(id));
+            continue;
+        }
         if let Some(event) = kind.strip_prefix("ui.on_") {
             let args = crate::graph_more::SCREEN_EVENTS
                 .iter()

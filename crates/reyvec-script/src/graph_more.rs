@@ -68,6 +68,10 @@ pub fn kinds() -> Vec<String> {
             "list.find",
             "flow.each",
             "flow.repeat",
+            "fn.start",
+            "fn.return",
+            "fn.do",
+            "fn.get",
         ]
         .map(str::to_owned),
     );
@@ -118,7 +122,44 @@ pub fn spec(kind: &str) -> Option<NodeSpec> {
             settings: vec!["name"],
         });
     }
+    let mut with_flow = vec![flow("in")];
+    with_flow.extend(letters());
     Some(match kind {
+        // Свой узел (Вт.9): «Свой узел» начинает его тело (входы a–d — его точки),
+        // «Вернуть» отдаёт значение, «Сделать» и «Значение» зовут его по имени.
+        "fn.start" => {
+            let mut outs = vec![flow("next")];
+            outs.extend(LETTERS.iter().map(|l| value(l, Ty::Value, false)));
+            return Some(NodeSpec {
+                title: "Свой узел".to_owned(),
+                ins: vec![],
+                outs,
+                event: true,
+                pure: false,
+                settings: vec!["name"],
+            });
+        }
+        "fn.return" => node(
+            "Вернуть",
+            vec![flow("in"), value("value", Ty::Value, true)],
+            vec![],
+            false,
+            vec![],
+        ),
+        "fn.do" => node(
+            "Сделать свой узел",
+            with_flow,
+            vec![flow("next")],
+            false,
+            vec!["name"],
+        ),
+        "fn.get" => node(
+            "Значение своего узла",
+            letters(),
+            out(Ty::Value),
+            true,
+            vec!["name"],
+        ),
         "value.screen" => node("Данные экрана", vec![], out(Ty::Value), true, vec!["name"]),
         "set.screen" => node(
             "Записать в экран",
@@ -258,6 +299,214 @@ pub fn spec(kind: &str) -> Option<NodeSpec> {
         ),
         _ => return None,
     })
+}
+
+/// «Сделать узлом» (Вт.9): выделенные узлы `picked` уходят в тело нового своего узла
+/// `name`, на их месте встаёт один узел-вызов. Провода значений, что входили в выделенное
+/// снаружи, становятся входами a–d (не больше четырёх разных); провода выполнения — входом
+/// и выходом «Сделать». Только значения без выполнения — узел «Значение» с одним
+/// выходом. Ответ — номер узла-вызова или почему нельзя. Граф не меняется при ошибке.
+pub fn make_own(g: &mut super::graph::Graph, picked: &[u32], name: &str) -> Result<u32, String> {
+    use super::graph::{ArgValue, Node, Wire};
+    use std::collections::BTreeSet;
+    let set: BTreeSet<u32> = picked.iter().copied().collect();
+    if set.is_empty() {
+        return Err("выделите узлы, из которых сделать свой".to_owned());
+    }
+    if name.trim().is_empty() {
+        return Err("у своего узла нужно имя".to_owned());
+    }
+    let taken = g.nodes.iter().any(|n| {
+        n.kind == "fn.start" && n.args.get("name") == Some(&ArgValue::Text(name.to_owned()))
+    });
+    if taken {
+        return Err(format!("свой узел «{name}» уже есть"));
+    }
+    let mut flowing = false;
+    for n in g.nodes.iter().filter(|n| set.contains(&n.id)) {
+        let sp =
+            super::graph::spec(&n.kind).ok_or_else(|| format!("неизвестный узел «{}»", n.kind))?;
+        if sp.event {
+            return Err(format!(
+                "«{}» — событие: его в свой узел не положить",
+                sp.title
+            ));
+        }
+        if n.kind == "fn.return" {
+            return Err("«Вернуть» уже внутри своего узла".to_owned());
+        }
+        flowing |= !sp.pure;
+    }
+    let is_flow = |node: u32, pin: &str, outs: bool| {
+        g.nodes
+            .iter()
+            .find(|n| n.id == node)
+            .and_then(|n| super::graph::spec(&n.kind))
+            .and_then(|s| {
+                let list = if outs { s.outs } else { s.ins };
+                list.into_iter()
+                    .find(|p| p.name == pin)
+                    .map(|p| p.kind == PinKind::Flow)
+            })
+            .unwrap_or(false)
+    };
+    // Входы: разные источники значений снаружи → a, b, c, d.
+    let mut sources: Vec<(u32, String)> = Vec::new();
+    let mut entry: Option<u32> = None;
+    let mut flow_in: Vec<usize> = Vec::new();
+    let mut flow_out: Option<usize> = None;
+    let mut value_out: Vec<usize> = Vec::new();
+    for (i, w) in g.wires.iter().enumerate() {
+        let from_in = set.contains(&w.from.0);
+        let to_in = set.contains(&w.to.0);
+        if from_in == to_in {
+            continue;
+        }
+        let flow = is_flow(w.from.0, &w.from.1, true);
+        if to_in {
+            if flow {
+                if entry.is_some_and(|e| e != w.to.0) {
+                    return Err(
+                        "в выделенное ведут провода выполнения в два разных узла".to_owned()
+                    );
+                }
+                entry = Some(w.to.0);
+                flow_in.push(i);
+            } else if !sources.contains(&w.from) {
+                sources.push(w.from.clone());
+            }
+        } else if flow {
+            if flow_out.is_some() {
+                return Err("из выделенного выходят два провода выполнения".to_owned());
+            }
+            flow_out = Some(i);
+        } else {
+            value_out.push(i);
+        }
+    }
+    if sources.len() > LETTERS.len() {
+        return Err(format!(
+            "в выделенное входят {} разных значений, а у своего узла входов четыре",
+            sources.len()
+        ));
+    }
+    let outs: BTreeSet<(u32, String)> =
+        value_out.iter().map(|&i| g.wires[i].from.clone()).collect();
+    if flowing && !outs.is_empty() {
+        return Err(
+            "из узлов с выполнением наружу идёт значение: так свой узел пока не умеет".to_owned(),
+        );
+    }
+    if !flowing && outs.len() != 1 {
+        return Err("из значений наружу должно выходить ровно одно".to_owned());
+    }
+    if flowing && entry.is_none() {
+        // Вход выполнения не подключён: первый узел с выполнением, в который не ведёт
+        // провод выполнения изнутри.
+        entry = g
+            .nodes
+            .iter()
+            .filter(|n| set.contains(&n.id))
+            .filter(|n| super::graph::spec(&n.kind).is_some_and(|s| !s.pure))
+            .map(|n| n.id)
+            .find(|id| {
+                !g.wires.iter().any(|w| {
+                    w.to.0 == *id && set.contains(&w.from.0) && is_flow(w.from.0, &w.from.1, true)
+                })
+            });
+    }
+    // Новые узлы.
+    let mut next_id = g.nodes.iter().map(|n| n.id).max().unwrap_or(0) + 1;
+    let start = next_id;
+    next_id += 1;
+    let call = next_id;
+    next_id += 1;
+    let ret = (!flowing).then_some(next_id);
+    let body: Vec<&Node> = g.nodes.iter().filter(|n| set.contains(&n.id)).collect();
+    let cx = body.iter().map(|n| n.at.0).sum::<f32>() / body.len() as f32;
+    let cy = body.iter().map(|n| n.at.1).sum::<f32>() / body.len() as f32;
+    let min_x = body.iter().map(|n| n.at.0).fold(f32::MAX, f32::min);
+    let max_x = body.iter().map(|n| n.at.0).fold(f32::MIN, f32::max);
+    let min_y = body.iter().map(|n| n.at.1).fold(f32::MAX, f32::min);
+    // Тело — под всем графом, чтобы не лечь на узел-вызов.
+    let below = g.nodes.iter().map(|n| n.at.1).fold(f32::MIN, f32::max) + 300.0 - min_y;
+    let mut wires: Vec<Wire> = Vec::new();
+    for (i, w) in g.wires.iter().enumerate() {
+        if flow_in.contains(&i) {
+            wires.push(Wire {
+                from: w.from.clone(),
+                to: (call, "in".to_owned()),
+            });
+        } else if flow_out == Some(i) {
+            wires.push(Wire {
+                from: (call, "next".to_owned()),
+                to: w.to.clone(),
+            });
+        } else if value_out.contains(&i) {
+            wires.push(Wire {
+                from: (call, "value".to_owned()),
+                to: w.to.clone(),
+            });
+        } else if set.contains(&w.to.0) && !set.contains(&w.from.0) {
+            let n = sources.iter().position(|s| *s == w.from).unwrap_or(0);
+            wires.push(Wire {
+                from: (start, LETTERS[n].to_owned()),
+                to: w.to.clone(),
+            });
+        } else {
+            wires.push(w.clone());
+        }
+    }
+    for (n, src) in sources.iter().enumerate() {
+        wires.push(Wire {
+            from: src.clone(),
+            to: (call, LETTERS[n].to_owned()),
+        });
+    }
+    if let Some(e) = entry.filter(|_| flowing) {
+        wires.push(Wire {
+            from: (start, "next".to_owned()),
+            to: (e, "in".to_owned()),
+        });
+    }
+    if let (Some(r), Some(out)) = (ret, outs.iter().next()) {
+        wires.push(Wire {
+            from: (start, "next".to_owned()),
+            to: (r, "in".to_owned()),
+        });
+        wires.push(Wire {
+            from: out.clone(),
+            to: (r, "value".to_owned()),
+        });
+    }
+    for n in &mut g.nodes {
+        if set.contains(&n.id) {
+            n.at.1 += below;
+        }
+    }
+    let text = |t: &str| ArgValue::Text(t.to_owned());
+    g.nodes.push(Node {
+        id: start,
+        kind: "fn.start".to_owned(),
+        at: (min_x - 260.0, min_y + below),
+        args: [("name".to_owned(), text(name))].into(),
+    });
+    g.nodes.push(Node {
+        id: call,
+        kind: if flowing { "fn.do" } else { "fn.get" }.to_owned(),
+        at: (cx, cy),
+        args: [("name".to_owned(), text(name))].into(),
+    });
+    if let Some(r) = ret {
+        g.nodes.push(Node {
+            id: r,
+            kind: "fn.return".to_owned(),
+            at: (max_x + 260.0, min_y + below),
+            args: Default::default(),
+        });
+    }
+    g.wires = wires;
+    Ok(call)
 }
 
 /// Помощники Luau, которые нужны узлам списков: пишутся в начало файла, только если
@@ -604,6 +853,158 @@ mod tests {
         assert_eq!(press(&mut s, "C"), Some(Value::Text("0".into())));
         assert_eq!(press(&mut s, "9 × 4 ="), Some(Value::Text("36".into())));
         assert_eq!(press(&mut s, "7 ÷ 2 ="), Some(Value::Text("3.5".into())));
+    }
+
+    /// Свои узлы (Вт.9): «Сбросить» (делает) зовут два события, «Удвоить» (значение)
+    /// считает формулой от своего входа a и возвращает.
+    #[test]
+    fn own_nodes_are_called_from_events() {
+        let text = r#"(
+    format: "reyvec-logic", version: 1,
+    nodes: [
+        (id: 1, kind: "fn.start", args: {"name": "Сбросить"}),
+        (id: 2, kind: "set.screen", args: {"name": "n", "value": 1.0}),
+        (id: 3, kind: "fn.start", args: {"name": "Удвоить"}),
+        (id: 4, kind: "fn.return"),
+        (id: 5, kind: "value.formula", args: {"expr": "a * 2"}),
+        (id: 10, kind: "ui.on_open", args: {"name": "Main"}),
+        (id: 11, kind: "fn.do", args: {"name": "Сбросить"}),
+        (id: 20, kind: "ui.on_click", args: {"name": "twice"}),
+        (id: 21, kind: "set.screen", args: {"name": "n"}),
+        (id: 22, kind: "fn.get", args: {"name": "Удвоить"}),
+        (id: 23, kind: "value.screen", args: {"name": "n"}),
+        (id: 30, kind: "ui.on_click", args: {"name": "reset"}),
+        (id: 31, kind: "fn.do", args: {"name": "Сбросить"}),
+    ],
+    wires: [
+        (from: (1, "next"), to: (2, "in")),
+        (from: (3, "next"), to: (4, "in")),
+        (from: (5, "value"), to: (4, "value")),
+        (from: (3, "a"), to: (5, "a")),
+        (from: (10, "next"), to: (11, "in")),
+        (from: (20, "next"), to: (21, "in")),
+        (from: (22, "value"), to: (21, "value")),
+        (from: (23, "value"), to: (22, "a")),
+        (from: (30, "next"), to: (31, "in")),
+    ],
+)"#;
+        let l = to_luau(&parse(text).unwrap()).unwrap_or_else(|e| panic!("{e:?}"));
+        let mut s = crate::Scripts::new();
+        let id = s.load_screen_text("own.rlogic", &l.text);
+        assert!(s.errors().is_empty(), "{:?}\n{}", s.errors(), l.text);
+        let a = s.actor(id).unwrap();
+        let call = |kind: &'static str, key: &str| ScreenCall {
+            kind,
+            key: key.into(),
+            row: None,
+            value: None,
+        };
+        let n = |s: &crate::Scripts| {
+            let w = std::mem::take(&mut lock(s.screen_data()).writes);
+            match screen_value(&w, "screen.n") {
+                Some(Value::Int(i)) => i as f64,
+                Some(Value::Float(f)) => f,
+                other => panic!("{other:?} {w:?}"),
+            }
+        };
+        s.screen_event(&a, &call("open", "Main"), 0.0);
+        assert_eq!(n(&s), 1.0);
+        s.screen_event(&a, &call("click", "twice"), 0.0);
+        s.screen_event(&a, &call("click", "twice"), 0.0);
+        assert_eq!(n(&s), 4.0);
+        s.screen_event(&a, &call("click", "reset"), 0.0);
+        assert_eq!(n(&s), 1.0);
+        assert!(s.errors().is_empty(), "{:?}", s.errors());
+    }
+
+    /// «Сделать узлом» из части калькулятора: ветка «=» (табло ← текст формулы) уходит в
+    /// свой узел, калькулятор считает так же.
+    #[test]
+    fn a_selection_becomes_an_own_node_and_works_the_same() {
+        let mut g = parse(include_str!("../tests/data/calculator.rlogic")).unwrap();
+        let before = g.nodes.len();
+        // 34 «Записать в экран», 35 «Текст из значения», 36 «Формула», 41 «fresh».
+        let call = make_own(&mut g, &[34, 35, 36, 41], "Посчитать").unwrap();
+        assert_eq!(g.nodes.len(), before + 2);
+        let c = g.nodes.iter().find(|n| n.id == call).unwrap();
+        assert_eq!(c.kind, "fn.do");
+        // Входы формулы (acc, число табло, op) снаружи → a, b, c у вызова.
+        assert_eq!(
+            g.wires
+                .iter()
+                .filter(|w| w.to.0 == call && w.to.1 != "in")
+                .count(),
+            3
+        );
+        let l = to_luau(&g).unwrap_or_else(|e| panic!("{e:?}"));
+        assert!(
+            l.text.contains("local function __fn1(a, b, c, d)"),
+            "{}",
+            l.text
+        );
+        let mut s = crate::Scripts::new();
+        let id = s.load_screen_text("calc.rlogic", &l.text);
+        assert!(s.errors().is_empty(), "{:?}\n{}", s.errors(), l.text);
+        let a = s.actor(id).unwrap();
+        let call = |kind: &'static str, row: Option<usize>| ScreenCall {
+            kind,
+            key: if kind == "open" { "Main" } else { "key" }.into(),
+            row,
+            value: None,
+        };
+        s.screen_event(&a, &call("open", None), 0.0);
+        // 1 2 + 3 =: строки 8, 9, 15, 10, 14.
+        for row in [8, 9, 15, 10, 14] {
+            s.screen_event(&a, &call("click", Some(row)), 0.0);
+        }
+        let w = std::mem::take(&mut lock(s.screen_data()).writes);
+        assert!(s.errors().is_empty(), "{:?}", s.errors());
+        assert_eq!(
+            screen_value(&w, "screen.shown"),
+            Some(Value::Text("15".into()))
+        );
+        // Ошибки: событие и пустое выделение.
+        let mut g2 = parse(include_str!("../tests/data/calculator.rlogic")).unwrap();
+        assert!(
+            make_own(&mut g2, &[10, 11], "Х")
+                .unwrap_err()
+                .contains("событие")
+        );
+        assert!(make_own(&mut g2, &[], "Х").is_err());
+        // Чистые значения → «Значение своего узла».
+        let v = make_own(&mut g2, &[36], "Действие").unwrap();
+        assert_eq!(g2.nodes.iter().find(|n| n.id == v).unwrap().kind, "fn.get");
+        assert!(to_luau(&g2).is_ok());
+    }
+
+    #[test]
+    fn own_node_mistakes_are_named() {
+        let text = r#"(
+    format: "reyvec-logic", version: 1,
+    nodes: [
+        (id: 1, kind: "fn.start", args: {"name": "А"}),
+        (id: 2, kind: "fn.start", args: {"name": "А"}),
+        (id: 3, kind: "ui.on_open", args: {"name": "Main"}),
+        (id: 4, kind: "fn.do", args: {"name": "Нет такого"}),
+        (id: 5, kind: "fn.return"),
+    ],
+    wires: [
+        (from: (3, "next"), to: (4, "in")),
+        (from: (4, "next"), to: (5, "in")),
+    ],
+)"#;
+        let e = to_luau(&parse(text).unwrap()).unwrap_err();
+        assert!(e.iter().any(|e| e.text.contains("уже есть")), "{e:?}");
+        assert!(
+            e.iter()
+                .any(|e| e.node == Some(4) && e.text.contains("нет")),
+            "{e:?}"
+        );
+        assert!(
+            e.iter()
+                .any(|e| e.node == Some(5) && e.text.contains("только в теле")),
+            "{e:?}"
+        );
     }
 
     #[test]

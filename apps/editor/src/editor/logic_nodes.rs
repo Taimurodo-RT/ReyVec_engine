@@ -306,6 +306,9 @@ fn icon(kind: &str) -> &'static str {
         "value.field" | "set.field" => "brackets",
         "flow.each" => "list-ordered",
         "flow.repeat" => "repeat",
+        "fn.start" => "puzzle",
+        "fn.return" => "corner-down-left",
+        "fn.do" | "fn.get" => "box",
         k if k.starts_with("ui.on_") => "mouse-pointer-click",
         k if k.starts_with("list.") => "list",
         k if k.starts_with("ui.") => "app-window",
@@ -542,6 +545,11 @@ pub(crate) struct NodeGraph {
     press: Option<(Pos2, Option<NodeId>)>,
     /// Выделенные узлы. Своё, а не холста snarl: тот выделяет только с Shift.
     chosen: Vec<NodeId>,
+    /// Имена своих узлов прошлого кадра (номер «Свой узел» → имя): переименовали —
+    /// вызовы переименовываются следом (Вт.9).
+    own_names: BTreeMap<u32, String>,
+    /// Почему не вышло «Сделать узлом»: строка в полосе над холстом.
+    own_note: Option<String>,
 }
 
 /// Узел и текст из ошибки движка `…имя_файла, узел N «Название»: текст`.
@@ -648,7 +656,10 @@ impl NodeGraph {
             last_added: None,
             press: None,
             chosen: Vec::new(),
+            own_names: BTreeMap::new(),
+            own_note: None,
         };
+        me.own_names = me.own_starts();
         me.retranslate();
         Ok(me)
     }
@@ -1117,6 +1128,7 @@ impl NodeGraph {
         self.area = viewport;
         dirty |= self.take_drop(ui);
         self.frames_ui(ui);
+        self.follow_own_names();
         let changed = dirty || self.text() != before;
         if changed {
             self.retranslate();
@@ -1126,6 +1138,75 @@ impl NodeGraph {
 }
 
 impl NodeGraph {
+    /// Свои узлы графа: номер «Свой узел» → имя.
+    fn own_starts(&self) -> BTreeMap<u32, String> {
+        self.snarl
+            .nodes()
+            .filter(|n| n.kind == "fn.start")
+            .map(|n| (n.id, n.args.get("name").map(shown).unwrap_or_default()))
+            .collect()
+    }
+
+    /// Имена своих узлов для списка у вызова.
+    pub(crate) fn own_names(&self) -> Vec<String> {
+        let mut v: Vec<String> = self
+            .own_starts()
+            .into_values()
+            .filter(|n| !n.is_empty())
+            .collect();
+        v.sort();
+        v
+    }
+
+    /// «Свой узел» переименовали — вызовы со старым именем берут новое.
+    fn follow_own_names(&mut self) {
+        let now = self.own_starts();
+        for (id, new) in &now {
+            let Some(old) = self.own_names.get(id) else {
+                continue;
+            };
+            if old == new || old.is_empty() {
+                continue;
+            }
+            for n in self.snarl.nodes_mut() {
+                if matches!(n.kind.as_str(), "fn.do" | "fn.get")
+                    && n.args.get("name").map(shown).as_deref() == Some(old.as_str())
+                {
+                    n.args
+                        .insert("name".to_owned(), ArgValue::Text(new.clone()));
+                }
+            }
+        }
+        self.own_names = now;
+    }
+
+    /// «Сделать узлом» (Вт.9): выделенные узлы — в тело нового своего узла, на их
+    /// месте вызов. Граф собирается заново из файла, вид холста остаётся.
+    pub(crate) fn make_own(&mut self, picked: &[NodeId]) -> Result<(), String> {
+        let mut ids = Vec::new();
+        for &p in picked {
+            let Some(n) = self.snarl.get_node(p) else {
+                continue;
+            };
+            ids.push(n.id);
+            ids.extend(n.folded.values().map(|f| f.id));
+        }
+        let mut g = self.graph();
+        let taken = self.own_names();
+        let name = (1..)
+            .map(|i| format!("Свой узел {i}"))
+            .find(|n| !taken.contains(n))
+            .unwrap_or_default();
+        reyvec_script::graph_more::make_own(&mut g, &ids, &name)?;
+        let mut fresh = NodeGraph::parse(&graph::to_text(&g))?;
+        fresh.view = self.view;
+        fresh.things = std::mem::take(&mut self.things);
+        fresh.game = std::mem::take(&mut self.game);
+        fresh.area = self.area;
+        *self = fresh;
+        Ok(())
+    }
+
     /// Узел, брошенный из библиотеки на холст, встаёт под мышью. `true` — поставили.
     fn take_drop(&mut self, ui: &Ui) -> bool {
         let Some(at) = ui.input(|i| {
@@ -1531,6 +1612,16 @@ impl NodeGraph {
                             {
                                 self.frame_around(picked, "Группа");
                             }
+                            if ui
+                                .add_enabled(!picked.is_empty(), egui::Button::new("Сделать узлом"))
+                                .on_hover_text("Выделенные узлы станут одним своим узлом: тело уходит вниз под «Свой узел», на их месте — вызов. Провода, что входили снаружи, — его входы a–d")
+                                .clicked()
+                            {
+                                self.own_note = self.make_own(picked).err();
+                            }
+                            if let Some(note) = &self.own_note {
+                                ui.label(RichText::new(note).small().color(BAD));
+                            }
         });
     }
 
@@ -1825,12 +1916,13 @@ impl SnarlViewer<LNode> for Viewer<'_> {
         }
         // Значение — «пилюля» в одну строку: название и его настройка рядом.
         let params = self.g.params.clone();
+        let own = self.g.own_names();
         let n = &mut snarl[node];
         let mut dirty = false;
         ui.horizontal(|ui| {
             ui.label(RichText::new(title(n)).size(13.0).color(TEXT));
             for key in n.spec.settings.clone() {
-                dirty |= setting(ui, n, key, &params, false);
+                dirty |= setting(ui, n, key, &params, &own, false);
             }
         });
         self.dirty |= dirty;
@@ -1860,7 +1952,10 @@ impl SnarlViewer<LNode> for Viewer<'_> {
             GPin::Flow => {}
             GPin::Value(ty) => {
                 ui.horizontal(|ui| {
-                    let letters = matches!(node.kind.as_str(), "value.formula" | "value.template");
+                    let letters = matches!(
+                        node.kind.as_str(),
+                        "value.formula" | "value.template" | "fn.do" | "fn.get"
+                    );
                     let label = if letters {
                         p.name.clone()
                     } else if p.optional {
@@ -1941,6 +2036,7 @@ impl SnarlViewer<LNode> for Viewer<'_> {
         snarl: &mut Snarl<LNode>,
     ) {
         let params = self.g.params.clone();
+        let own = self.g.own_names();
         let errors = self.g.errors_of_node(&snarl[node]);
         let n = &mut snarl[node];
         let mut dirty = false;
@@ -1953,7 +2049,7 @@ impl SnarlViewer<LNode> for Viewer<'_> {
             let id = ui.scope_id().with(("settings", n.id));
             node_canvas::settings(ui, id, settings.len(), &[], !errors.is_empty(), |ui| {
                 for key in &settings {
-                    dirty |= setting(ui, n, key, &params, true);
+                    dirty |= setting(ui, n, key, &params, &own, true);
                 }
             });
             for e in &errors {
@@ -2155,7 +2251,14 @@ impl SnarlViewer<LNode> for Viewer<'_> {
 }
 
 /// Настройка узла: имя поля, сравнение, значение.
-fn setting(ui: &mut Ui, n: &mut LNode, key: &str, params: &[GraphParam], labeled: bool) -> bool {
+fn setting(
+    ui: &mut Ui,
+    n: &mut LNode,
+    key: &str,
+    params: &[GraphParam],
+    own: &[String],
+    labeled: bool,
+) -> bool {
     let now = n.args.get(key).map(shown).unwrap_or_default();
     let row = |ui: &mut Ui, label: &str, field: &mut dyn FnMut(&mut Ui) -> egui::Response| {
         if labeled {
@@ -2210,6 +2313,21 @@ fn setting(ui: &mut Ui, n: &mut LNode, key: &str, params: &[GraphParam], labeled
             });
             set_text(n, key, &pick, &now)
         }
+        ("fn.do" | "fn.get", "name") => {
+            let mut pick = now.clone();
+            row(ui, "свой узел", &mut |ui| {
+                egui::ComboBox::from_id_salt(("own", n.id))
+                    .width(130.0)
+                    .selected_text(if pick.is_empty() { "…" } else { &pick })
+                    .show_ui(ui, |ui| {
+                        for o in own {
+                            ui.selectable_value(&mut pick, o.clone(), o);
+                        }
+                    })
+                    .response
+            });
+            set_text(n, key, &pick, &now)
+        }
         ("value.param", "name") => {
             let mut pick = now.clone();
             row(ui, "настройка", &mut |ui| {
@@ -2249,6 +2367,7 @@ fn setting(ui: &mut Ui, n: &mut LNode, key: &str, params: &[GraphParam], labeled
                     "name",
                 ) => "поле",
                 ("ui.on_open" | "ui.on_close", "name") => "экран",
+                ("fn.start", "name") => "имя узла",
                 ("ui.on_key", "name") => "клавиша",
                 (k, "name") if k.starts_with("ui.on_") => "блок .id",
                 ("value.screen" | "set.screen", "name") => "screen.",
@@ -2408,6 +2527,50 @@ mod tests {
             graph::to_luau(&again).unwrap().text,
             graph::to_luau(&first).unwrap().text
         );
+    }
+
+    /// Вт.9: «Сделать узлом» на холсте — выделенная ветка «=» калькулятора становится
+    /// своим узлом, граф собирается; переименование «Своего узла» тянет за собой вызов.
+    #[test]
+    fn a_selection_becomes_an_own_node_on_the_canvas() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let text =
+            std::fs::read_to_string(root.join("crates/reyvec-script/tests/data/calculator.rlogic"))
+                .unwrap();
+        let mut g = NodeGraph::parse(&text).unwrap();
+        let picked: Vec<NodeId> = g
+            .snarl
+            .nodes_ids_data()
+            .filter(|(_, n)| [34, 35, 36, 41].contains(&n.value.id))
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(picked.len(), 4);
+        g.make_own(&picked).unwrap();
+        assert!(g.luau.is_ok(), "{:?}", g.luau.as_ref().err());
+        assert_eq!(g.own_names(), ["Свой узел 1"]);
+        for n in g.snarl.nodes_mut() {
+            if n.kind == "fn.start" {
+                n.args
+                    .insert("name".into(), ArgValue::Text("Посчитать".into()));
+            }
+        }
+        g.follow_own_names();
+        let calls: Vec<String> = g
+            .snarl
+            .nodes()
+            .filter(|n| n.kind == "fn.do")
+            .map(|n| shown(&n.args["name"]))
+            .collect();
+        assert_eq!(calls, ["Посчитать"]);
+        assert!(graph::to_luau(&g.graph()).is_ok());
+        // Событие в своё не кладётся: понятная причина.
+        let ev: Vec<NodeId> = g
+            .snarl
+            .nodes_ids_data()
+            .filter(|(_, n)| n.value.kind == "ui.on_open")
+            .map(|(id, _)| id)
+            .collect();
+        assert!(g.make_own(&ev).unwrap_err().contains("событие"));
     }
 
     #[test]
