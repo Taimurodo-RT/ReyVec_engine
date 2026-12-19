@@ -375,7 +375,7 @@ fn read_data_schema(dir: &Path) -> reyvec_ui::schema::Schema {
 
 /// Обработчики `ui.on_*` файла скрипта экрана (ЛЭ.7): вид и имя. Файл разбирается тем же
 /// Luau, что в игре, и только когда он поменялся.
-fn script_handlers(path: &Path) -> std::rc::Rc<Vec<(String, String)>> {
+pub(super) fn script_handlers(path: &Path) -> std::rc::Rc<Vec<(String, String)>> {
     type Cache = std::collections::HashMap<
         PathBuf,
         (

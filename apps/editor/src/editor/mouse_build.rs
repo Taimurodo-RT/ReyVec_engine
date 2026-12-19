@@ -1021,9 +1021,12 @@ mod tests {
 
     /// СЛ.2: слой в дереве зовётся своим именем, глаз прячет его только в редакторе, а
     /// новый блок ложится в выбранный слой.
-    /// Вз.7: «Логика» → «Скрипту слышно» — строки Luau для событий блока с `.id`.
+    /// Вз.7, Вт.6: «Логика» без выбранного блока — «Данные экрана»: «Задать при открытии»
+    /// создаёт скрипт с `screen.shown = ""` в `ui.on_open`. У кнопки с `.id` —
+    /// «Скрипту слышно»: «+ В скрипт» дописывает обработчик и открывает скрипт на нём,
+    /// второй раз — только открывает.
     #[test]
-    fn logic_tab_lists_what_the_script_hears() {
+    fn logic_tab_writes_what_the_script_hears() {
         let dir = std::env::temp_dir().join(format!("reyvec-mouse-heard-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("ui")).unwrap();
@@ -1031,31 +1034,56 @@ mod tests {
         let scene = dir.join("scenes/empty.ron");
         let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
         std::fs::write(&scene, &text).unwrap();
+        let file = dir.join("ui/lavka.rui");
         std::fs::write(
-            dir.join("ui/lavka.rui"),
-            "screen Main {\n    Button(\"Купить\") { log(\"x\") }.id(buy)\n}\n",
+            &file,
+            "screen Main {\n    Text(\"\\(screen.shown)\")\n    \
+             Button(\"Купить\") { log(\"x\") }.id(buy)\n}\n",
         )
         .unwrap();
+        let script = dir.join("ui/lavka.luau");
         let mut bot = Bot::new(&dir, scene, text);
         bot.click("Интерфейс");
         bot.settle();
-        let rows: Vec<String> = bot
-            .widgets
-            .iter()
-            .filter(|w| w.role == Role::Button && w.label.contains("Купить"))
-            .map(|w| w.label.clone())
-            .collect();
-        let row = rows
-            .first()
-            .cloned()
-            .unwrap_or_else(|| panic!("нет строки кнопки"));
-        bot.select_ui(&row);
+        bot.ui_tab("Логика");
+        bot.settle();
+        bot.find("screen.shown");
+        bot.click("Задать при открытии");
+        bot.settle();
+        let made = std::fs::read_to_string(&script)
+            .unwrap_or_else(|_| panic!("скрипт не создан: {}", bot.ui.log_lines().join("\n")));
+        assert!(
+            made.contains("ui.on_open(\"Main\", function()\n    screen.shown = \"\""),
+            "{made}"
+        );
+        assert_eq!(made.matches("screen.shown =").count(), 1, "{made}");
+        let rui = std::fs::read_to_string(&file).unwrap();
+        assert!(rui.contains("script(\"ui/lavka.luau\")"), "{rui}");
+        // Скрипт открылся во вкладке «Логика» редактора: назад к экрану.
+        bot.click("Интерфейс");
         bot.settle();
         bot.ui_tab("Логика");
         bot.settle();
-        bot.find("ui.on_click(\"buy\", function(row) end)");
-        bot.find("ui.on_hover(\"buy\", function(row) end)");
-        bot.find("ui.on_hold(\"buy\", function(row) end)");
+        bot.find("задаётся в скрипте");
+
+        bot.select_ui("Button #buy «Купить»");
+        bot.settle();
+        bot.ui_tab("Логика");
+        bot.settle();
+        // Заготовка уже ловит нажатие «buy»: первая строка — «К скрипту».
+        bot.find("→ К скрипту");
+        bot.click("+ В скрипт");
+        bot.settle();
+        let now = std::fs::read_to_string(&script).unwrap();
+        assert!(now.contains("ui.on_hover(\"buy\", function(row)"), "{now}");
+        assert_eq!(now.matches("ui.on_click(\"buy\"").count(), 1, "{now}");
+        let code = bot
+            .ui
+            .code
+            .as_ref()
+            .expect("скрипт открыт в редакторе кода");
+        assert_eq!(code.path, script);
+        assert_eq!(code.text, now, "открыт новый текст, не старый");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

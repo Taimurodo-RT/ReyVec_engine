@@ -39,19 +39,6 @@ const TONES: [(&str, &str); 5] = [
     ("primary", "Главный"),
 ];
 
-/// Заготовка нового скрипта экрана `file` с первым экраном `first`.
-fn new_script_text(file: &str, first: &str) -> String {
-    format!(
-        "-- Скрипт экрана {file}.\n\
-         -- Блок с .id(имя) шлёт события: ui.on_click(\"имя\", function(row) … end).\n\
-         -- Данные экрана: screen.имя = значение, а в .rui — \\(screen.имя).\n\
-         -- Клавиши: ui.on_key(\"enter\", function() … end).\n\
-         \n\
-         ui.on_open(\"{first}\", function()\n\
-         end)\n"
-    )
-}
-
 impl UiScreens {
     /// Ссылки, которые открыть: их отдаёт `Tool::draw` каркасу.
     pub(crate) fn take_go(&mut self) -> Vec<Link> {
@@ -62,6 +49,15 @@ impl UiScreens {
     /// открытым `.rui`, с заготовкой; уже есть — берётся как есть. Ответ — путь для
     /// `script(…)` от папки проекта. Файл открывается в редакторе кода.
     pub(super) fn new_screen_script(&mut self) -> Option<String> {
+        let (file, rel) = self.make_screen_script()?;
+        self.go.push(Link::file(file));
+        Some(rel)
+    }
+
+    /// Файл `<имя файла>.luau` рядом с открытым `.rui`: нет — пишется заготовка
+    /// ([`script_help::starter`], Вт.6) со всем, что экран уже ждёт. Ответ — файл и путь
+    /// от папки проекта.
+    fn make_screen_script(&mut self) -> Option<(PathBuf, String)> {
         let open = self.open.as_ref()?;
         let Some(project) = self.project.clone() else {
             self.said
@@ -80,11 +76,10 @@ impl UiScreens {
         };
         let rel = rel.to_string_lossy().replace('\\', "/");
         if !file.exists() {
-            let first = open
-                .screen
-                .as_ref()
-                .map_or_else(|| "Main".to_owned(), |s| s.current().to_owned());
-            let text = new_script_text(&open.file, &first);
+            let text = open.screen.as_ref().map_or_else(
+                || script_help::starter(&open.file, &script_help::Wants::default()),
+                |s| script_help::starter(&open.file, &script_help::Wants::of(s, &open.src)),
+            );
             if let Err(e) = crate::editor::disk::write(&file, text) {
                 self.said.push((BAD, format!("скрипт не создан: {e}")));
                 return None;
@@ -92,8 +87,64 @@ impl UiScreens {
             self.said
                 .push((TEXT_DIM, format!("создан скрипт экрана {rel}")));
         }
-        self.go.push(Link::file(file));
-        Some(rel)
+        Some((file, rel))
+    }
+
+    /// Файл скрипта экрана из `script(…)` в `head`; `None` — скрипта нет.
+    pub(super) fn screen_script_path(&self) -> Option<PathBuf> {
+        let open = self.open.as_ref()?;
+        let rel = open.screen.as_ref()?.script()?;
+        Some(
+            self.project
+                .clone()
+                .unwrap_or_else(|| open.dir.clone())
+                .join(rel),
+        )
+    }
+
+    /// Обработчики, которые уже есть в скрипте экрана: (вид, имя).
+    pub(super) fn script_handlers_now(&self) -> std::rc::Rc<Vec<(String, String)>> {
+        self.screen_script_path()
+            .filter(|p| p.exists())
+            .map(|p| super::panels::script_handlers(&p))
+            .unwrap_or_default()
+    }
+
+    /// Поправить скрипт экрана помощником (Вт.6) и открыть его на нужной строке.
+    /// Скрипта нет — он создаётся рядом с экраном; ответ тогда — путь для `script(…)` в
+    /// `head`. Скрипт узлами (`.rlogic`) текстом не правится: только открывается.
+    pub(super) fn help_script(
+        &mut self,
+        what: &str,
+        change: impl FnOnce(&str) -> (String, usize),
+    ) -> Option<String> {
+        let (file, head) = match self.screen_script_path() {
+            Some(f) => (f, None),
+            None => {
+                let (f, rel) = self.make_screen_script()?;
+                (f, Some(rel))
+            }
+        };
+        if file.extension().is_some_and(|e| e == "rlogic") {
+            self.said.push((
+                MUTED,
+                format!("скрипт экрана узлами: {what} — добавьте узлом"),
+            ));
+            self.go.push(Link::file(file));
+            return head;
+        }
+        let text = std::fs::read_to_string(&file).unwrap_or_default();
+        let (new, line) = change(&text);
+        if new != text {
+            if let Err(e) = crate::editor::disk::write(&file, new) {
+                self.said.push((BAD, format!("скрипт не записан: {e}")));
+                return head;
+            }
+            self.said
+                .push((TEXT_DIM, format!("в скрипт дописано: {what}")));
+        }
+        self.go.push(Link::line(file, line));
+        head
     }
 }
 

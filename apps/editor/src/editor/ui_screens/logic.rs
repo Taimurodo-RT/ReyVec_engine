@@ -36,6 +36,7 @@ impl UiScreens {
             .filter(|p| !p.is_empty() && screen.element(p).is_some());
         let Some(path) = chosen else {
             self.button_list(ui);
+            self.data_rows(ui);
             return;
         };
         let Some(el) = screen.element(&path) else {
@@ -117,8 +118,8 @@ impl UiScreens {
                 card.mouse_rows(ui, &mut o.typing_arg, &path, &own_mods, id.as_deref());
             });
         }
-        // Что блок шлёт скрипту экрана (Вз.7): строки Luau, которые можно скопировать.
-        let heard: Vec<&'static str> = id
+        // Что блок шлёт скрипту экрана (Вз.7): «В скрипт» дописывает обработчик (Вт.6).
+        let heard: (Vec<&'static str>, bool) = id
             .as_deref()
             .and_then(|i| {
                 self.open
@@ -129,12 +130,23 @@ impl UiScreens {
                     .elements
                     .into_iter()
                     .find(|e| e.id == i)
-                    .map(|e| e.events)
+                    .map(|e| (e.events, e.in_row))
             })
             .unwrap_or_default();
+        let caught = self.script_handlers_now();
+        let mut write_handler = None;
         Card::section(ui, "Скрипту слышно", |ui| {
-            heard_rows(ui, id.as_deref(), &heard)
+            write_handler = heard_rows(ui, id.as_deref(), &heard.0, &caught);
         });
+        if let (Some(ev), Some(key)) = (write_handler, id.as_deref()) {
+            let in_row = heard.1;
+            let head = self.help_script(&format!("ui.on_{ev}(\"{key}\")"), |src| {
+                super::script_help::add_handler(src, ev, key, in_row)
+            });
+            if let Some(rel) = head {
+                card.edits.push((Edit::Head("script", Some(rel)), true));
+            }
+        }
         Card::section(ui, "Доступ", |ui| {
             let mut off = disabled;
             if ui
@@ -351,6 +363,63 @@ impl UiScreens {
         }
     }
 
+    /// «Данные экрана» (Вт.6): что экран читает из `screen.*` и задано ли это в скрипте.
+    /// «Задать при открытии» дописывает начальное значение в `ui.on_open` экрана —
+    /// пустой список для `for`, пустой текст для остального — и открывает скрипт там.
+    fn data_rows(&mut self, ui: &mut Ui) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let Some(screen) = open.screen.as_ref() else {
+            return;
+        };
+        let wants = super::script_help::Wants::of(screen, &open.src);
+        let pos = screen.root().map(|r| r.pos);
+        ui.add_space(GAP_L);
+        heading(ui, "ДАННЫЕ ЭКРАНА");
+        if wants.reads.is_empty() {
+            ui.label(
+                RichText::new("Экран не читает screen.*: всё в нём задано в самом файле.")
+                    .small()
+                    .color(MUTED),
+            );
+            return;
+        }
+        let text = self
+            .screen_script_path()
+            .and_then(|p| self.shelf.text(&p))
+            .unwrap_or_default();
+        let mut set = None;
+        for (path, list) in &wants.reads {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(path.as_str()).monospace().small());
+                if super::script_help::writes(&text, path) {
+                    ui.label(RichText::new("задаётся в скрипте").small().color(MUTED));
+                } else if ui
+                    .small_button("Задать при открытии")
+                    .on_hover_text(format!(
+                        "Дописать в ui.on_open(\"{}\") строку {path} = {} и открыть скрипт",
+                        wants.screen,
+                        super::script_help::default_value(*list)
+                    ))
+                    .clicked()
+                {
+                    set = Some((path.clone(), *list));
+                }
+            });
+        }
+        if let Some((path, list)) = set {
+            let screen_name = wants.screen.clone();
+            let value = super::script_help::default_value(list);
+            let head = self.help_script(&format!("{path} = {value}"), |src| {
+                super::script_help::add_open_value(src, &screen_name, &path, value)
+            });
+            if let (Some(rel), Some(pos)) = (head, pos) {
+                self.apply(&Edit::Head("script", Some(rel)), pos);
+            }
+        }
+    }
+
     /// Кнопки открытого экрана и что они делают: щелчок выбирает кнопку.
     pub(super) fn button_list(&mut self, ui: &mut Ui) {
         let Some(open) = self.open.as_mut() else {
@@ -419,16 +488,23 @@ impl UiScreens {
     }
 }
 
-/// Строки «Скрипту слышно» (Вз.7): что блок с `.id` шлёт скрипту экрана и как это
-/// поймать в Luau; щелчок копирует строку.
-fn heard_rows(ui: &mut Ui, id: Option<&str>, events: &[&str]) {
+/// Строки «Скрипту слышно» (Вз.7): что блок с `.id` шлёт скрипту экрана. У каждого
+/// события — «В скрипт» (Вт.6): обработчик дописывается в скрипт экрана, и он
+/// открывается на этой строке; уже есть — просто открывается. `caught` — обработчики,
+/// которые в скрипте уже есть (вид, имя). Ответ — событие, у которого нажали кнопку.
+fn heard_rows(
+    ui: &mut Ui,
+    id: Option<&str>,
+    events: &[&'static str],
+    caught: &[(String, String)],
+) -> Option<&'static str> {
     let Some(id) = id else {
         ui.label(
             RichText::new("Скрипт слышит только блоки с именем: впишите «Имя» в «Что делает».")
                 .small()
                 .color(MUTED),
         );
-        return;
+        return None;
     };
     if events.is_empty() {
         ui.label(
@@ -436,31 +512,33 @@ fn heard_rows(ui: &mut Ui, id: Option<&str>, events: &[&str]) {
                 .small()
                 .color(MUTED),
         );
-        return;
+        return None;
     }
+    let mut out = None;
     for ev in events {
-        let (args, about) = match *ev {
-            "click" => ("row", "нажали"),
-            "change" => ("value, row", "значение поменялось"),
-            "submit" => ("text, row", "в поле нажали Enter"),
-            "drop" => ("what, row", "на блок бросили"),
-            "hover" => ("row", "мышь пришла на блок"),
-            "leave" => ("row", "мышь ушла с блока"),
-            "hold" => ("row", "держат нажатым полсекунды"),
-            _ => ("row", ""),
-        };
-        let line = format!("ui.on_{ev}(\"{id}\", function({args}) end)");
+        let (args, about) = super::script_help::event_args(ev);
+        let has = caught.iter().any(|(k, n)| k == ev && n == id);
         ui.horizontal(|ui| {
-            let r = ui
-                .add(
-                    egui::Button::new(RichText::new(line.as_str()).monospace().small())
-                        .frame(false),
+            let (label, hint) = if has {
+                ("→ К скрипту", "Обработчик уже есть: открыть скрипт на нём")
+            } else {
+                (
+                    "+ В скрипт",
+                    "Дописать обработчик в скрипт экрана и открыть его на этой строке. \
+                     Скрипта нет — он создастся рядом с экраном",
                 )
-                .on_hover_text("Щелчок — скопировать строку для скрипта экрана");
-            if r.clicked() {
-                ui.ctx().copy_text(line.clone());
+            };
+            if ui.small_button(label).on_hover_text(hint).clicked() {
+                out = Some(*ev);
             }
-            ui.label(RichText::new(about).small().color(MUTED));
+            let line = format!("ui.on_{ev}(\"{id}\", function({args}) end)");
+            ui.label(
+                RichText::new(about)
+                    .small()
+                    .color(if has { TEXT } else { MUTED }),
+            )
+            .on_hover_text(line);
         });
     }
+    out
 }
