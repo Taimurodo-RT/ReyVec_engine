@@ -162,9 +162,12 @@ fn handler_args(cap: &Cap) -> Vec<&'static str> {
         .collect()
 }
 
+/// Таблицы каталога только для скриптов экранов (Вт.7): `ui.open`, `game.heal`…
+const SCREEN_TABLES: [&str; 2] = ["ui", "game"];
+
 fn function_cap(kind: &str) -> Option<&'static Cap> {
     let (table, name) = kind.rsplit_once('.').unwrap_or(("", kind));
-    if !TABLES.contains(&table) || not_node(table, name) {
+    if !(TABLES.contains(&table) || SCREEN_TABLES.contains(&table)) || not_node(table, name) {
         return None;
     }
     catalog::section(table)?
@@ -195,7 +198,8 @@ pub fn kinds() -> Vec<String> {
             .iter()
             .map(|h| format!("handlers.{}", h.name)),
     );
-    for table in TABLES {
+    out.extend(crate::graph_more::kinds());
+    for table in TABLES.into_iter().chain(SCREEN_TABLES) {
         let Some(section) = catalog::section(table) else {
             continue;
         };
@@ -217,12 +221,16 @@ pub fn kinds() -> Vec<String> {
 pub fn cap_of(kind: &str) -> Option<&'static Cap> {
     match kind.strip_prefix("handlers.") {
         Some(name) => catalog::HANDLERS.iter().find(|c| c.name == name),
+        None if kind.starts_with("ui.on_") => None,
         None => function_cap(kind),
     }
 }
 
 /// Точки и смысл узла вида `kind`. `None` — такого вида нет.
 pub fn spec(kind: &str) -> Option<NodeSpec> {
+    if let Some(s) = crate::graph_more::spec(kind) {
+        return Some(s);
+    }
     let simple = |title: &str, ins, outs, pure, settings| NodeSpec {
         title: title.to_owned(),
         ins,
@@ -469,6 +477,15 @@ struct Ctx<'a> {
     handler: Option<u32>,
     /// Есть ли у текущего обработчика аргумент `hero`.
     handler_hero: bool,
+    /// Циклы «Для каждого» / «Повторить», внутри которых сейчас пишется текст.
+    loops: Vec<u32>,
+    /// Помощники Luau, которые понадобились (виды узлов из `graph_more::HELPERS`).
+    helpers: BTreeSet<&'static str>,
+}
+
+/// Путь данных экрана: слова латиницей через точку (`shown`, `player.hp`).
+fn is_path(s: &str) -> bool {
+    !s.is_empty() && s.split('.').all(is_ident)
 }
 
 /// Число, которое Luau умеет записать: NaN и бесконечность — ошибка графа.
@@ -545,6 +562,14 @@ impl Ctx<'_> {
                 );
             }
             Some(out.to_owned())
+        } else if matches!(node.kind.as_str(), "flow.each" | "flow.repeat") {
+            if !self.loops.contains(&id) {
+                self.err(
+                    Some(id),
+                    format!("«{out}» цикла можно брать только внутри него (по «каждый раз»)"),
+                );
+            }
+            Some(format!("{out}{id}"))
         } else if !spec.pure {
             self.err(
                 Some(id),
@@ -610,11 +635,99 @@ impl Ctx<'_> {
                     let b = self.input(id, &spec.ins[2], seen).unwrap_or_default();
                     Some(format!("(if {c} then {a} else {b})"))
                 }
+                kind if crate::graph_more::spec(kind).is_some() => {
+                    Some(self.more_value(id, &node, &spec, seen))
+                }
                 kind => Some(self.call(id, kind, &spec, seen)),
             }
         };
         seen.remove(&id);
         text
+    }
+
+    /// Узлы-значения экранов, списков, формулы и шаблона (Вт.7).
+    fn more_value(
+        &mut self,
+        id: u32,
+        node: &Node,
+        spec: &NodeSpec,
+        seen: &mut BTreeSet<u32>,
+    ) -> String {
+        let mut arg = |ctx: &mut Self, n: usize| {
+            ctx.input(id, &spec.ins[n], seen)
+                .unwrap_or_else(|| "nil".to_owned())
+        };
+        let kind = node.kind.as_str();
+        if let Some(helper) = crate::graph_more::HELPERS.iter().find(|(k, _)| *k == kind) {
+            self.helpers.insert(helper.0);
+        }
+        match kind {
+            "value.screen" => {
+                let name = self.setting(id, "name").unwrap_or_default();
+                if !is_path(&name) {
+                    self.err(
+                        Some(id),
+                        format!("имя «{name}»: слова латиницей через точку"),
+                    );
+                }
+                format!("screen.{name}")
+            }
+            "value.formula" | "value.template" => {
+                let ins: Vec<Option<String>> =
+                    spec.ins.iter().map(|p| self.input(id, p, seen)).collect();
+                let ins: [Option<String>; 4] = [
+                    ins[0].clone(),
+                    ins[1].clone(),
+                    ins[2].clone(),
+                    ins[3].clone(),
+                ];
+                let made = if kind == "value.formula" {
+                    let e = self.setting(id, "expr").unwrap_or_default();
+                    crate::graph_more::formula(&e, &ins)
+                } else {
+                    let t = self.setting(id, "text").unwrap_or_default();
+                    crate::graph_more::template(&t, &ins, |p| {
+                        literal(&ArgValue::Text(p.to_owned()))
+                    })
+                };
+                made.unwrap_or_else(|e| {
+                    self.err(Some(id), e);
+                    "nil".to_owned()
+                })
+            }
+            "value.number" => format!("(tonumber({}) or 0)", arg(self, 0)),
+            "value.text" => format!("tostring({})", arg(self, 0)),
+            "value.field" => {
+                let name = self.setting(id, "name").unwrap_or_default();
+                if !is_ident(&name) {
+                    self.err(Some(id), format!("поле «{name}»: только латиница и _"));
+                }
+                format!("__field({}, \"{name}\")", arg(self, 0))
+            }
+            "list.new" => "{}".to_owned(),
+            "list.count" => format!("#({} or {{}})", arg(self, 0)),
+            "list.split" => {
+                let t = arg(self, 0);
+                let by = self.input(id, &spec.ins[1], seen);
+                match by {
+                    Some(b) => format!("__list_split({t}, {b})"),
+                    None => format!("__list_split({t})"),
+                }
+            }
+            "list.get" | "list.add" | "list.remove" | "list.find" => {
+                let a = arg(self, 0);
+                let b = arg(self, 1);
+                let f = kind.replace('.', "_");
+                format!("__{f}({a}, {b})")
+            }
+            "list.replace" => {
+                let a = arg(self, 0);
+                let b = arg(self, 1);
+                let c = arg(self, 2);
+                format!("__list_replace({a}, {b}, {c})")
+            }
+            _ => "nil".to_owned(),
+        }
     }
 
     /// Вызов функции движка: `scene.show("шипы")`. Необязательные в конце без значения
@@ -687,6 +800,48 @@ impl Ctx<'_> {
                     }
                     out.line(depth, &format!("me.{name} = nil"), Some(cur));
                 }
+                "set.screen" => {
+                    let name = self.setting(cur, "name").unwrap_or_default();
+                    if !is_path(&name) {
+                        self.err(
+                            Some(cur),
+                            format!("имя «{name}»: слова латиницей через точку"),
+                        );
+                    }
+                    let v = self
+                        .input(cur, &spec.ins[1], &mut seen)
+                        .unwrap_or_else(|| "nil".to_owned());
+                    out.line(depth, &format!("screen.{name} = {v}"), Some(cur));
+                }
+                "set.field" => {
+                    let name = self.setting(cur, "name").unwrap_or_default();
+                    if !is_ident(&name) {
+                        self.err(Some(cur), format!("поле «{name}»: только латиница и _"));
+                    }
+                    let of = self
+                        .input(cur, &spec.ins[1], &mut seen)
+                        .unwrap_or_else(|| "nil".to_owned());
+                    let v = self
+                        .input(cur, &spec.ins[2], &mut seen)
+                        .unwrap_or_else(|| "nil".to_owned());
+                    out.line(depth, &format!("({of}).{name} = {v}"), Some(cur));
+                }
+                "flow.each" | "flow.repeat" => {
+                    let what = self
+                        .input(cur, &spec.ins[1], &mut seen)
+                        .unwrap_or_else(|| "nil".to_owned());
+                    let head = if node.kind == "flow.each" {
+                        format!("for index{cur}, item{cur} in ipairs({what} or {{}}) do")
+                    } else {
+                        format!("for index{cur} = 1, {what} do")
+                    };
+                    out.line(depth, &head, Some(cur));
+                    self.loops.push(cur);
+                    let body = self.next.get(&(cur, "body")).copied();
+                    self.chain(body, depth + 1, out, &mut path.clone());
+                    self.loops.pop();
+                    out.line(depth, "end", Some(cur));
+                }
                 kind => {
                     let call = self.call(cur, kind, &spec, &mut seen);
                     out.line(depth, &call, Some(cur));
@@ -711,6 +866,8 @@ pub fn to_luau(g: &Graph) -> Result<Luau, Vec<GraphError>> {
         errors: Vec::new(),
         handler: None,
         handler_hero: false,
+        loops: Vec::new(),
+        helpers: BTreeSet::new(),
     };
     for n in &g.nodes {
         match spec(&n.kind) {
@@ -831,17 +988,56 @@ pub fn to_luau(g: &Graph) -> Result<Luau, Vec<GraphError>> {
         .map(|(id, (n, _))| (*id, n.kind.clone()))
         .collect();
     let mut names = BTreeSet::new();
+    let screen = events.iter().any(|(_, k)| k.starts_with("ui.on_"));
     for (id, kind) in &events {
-        if !names.insert(kind.clone()) {
+        let key = if kind.starts_with("ui.on_") {
+            let name = ctx
+                .nodes
+                .get(id)
+                .and_then(|(n, _)| n.args.get("name").cloned());
+            format!("{kind}:{}", name.map(|n| literal(&n)).unwrap_or_default())
+        } else {
+            kind.clone()
+        };
+        if !names.insert(key) {
             ctx.err(Some(*id), "такое событие в графе уже есть");
         }
+        if screen && kind.starts_with("handlers.") {
+            ctx.err(
+                Some(*id),
+                "события предмета и события экрана в одном графе не живут: граф — либо поведение, либо скрипт экрана",
+            );
+        }
     }
-    // Движок требует update: без узла «Каждый шаг» — пустой.
-    if !names.contains("handlers.update") {
+    // Движок требует update у поведения: без узла «Каждый шаг» — пустой. У скрипта
+    // экрана его нет.
+    if !screen && !names.contains("handlers.update") {
         out.line(0, "function update(me, hero, dt)", None);
         out.line(0, "end", None);
     }
     for (id, kind) in events {
+        if let Some(event) = kind.strip_prefix("ui.on_") {
+            let args = crate::graph_more::SCREEN_EVENTS
+                .iter()
+                .find(|(e, ..)| *e == event)
+                .map(|(.., a)| a.join(", "))
+                .unwrap_or_default();
+            let name = ctx.setting(id, "name").unwrap_or_default();
+            let name = literal(&ArgValue::Text(name));
+            out.line(0, "", None);
+            out.line(
+                0,
+                &format!("ui.on_{event}({name}, function({args})"),
+                Some(id),
+            );
+            ctx.handler = Some(id);
+            ctx.handler_hero = false;
+            let first = ctx.next.get(&(id, "next")).copied();
+            ctx.chain(first, 1, &mut out, &mut BTreeSet::new());
+            ctx.handler = None;
+            out.line(0, "end)", Some(id));
+            continue;
+        }
         let name = kind.trim_start_matches("handlers.");
         let args = catalog::HANDLERS
             .iter()
@@ -858,6 +1054,22 @@ pub fn to_luau(g: &Graph) -> Result<Luau, Vec<GraphError>> {
         ctx.chain(first, 1, &mut out, &mut BTreeSet::new());
         ctx.handler = None;
         out.line(0, "end", Some(id));
+    }
+    // Помощники списков — сразу после первой строки, до всего, что ими пользуется.
+    if !ctx.helpers.is_empty() {
+        let first = out.text.find('\n').map_or(0, |i| i + 1);
+        let mut add = String::new();
+        let mut n = 0;
+        for (kind, text) in crate::graph_more::HELPERS {
+            if ctx.helpers.contains(kind) {
+                add.push_str(text);
+                add.push('\n');
+                n += 1;
+            }
+        }
+        out.text.insert_str(first, &add);
+        let at = out.lines.len().min(1);
+        out.lines.splice(at..at, std::iter::repeat_n(None, n));
     }
     if ctx.errors.is_empty() {
         Ok(Luau {
