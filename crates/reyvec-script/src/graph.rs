@@ -690,6 +690,9 @@ impl Ctx<'_> {
                         literal(&ArgValue::Text(p.to_owned()))
                     })
                 };
+                if made.as_ref().is_ok_and(|m| m.contains("__choose(")) {
+                    self.helpers.insert("choose");
+                }
                 made.unwrap_or_else(|e| {
                     self.err(Some(id), e);
                     "nil".to_owned()

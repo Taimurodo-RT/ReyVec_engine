@@ -2393,6 +2393,23 @@ mod tests {
         assert!(g.luau.is_ok(), "{:?}", g.luau.err());
     }
 
+    /// Вт.8: калькулятор витрины узлами открывается на холсте и сохраняется тем же
+    /// графом (свёрнутые значения разворачиваются обратно).
+    #[test]
+    fn the_calculator_in_nodes_opens_and_comes_back() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let text =
+            std::fs::read_to_string(root.join("crates/reyvec-script/tests/data/calculator.rlogic"))
+                .unwrap();
+        let g = NodeGraph::parse(&text).unwrap();
+        let again = graph::parse(&g.text()).unwrap();
+        let first = graph::parse(&text).unwrap();
+        assert_eq!(
+            graph::to_luau(&again).unwrap().text,
+            graph::to_luau(&first).unwrap().text
+        );
+    }
+
     #[test]
     fn values_fold_into_fields() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
