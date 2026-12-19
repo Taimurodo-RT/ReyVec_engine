@@ -18,7 +18,7 @@ use super::luau_text::{FUNC_TABLES, HERO, Hint, ME};
 use super::theme::*;
 
 /// Группа библиотеки: название и чем она помогает.
-pub(crate) const GROUPS: [(&str, &str); 10] = [
+pub(crate) const GROUPS: [(&str, &str); 12] = [
     (
         "События",
         "С чего начинается поведение: касание, вход, сигнал, каждый шаг",
@@ -40,6 +40,14 @@ pub(crate) const GROUPS: [(&str, &str); 10] = [
     ("Звук и эффекты", "Звук, музыка, частицы, тряска"),
     ("Ввод", "Кнопки игрока"),
     ("Сюжет и задания", "Разговоры, задания, персонажи"),
+    (
+        "Экраны",
+        "Скрипт экрана: нажали, открылся, клавиша; данные screen.*; открыть, назад, закрыть",
+    ),
+    (
+        "Списки и циклы",
+        "Список из текста, элемент, добавить, убрать; «Для каждого», «Повторить N раз»",
+    ),
     ("Общее", "Остальное"),
 ];
 
@@ -48,15 +56,19 @@ pub(crate) fn group_of(kind: &str) -> usize {
     let (table, name) = kind.split_once('.').unwrap_or(("", kind));
     match (table, name) {
         ("handlers", _) => 0,
+        ("flow", "each" | "repeat") => 10,
         ("flow", _) | ("", "wait") => 1,
-        ("value", "compare" | "not" | "const" | "math" | "pick") => 2,
+        ("value", "compare" | "not" | "const" | "math" | "pick" | "formula" | "template")
+        | ("value", "number" | "text") => 2,
+        ("value" | "set", "screen") | ("ui" | "game", _) => 9,
+        ("list", _) | ("value" | "set", "field") => 10,
         ("value" | "set" | "clear" | "me" | "hero", _) | ("story", "get" | "set") => 3,
         ("scene", "travel" | "dig" | "fill") => 5,
         ("scene", "sound" | "music" | "burst" | "shake") => 6,
         ("scene", _) => 4,
         ("input", _) => 7,
         ("story" | "quest" | "npc", _) => 8,
-        _ => 9,
+        _ => 11,
     }
 }
 
@@ -310,6 +322,30 @@ mod tests {
         let sound = items.iter().find(|i| i.key == "scene.sound").unwrap();
         assert_eq!(GROUPS[sound.group].0, "Звук и эффекты");
         assert!(items.iter().all(|i| !i.title.is_empty()));
+        // Вт.7: узлы экрана и списков — в своих группах, значки есть в наборе Lucide.
+        for (key, group) in [
+            ("ui.on_click", "Экраны"),
+            ("ui.open", "Экраны"),
+            ("set.screen", "Экраны"),
+            ("flow.each", "Списки и циклы"),
+            ("list.split", "Списки и циклы"),
+            ("value.formula", "Проверки и числа"),
+            ("value.template", "Проверки и числа"),
+        ] {
+            let it = items
+                .iter()
+                .find(|i| i.key == key)
+                .unwrap_or_else(|| panic!("{key}"));
+            assert_eq!(GROUPS[it.group].0, group, "{key}");
+        }
+        for it in &items {
+            assert!(
+                reyvec_icons::svg(it.icon, 2.0, "#FFFFFF").is_some(),
+                "нет значка {} у {}",
+                it.icon,
+                it.key
+            );
+        }
     }
 
     #[test]
