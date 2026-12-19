@@ -28,7 +28,7 @@ pub const SCREEN_EVENTS: [(&str, &str, &[&str]); 10] = [
 pub const LETTERS: [&str; 4] = ["a", "b", "c", "d"];
 
 /// Функции, которые понимает «Формула»: имя в формуле → Luau.
-const FORMULA_FUNCS: [(&str, &str); 9] = [
+const FORMULA_FUNCS: [(&str, &str); 10] = [
     ("min", "math.min"),
     ("max", "math.max"),
     ("abs", "math.abs"),
@@ -38,6 +38,8 @@ const FORMULA_FUNCS: [(&str, &str); 9] = [
     ("sqrt", "math.sqrt"),
     ("pi", "math.pi"),
     ("mod", "math.fmod"),
+    // choose(n, x, y, …) — n-е из значений (с 1): действие калькулятора по номеру.
+    ("choose", "__choose"),
 ];
 
 /// Свои узлы этого файла, для поиска в редакторе.
@@ -287,6 +289,10 @@ pub const HELPERS: &[(&str, &str)] = &[
         "local function __list_get(t, i) if type(t) == \"table\" then return t[i] end return nil end",
     ),
     (
+        "choose",
+        "local function __choose(n, ...) local k = select(\"#\", ...) if k == 0 then return nil end return (select(math.clamp(math.floor(n), 1, k), ...)) end",
+    ),
+    (
         "value.field",
         "local function __field(t, k) if type(t) == \"table\" then return t[k] end return nil end",
     ),
@@ -327,7 +333,7 @@ pub fn formula(expr: &str, inputs: &[Option<String>; 4]) -> Result<String, Strin
                 out.push_str(lua);
             } else {
                 return Err(format!(
-                    "в формуле «{word}» не знаю: входы a, b, c, d и функции min, max, abs, floor, ceil, round, sqrt, mod, pi"
+                    "в формуле «{word}» не знаю: входы a, b, c, d и функции min, max, abs, floor, ceil, round, sqrt, mod, pi, choose"
                 ));
             }
             any = true;
@@ -555,6 +561,51 @@ mod tests {
         );
     }
 
+    /// Калькулятор витрины, собранный только узлами (Вт.8): 42 узла. 1 2 + 3 = → 15,
+    /// C, 9 × 4 = → 36, 7 ÷ 2 = → 3.5.
+    #[test]
+    fn the_calculator_in_nodes_counts() {
+        let g = parse(include_str!("../tests/data/calculator.rlogic")).unwrap();
+        let l = to_luau(&g).unwrap_or_else(|e| panic!("{e:?}"));
+        let mut s = crate::Scripts::new();
+        let id = s.load_screen_text("calculator.rlogic", &l.text);
+        assert!(s.errors().is_empty(), "{:?}\n{}", s.errors(), l.text);
+        let a = s.actor(id).unwrap();
+        let call = |kind: &'static str, key: &str, row: Option<usize>| ScreenCall {
+            kind,
+            key: key.into(),
+            row,
+            value: None,
+        };
+        let keys = [
+            "7", "8", "9", "÷", "4", "5", "6", "×", "1", "2", "3", "−", "C", "0", "=", "+",
+        ];
+        s.screen_event(&a, &call("open", "Main", None), 0.0);
+        let w = std::mem::take(&mut lock(s.screen_data()).writes);
+        assert_eq!(
+            screen_value(&w, "screen.keys.count"),
+            Some(Value::Int(16)),
+            "{w:?}"
+        );
+        assert_eq!(
+            screen_value(&w, "screen.shown"),
+            Some(Value::Text("0".into()))
+        );
+        let press = |s: &mut crate::Scripts, list: &str| -> Option<Value> {
+            for k in list.split(' ') {
+                let row = keys.iter().position(|x| *x == k).unwrap();
+                s.screen_event(&a, &call("click", "key", Some(row)), 0.0);
+            }
+            assert!(s.errors().is_empty(), "{:?}", s.errors());
+            let w = std::mem::take(&mut lock(s.screen_data()).writes);
+            screen_value(&w, "screen.shown")
+        };
+        assert_eq!(press(&mut s, "1 2 + 3 ="), Some(Value::Text("15".into())));
+        assert_eq!(press(&mut s, "C"), Some(Value::Text("0".into())));
+        assert_eq!(press(&mut s, "9 × 4 ="), Some(Value::Text("36".into())));
+        assert_eq!(press(&mut s, "7 ÷ 2 ="), Some(Value::Text("3.5".into())));
+    }
+
     #[test]
     fn loop_values_live_only_inside_the_loop() {
         let text = r#"(
@@ -603,6 +654,10 @@ mod tests {
         assert!(formula("a + zz", &ins).unwrap_err().contains("zz"));
         assert!(formula("a; os.exit()", &ins).is_err());
         assert!(formula("", &ins).is_err());
+        assert_eq!(
+            formula("choose(a, 1, 2)", &ins).unwrap(),
+            "(__choose((x), 1, 2))"
+        );
     }
 
     #[test]

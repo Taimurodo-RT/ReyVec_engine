@@ -206,3 +206,51 @@ fn keys_reach_the_script() {
     );
     assert!(h.name_problems().is_empty(), "{:?}", h.name_problems());
 }
+
+/// Вт.8: калькулятор витрины, скрипт которого собран только узлами (`.rlogic`),
+/// работает в настоящем экране: кнопки из `screen.keys` (простые строки списка),
+/// табло `screen.shown`; 1 2 + 3 = → 15.
+#[test]
+fn the_calculator_made_of_nodes_runs_in_a_real_screen() {
+    let dir = project();
+    std::fs::write(
+        dir.join("scenes/scripts/ekrany/calculator.rlogic"),
+        include_str!("../../reyvec-script/tests/data/calculator.rlogic"),
+    )
+    .unwrap();
+    let rui = r#"
+        head { script("scenes/scripts/ekrany/calculator.rlogic") }
+        screen Main {
+            Column(spacing: 12, align: stretch) {
+                Text("\(screen.shown)").text_size(48).text_align(right)
+                Grid(columns: 4, spacing: 8) {
+                    for k in screen.keys {
+                        Button("\(k)").id(key).size(64, 64)
+                    }
+                }
+                Button("В меню") { back() }
+            }.align(top_left)
+        }
+    "#;
+    let mut ui = UiScreen::parse(rui).unwrap();
+    ui.set_text("screen.shown", "");
+    let mut h = ScreenHost::new(ui, &dir);
+    assert!(h.has_logic(), "{:?}", h.errors());
+    h.ui_mut().announce_opened();
+    h.step(0.016);
+    assert!(h.errors().is_empty(), "{:?}", h.errors());
+    let keys = [
+        "7", "8", "9", "÷", "4", "5", "6", "×", "1", "2", "3", "−", "C", "0", "=", "+",
+    ];
+    for k in ["1", "2", "+", "3", "="] {
+        let row = keys.iter().position(|x| *x == k).unwrap();
+        tap(&mut h, "key", Some(row));
+        h.step(0.016);
+        assert!(h.errors().is_empty(), "{k}: {:?}", h.errors());
+    }
+    assert_eq!(
+        h.ui().data().get("screen.shown"),
+        Some(&syntax::Value::Text("15".into()))
+    );
+    assert!(h.name_problems().is_empty(), "{:?}", h.name_problems());
+}
