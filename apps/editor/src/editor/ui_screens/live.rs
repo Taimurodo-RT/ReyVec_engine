@@ -614,7 +614,8 @@ impl UiScreens {
                 i.key_pressed(egui::Key::Escape),
             )
         });
-        let mut events = Vec::new();
+        // Нажатия зажатой кнопки с `.repeat` экран копит сам (Вз.4).
+        let mut events = screen.take_repeats();
         if down && response.hovered() {
             screen.pointer_down();
         }
@@ -931,6 +932,45 @@ mod tests {
         press(&mut bot, "В меню");
         assert!(bot.ui.ui_screens().live());
         assert!(bot.ui.ui_button_at("Калькулятор").is_some(), "назад в меню");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Вз.4: зажатая кнопка с `.repeat` в «Симуляции» нажимается снова и снова.
+    #[test]
+    fn simulation_repeats_a_held_button() {
+        use crate::editor::mouse_build::Bot;
+        let dir = std::env::temp_dir().join(format!("reyvec-live-repeat-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        std::fs::write(
+            dir.join("ui/hud.rui"),
+            "screen Main {\n    Button(\"Ещё\") { log(\"плюс\") }.repeat(0.05).size(200, 50)\n}\n",
+        )
+        .unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.settle();
+        bot.click("Симуляция");
+        bot.settle();
+        let at = bot.ui.ui_button_at("Ещё").unwrap();
+        bot.frame(vec![egui::Event::PointerMoved(at)]);
+        bot.frame(vec![egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        // Часы экрана идут вместе с рисованием, не быстрее 0,1 с за кадр.
+        for _ in 0..12 {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            bot.frame(vec![]);
+        }
+        let pressed = bot.ui.log_lines().join("\n").matches("плюс").count();
+        assert!(pressed >= 3, "нажатий: {pressed}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
