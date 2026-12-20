@@ -438,6 +438,9 @@ impl App {
                 .create_window(attributes)
                 .map_err(|e| AppError::Window(e.to_string()))?,
         );
+        if self.scenario.is_some() {
+            crate::desktop::send_away(&window);
+        }
         let size = window.inner_size();
         let mut renderer = WindowRenderer::new(
             window.clone(),
