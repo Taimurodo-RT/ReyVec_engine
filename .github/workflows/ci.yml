@@ -101,7 +101,11 @@ jobs:
             if (-not (Test-Path (Join-Path $game $f))) { Write-Error "zip has no $f"; exit 1 }
           }
           # The player program has no console (GUI subsystem): wait for it explicitly.
-          $p = Start-Process -FilePath (Join-Path $game "les-i-masterskaya.exe") -ArgumentList "--version" -Wait -PassThru -NoNewWindow
+          # Start-Process -PassThru fails when the program exits before it looks at it.
+          $info = New-Object System.Diagnostics.ProcessStartInfo (Join-Path $game "les-i-masterskaya.exe"), "--version"
+          $info.UseShellExecute = $false
+          $p = [System.Diagnostics.Process]::Start($info)
+          $p.WaitForExit()
           if ($p.ExitCode -ne 0) { Write-Error "player program --version exit code $($p.ExitCode)"; exit 1 }
           # Launcher (one window with buttons, launcher.bat): build the window and all its
           # buttons without showing it; every button must point at an existing .bat.
