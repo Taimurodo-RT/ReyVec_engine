@@ -161,6 +161,8 @@ pub(crate) struct CodeEditor {
     holders: Vec<(PathBuf, Vec<String>)>,
     /// Предметы уровня, где поведение стоит (имена и «#метки»): выбор в полях узлов.
     things: Vec<String>,
+    /// Экран, к которому привязан граф узлов (Вт.11): ищется один раз при показе.
+    sight: Option<Option<super::logic_nodes::ScreenSight>>,
     /// Где курсор: строка и столбец (с 1).
     at: (usize, usize),
     /// Поиск в справочнике под кодом (ЛК.5).
@@ -235,6 +237,7 @@ impl CodeEditor {
             used: None,
             holders: Vec::new(),
             things: Vec::new(),
+            sight: None,
             at: (1, 1),
             book_find: String::new(),
             book_insert: None,
@@ -365,6 +368,7 @@ impl CodeEditor {
         if is_nodes(&self.path) {
             let view = self.nodes.as_ref().map(|g| g.view);
             self.nodes = NodeGraph::parse(&text).ok();
+            self.sight = None;
             if let (Some(g), Some(v)) = (self.nodes.as_mut(), view) {
                 g.view = v;
             }
@@ -444,7 +448,10 @@ impl CodeEditor {
         self.problem = None;
         if self.nodes.is_none() {
             match NodeGraph::parse(&self.text) {
-                Ok(g) => self.nodes = Some(g),
+                Ok(g) => {
+                    self.nodes = Some(g);
+                    self.sight = None;
+                }
                 Err(e) => {
                     self.problem = Some(Problem {
                         line: 0,
@@ -1065,6 +1072,14 @@ impl CodeEditor {
             return;
         };
         g.set_things(self.things.clone());
+        if self.sight.is_none() {
+            let found = self
+                .project
+                .as_deref()
+                .and_then(|p| super::logic_nodes::ScreenSight::find(p, &self.path));
+            g.set_sight(found.clone());
+            self.sight = Some(found);
+        }
         if !self.brief {
             if g.draw(ui) {
                 self.text = g.text();

@@ -65,7 +65,7 @@ pub(crate) fn group_of(kind: &str) -> usize {
         ("flow", _) | ("", "wait") => 1,
         ("value", "compare" | "not" | "const" | "math" | "pick" | "formula" | "template")
         | ("value", "number" | "text") => 2,
-        ("value" | "set", "screen") | ("ui" | "game", _) => 9,
+        ("value" | "set", "screen") | ("ui" | "game" | "screen", _) => 9,
         ("list", _) | ("value" | "set", "field") => 10,
         ("value" | "set" | "clear" | "me" | "hero", _) | ("story", "get" | "set") => 3,
         ("scene", "travel" | "dig" | "fill") => 5,

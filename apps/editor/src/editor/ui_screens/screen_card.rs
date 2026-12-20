@@ -89,7 +89,9 @@ impl UiScreens {
                 });
             let text = match kind {
                 ScriptKind::Code => script_help::starter(&open.file, &wants),
-                ScriptKind::Graph => script_help::graph_starter(&wants),
+                ScriptKind::Graph => {
+                    script_help::graph_starter(&wants, &script_help::list_reads(&open.src))
+                }
             };
             if let Err(e) = crate::editor::disk::write(&file, text) {
                 self.said.push((BAD, format!("скрипт не создан: {e}")));
