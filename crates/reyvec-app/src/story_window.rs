@@ -98,9 +98,15 @@ impl StoryWindow {
 
     /// Сохранить сюжет в файл.
     pub(crate) fn save(&mut self, story: &SharedStory) {
+        let write = |text: String| {
+            if let Some(dir) = self.path.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            std::fs::write(&self.path, text)
+        };
         let text = lock_story(story).save();
         self.note = Some(
-            match text.and_then(|t| std::fs::write(&self.path, t).map_err(|e| e.to_string())) {
+            match text.and_then(|t| write(t).map_err(|e| e.to_string())) {
                 Ok(()) => (format!("Сюжет сохранён: {}", self.path.display()), false),
                 Err(e) => (format!("Не сохранить сюжет: {e}"), true),
             },
@@ -347,7 +353,10 @@ mod tests {
 
     #[test]
     fn save_and_load_go_through_the_file() {
-        let path = std::env::temp_dir().join(format!("reyvec-story-{}.ron", std::process::id()));
+        // Папки настроек у новой игры ещё нет: первое сохранение её создаёт.
+        let dir = std::env::temp_dir().join(format!("reyvec-story-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("settings").join("story-save.ron");
         let s = story();
         let mut w = StoryWindow::at(path.clone());
         {
@@ -363,7 +372,7 @@ mod tests {
         let h = lock_story(&other);
         assert_eq!(h.story.quest_state(&h.state, "mech").status, Status::Active);
         drop(h);
-        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir_all(&dir);
         w.load(&other);
         assert!(w.note.as_ref().unwrap().1, "нет файла — понятная ошибка");
     }

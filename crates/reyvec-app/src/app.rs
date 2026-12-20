@@ -136,6 +136,7 @@ pub fn run_with(
     }
     let scenario = match &config.scenario {
         Some((file, out)) => {
+            crate::controls::keep_settings_in(out.join("settings"));
             Some(crate::scenario::Scenario::open(file, out).map_err(AppError::Scenario)?)
         }
         None => None,

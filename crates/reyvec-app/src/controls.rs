@@ -666,14 +666,25 @@ impl Controls {
     }
 }
 
+/// Своя папка настроек вместо папки рядом с программой (сценарий игры).
+static SETTINGS: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Сценарий держит клавиши, громкость и сохранения у себя: игру человека он не портит и
+/// сам от неё не зависит. Действует до конца программы.
+pub(crate) fn keep_settings_in(dir: PathBuf) {
+    let _ = SETTINGS.set(dir);
+}
+
 /// Где лежит файл настроек: `settings/controls.ron` рядом с программой.
 pub fn controls_path() -> PathBuf {
-    std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(Path::to_path_buf))
-        .unwrap_or_default()
-        .join("settings")
-        .join("controls.ron")
+    let dir = SETTINGS.get().cloned().unwrap_or_else(|| {
+        std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(Path::to_path_buf))
+            .unwrap_or_default()
+            .join("settings")
+    });
+    dir.join("controls.ron")
 }
 
 /// Клавиши, которые можно назначить, и их имена в меню. Esc, F1 и F12 служебные.
