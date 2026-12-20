@@ -270,16 +270,13 @@ impl EditorUi {
                 ui.horizontal(|ui| {
                     paint_search(ui);
                     ui.add(
-                        egui::TextEdit::singleline(&mut self.world.search)
+                        crate::editor::widgets::line(&mut self.world.search)
                             .hint_text("Поиск")
                             .frame(Frame::NONE)
                             .desired_width(ui.available_width() - 24.0),
                     );
                     if !self.world.search.is_empty()
-                        && ui
-                            .small_button("×")
-                            .on_hover_text("Сбросить поиск")
-                            .clicked()
+                        && crate::editor::widgets::cross(ui, true, "Сбросить поиск").clicked()
                     {
                         self.world.search.clear();
                     }
@@ -399,7 +396,7 @@ impl EditorUi {
                 if let Some((_, text)) = self.world.renaming.as_mut() {
                     let edit = ui.put(
                         r,
-                        egui::TextEdit::singleline(text)
+                        crate::editor::widgets::line(text)
                             .font(FontId::proportional(FONT_BODY))
                             .margin(Margin::symmetric(4, 1)),
                     );
@@ -1279,7 +1276,10 @@ pub(in crate::editor::ui) fn camera_menu(
                 ui.close();
             }
             if ui
-                .add_enabled(info.view.is_some(), egui::Button::new("запомнить").small())
+                .add_enabled(
+                    info.view.is_some(),
+                    crate::editor::widgets::mini("запомнить"),
+                )
                 .clicked()
                 && let Some(v) = info.view
             {
@@ -1435,7 +1435,7 @@ pub(in crate::editor::ui) fn node_inspector(
             };
             let r = ui.add_enabled(
                 editing,
-                egui::TextEdit::singleline(buf)
+                crate::editor::widgets::line(buf)
                     .hint_text("без имени")
                     .margin(PAD_FIELD)
                     .desired_width(f32::INFINITY),

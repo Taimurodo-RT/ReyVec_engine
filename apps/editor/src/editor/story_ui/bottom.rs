@@ -339,7 +339,9 @@ impl StoryUi {
                     .color(TEXT),
                 );
                 if ui
-                    .small_button(RichText::new(format!("+ {}", sec.title())).color(ACCENT))
+                    .add(crate::editor::widgets::mini(
+                        RichText::new(format!("+ {}", sec.title())).color(ACCENT),
+                    ))
                     .on_hover_text("Добавить блок на лист персонажа")
                     .clicked()
                 {

@@ -209,11 +209,10 @@ impl Explorer {
                         let hint = format!("Поиск в «{}»", self.dir_title());
                         let edit = ui.add_enabled(
                             !self.in_bin,
-                            egui::TextEdit::singleline(&mut self.search)
+                            crate::editor::widgets::line(&mut self.search)
                                 .id(egui::Id::unique("explorer-search"))
                                 .hint_text(hint)
                                 .frame(egui::Frame::NONE)
-                                .align(egui::Align2::LEFT_CENTER)
                                 .desired_width(f32::INFINITY),
                         );
                         if edit.changed() {

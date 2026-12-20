@@ -26,7 +26,7 @@ impl StoryUi {
         let modal = egui::Modal::new(Id::unique("story-switcher")).show(ctx, |ui| {
             ui.set_width(480.0);
             let r = ui.add(
-                TextEdit::singleline(&mut q)
+                crate::editor::widgets::line(&mut q)
                     .hint_text("Найти заметку…")
                     .desired_width(f32::INFINITY)
                     .margin(PAD_FIELD),

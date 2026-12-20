@@ -1861,7 +1861,7 @@ impl NodeGraph {
                 let mut title = self.frames[i].title.clone();
                 let r = ui.put(
                     screen.shrink2(egui::vec2(6.0, 2.0)),
-                    egui::TextEdit::singleline(&mut title),
+                    crate::editor::widgets::line(&mut title),
                 );
                 r.request_focus();
                 self.frames[i].title = title;
@@ -1933,7 +1933,7 @@ impl Viewer<'_> {
         let now = node.args.get(name).map(shown).unwrap_or_default();
         if ty == Ty::Thing && !things.is_empty() {
             let mut pick = now.clone();
-            egui::ComboBox::from_id_salt(("thing", node.id, name))
+            crate::editor::widgets::combo(("thing", node.id, name))
                 .width(130.0)
                 .height(320.0)
                 .selected_text(if pick.is_empty() {
@@ -1957,7 +1957,7 @@ impl Viewer<'_> {
             110.0
         };
         let r = ui.add(
-            egui::TextEdit::singleline(&mut text)
+            crate::editor::widgets::line(&mut text)
                 .desired_width(width)
                 .hint_text("…"),
         );
@@ -1998,7 +1998,10 @@ impl Viewer<'_> {
         let mut pick = None;
         let r = ui
             .menu_button(
-                RichText::new(format!("{text} ▾")).color(folded_color(&f.kind)),
+                crate::editor::widgets::with_arrow(
+                    ui,
+                    RichText::new(text.as_str()).color(folded_color(&f.kind)),
+                ),
                 |ui| {
                     if ui.button("Убрать").clicked() {
                         pick = Some(FieldPick::Clear);
@@ -2019,40 +2022,43 @@ impl Viewer<'_> {
     fn source_menu(&self, ui: &mut Ui, node: u32, pin: &str) -> Option<FieldPick> {
         let mut pick = None;
         let r = ui
-            .menu_button(RichText::new("▾").color(TEXT_DIM), |ui| {
-                ui.menu_button("Настройка поведения", |ui| {
-                    if self.g.params.is_empty() {
-                        ui.label(RichText::new("у поведения нет настроек").color(TEXT_DIM));
-                    }
-                    for p in &self.g.params {
-                        let t = field_title("value.param", &p.name, &self.g.params);
-                        if ui.button(t).clicked() {
-                            pick = Some(FieldPick::Fold("value.param", p.name.clone()));
+            .menu_button(
+                crate::editor::widgets::arrow(ui, "Откуда взять значение"),
+                |ui| {
+                    ui.menu_button("Настройка поведения", |ui| {
+                        if self.g.params.is_empty() {
+                            ui.label(RichText::new("у поведения нет настроек").color(TEXT_DIM));
                         }
-                    }
-                });
-                ui.menu_button("Своё поле", |ui| {
-                    let mut names: Vec<String> = self.me_names.clone();
-                    for c in reyvec_script::catalog::ME {
-                        if !names.iter().any(|n| n == c.name) {
-                            names.push(c.name.to_owned());
+                        for p in &self.g.params {
+                            let t = field_title("value.param", &p.name, &self.g.params);
+                            if ui.button(t).clicked() {
+                                pick = Some(FieldPick::Fold("value.param", p.name.clone()));
+                            }
                         }
-                    }
-                    for n in names {
-                        let t = field_title("value.me", &n, &[]);
-                        if ui.button(t).clicked() {
-                            pick = Some(FieldPick::Fold("value.me", n));
+                    });
+                    ui.menu_button("Своё поле", |ui| {
+                        let mut names: Vec<String> = self.me_names.clone();
+                        for c in reyvec_script::catalog::ME {
+                            if !names.iter().any(|n| n == c.name) {
+                                names.push(c.name.to_owned());
+                            }
                         }
-                    }
-                });
-                ui.menu_button("Поле героя", |ui| {
-                    for c in reyvec_script::catalog::HERO {
-                        if ui.button(c.title).clicked() {
-                            pick = Some(FieldPick::Fold("value.hero", c.name.to_owned()));
+                        for n in names {
+                            let t = field_title("value.me", &n, &[]);
+                            if ui.button(t).clicked() {
+                                pick = Some(FieldPick::Fold("value.me", n));
+                            }
                         }
-                    }
-                });
-            })
+                    });
+                    ui.menu_button("Поле героя", |ui| {
+                        for c in reyvec_script::catalog::HERO {
+                            if ui.button(c.title).clicked() {
+                                pick = Some(FieldPick::Fold("value.hero", c.name.to_owned()));
+                            }
+                        }
+                    });
+                },
+            )
             .response;
         r.on_hover_text("взять настройку, своё поле или поле героя")
             .widget_info(|| {
@@ -2521,7 +2527,7 @@ fn setting(
         ("value.compare", "op") => {
             let mut pick = now.clone();
             row(ui, "как", &mut |ui| {
-                egui::ComboBox::from_id_salt(("op", n.id))
+                crate::editor::widgets::combo(("op", n.id))
                     .width(60.0)
                     .selected_text(if pick.is_empty() { "…" } else { &pick })
                     .show_ui(ui, |ui| {
@@ -2547,7 +2553,7 @@ fn setting(
                 .to_owned()
             };
             row(ui, "как", &mut |ui| {
-                egui::ComboBox::from_id_salt(("math", n.id))
+                crate::editor::widgets::combo(("math", n.id))
                     .width(70.0)
                     .selected_text(if pick.is_empty() {
                         "…".to_owned()
@@ -2566,7 +2572,7 @@ fn setting(
         ("fn.do" | "fn.get", "name") => {
             let mut pick = now.clone();
             row(ui, "свой узел", &mut |ui| {
-                egui::ComboBox::from_id_salt(("own", n.id))
+                crate::editor::widgets::combo(("own", n.id))
                     .width(130.0)
                     .selected_text(if pick.is_empty() { "…" } else { &pick })
                     .show_ui(ui, |ui| {
@@ -2581,7 +2587,7 @@ fn setting(
         ("value.param", "name") => {
             let mut pick = now.clone();
             row(ui, "настройка", &mut |ui| {
-                egui::ComboBox::from_id_salt(("param", n.id))
+                crate::editor::widgets::combo(("param", n.id))
                     .width(110.0)
                     .selected_text(if pick.is_empty() {
                         "…".to_owned()
@@ -2605,12 +2611,12 @@ fn setting(
                 ui.horizontal(|ui| {
                     ui.add_sized(
                         [140.0, 20.0],
-                        egui::TextEdit::singleline(&mut text).hint_text("shown acc fresh"),
+                        crate::editor::widgets::line(&mut text).hint_text("shown acc fresh"),
                     );
                     if let Some(sight) = sight {
                         let left: Vec<&String> =
                             sight.reads.iter().filter(|r| !have.contains(r)).collect();
-                        egui::ComboBox::from_id_salt(("rows", n.id))
+                        crate::editor::widgets::combo(("rows", n.id))
                             .width(24.0)
                             .selected_text("+")
                             .show_ui(ui, |ui| {
@@ -2636,7 +2642,7 @@ fn setting(
             let lists = sight.map(|s| s.lists.clone()).unwrap_or_default();
             let mut pick = now.clone();
             row(ui, "список", &mut |ui| {
-                egui::ComboBox::from_id_salt(("list", n.id))
+                crate::editor::widgets::combo(("list", n.id))
                     .width(100.0)
                     .selected_text(if pick.is_empty() { "…" } else { &pick })
                     .show_ui(ui, |ui| {
@@ -2672,7 +2678,7 @@ fn setting(
                 ui,
                 if screens { "экран" } else { "блок" },
                 &mut |ui| {
-                    egui::ComboBox::from_id_salt(("name", n.id))
+                    crate::editor::widgets::combo(("name", n.id))
                         .width(100.0)
                         .selected_text(if pick.is_empty() { "…" } else { &pick })
                         .show_ui(ui, |ui| {
@@ -2756,7 +2762,7 @@ fn setting(
             row(ui, label, &mut |ui| {
                 ui.add_sized(
                     [width, 20.0],
-                    egui::TextEdit::singleline(&mut text).hint_text(hint),
+                    crate::editor::widgets::line(&mut text).hint_text(hint),
                 )
             });
             set_text(n, key, &text, &now)
@@ -2810,7 +2816,7 @@ fn node_search(ui: &mut Ui, want: Option<Want>) -> Option<String> {
     let mut find = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_default();
     ui.set_min_width(240.0);
     let r = ui.add(
-        egui::TextEdit::singleline(&mut find)
+        crate::editor::widgets::line(&mut find)
             .hint_text("Найти узел…")
             .desired_width(230.0),
     );
