@@ -19,130 +19,13 @@ use reyvec_script::graph::{
     self, ArgValue, Graph, GraphError, GraphParam, Luau, NodeSpec, PinKind as GPin,
 };
 
+use super::logic_arrange::{self, GAP_X, LANE, arranged};
 use super::node_canvas::{self, Base, Look, PinKind, View};
 use super::theme::*;
 
-/// Шаг столбцов и строк «Разложить».
-const COL: f32 = 270.0;
-const ROW: f32 = 300.0;
-/// Сдвиг значения под узлом, который его берёт.
-const VALUE_DROP: f32 = 175.0;
-
-/// «Разложить» (ЛВ.4): места узлов по ходу. Каждое событие начинает свою полосу; узел
-/// встаёт в столбец на шаг правее предыдущего по проводу порядка, вторая ветвь «Если» —
-/// строкой ниже. Значение — под узлом, который его берёт, чуть левее. Остальное —
-/// последней строкой.
-pub(crate) fn arranged(g: &Graph) -> BTreeMap<u32, (f32, f32)> {
-    let mut next: BTreeMap<(u32, &str), u32> = BTreeMap::new();
-    let mut takes: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
-    for w in &g.wires {
-        let flow = graph::spec(
-            g.nodes
-                .iter()
-                .find(|n| n.id == w.from.0)
-                .map_or("", |n| n.kind.as_str()),
-        )
-        .and_then(|s| s.outs.iter().find(|p| p.name == w.from.1).map(|p| p.kind))
-            == Some(GPin::Flow);
-        if flow {
-            next.insert((w.from.0, w.from.1.as_str()), w.to.0);
-        } else {
-            takes.entry(w.to.0).or_default().push(w.from.0);
-        }
-    }
-    let spec_of = |id: u32| {
-        g.nodes
-            .iter()
-            .find(|n| n.id == id)
-            .and_then(|n| graph::spec(&n.kind))
-    };
-    let mut at: BTreeMap<u32, (f32, f32)> = BTreeMap::new();
-    let mut row = 0usize;
-    let mut events: Vec<u32> = g
-        .nodes
-        .iter()
-        .filter(|n| spec_of(n.id).is_some_and(|s| s.event))
-        .map(|n| n.id)
-        .collect();
-    events.sort();
-    // Узлы порядка: (узел, столбец, строка) по веткам.
-    fn walk(
-        id: u32,
-        col: usize,
-        row: &mut usize,
-        here: usize,
-        next: &BTreeMap<(u32, &str), u32>,
-        spec_of: &dyn Fn(u32) -> Option<NodeSpec>,
-        at: &mut BTreeMap<u32, (f32, f32)>,
-    ) {
-        if at.contains_key(&id) {
-            return;
-        }
-        at.insert(id, (col as f32 * COL, here as f32 * ROW));
-        let Some(spec) = spec_of(id) else { return };
-        let mut first = true;
-        for out in spec.outs.iter().filter(|p| p.kind == GPin::Flow) {
-            let Some(&to) = next.get(&(id, out.name.as_str())) else {
-                continue;
-            };
-            let line = if first {
-                here
-            } else {
-                *row += 1;
-                *row
-            };
-            first = false;
-            walk(to, col + 1, row, line, next, spec_of, at);
-        }
-    }
-    for e in events {
-        if at.contains_key(&e) {
-            continue;
-        }
-        let here = row;
-        walk(e, 0, &mut row, here, &next, &spec_of, &mut at);
-        // Полоса события: строка узлов и строка значений под ними.
-        row += 2;
-    }
-    // Значения — под тем, кто берёт; цепочки значений — ещё левее и ниже.
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for (&user, from) in &takes {
-            let Some(&(x, y)) = at.get(&user) else {
-                continue;
-            };
-            for (k, &v) in from.iter().enumerate() {
-                if at.contains_key(&v) {
-                    continue;
-                }
-                let place = (
-                    x - COL * 0.6 + k as f32 * 40.0,
-                    y + VALUE_DROP + k as f32 * 70.0,
-                );
-                at.insert(v, place);
-                changed = true;
-            }
-        }
-    }
-    let mut free = 0.0;
-    let mut ids: Vec<u32> = g.nodes.iter().map(|n| n.id).collect();
-    ids.sort();
-    for id in ids {
-        if let std::collections::btree_map::Entry::Vacant(e) = at.entry(id) {
-            e.insert((free, row as f32 * ROW));
-            free += COL;
-        }
-    }
-    // Не уходить влево за начало.
-    let left = at.values().map(|p| p.0).fold(0.0_f32, f32::min);
-    for p in at.values_mut() {
-        // Целые точки: так места пишутся в файл.
-        p.0 = (p.0 - left + 40.0).round();
-        p.1 = (p.1 + 70.0).round();
-    }
-    at
-}
+/// Куда встают в файле значения, свёрнутые в поля: чуть левее и ниже своего узла.
+const FOLD_LEFT: f32 = 162.0;
+const FOLD_DROP: f32 = 175.0;
 
 /// Текст Luau поведения из файла `path` с текстом `text`: у `.luau` — сам текст, у
 /// узлов (`.rlogic`) — перевод графа, как его соберёт движок. Ошибки графа — строками
@@ -244,7 +127,13 @@ pub(crate) struct Folded {
 }
 
 /// Какие узлы сворачиваются в поле, когда их провод идёт в один вход.
-const FOLDABLE: [&str; 4] = ["value.param", "value.me", "value.hero", "value.const"];
+const FOLDABLE: [&str; 5] = [
+    "value.param",
+    "value.me",
+    "value.hero",
+    "value.const",
+    "value.screen",
+];
 
 /// Узел этого вида сворачивается в поле.
 fn foldable(kind: &str) -> bool {
@@ -264,14 +153,46 @@ impl LNode {
 
     /// Точки по настройкам (Вт.11): строки «Записать в экран», варианты «Выбора по
     /// значению». `true` — точки поменялись.
-    fn respec(&mut self) -> bool {
+    /// Из букв a–d остаются нужные: те, что есть в формуле или шаблоне, в теле своего
+    /// узла (`own`), и занятые (`busy` — провод, или значение в поле).
+    fn respec(&mut self, own: [bool; 4], busy: &dyn Fn(&str) -> bool) -> bool {
         let node = graph::Node {
             id: self.id,
             kind: self.kind.clone(),
             at: (0.0, 0.0),
             args: self.args.clone(),
         };
-        match graph::node_spec(&node) {
+        let mut spec = graph::node_spec(&node);
+        if let Some(s) = &mut spec
+            && self.kind != "fn.start"
+            && reyvec_script::graph_more::has_letters(&self.kind)
+        {
+            let text = match self.kind.as_str() {
+                "value.formula" => self.args.get("expr"),
+                "value.template" => self.args.get("text"),
+                _ => None,
+            }
+            .map(shown)
+            .unwrap_or_default();
+            let mut need = own;
+            if !self.kind.starts_with("fn.") {
+                need = reyvec_script::graph_more::letters_in(&self.kind, &text);
+                // Пустая формула показывает один вход: видно, куда вести провод.
+                need[0] |= text.trim().is_empty();
+            }
+            s.ins.retain(|p| {
+                let letter = reyvec_script::graph_more::LETTERS
+                    .iter()
+                    .position(|l| *l == p.name);
+                letter.is_none_or(|i| {
+                    need[i]
+                        || self.args.contains_key(&p.name)
+                        || self.folded.contains_key(&p.name)
+                        || busy(&p.name)
+                })
+            });
+        }
+        match spec {
             Some(s) if s != self.spec => {
                 self.spec = s;
                 true
@@ -314,7 +235,7 @@ fn icon(kind: &str) -> &'static str {
         "clear.me" => "eraser",
         "value.compare" => "equal",
         "value.not" => "circle-slash",
-        "value.math" => "calculator",
+        "value.math" | "value.calc" => "calculator",
         "value.pick" => "split",
         "value.param" => "sliders-horizontal",
         "wait" => "timer",
@@ -344,33 +265,6 @@ fn icon(kind: &str) -> &'static str {
         k if k.starts_with("quest.") => "flag",
         k if k.starts_with("npc.") => "user-round",
         _ => "play",
-    }
-}
-
-/// Подпись точки по-русски: свои точки графа названы латиницей.
-fn pin_title(name: &str) -> &str {
-    match name {
-        "condition" => "условие",
-        "value" => "значение",
-        "a" => "что",
-        "b" => "с чем",
-        "name" => "имя",
-        "from" => "от кого",
-        "dt" => "шаг, с",
-        "yes" => "если да",
-        "no" => "если нет",
-        "item" => "элемент",
-        "index" => "номер",
-        "list" => "список",
-        "count" => "сколько раз",
-        "body" => "каждый раз",
-        "row" => "строка",
-        "text" => "текст",
-        "by" => "разделитель",
-        "of" => "запись",
-        "key" => "клавиша",
-        "what" => "что",
-        other => other,
     }
 }
 
@@ -412,6 +306,9 @@ pub(crate) fn about(kind: &str) -> String {
             "Посчитать по формуле: a * 2 + b, max(a, 0). Буквы a, b, c, d — входы узла"
         }
         "value.template" => "Текст по шаблону: «{a} из {b}» — вместо {a} встаёт вход a",
+        "value.calc" => {
+            "Посчитать выражение из текста: «2+3×4» → 14. Знаки + − × ÷ и скобки; ошибка или деление на ноль — текст «Ошибка» или свой"
+        }
         "value.number" => "Текст в число: «12» → 12, не число → 0",
         "value.text" => "Число или да/нет в текст",
         "value.screen" => "Прочитать данные экрана: то, что экран показывает через \\(screen.имя)",
@@ -487,6 +384,7 @@ fn folded_color(kind: &str) -> Color32 {
         "value.param" => node_canvas::GREEN,
         "value.me" => node_canvas::BLUE,
         "value.hero" => node_canvas::ORANGE,
+        "value.screen" => node_canvas::PURPLE,
         _ => TEXT,
     }
 }
@@ -756,8 +654,10 @@ impl NodeGraph {
             match LNode::new(n.id, &n.kind) {
                 Some(mut node) => {
                     node.args = n.args.clone();
-                    node.respec();
                     node.folded = into.remove(&n.id).unwrap_or_default().into_iter().collect();
+                    // Здесь — со всеми буквами: лишние уберёт `respec_nodes`, когда
+                    // провода уже стоят.
+                    node.respec([true; 4], &|_| true);
                     let id = snarl.insert_node(pos2(n.at.0, n.at.1), node);
                     ids.insert(n.id, id);
                 }
@@ -803,6 +703,7 @@ impl NodeGraph {
             own_note: None,
         };
         me.own_names = me.own_starts();
+        me.respec_nodes();
         me.retranslate();
         Ok(me)
     }
@@ -1125,7 +1026,7 @@ impl NodeGraph {
         let Some(info) = self.snarl.get_node_info(node) else {
             return;
         };
-        let at = (info.pos.x - COL * 0.6, info.pos.y + VALUE_DROP);
+        let at = (info.pos.x - FOLD_LEFT, info.pos.y + FOLD_DROP);
         let f = Folded {
             id: self.next_id,
             kind: kind.to_owned(),
@@ -1154,14 +1055,103 @@ impl NodeGraph {
     /// «Разложить»: все узлы по ходу (ЛВ.4).
     pub(crate) fn arrange(&mut self) {
         // Свёрнутые значения места на холсте не занимают; в файле они встают под узлом.
-        let places = arranged(&self.visible_graph());
+        let g = self.visible_graph();
+        let sizes = self.sizes(&g);
+        let places = arranged(&g, &|id| sizes[&id]);
+        let framed: Vec<Vec<NodeId>> = (0..self.frames.len())
+            .map(|i| self.inside_frame(i))
+            .collect();
         let ids: Vec<(NodeId, u32)> = self.snarl.node_ids().map(|(i, n)| (i, n.id)).collect();
         for (i, id) in ids {
             if let (Some(info), Some(&(x, y))) = (self.snarl.get_node_info_mut(i), places.get(&id))
             {
                 info.pos = pos2(x, y);
                 for f in info.value.folded.values_mut() {
-                    f.at = ((x - COL * 0.6).round(), (y + VALUE_DROP).round());
+                    f.at = ((x - FOLD_LEFT).round(), (y + FOLD_DROP).round());
+                }
+                self.rects
+                    .insert(id, Rect::from_min_size(pos2(x, y), sizes[&id]));
+            }
+        }
+        // Рамки — заново вокруг своих узлов.
+        for (i, nodes) in framed.into_iter().enumerate() {
+            if let Some(r) = self.frame_for(&nodes) {
+                let f = &mut self.frames[i];
+                f.at = (r.min.x.round(), r.min.y.round());
+                f.size = (r.width().round(), r.height().round());
+            }
+        }
+        if let Some(all) = self.rects.values().copied().reduce(|a, b| a.union(b)) {
+            self.view.fit(all);
+        }
+    }
+
+    /// Размеры карточек: с холста, а пока он узел не рисовал — прикидка.
+    fn sizes(&self, g: &Graph) -> BTreeMap<u32, egui::Vec2> {
+        g.nodes
+            .iter()
+            .map(|n| {
+                let wired = |pin: &str| g.wires.iter().any(|w| w.to.0 == n.id && w.to.1 == pin);
+                let size = self
+                    .rects
+                    .get(&n.id)
+                    .map_or_else(|| logic_arrange::guess(n, &wired), |r| r.size());
+                (n.id, size)
+            })
+            .collect()
+    }
+
+    /// Ближайшее к `at` свободное место для нового узла `kind`.
+    fn free_place(&self, kind: &str, at: Pos2) -> Pos2 {
+        let node = graph::Node {
+            id: 0,
+            kind: kind.to_owned(),
+            at: (0.0, 0.0),
+            args: BTreeMap::new(),
+        };
+        let taken: Vec<Rect> = self.card_rects().map(|(_, r)| r).collect();
+        logic_arrange::free_place(at, logic_arrange::guess(&node, &|_| false), &taken)
+    }
+
+    /// Карточки на холсте (номера убранных узлов в `rects` остаются).
+    fn card_rects(&self) -> impl Iterator<Item = (NodeId, Rect)> + '_ {
+        self.snarl
+            .node_ids()
+            .filter_map(|(i, n)| Some((i, *self.rects.get(&n.id)?)))
+    }
+
+    /// Раздвинуть узлы для вставки после `prev`: всё, что связано с ним проводами и стоит
+    /// правее `x`, уезжает вправо на `by`. Едут целыми столбцами, поэтому друг на друга
+    /// не наезжают.
+    fn make_room(&mut self, prev: NodeId, x: f32, by: f32) {
+        let wires: Vec<(NodeId, NodeId)> =
+            self.snarl.wires().map(|(f, t)| (f.node, t.node)).collect();
+        let mut near = vec![prev];
+        let mut i = 0;
+        while i < near.len() {
+            let n = near[i];
+            for &(a, b) in &wires {
+                let other = if a == n {
+                    b
+                } else if b == n {
+                    a
+                } else {
+                    continue;
+                };
+                if !near.contains(&other) {
+                    near.push(other);
+                }
+            }
+            i += 1;
+        }
+        for n in near {
+            let id = self.snarl[n].id;
+            if let Some(info) = self.snarl.get_node_info_mut(n)
+                && info.pos.x >= x
+            {
+                info.pos.x += by;
+                if let Some(r) = self.rects.get_mut(&id) {
+                    *r = r.translate(egui::vec2(by, 0.0));
                 }
             }
         }
@@ -1191,21 +1181,38 @@ impl NodeGraph {
 
     /// Рамка вокруг узлов `picked` (по прямоугольникам прошлого кадра).
     pub(crate) fn frame_around(&mut self, picked: &[NodeId], title: &str) -> bool {
-        let rect = picked
-            .iter()
-            .filter_map(|&i| self.rects.get(&self.snarl.get_node(i)?.id))
-            .copied()
-            .reduce(|a, b| a.union(b));
-        let Some(r) = rect else { return false };
-        let r = r
-            .expand2(egui::vec2(FRAME_PAD, FRAME_PAD))
-            .with_min_y(r.min.y - FRAME_HEAD - FRAME_PAD);
+        let Some(r) = self.frame_for(picked) else {
+            return false;
+        };
         self.frames.push(graph::FrameBox {
             title: title.to_owned(),
             at: (r.min.x.round(), r.min.y.round()),
             size: (r.width().round(), r.height().round()),
         });
         true
+    }
+
+    /// Какой быть рамке вокруг узлов `picked`.
+    fn frame_for(&self, picked: &[NodeId]) -> Option<Rect> {
+        let r = picked
+            .iter()
+            .filter_map(|&i| self.rects.get(&self.snarl.get_node(i)?.id))
+            .copied()
+            .reduce(|a, b| a.union(b))?;
+        Some(
+            r.expand2(egui::vec2(FRAME_PAD, FRAME_PAD))
+                .with_min_y(r.min.y - FRAME_HEAD - FRAME_PAD),
+        )
+    }
+
+    /// Узлы, которые стоят в рамке `i`.
+    fn inside_frame(&self, i: usize) -> Vec<NodeId> {
+        let r = self.frame_rect(i);
+        self.snarl
+            .nodes_pos_ids()
+            .filter(|(_, p, _)| r.contains(*p))
+            .map(|(id, _, _)| id)
+            .collect()
     }
 
     /// Прямоугольник рамки `i` на холсте.
@@ -1216,14 +1223,7 @@ impl NodeGraph {
 
     /// Сдвинуть рамку `i` вместе с узлами внутри неё.
     pub(crate) fn move_frame(&mut self, i: usize, by: egui::Vec2) {
-        let r = self.frame_rect(i);
-        let inside: Vec<NodeId> = self
-            .snarl
-            .nodes_pos_ids()
-            .filter(|(_, p, _)| r.contains(*p))
-            .map(|(id, _, _)| id)
-            .collect();
-        for id in inside {
+        for id in self.inside_frame(i) {
             if let Some(n) = self.snarl.get_node_info_mut(id) {
                 n.pos += by;
             }
@@ -1303,14 +1303,26 @@ impl NodeGraph {
         let ids: Vec<NodeId> = self
             .snarl
             .nodes_ids_data()
-            .filter(|(_, n)| matches!(n.value.kind.as_str(), "screen.write" | "flow.switch"))
+            .filter(|(_, n)| {
+                let k = n.value.kind.as_str();
+                matches!(k, "screen.write" | "flow.switch")
+                    || reyvec_script::graph_more::has_letters(k)
+            })
             .map(|(id, _)| id)
             .collect();
         let mut changed = false;
         for id in ids {
             let old = self.snarl[id].spec.clone();
             let mut probe = self.snarl[id].clone();
-            if !probe.respec() {
+            let own = self.letters_of_own(&probe);
+            let busy = |pin: &str| {
+                old.ins.iter().position(|p| p.name == pin).is_some_and(|i| {
+                    self.snarl
+                        .wires()
+                        .any(|(_, to)| to.node == id && to.input == i)
+                })
+            };
+            if !probe.respec(own, &busy) {
                 continue;
             }
             // Провода узла по именам точек: (выход?, своя точка, другой конец).
@@ -1349,6 +1361,50 @@ impl NodeGraph {
             changed = true;
         }
         changed
+    }
+
+    /// Граф — скрипт экрана: в нём есть события экрана.
+    fn is_screen(&self) -> bool {
+        self.snarl.nodes().any(|n| n.kind.starts_with("ui.on_"))
+    }
+
+    /// Имена данных экрана: что экран читает и что граф пишет.
+    fn screen_names(&self) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .sight
+            .as_ref()
+            .map(|s| s.reads.to_vec())
+            .unwrap_or_default();
+        for n in self.snarl.nodes().filter(|n| n.kind == "screen.write") {
+            let rows = n.args.get("rows").map(shown).unwrap_or_default();
+            out.extend(reyvec_script::graph_more::rows_of(&rows));
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// Какие буквы берёт тело своего узла, который зовёт `call`. Имя не выбрано — никаких.
+    fn letters_of_own(&self, call: &LNode) -> [bool; 4] {
+        let mut out = [false; 4];
+        if !matches!(call.kind.as_str(), "fn.do" | "fn.get") {
+            return out;
+        }
+        let name = call.args.get("name").map(shown).unwrap_or_default();
+        for (from, _) in self.snarl.wires() {
+            let n = &self.snarl[from.node];
+            if n.kind != "fn.start" || n.args.get("name").map(shown).unwrap_or_default() != name {
+                continue;
+            }
+            if let Some(i) = n.spec.outs.get(from.output).and_then(|p| {
+                reyvec_script::graph_more::LETTERS
+                    .iter()
+                    .position(|l| *l == p.name)
+            }) {
+                out[i] = true;
+            }
+        }
+        out
     }
 
     /// Свои узлы графа: номер «Свой узел» → имя.
@@ -1441,7 +1497,7 @@ impl NodeGraph {
         let Some(at) = self.view.to_canvas(at) else {
             return false;
         };
-        let id = self.add(&drag.0, at);
+        let id = self.add(&drag.0, self.free_place(&drag.0, at));
         self.last_added = id;
         id.is_some()
     }
@@ -1479,25 +1535,52 @@ impl NodeGraph {
             _ => None,
         };
         let at = if spec.event {
-            let bottom = self
-                .snarl
-                .nodes_pos()
-                .map(|(p, _)| p.y)
-                .fold(f32::NAN, f32::max);
-            let left = self
-                .snarl
-                .nodes_pos()
-                .map(|(p, _)| p.x)
-                .fold(f32::NAN, f32::min);
-            if bottom.is_nan() {
-                self.view.middle(self.area)
-            } else {
-                Pos2::new(left, bottom + ROW)
+            let all = self.card_rects().map(|(_, r)| r).reduce(|a, b| a.union(b));
+            match all {
+                Some(all) => pos2(all.min.x, all.max.y + LANE),
+                // Холст ещё не рисовал узлов, а они есть: ниже самого нижнего.
+                None => self
+                    .snarl
+                    .nodes_pos()
+                    .map(|(p, _)| p)
+                    .reduce(|a, b| pos2(a.x.min(b.x), a.y.max(b.y)))
+                    .map_or_else(
+                        || self.view.middle(self.area),
+                        |p| pos2(p.x, p.y + 2.0 * FOLD_DROP),
+                    ),
             }
-        } else if let Some(prev) = after.and_then(|n| self.snarl.get_node_info(n)) {
-            Pos2::new(prev.pos.x + COL, prev.pos.y)
+        } else if let Some(prev) = after {
+            let at = self.snarl.get_node_info(prev)?.pos;
+            let wide = self
+                .rects
+                .get(&self.snarl[prev].id)
+                .map_or(200.0, |r| r.width());
+            let at = pos2(at.x + wide + GAP_X, at.y);
+            // Встаёт в середину цепочки — следующие узлы отъезжают.
+            let taken = self.snarl.wires().any(|(f, _)| {
+                f.node == prev
+                    && self.snarl[prev]
+                        .spec
+                        .outs
+                        .iter()
+                        .position(|p| p.kind == GPin::Flow)
+                        == Some(f.output)
+            });
+            let flows = spec.ins.iter().any(|p| p.kind == GPin::Flow);
+            if flows && taken && self.free_place(kind, at) != at {
+                let node = graph::Node {
+                    id: 0,
+                    kind: kind.to_owned(),
+                    at: (0.0, 0.0),
+                    args: BTreeMap::new(),
+                };
+                let size = logic_arrange::guess(&node, &|_| false);
+                // Полшага запаса: столбцы, расставленные рукой, стоят неровно.
+                self.make_room(prev, at.x - GAP_X * 0.5, size.x + GAP_X);
+            }
+            self.free_place(kind, at)
         } else {
-            self.view.middle(self.area)
+            self.free_place(kind, self.view.middle(self.area))
         };
         let new = self.add(kind, at)?;
         self.last_added = Some(new);
@@ -1918,7 +2001,7 @@ enum FieldPick {
 impl Viewer<'_> {
     /// Поле значения точки без провода.
     fn arg_field(ui: &mut Ui, node: &mut LNode, name: &str, ty: Ty) -> bool {
-        Self::arg_field_with(ui, node, name, ty, &[])
+        Self::arg_field_with(ui, node, name, ty, &[], "…")
     }
 
     /// Поле значения; у «предмета» — список предметов уровня `things`, если он есть.
@@ -1928,6 +2011,7 @@ impl Viewer<'_> {
         name: &str,
         ty: Ty,
         things: &[String],
+        empty: &str,
     ) -> bool {
         let id = ui.scope_id().with(("arg", node.id, name));
         let now = node.args.get(name).map(shown).unwrap_or_default();
@@ -1951,15 +2035,13 @@ impl Viewer<'_> {
         let mut text = ui
             .data(|d| d.get_temp::<String>(id))
             .unwrap_or_else(|| now.clone());
-        let width = if matches!(ty, Ty::Number | Ty::Seconds | Ty::Bool) {
-            48.0
-        } else {
-            110.0
-        };
+        // Поле по длине текста: пустое и короткое не растягивает карточку.
+        let letters = if text.is_empty() { empty } else { &text };
+        let width = (letters.chars().count() as f32 * 8.5 + 24.0).clamp(36.0, 190.0);
         let r = ui.add(
             crate::editor::widgets::line(&mut text)
                 .desired_width(width)
-                .hint_text("…"),
+                .hint_text(empty),
         );
         let mut changed = false;
         if r.changed() {
@@ -1979,7 +2061,35 @@ impl Viewer<'_> {
     }
 }
 
+/// Значение без входов: вся карточка — одна строка с названием, настройкой и выходом.
+fn one_line(n: &LNode) -> bool {
+    n.base() == Base::Value && n.spec.ins.is_empty()
+}
+
 impl Viewer<'_> {
+    /// Название значения и его настройка рядом.
+    fn value_line(&mut self, ui: &mut Ui, n: &mut LNode) {
+        let params = self.g.params.clone();
+        let own = self.g.own_names();
+        let sight = self.g.sight.clone();
+        let mut dirty = false;
+        // Строка выхода кладётся справа налево: название — последним, чтобы стояло слева.
+        let name = RichText::new(title(n)).size(13.0).color(TEXT);
+        let back = ui.layout().prefer_right_to_left();
+        ui.horizontal(|ui| {
+            if !back {
+                ui.label(name.clone());
+            }
+            for key in n.spec.settings.clone() {
+                dirty |= setting(ui, n, key, &params, &own, sight.as_ref(), false);
+            }
+            if back {
+                ui.label(name);
+            }
+        });
+        self.dirty |= dirty;
+    }
+
     /// Свёрнутое значение в поле: цветная плашка «Задержка»; щелчок — меню.
     fn folded_chip(
         ui: &mut Ui,
@@ -1993,6 +2103,7 @@ impl Viewer<'_> {
             "value.param" => "настройка поведения",
             "value.me" => "своё поле",
             "value.hero" => "поле героя",
+            "value.screen" => "данные экрана",
             _ => "значение",
         };
         let mut pick = None;
@@ -2021,10 +2132,24 @@ impl Viewer<'_> {
     /// Меню «▾» у пустого поля: взять настройку поведения, своё поле или поле героя.
     fn source_menu(&self, ui: &mut Ui, node: u32, pin: &str) -> Option<FieldPick> {
         let mut pick = None;
+        ui.spacing_mut().button_padding.x = 3.0;
         let r = ui
             .menu_button(
                 crate::editor::widgets::arrow(ui, "Откуда взять значение"),
                 |ui| {
+                    // У скрипта экрана нет ни предмета, ни героя: только данные экрана.
+                    if self.g.is_screen() {
+                        let names = self.g.screen_names();
+                        if names.is_empty() {
+                            ui.label(RichText::new("экран ничего не читает").color(TEXT_DIM));
+                        }
+                        for n in names {
+                            if ui.button(&n).clicked() {
+                                pick = Some(FieldPick::Fold("value.screen", n));
+                            }
+                        }
+                        return;
+                    }
                     ui.menu_button("Настройка поведения", |ui| {
                         if self.g.params.is_empty() {
                             ui.label(RichText::new("у поведения нет настроек").color(TEXT_DIM));
@@ -2060,14 +2185,14 @@ impl Viewer<'_> {
                 },
             )
             .response;
-        r.on_hover_text("взять настройку, своё поле или поле героя")
-            .widget_info(|| {
-                egui::WidgetInfo::labeled(
-                    egui::Role::Button,
-                    true,
-                    format!("{pin}: откуда ({node})"),
-                )
-            });
+        r.on_hover_text(if self.g.is_screen() {
+            "взять данные экрана"
+        } else {
+            "взять настройку, своё поле или поле героя"
+        })
+        .widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{pin}: откуда ({node})"))
+        });
         pick
     }
 }
@@ -2103,7 +2228,11 @@ impl SnarlViewer<LNode> for Viewer<'_> {
         snarl: &Snarl<LNode>,
     ) -> Frame {
         let base = snarl[node].base();
-        self.g.look.header_frame(f, base, color(base))
+        let frame = self.g.look.header_frame(f, base, color(base));
+        if one_line(&snarl[node]) {
+            return frame.inner_margin(0).outer_margin(0);
+        }
+        frame
     }
 
     fn node_layout(
@@ -2133,19 +2262,10 @@ impl SnarlViewer<LNode> for Viewer<'_> {
             }
             return;
         }
-        // Значение — «пилюля» в одну строку: название и его настройка рядом.
-        let params = self.g.params.clone();
-        let own = self.g.own_names();
-        let sight = self.g.sight.clone();
-        let n = &mut snarl[node];
-        let mut dirty = false;
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(title(n)).size(13.0).color(TEXT));
-            for key in n.spec.settings.clone() {
-                dirty |= setting(ui, n, key, &params, &own, sight.as_ref(), false);
-            }
-        });
-        self.dirty |= dirty;
+        // Без входов название встаёт в строку выхода ([`Self::value_line`]).
+        if !one_line(&snarl[node]) {
+            self.value_line(ui, &mut snarl[node]);
+        }
     }
 
     fn inputs(&mut self, n: &LNode) -> usize {
@@ -2172,26 +2292,18 @@ impl SnarlViewer<LNode> for Viewer<'_> {
             GPin::Flow => {}
             GPin::Value(ty) => {
                 ui.horizontal(|ui| {
-                    let letters = matches!(
-                        node.kind.as_str(),
-                        "value.formula" | "value.template" | "fn.do" | "fn.get"
-                    );
                     let memory = node.kind == "screen.write"
                         && self
                             .g
                             .sight
                             .as_ref()
                             .is_some_and(|s| !s.reads.contains(&p.name));
-                    let label = if letters {
-                        p.name.clone()
-                    } else if memory {
+                    let label = if memory {
                         format!("{} · память", p.name)
                     } else if node.kind == "screen.write" {
                         p.name.clone()
-                    } else if p.optional {
-                        format!("{} (можно пусто)", pin_title(&p.name))
                     } else {
-                        pin_title(&p.name).to_owned()
+                        graph::pin_title(&node.kind, &p.name).to_owned()
                     };
                     node_canvas::pin_label(ui, &label);
                     if !pin.remotes.is_empty() {
@@ -2200,7 +2312,14 @@ impl SnarlViewer<LNode> for Viewer<'_> {
                     if let Some(f) = node.folded.get(&p.name) {
                         pick = Self::folded_chip(ui, node.id, &p.name, f, &self.g.params);
                     } else {
-                        if Self::arg_field_with(ui, node, &p.name, ty, &self.g.things) {
+                        let empty = match (node.kind.as_str(), p.name.as_str()) {
+                            ("value.calc", "bad") => "Ошибка",
+                            ("list.split", "by") => "пробел",
+                            ("value.formula" | "value.template", _) => "…",
+                            _ if p.optional => "можно пусто",
+                            _ => "…",
+                        };
+                        if Self::arg_field_with(ui, node, &p.name, ty, &self.g.things, empty) {
                             self.dirty = true;
                         }
                         pick = self.source_menu(ui, node.id, &p.name);
@@ -2235,6 +2354,9 @@ impl SnarlViewer<LNode> for Viewer<'_> {
         ui: &mut Ui,
         snarl: &mut Snarl<LNode>,
     ) -> impl SnarlPin + 'static {
+        if one_line(&snarl[pin.id.node]) {
+            self.value_line(ui, &mut snarl[pin.id.node]);
+        }
         let node = &snarl[pin.id.node];
         self.g
             .rows
@@ -2263,9 +2385,9 @@ impl SnarlViewer<LNode> for Viewer<'_> {
             ("flow.if", "then") => "да",
             ("flow.if", "else") => "нет",
             ("flow.switch", "else") => "иначе",
-            ("ui.on_pick", "value") => "значение",
+            (k, "value") if k.starts_with("ui.on_") => "значение",
             (_, "next") | (_, "value") => "",
-            (_, other) => pin_title(other),
+            (k, other) => graph::pin_title(k, other),
         };
         if let Some(case) = case {
             node_canvas::pin_label(ui, &case);
@@ -2743,20 +2865,22 @@ fn setting(
                 ("ui.on_open" | "ui.on_close", "name") => "экран",
                 ("fn.start", "name") => "имя узла",
                 ("ui.on_key", "name") => "клавиша",
-                (k, "name") if k.starts_with("ui.on_") => "блок .id",
-                ("value.screen" | "set.screen", "name") => "screen.",
+                (k, "name") if k.starts_with("ui.on_") => "блок",
+                ("value.screen" | "set.screen", "name") => "данные",
                 ("screen.write", "rows") => "строки",
-                ("ui.on_pick", "list") => "список screen.",
+                ("ui.on_pick", "list") => "список",
                 (_, "name") => "имя",
                 (_, "expr") => "формула",
                 (_, "text") => "шаблон",
                 _ => key,
             };
+            // Формула и шаблон видны целиком, пока не длиннее строки в 40 букв.
+            let long = (now.chars().count() as f32 * 7.5 + 20.0).clamp(160.0, 320.0);
             let (width, hint) = match key {
                 "rows" => (160.0, "shown acc fresh"),
                 "list" => (90.0, "keys"),
-                "expr" => (160.0, "a * 2 + b"),
-                "text" => (160.0, "{a} из {b}"),
+                "expr" => (long, "a * 2 + b"),
+                "text" => (long, "{a} из {b}"),
                 _ => (90.0, "имя"),
             };
             row(ui, label, &mut |ui| {
@@ -3214,7 +3338,8 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let text = std::fs::read_to_string(root.join("scenes/scripts/trap-nodes.rlogic")).unwrap();
         let g = graph::parse(&text).unwrap();
-        let at = arranged(&g);
+        let size = |_: u32| egui::vec2(200.0, 100.0);
+        let at = arranged(&g, &size);
         assert_eq!(at.len(), g.nodes.len());
         // Событие — левее всех; «Если» правее события; у «Если» подключена одна ветка
         // («нет») — она идёт той же строкой.
@@ -3234,13 +3359,79 @@ mod tests {
         (from: (2, "else"), to: (4, "in"))])"#,
         )
         .unwrap();
-        let b = arranged(&two);
+        let b = arranged(&two, &size);
         assert_eq!(b[&3].0, b[&4].0);
         assert!(b[&4].1 > b[&3].1, "{b:?}");
         let mut seen: Vec<(i32, i32)> = at.values().map(|p| (p.0 as i32, p.1 as i32)).collect();
         seen.sort();
         seen.dedup();
         assert_eq!(seen.len(), at.len());
+    }
+
+    /// Формула, шаблон и вызов своего узла показывают только нужные входы; вход с
+    /// проводом не пропадает, даже если буквы в формуле пока нет.
+    #[test]
+    fn only_needed_letters_are_shown() {
+        let mut g = NodeGraph::parse(
+            r#"(format: "reyvec-logic", version: 1, nodes: [
+                (id: 1, kind: "value.formula", args: {"expr": "a + c"}),
+                (id: 2, kind: "value.formula"),
+                (id: 3, kind: "value.template", args: {"text": "{b} шт."}),
+                (id: 4, kind: "list.count", args: {"list": "x"}),
+                (id: 5, kind: "value.formula", args: {"expr": "2"}),
+                (id: 6, kind: "fn.start", args: {"name": "Сложить"}),
+                (id: 7, kind: "fn.return"),
+                (id: 8, kind: "fn.get", args: {"name": "Сложить"}),
+            ], wires: [
+                (from: (4, "value"), to: (5, "d")),
+                (from: (6, "next"), to: (7, "in")),
+                (from: (6, "b"), to: (7, "value")),
+            ])"#,
+        )
+        .unwrap();
+        let pins = |g: &NodeGraph, id: u32| -> String {
+            let n = g.snarl.nodes().find(|n| n.id == id).unwrap();
+            n.spec.ins.iter().map(|p| p.name.as_str()).collect()
+        };
+        assert_eq!(pins(&g, 1), "ac");
+        assert_eq!(pins(&g, 2), "a", "пустая формула ждёт провод");
+        assert_eq!(pins(&g, 3), "b");
+        assert_eq!(pins(&g, 5), "d", "провод держит вход");
+        assert_eq!(pins(&g, 8), "b", "тело берёт только b");
+        assert_eq!(g.graph().wires.len(), 3, "провода на месте");
+        let (id, _) = g.snarl.node_ids().find(|(_, n)| n.id == 1).unwrap();
+        g.snarl[id]
+            .args
+            .insert("expr".to_owned(), ArgValue::Text("b * 2".to_owned()));
+        assert!(g.respec_nodes());
+        assert_eq!(pins(&g, 1), "b");
+    }
+
+    /// Узел, вставленный в середину цепочки, встаёт на её строку, а остальные отъезжают и
+    /// не наезжают друг на друга.
+    #[test]
+    fn a_node_in_the_middle_gets_its_place() {
+        let mut g = NodeGraph::parse(include_str!(
+            "../../../../crates/reyvec-script/tests/data/calculator.rlogic"
+        ))
+        .unwrap();
+        // Так же прикидывает размеры и «Разложить», пока холст узлы не рисовал.
+        g.arrange();
+        let (prev, _) = g.snarl.node_ids().find(|(_, n)| n.id == 16).unwrap();
+        let row = g.snarl.get_node_info(prev).unwrap().pos.y;
+        g.chosen = vec![prev];
+        let new = g.add_next(&egui::Context::default(), "wait").unwrap();
+        let at = g.snarl.get_node_info(new).unwrap().pos;
+        assert_eq!(at.y, row, "на строке цепочки");
+        let size = g.sizes(&g.visible_graph())[&g.snarl[new].id];
+        let mut cards: Vec<Rect> = g.card_rects().map(|(_, r)| r).collect();
+        assert!(cards.len() > 30, "{}", cards.len());
+        cards.push(Rect::from_min_size(at, size));
+        for (i, a) in cards.iter().enumerate() {
+            for b in &cards[i + 1..] {
+                assert!(!a.intersect(*b).is_positive(), "{a:?} и {b:?}");
+            }
+        }
     }
 
     #[test]

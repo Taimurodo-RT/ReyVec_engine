@@ -64,7 +64,7 @@ pub(crate) fn group_of(kind: &str) -> usize {
         ("fn", _) => 11,
         ("flow", _) | ("", "wait") => 1,
         ("value", "compare" | "not" | "const" | "math" | "pick" | "formula" | "template")
-        | ("value", "number" | "text") => 2,
+        | ("value", "number" | "text" | "calc") => 2,
         ("value" | "set", "screen") | ("ui" | "game" | "screen", _) => 9,
         ("list", _) | ("value" | "set", "field") => 10,
         ("value" | "set" | "clear" | "me" | "hero", _) | ("story", "get" | "set") => 3,
@@ -331,7 +331,7 @@ mod tests {
         for (key, group) in [
             ("ui.on_click", "Экраны"),
             ("ui.open", "Экраны"),
-            ("set.screen", "Экраны"),
+            ("screen.write", "Экраны"),
             ("flow.each", "Списки и циклы"),
             ("list.split", "Списки и циклы"),
             ("value.formula", "Проверки и числа"),

@@ -46,6 +46,7 @@ mod labels;
 mod launch;
 mod layout;
 mod link;
+mod logic_arrange;
 mod logic_library;
 mod logic_nodes;
 mod logic_samples;
