@@ -319,7 +319,13 @@ unsafe extern "system" fn debug_callback(
                 .into_owned()
         }
     };
-    if severity.contains(vk::DebugUtilsMessageSeverityFlagsEXT::ERROR) {
+    // Загрузчик Vulkan жалуется на чужие слои (забытая запись удалённой программы). К движку
+    // это не относится, ошибкой проверки не считаем.
+    let foreign_layer = kind == vk::DebugUtilsMessageTypeFlagsEXT::GENERAL
+        && message.starts_with("loader_get_json");
+    if foreign_layer {
+        tracing::warn!(target: "vulkan", "{kind:?}: {message}");
+    } else if severity.contains(vk::DebugUtilsMessageSeverityFlagsEXT::ERROR) {
         let n = VALIDATION_ERRORS.fetch_add(1, Ordering::Relaxed);
         tracing::error!(target: "vulkan", "{kind:?}: {message}");
         // Первые ошибки ещё и в вывод ошибок: в тестах лог не настроен, а без текста
