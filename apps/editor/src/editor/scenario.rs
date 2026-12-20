@@ -494,10 +494,11 @@ impl Runner {
                 find_drawn(&s.shape, s.clip_rect, &mut drawn);
             }
             for w in &mut self.widgets {
-                // Кнопка окна «Закрыть» или ползунок могут быть без рисунка: их не прячем,
-                // а надпись без рисунка — за краем прокрутки.
-                w.seen = w.rect.is_positive()
-                    && visible(w.rect, &drawn).unwrap_or(w.role != Role::Label);
+                // За краем прокрутки egui не рисует вовсе: кнопка или надпись без рисунка
+                // человеку не видна. Граница панелей и полоса прокрутки бывают без рисунка
+                // и на виду.
+                let bare = matches!(w.role, Role::Splitter | Role::ScrollBar | Role::Unknown);
+                w.seen = w.rect.is_positive() && visible(w.rect, &drawn).unwrap_or(bare);
             }
         }
     }
@@ -1120,6 +1121,7 @@ mod tests {
                     .show(ui, |ui| {
                         for i in 0..30 {
                             ui.label(format!("строка {i}"));
+                            let _ = ui.button(format!("кнопка {i}"));
                         }
                     });
                 let _ = ui.button("Готово к игре");
@@ -1128,7 +1130,8 @@ mod tests {
             out.textures_delta.clear();
         }
         assert!(r.all("строка 0").is_empty(), "прокручена за край");
-        assert_eq!(r.all("строка 29").len(), 1);
+        assert!(r.all("кнопка 0").is_empty(), "прокручена за край");
+        assert_eq!(r.all("кнопка 29").len(), 1);
         assert!(r.all("Готово").is_empty());
         assert_eq!(r.all("Готово*").len(), 1);
 
