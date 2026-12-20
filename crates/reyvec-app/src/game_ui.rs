@@ -550,13 +550,14 @@ impl GameUi {
     }
 
     /// Экран меню сменили кнопкой (`open(Controls)`, `back()`).
+    /// Закрытое меню так не открыть: после «Продолжить» экран тоже называет свою страницу.
     pub(crate) fn set_menu_screen(&mut self, name: &str) {
         let menu = match name {
             "Pause" => Menu::Main,
             "Controls" => Menu::Controls,
             _ => return,
         };
-        if menu != self.menu {
+        if self.menu_open() && menu != self.menu {
             self.menu = menu;
             self.selected = 0;
             self.capture = None;
@@ -1009,6 +1010,9 @@ mod tests {
         assert_eq!(g.menu_screen(), Some("Pause"));
         g.pause_command(PauseCommand::Resume);
         assert!(!g.menu_open());
+        // Следом экран говорит, какая его страница открыта: закрытое меню это не открывает.
+        g.set_menu_screen("Pause");
+        assert!(!g.menu_open(), "«Продолжить» закрывает меню насовсем");
     }
 
     #[test]

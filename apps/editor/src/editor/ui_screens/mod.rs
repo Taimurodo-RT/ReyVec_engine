@@ -379,6 +379,8 @@ enum StyleTab {
 const BACKDROP: [f32; 4] = [0.018, 0.02, 0.025, 1.0];
 /// Полоса над экраном: вкладки открытых файлов.
 const BAR_HEIGHT: f32 = 36.0;
+/// Полоса инструментов под холстом: блоки, выравнивание и форма окна.
+const TOOLS_HEIGHT: f32 = 46.0;
 /// Кнопка-значок панели и маленькая (у строк и вкладок).
 const ICON: f32 = 30.0;
 const SMALL_ICON: f32 = 20.0;
@@ -529,6 +531,8 @@ pub(crate) struct UiScreens {
     shelf: shelf::Shelf,
     /// Где в прошлом кадре была рамка экрана (окно просмотра движка).
     shown: Option<Rect>,
+    /// Полоса инструментов под холстом (только в режиме правки мышью).
+    tools: Option<Rect>,
     /// Папка проекта.
     project: Option<PathBuf>,
     /// Папка `ui/` проекта: стандартная для новых и перенесённых файлов.
@@ -566,7 +570,7 @@ pub(crate) struct UiScreens {
     hide_state: bool,
     /// Рисовать уровень позади экрана (как в игре), а не ровный фон.
     level_behind: bool,
-    /// «Логика»: имя новой функции, пока его набирают, и что не вышло.
+    /// «Поведение»: имя новой функции, пока его набирают, и что не вышло.
     new_fn: Option<String>,
     logic_note: Option<String>,
     /// «Симуляция» экрана (И.11к): экран живёт, как в игре; имя экрана, с которого
@@ -634,13 +638,19 @@ fn heading(ui: &mut Ui, text: &str) {
 }
 
 fn hint(ui: &Ui, rect: Rect, text: &str) {
-    ui.painter_at(rect).text(
-        rect.center(),
-        egui::Align2::CENTER_CENTER,
-        text,
+    // Длинная ошибка переносится по строкам: одной строкой она уходила за оба края.
+    let wide = (rect.width() - 48.0).clamp(80.0, 720.0);
+    let mut job = egui::text::LayoutJob::simple(
+        text.to_owned(),
         egui::FontId::proportional(FONT_BODY),
         TEXT_DIM,
+        wide,
     );
+    job.halign = egui::Align::Center;
+    let painter = ui.painter_at(rect);
+    let galley = painter.layout_job(job);
+    let top = rect.center().y - galley.size().y * 0.5;
+    painter.galley(egui::pos2(rect.center().x, top), galley, TEXT_DIM);
 }
 
 /// Экран с языками из `ui/lang` и файлы языков (за ними тоже следим).

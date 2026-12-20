@@ -1901,6 +1901,11 @@ impl UiScreen {
                 if let Some(family) = f.families.first() {
                     text.alias(&f.name, family);
                 }
+                // Букв нет в шрифте текста (японские в Inter) — они берутся из шрифтов
+                // `ui/fonts`, как в игре: редактор не рисует пустые квадраты.
+                for family in &f.families {
+                    text.use_as_fallback(family);
+                }
             }
             for f in &self.fallback_fonts {
                 // Файл проверен в add_fallback_font.
@@ -4201,7 +4206,10 @@ impl UiScreen {
         };
         let vp = self.draw.viewport;
         let s = self.scale_for(vp);
-        let (w, h) = (laid.bounds[2] - laid.bounds[0], -laid.bounds[1]);
+        // Ширина пузыря — по самой длинной строке, а не вся разрешённая: у блока с
+        // заданной шириной рамка раскладки всегда во всю ширину.
+        let w = laid.glyphs.iter().map(|g| g.rect[2]).fold(0.0, f32::max);
+        let h = -laid.bounds[1];
         let (bw, bh) = ((w + 2.0 * TIP_PAD) * s, (h + 2.0 * TIP_PAD) * s);
         let mut x = rect[0].min(vp[0] - bw).max(0.0);
         let mut y = rect[3] + TIP_GAP * s;
@@ -4216,8 +4224,8 @@ impl UiScreen {
             color: TIP_BACK,
             kind: QuadKind::Block {
                 radius: TIP_RADIUS * s,
-                border: 0.0,
-                border_color: [0.0; 4],
+                border: 1.0,
+                border_color: TIP_BORDER,
                 gradient: None,
             },
             clip: NO_CLIP,
@@ -5390,7 +5398,9 @@ const TIP_WIDTH: f32 = 360.0;
 const TIP_PAD: f32 = 8.0;
 const TIP_RADIUS: f32 = 6.0;
 const TIP_GAP: f32 = 6.0;
-const TIP_BACK: [f32; 4] = [0.02, 0.02, 0.03, 0.92];
+const TIP_BACK: [f32; 4] = [0.02, 0.02, 0.03, 0.96];
+/// Тонкая рамка: на тёмном экране без неё пузырь сливается с фоном.
+const TIP_BORDER: [f32; 4] = [0.2, 0.2, 0.22, 1.0];
 
 /// Полоса у края прокрутки, где тащимый блок её крутит, и наибольшая скорость
 /// (пиксели экрана 1920×1080 и в секунду).
@@ -7611,6 +7621,9 @@ mod tests {
         assert!(glyphs >= 10, "буквы подсказки: {glyphs}");
         let bubble = &draw.quads[base];
         assert!(bubble.rect[1] >= 40.0, "под блоком: {:?}", bubble.rect);
+        // Пузырь по тексту: раньше он всегда был во всю разрешённую ширину.
+        let wide = bubble.rect[2] - bubble.rect[0];
+        assert!(wide < 200.0, "ширина пузыря {wide}");
         assert_eq!(ui.draw(view).quads.len(), draw.quads.len(), "не копится");
         ui.pointer_move([600.0, 600.0]);
         assert_eq!(ui.draw(view).quads.len(), base, "мышь ушла");
@@ -9284,6 +9297,34 @@ mod tests {
             .expect("ошибка")
             .to_string();
         assert!(err.contains("Pixel") && err.contains("Mono"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Букв нет в Inter — они берутся из шрифта в `ui/fonts`, даже если он не выбран:
+    /// редактор рисовал вместо японских пустые квадраты, а игра — буквы.
+    #[test]
+    fn letters_missing_in_inter_come_from_project_fonts() {
+        let dir = std::env::temp_dir().join(format!("reyvec-ui-jp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("fonts")).unwrap();
+        let jp = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/fonts/NotoSansJP-ui.ttf"
+        );
+        std::fs::copy(jp, dir.join("fonts/Jp.ttf")).unwrap();
+        std::fs::write(dir.join("s.rui"), "screen S { Text(\"設定\") }").unwrap();
+        let mut ui = UiScreen::load(&dir, "s.rui").unwrap();
+        let letters: Vec<_> = ui
+            .draw([1920.0, 1080.0])
+            .quads
+            .iter()
+            .filter_map(|q| match q.kind {
+                QuadKind::Glyph { uv, .. } => Some(uv),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(letters.len(), 2);
+        assert_ne!(letters[0], letters[1], "оба знака — один и тот же квадрат");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

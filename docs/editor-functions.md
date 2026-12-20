@@ -182,6 +182,8 @@
 | «Проверить проект» | `example_is_clean_and_breakage_is_found` |
 | Где используется (один проход для карты сюжета) | `users_by_ext_matches_used_in_in_one_pass` |
 | Редактор кода: проверка типов, подсказки, сохранение, закрытие, пары скобок, поиск, переход к строке | `type_check_complete_save_and_close`, `pairs_comment_find_goto_and_warnings`, `luau_text.rs` (9 тестов) |
+| Скрипту экрана не нужна `update`; инструменты не закрывают экран игры и его ошибку | `screen_script_is_created_from_the_card`, `tools_do_not_cover_the_screen_or_the_error` |
+| Избранные значки ищутся по-русски | `favourites_are_searched_in_russian` |
 | Скрипт поменяли снаружи — правки не затираются | `script_changed_elsewhere_is_not_overwritten` |
 | Редактор моделей: Esc, ошибки, колесо, клавиши частей, ручки, глина, контуры | `shape_view_closes_on_esc_and_shows_error`, `shape_view_wheel_keys_and_part_commands`, `turn_and_size_handles_edit_the_part`, `brush_on_clay_dabs_and_click_beside_selects`, `contour_points_are_dragged_and_added_with_the_mouse`, `new_extrude_and_revolve_parts_read_and_stretch` |
 | Переход «Мир» → «Формы» без мелькания уровня; «Формы» без модели — список моделей | `switch_to_shapes_does_not_flash_level`, `every_workspace_lays_out` |
@@ -222,6 +224,7 @@
 | Значения в полях узлов: «▾» — настройка, своё поле, поле героя; значение с одним проводом сворачивается в поле; «предмет» — списком уровня (ЛН.1) | `field_value_is_picked_from_the_menu`, `values_fold_into_fields`, `value_wired_alone_folds_and_comes_back` |
 | Библиотека узлов справа: группы свёрнуты, двойной щелчок ставит узел следом с проводом, узел тянут на холст; у кода — те же группы со словами каталога; слева дерево папки скриптов и карточка файла (ЛН.2) | `library_nodes_are_added_with_double_clicks_and_drag`, `every_node_has_a_group_and_a_title`, `code_has_the_same_words_as_the_old_book`, `scripts_tree_has_folders_and_outside` |
 | Порядок на холсте: «Разложить», «Столбцом» / «Строкой», рамки (ЛВ.4) | `nodes_are_arranged_with_one_click`, `arrange_follows_the_flow`, `frame_moves_with_its_nodes` |
+| Карточки узлов: обычный размер, только нужные входы a–d, данные экрана в поле | `every_node_card_has_a_sane_size`, `only_needed_letters_are_shown` |
 | Карточки разложенного графа не перекрываются, провода идут слева направо; новый узел встаёт на свободное место | `nothing_overlaps_and_wires_go_right`, `nodes_are_arranged_with_one_click`, `loops_and_loners_are_placed`, `a_new_node_goes_below_the_taken_place` |
 | Холст узлов: щелчок выделяет узел, рамка левой кнопкой, Delete убирает выделенные, крестик в шапке — узел (Роман 2026-12-09) | `nodes_are_picked_with_the_left_button_and_deleted` |
 | Дерево скриптов: правый щелчок — новая вкладка, «Переименовать…» (ссылки в сценах правятся), «Удалить…» с подтверждением | `renaming_a_script_keeps_extension_and_fixes_the_scene` |

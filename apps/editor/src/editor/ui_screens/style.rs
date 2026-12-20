@@ -251,7 +251,7 @@ impl UiScreens {
                     Some([w, h]) => format!("Своё — {w:.0}×{h:.0}"),
                     None => FRAMES[*frame].0.to_owned(),
                 };
-                egui::ComboBox::from_id_salt("ui-settings-frame")
+                crate::editor::widgets::combo("ui-settings-frame")
                     .width(FIELD)
                     .selected_text(shown)
                     .show_ui(ui, |ui| {
@@ -278,7 +278,7 @@ impl UiScreens {
                         let now = screen.theme().unwrap_or("—").to_owned();
                         ui.label("Тема");
                         let mut pick = None;
-                        egui::ComboBox::from_id_salt("ui-settings-theme")
+                        crate::editor::widgets::combo("ui-settings-theme")
                             .width(FIELD)
                             .selected_text(now.as_str())
                             .show_ui(ui, |ui| {
@@ -305,7 +305,7 @@ impl UiScreens {
                             .map_or(now.clone(), |(_, n)| n.clone());
                         ui.label("Язык");
                         let mut pick = None;
-                        egui::ComboBox::from_id_salt("ui-settings-lang")
+                        crate::editor::widgets::combo("ui-settings-lang")
                             .width(FIELD)
                             .selected_text(now_name)
                             .show_ui(ui, |ui| {

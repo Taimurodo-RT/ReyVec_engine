@@ -254,7 +254,7 @@ impl UiScreens {
         // Поиск. Enter спрашивается до поля: поле съедает нажатие.
         let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
         let search = ui.add(
-            egui::TextEdit::singleline(&mut state.query)
+            crate::editor::widgets::line(&mut state.query)
                 .hint_text("Поиск блока: кнопка, полоска, Slider…")
                 .desired_width(f32::INFINITY),
         );

@@ -184,7 +184,7 @@ impl Bot {
     }
 
     /// Все виджеты с надписью или значением `text`.
-    /// Вкладка интерфейса по имени: из одинаковых (сверху «Логика» сцены) — нижняя.
+    /// Вкладка интерфейса по имени: из одинаковых — нижняя.
     pub fn ui_tab(&mut self, text: &str) {
         let tab = self
             .all(text)
@@ -919,13 +919,13 @@ mod tests {
             .expect("поле значка")
             .clone();
         let clear = bot
-            .all("×")
+            .all("Убрать значок, оставить надпись")
             .into_iter()
             .min_by(|a, b| {
                 let d = |w: &Widget| (w.rect.center().y - field.rect.center().y).abs();
                 d(a).total_cmp(&d(b))
             })
-            .expect("«×» у значка");
+            .expect("крестик у значка");
         bot.click_at(clear.rect.center());
         assert!(read().contains("Button(\"Играть\") {"), "{}", read());
         bot.add_block("Кнопка-значок");
@@ -998,7 +998,7 @@ mod tests {
 
     /// СЛ.2: слой в дереве зовётся своим именем, глаз прячет его только в редакторе, а
     /// новый блок ложится в выбранный слой.
-    /// Вз.7, Вт.6: «Логика» без выбранного блока — «Данные экрана»: «Задать при открытии»
+    /// Вз.7, Вт.6: «Поведение» без выбранного блока — «Данные экрана»: «Задать при открытии»
     /// создаёт скрипт с `screen.shown = ""` в `ui.on_open`. У кнопки с `.id` —
     /// «Скрипту слышно»: «+ В скрипт» дописывает обработчик и открывает скрипт на нём,
     /// второй раз — только открывает.
@@ -1022,7 +1022,7 @@ mod tests {
         let mut bot = Bot::new(&dir, scene, text);
         bot.click("Интерфейс");
         bot.settle();
-        bot.ui_tab("Логика");
+        bot.ui_tab("Поведение");
         bot.settle();
         bot.find("screen.shown");
         bot.click("Задать при открытии");
@@ -1039,13 +1039,13 @@ mod tests {
         // Скрипт открылся во вкладке «Логика» редактора: назад к экрану.
         bot.click("Интерфейс");
         bot.settle();
-        bot.ui_tab("Логика");
+        bot.ui_tab("Поведение");
         bot.settle();
         bot.find("задаётся в скрипте");
 
         bot.select_ui("Button #buy «Купить»");
         bot.settle();
-        bot.ui_tab("Логика");
+        bot.ui_tab("Поведение");
         bot.settle();
         // Заготовка уже ловит нажатие «buy»: первая строка — «К скрипту».
         bot.find("→ К скрипту");
@@ -1096,6 +1096,11 @@ mod tests {
             bot.ui.code.as_ref().map(|c| c.path.clone()),
             Some(script.clone()),
             "скрипт открыт в редакторе кода"
+        );
+        assert_eq!(
+            bot.ui.code.as_ref().and_then(|c| c.problem_text()),
+            None,
+            "скрипту экрана функция update не нужна"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1250,7 +1255,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Вз.4: у кнопки в «Логика» → «Нажатие» — повтор, удержание и двойной щелчок.
+    /// Вз.4: у кнопки в «Поведение» → «Нажатие» — повтор, удержание и двойной щелчок.
     #[test]
     fn press_kinds_are_set_with_the_mouse() {
         let dir = std::env::temp_dir().join(format!("reyvec-mouse-press-{}", std::process::id()));
@@ -1267,7 +1272,7 @@ mod tests {
         let file = dir.join("ui/new_screen.rui");
         let read = || std::fs::read_to_string(&file).unwrap();
         bot.add_block("Кнопка");
-        bot.ui_tab("Логика");
+        bot.ui_tab("Поведение");
         bot.click("повторять, пока держат");
         bot.settle();
         assert!(read().contains(".repeat()"), "{}", read());
@@ -1305,8 +1310,8 @@ mod tests {
         let file = dir.join("ui/new_screen.rui");
         let read = || std::fs::read_to_string(&file).unwrap();
         bot.add_block("Прямоугольник");
-        // Поведение — во вкладке «Логика» интерфейса (И1), нижней из двух «Логик».
-        bot.ui_tab("Логика");
+        // Что делает блок — во вкладке «Поведение» интерфейса (И1).
+        bot.ui_tab("Поведение");
         bot.click("Ничего");
         bot.click("Переключает да/нет");
         assert!(read().contains(".toggle($game.hero.dead)"), "{}", read());
@@ -1354,7 +1359,7 @@ mod tests {
         bot.click_at(w.rect.center());
         bot.type_text("game.boss");
         assert!(read().contains(".follow(game.boss)"), "{}", read());
-        bot.ui_tab("Логика");
+        bot.ui_tab("Поведение");
         bot.click("Переключает да/нет");
         bot.click("Ничего");
         assert!(!read().contains(".toggle("), "{}", read());
@@ -1379,7 +1384,7 @@ mod tests {
         let file = dir.join("ui/new_screen.rui");
         let read = || std::fs::read_to_string(&file).unwrap();
         bot.add_block("Текст");
-        bot.click("+ Данные игры ▾");
+        bot.click("+ Данные игры");
         bot.click("game.hero.coins");
         assert!(
             read().contains("Text(\"Текст\\(game.hero.coins)\")"),
@@ -1402,7 +1407,7 @@ mod tests {
             "{}",
             read()
         );
-        bot.click("Виден по данным ▾");
+        bot.click("Виден по данным");
         bot.click("game.hero.dead");
         assert!(read().contains(".visible(game.hero.dead)"), "{}", read());
         let w = field(&bot, "Условие видимости");
@@ -1435,7 +1440,7 @@ mod tests {
         let file = dir.join("ui/new_screen.rui");
         let read = || std::fs::read_to_string(&file).unwrap();
         bot.add_block("Текст");
-        bot.click("+ Данные игры ▾");
+        bot.click("+ Данные игры");
         bot.click("game.hero.coins");
         bot.settle();
         let shown = |bot: &Bot| {
@@ -1757,7 +1762,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// И.11и: действия кнопки собираются во вкладке «Логика» — команда из меню, своя
+    /// И.11и: действия кнопки собираются во вкладке «Поведение» — команда из меню, своя
     /// функция в скрипте рядом с экраном, порядок и удаление.
     #[test]
     fn button_actions_are_set_in_the_logic_tab() {
@@ -1776,13 +1781,7 @@ mod tests {
         let read = || std::fs::read_to_string(&file).unwrap();
         bot.click("Добавить кнопку");
         assert!(read().contains("Button("), "{}", read());
-        // Вкладка справа (верхняя «Логика» — раздел сцены).
-        let tabs = bot.all("Логика");
-        assert!(tabs.len() > 1, "нет вкладки «Логика» у интерфейса");
-        let tab = tabs
-            .iter()
-            .max_by(|a, b| a.rect.top().total_cmp(&b.rect.top()));
-        bot.click_at(tab.unwrap().rect.center());
+        bot.ui_tab("Поведение");
         bot.click("+ Действие");
         bot.click("Назад");
         // У новой кнопки уже есть «Написать в консоль»; «Назад» встаёт вторым.
@@ -2412,6 +2411,53 @@ mod tests {
                     b.id
                 );
             }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Каждый узел каталога рисуется карточкой обычного размера: ничто внутри не
+    /// растягивает её на весь холст.
+    #[test]
+    fn every_node_card_has_a_sane_size() {
+        let dir = std::env::temp_dir().join(format!("reyvec-cards-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let kinds = reyvec_script::graph::kinds();
+        let nodes: String = kinds
+            .iter()
+            .enumerate()
+            .map(|(i, k)| {
+                let at = ((i % 10) * 600, (i / 10) * 500);
+                format!(
+                    "(id: {}, kind: \"{k}\", at: ({}, {})),\n",
+                    i + 1,
+                    at.0,
+                    at.1
+                )
+            })
+            .collect();
+        let file = dir.join("vse.rlogic");
+        std::fs::write(
+            &file,
+            format!("(format: \"reyvec-logic\", version: 1, nodes: [{nodes}])"),
+        )
+        .unwrap();
+        let scene = root().join("scenes/logic-room.rscene");
+        let text = std::fs::read_to_string(&scene).unwrap();
+        let mut bot = Bot::new(&root(), scene, text);
+        bot.click("Логика");
+        bot.settle();
+        bot.ui.show_script(&file);
+        bot.settle();
+        let cards = &bot.ui.code.as_ref().unwrap().nodes().unwrap().rects;
+        assert!(cards.len() > 50, "{}", cards.len());
+        for (id, r) in cards {
+            assert!(
+                r.width() < 560.0 && r.height() < 420.0,
+                "{}: {:?}",
+                kinds[*id as usize - 1],
+                r.size()
+            );
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

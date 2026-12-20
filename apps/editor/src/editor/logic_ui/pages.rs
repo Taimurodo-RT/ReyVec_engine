@@ -352,7 +352,7 @@ pub(crate) fn library(
     ui.horizontal(|ui| {
         new_behaviour(ui, project, actions);
         ui.add(
-            egui::TextEdit::singleline(&mut search)
+            crate::editor::widgets::line(&mut search)
                 .hint_text("Найти скрипт")
                 .desired_width(f32::INFINITY),
         );
@@ -394,7 +394,7 @@ pub(crate) fn library(
             }
             let (top, outside) = tree(&list, &root);
             let title = root.rsplit('/').next().unwrap_or("").to_owned();
-            egui::CollapsingHeader::new(RichText::new(if title.is_empty() {
+            crate::editor::widgets::fold(RichText::new(if title.is_empty() {
                 "Проект".to_owned()
             } else {
                 title
@@ -407,7 +407,7 @@ pub(crate) fn library(
                 "Папка скриптов проекта: {root}. В «Ассетах» это та же папка"
             ));
             if !outside.is_empty() {
-                egui::CollapsingHeader::new(RichText::new("Вне папки скриптов").color(TEXT_DIM))
+                crate::editor::widgets::fold(RichText::new("Вне папки скриптов").color(TEXT_DIM))
                     .id_salt("logic-tree-outside")
                     .default_open(true)
                     .show(ui, |ui| {
@@ -458,7 +458,7 @@ fn set_ask(ui: &Ui, ask: Option<Ask>) {
 fn folder_ui(ui: &mut Ui, f: &Folder<'_>, path: &str, cx: &mut Cx<'_>) {
     for (name, sub) in &f.dirs {
         let path = format!("{path}/{name}");
-        egui::CollapsingHeader::new(RichText::new(name).color(TEXT))
+        crate::editor::widgets::fold(RichText::new(name).color(TEXT))
             .id_salt(("logic-tree", path.as_str()))
             .default_open(true)
             .show(ui, |ui| folder_ui(ui, sub, &path, cx));
@@ -563,7 +563,7 @@ fn rename_row(ui: &mut Ui, e: &Entry, mut name: String, cx: &mut Cx<'_>) {
         .horizontal(|ui| {
             ui.add_space(16.0 + GAP_S);
             ui.add(
-                egui::TextEdit::singleline(&mut name)
+                crate::editor::widgets::line(&mut name)
                     .id(Id::unique("logic-tree-rename"))
                     .desired_width(f32::INFINITY),
             )

@@ -1,4 +1,4 @@
-//! Правая вкладка «Логика»: что делает блок — поведение, действия, мышь, доступ (И1).
+//! Правая вкладка «Поведение»: что делает блок — поведение, действия, мышь, доступ (И1).
 
 use super::style_card::Card;
 
@@ -17,7 +17,7 @@ pub(super) fn action_hint(action: &str) -> String {
 }
 
 impl UiScreens {
-    /// Правая вкладка «Логика»: что делает выбранный блок (И1). Разделы: «Что делает»
+    /// Правая вкладка «Поведение»: что делает выбранный блок (И1). Разделы: «Что делает»
     /// (нажимается, переключает, тянется…), «Действия» — что идёт при нажатии (И.11и:
     /// команды движка и функции скриптов `.luau`, по порядку), «Мышь» (тащится, принимает
     /// брошенное) и «Доступ» (выключен). Без выбранного блока — список кнопок экрана.
@@ -320,7 +320,7 @@ impl UiScreens {
         if let Some(name) = self.new_fn.as_mut() {
             ui.horizontal(|ui| {
                 let r = ui.add(
-                    egui::TextEdit::singleline(name)
+                    crate::editor::widgets::line(name)
                         .id(egui::Id::unique("ui-new-fn"))
                         .hint_text("имя функции: start_game")
                         .desired_width(180.0),
@@ -396,7 +396,7 @@ impl UiScreens {
                 if super::script_help::writes(&text, path) {
                     ui.label(RichText::new("задаётся в скрипте").small().color(MUTED));
                 } else if ui
-                    .small_button("Задать при открытии")
+                    .add(crate::editor::widgets::mini("Задать при открытии"))
                     .on_hover_text(format!(
                         "Дописать в ui.on_open(\"{}\") строку {path} = {} и открыть скрипт",
                         wants.screen,
@@ -528,7 +528,11 @@ fn heard_rows(
                      Скрипта нет — он создастся рядом с экраном",
                 )
             };
-            if ui.small_button(label).on_hover_text(hint).clicked() {
+            if ui
+                .add(crate::editor::widgets::mini(label))
+                .on_hover_text(hint)
+                .clicked()
+            {
                 out = Some(*ev);
             }
             let line = format!("ui.on_{ev}(\"{id}\", function({args}) end)");

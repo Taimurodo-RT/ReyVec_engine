@@ -328,7 +328,7 @@ impl UiScreens {
                 }
                 if !fresh
                     && ui
-                        .small_button("Убрать")
+                        .add(crate::editor::widgets::mini("Убрать"))
                         .on_hover_text("Убрать условие вместе со всем, что в нём")
                         .clicked()
                 {
@@ -440,7 +440,7 @@ impl UiScreens {
                         .find(|a| a.0 == n)
                         .map_or_else(|| n.to_owned(), |a| a.1.to_owned()),
                 };
-                egui::ComboBox::from_id_salt("ui-state-motion")
+                crate::editor::widgets::combo("ui-state-motion")
                     .selected_text(shown)
                     .width(110.0)
                     .show_ui(ui, |ui| {
@@ -679,7 +679,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Вз.6: звук нажатия — в «Логика» → «Звук», звук наведения — в «Состояния».
+    /// Вз.6: звук нажатия — в «Поведение» → «Звук», звук наведения — в «Состояния».
     #[test]
     fn press_and_hover_sounds_are_set_with_the_mouse() {
         let dir = std::env::temp_dir().join(format!("reyvec-vz6-{}", std::process::id()));
@@ -700,7 +700,7 @@ mod tests {
         let read = || std::fs::read_to_string(&file).unwrap();
         bot.add_block("Кнопка");
         bot.settle();
-        bot.ui_tab("Логика");
+        bot.ui_tab("Поведение");
         bot.settle();
         bot.choose("Без звука", "assets/sounds/klik.ogg");
         bot.settle();

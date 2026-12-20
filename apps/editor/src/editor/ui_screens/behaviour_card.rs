@@ -13,7 +13,7 @@ const DOES: [(&str, &str, &str); 7] = [
     (
         "press",
         "Нажимается",
-        "Как кнопка: действия — в фигурных скобках блока (вкладка «Логика»)",
+        "Как кнопка: действия — в фигурных скобках блока (вкладка «Поведение»)",
     ),
     (
         "toggle",
@@ -103,7 +103,7 @@ pub(super) fn sound_combo(
     let shown = now.map_or("Без звука".to_owned(), |n| {
         n.rsplit('/').next().unwrap_or(n).to_owned()
     });
-    egui::ComboBox::from_id_salt(id)
+    crate::editor::widgets::combo(id)
         .selected_text(shown)
         .width(150.0)
         .height(320.0)
@@ -159,7 +159,7 @@ fn value_text(t: &str) -> String {
 }
 
 impl Card<'_> {
-    /// Строка «Что делает» (вкладка «Логика»): нажимается, переключает, выбирает, тянется,
+    /// Строка «Что делает» (вкладка «Поведение»): нажимается, переключает, выбирает, тянется,
     /// раскрывает, берёт фокус; у связанных — путь данных и пределы. `mods` — свои
     /// модификаторы блока (без состояний) и текст в их скобках.
     pub(super) fn does_rows(
@@ -181,7 +181,7 @@ impl Card<'_> {
                     .unwrap_or(0);
                 ui.horizontal(|ui| {
                     Card::label(ui, "Что делает");
-                    egui::ComboBox::from_id_salt("ui-behaviour")
+                    crate::editor::widgets::combo("ui-behaviour")
                         .selected_text(DOES[now].1)
                         .width(170.0)
                         .show_ui(ui, |ui| {
@@ -226,7 +226,7 @@ impl Card<'_> {
         }
     }
 
-    /// Мышь (вкладка «Логика»): тащится, принимает брошенное. `id` — имя блока
+    /// Мышь (вкладка «Поведение»): тащится, принимает брошенное. `id` — имя блока
     /// (нужно, чтобы бросали в него для скрипта).
     pub(super) fn mouse_rows(
         &mut self,
@@ -282,7 +282,7 @@ impl Card<'_> {
                 let mut new_axis = axis;
                 ui.horizontal(|ui| {
                     Card::label(ui, "");
-                    egui::ComboBox::from_id_salt("ui-drag-axis")
+                    crate::editor::widgets::combo("ui-drag-axis")
                         .selected_text(match axis {
                             Some("x") => "только вбок",
                             Some("y") => "только вверх-вниз",
@@ -379,7 +379,7 @@ impl Card<'_> {
         }
     }
 
-    /// Клавиша (вкладка «Логика», Вз.3): действие игры, клавиша которого нажимает блок,
+    /// Клавиша (вкладка «Поведение», Вз.3): действие игры, клавиша которого нажимает блок,
     /// пока экран виден (`.hotkey("прыжок")`).
     pub(super) fn hotkey_rows(
         &mut self,
@@ -398,7 +398,7 @@ impl Card<'_> {
                     .find(|(k, _)| *k == n)
                     .map_or_else(|| n.to_owned(), |(_, l)| (*l).to_owned()),
             };
-            egui::ComboBox::from_id_salt("ui-hotkey")
+            crate::editor::widgets::combo("ui-hotkey")
                 .selected_text(shown)
                 .width(120.0)
                 .show_ui(ui, |ui| {
@@ -441,7 +441,7 @@ impl Card<'_> {
         });
     }
 
-    /// Подсказка (вкладка «Логика», Вз.3б): пузырь с текстом, когда мышь задержалась
+    /// Подсказка (вкладка «Поведение», Вз.3б): пузырь с текстом, когда мышь задержалась
     /// над блоком (`.tip("…")`).
     pub(super) fn tip_rows(
         &mut self,
@@ -475,7 +475,7 @@ impl Card<'_> {
         });
     }
 
-    /// «Озвучка» (вкладка «Логика», ТК.10): что голос скажет про блок (`.alt("…")`)
+    /// «Озвучка» (вкладка «Поведение», ТК.10): что голос скажет про блок (`.alt("…")`)
     /// и читать ли блок самому, когда его слова меняются (`.announce()`).
     pub(super) fn speech_rows(
         &mut self,
@@ -677,7 +677,7 @@ impl Card<'_> {
                 }
                 if follow.is_some() {
                     let behind = arg(&args, Some("behind")).unwrap_or("hide");
-                    egui::ComboBox::from_id_salt("ui-follow-behind")
+                    crate::editor::widgets::combo("ui-follow-behind")
                         .selected_text(
                             BEHIND
                                 .iter()
@@ -770,15 +770,18 @@ impl Card<'_> {
                 .map(|(p, _)| p.as_str())
                 .collect();
             if !same.is_empty() {
-                ui.menu_button("▾", |ui| {
-                    for p in same {
-                        if ui.button(p).clicked() {
-                            self.edits
-                                .push((Edit::Set(name, join(format!("${p}"), &rest)), true));
-                            ui.close();
+                ui.menu_button(
+                    crate::editor::widgets::arrow(ui, "Данные экрана"),
+                    |ui| {
+                        for p in same {
+                            if ui.button(p).clicked() {
+                                self.edits
+                                    .push((Edit::Set(name, join(format!("${p}"), &rest)), true));
+                                ui.close();
+                            }
                         }
-                    }
-                });
+                    },
+                );
             }
         });
         match name {

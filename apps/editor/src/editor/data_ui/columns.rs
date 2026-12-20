@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use egui::{DragValue, Id, RichText, TextEdit, Ui};
+use egui::{DragValue, Id, RichText, Ui};
 use reyvec_data::{Column, Kind, StoryKind, Table, Value, valid_id};
 
 use super::super::theme::*;
@@ -280,7 +280,7 @@ fn column_editor(
         .show(ui, |ui| {
             ui.label(RichText::new("Название").color(TEXT_DIM));
             changed |= ui
-                .add(TextEdit::singleline(&mut c.title).desired_width(180.0))
+                .add(crate::editor::widgets::line(&mut c.title).desired_width(180.0))
                 .changed();
             ui.end_row();
             ui.label(RichText::new("Имя в коде").color(TEXT_DIM))
@@ -299,7 +299,7 @@ fn column_editor(
             ui.label(RichText::new("Вид").color(TEXT_DIM));
             let cur = std::mem::discriminant(&c.kind);
             let mut pick = None;
-            egui::ComboBox::from_id_salt(salt.with("kind"))
+            crate::editor::widgets::combo(salt.with("kind"))
                 .selected_text(c.kind.name())
                 .width(180.0)
                 .show_ui(ui, |ui| {
@@ -344,7 +344,7 @@ fn column_editor(
                 }
                 Kind::Ref(table) | Kind::Refs(table) => {
                     ui.label(RichText::new("Таблица").color(TEXT_DIM));
-                    egui::ComboBox::from_id_salt(salt.with("ref"))
+                    crate::editor::widgets::combo(salt.with("ref"))
                         .selected_text(table.as_str())
                         .width(180.0)
                         .show_ui(ui, |ui| {
@@ -356,7 +356,7 @@ fn column_editor(
                 }
                 Kind::Story(k) => {
                     ui.label(RichText::new("Что из сюжета").color(TEXT_DIM));
-                    egui::ComboBox::from_id_salt(salt.with("story"))
+                    crate::editor::widgets::combo(salt.with("story"))
                         .selected_text(story_name(*k))
                         .width(180.0)
                         .show_ui(ui, |ui| {
@@ -376,7 +376,7 @@ fn column_editor(
             ui.label(RichText::new("Заметка").color(TEXT_DIM));
             changed |= ui
                 .add(
-                    TextEdit::singleline(&mut c.note)
+                    crate::editor::widgets::line(&mut c.note)
                         .hint_text("Подсказка при наведении")
                         .desired_width(180.0),
                 )
@@ -392,7 +392,7 @@ fn column_editor(
                 ui.horizontal(|ui| {
                     changed |= ui
                         .add(
-                            TextEdit::singleline(o)
+                            crate::editor::widgets::line(o)
                                 .font(egui::TextStyle::Monospace)
                                 .desired_width(200.0),
                         )
@@ -407,7 +407,7 @@ fn column_editor(
                     options.remove(i);
                     changed = true;
                 }
-                if ui.small_button("+ вариант").clicked() {
+                if ui.add(crate::editor::widgets::mini("+ вариант")).clicked() {
                     options.push(format!("variant_{}", options.len() + 1));
                     changed = true;
                 }
@@ -432,7 +432,7 @@ fn column_editor(
                 } else {
                     ic.title.clone()
                 };
-                egui::CollapsingHeader::new(format!("{title}  ·  {}", ic.kind.name()))
+                crate::editor::widgets::fold(format!("{title}  ·  {}", ic.kind.name()))
                     .id_salt(salt.with(("inner", i)))
                     .show(ui, |ui| {
                         changed |= column_editor(
@@ -446,7 +446,9 @@ fn column_editor(
                             depth + 1,
                         );
                         if ui
-                            .small_button(RichText::new("Убрать столбец").color(BAD))
+                            .add(crate::editor::widgets::mini(
+                                RichText::new("Убрать столбец").color(BAD),
+                            ))
                             .clicked()
                         {
                             remove = Some(i);
@@ -458,7 +460,10 @@ fn column_editor(
                     inner.remove(i);
                     changed = true;
                 }
-                if ui.small_button("+ столбец списка").clicked() {
+                if ui
+                    .add(crate::editor::widgets::mini("+ столбец списка"))
+                    .clicked()
+                {
                     let id = free_id(inner, "pole");
                     inner.push(Column {
                         id,

@@ -113,10 +113,12 @@ pub(crate) fn check(project: &Path) -> Vec<Finding> {
                 continue;
             };
             let name = super::project_files::file_name(&p);
-            // Скриптам экранов `update` не нужна: их функции зовут кнопки.
-            if let Some(problem) = super::luau_text::check(&lua, &name, &text)
-                .filter(|pr| !(root == "ui" && pr.text.contains("update(")))
-            {
+            let problem = if root == "ui" {
+                super::luau_text::check_screen(&lua, &name, &text)
+            } else {
+                super::luau_text::check(&lua, &name, &text)
+            };
+            if let Some(problem) = problem {
                 let (file, link) = match problem.line {
                     0 => (rel(project, &p), Link::file(p)),
                     n => (format!("{}:{n}", rel(project, &p)), Link::line(p, n)),

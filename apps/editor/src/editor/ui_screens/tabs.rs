@@ -410,6 +410,24 @@ impl UiScreens {
         if self.mode == Mode::Text {
             area = self.text_panes(ui, area);
         }
+        // Инструменты стоят под холстом, а не поверх: иначе не видно низ экрана игры.
+        self.tools = None;
+        if self.mode == Mode::Visual
+            && self.live.is_none()
+            && self.open.as_ref().is_some_and(|o| o.screen.is_some())
+        {
+            let top = area.bottom() - TOOLS_HEIGHT;
+            let strip = Rect::from_min_max(pos2(area.left(), top), area.max);
+            area.max.y = top;
+            let p = ui.painter();
+            p.rect_filled(strip, 0, PANEL);
+            p.hline(
+                strip.x_range(),
+                strip.top() + 0.5,
+                Stroke::new(LINE, BORDER),
+            );
+            self.tools = Some(strip);
+        }
         let rect = fit(area.shrink(GAP_L), self.frame_size()).unwrap_or(area);
         let painter = ui.painter();
         painter.rect_filled(bar, 0, PANEL);

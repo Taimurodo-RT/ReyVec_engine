@@ -97,7 +97,7 @@ pub(crate) fn page(ui: &mut Ui, log: &mut GameLog, playing: bool) -> Option<Pick
         ui.label(state);
         ui.add_space(GAP_L);
         ui.add(
-            egui::TextEdit::singleline(&mut log.find)
+            crate::editor::widgets::line(&mut log.find)
                 .hint_text("найти предмет, сигнал или цель")
                 .desired_width(260.0),
         );
