@@ -737,6 +737,14 @@ impl Editor {
                 "Игра не запущена: сцена не открыта".into(),
             );
         };
+        // Сценарий за окном игры не уследит: оно осталось бы открытым после него.
+        if self.scenario.is_some() {
+            return say(
+                &mut self.ui,
+                false,
+                "Игра не запущена: в сценарии редактора отдельное окно не открывается".into(),
+            );
+        }
         match launch::start(&project, open.as_ref()) {
             Ok(text) => {
                 tracing::info!("{text}");
