@@ -349,17 +349,6 @@ pub(super) fn react(
     }
 }
 
-/// Кнопка или надпись живого экрана игры.
-#[derive(Clone, Debug)]
-pub(crate) struct LiveBlock {
-    pub button: bool,
-    pub text: String,
-    /// Слева, сверху, справа, снизу: пиксели раскладки.
-    pub rect: [f32; 4],
-    /// Надпись вылезает за свою кнопку.
-    pub sticks_out: bool,
-}
-
 impl UiScreens {
     /// Идёт «Симуляция» экрана (И.11к).
     pub(crate) fn live(&self) -> bool {
@@ -427,51 +416,12 @@ impl UiScreens {
 
     /// Кнопки и надписи экрана, который сейчас живёт в «Симуляции» (сценарии ищут их по
     /// надписи). Вне «Симуляции» пусто: там щелчок выбирает блок, а не нажимает.
-    pub(crate) fn live_blocks(&self) -> Vec<LiveBlock> {
-        fn walk(
-            s: &UiScreen,
-            el: &Element,
-            path: &mut Vec<usize>,
-            button: Option<[f32; 4]>,
-            out: &mut Vec<LiveBlock>,
-        ) {
-            let rect = s.block_rect(path);
-            let mut inside = button;
-            if let Some(r) = rect {
-                let is_button = el.type_name == "Button";
-                if (is_button || el.type_name == "Text")
-                    && let Some(text) = s.text_inside(path)
-                {
-                    out.push(LiveBlock {
-                        button: is_button,
-                        text,
-                        rect: r,
-                        sticks_out: button.is_some_and(|b| {
-                            r[0] < b[0] - 1.0
-                                || r[1] < b[1] - 1.0
-                                || r[2] > b[2] + 1.0
-                                || r[3] > b[3] + 1.0
-                        }),
-                    });
-                }
-                if is_button {
-                    inside = rect;
-                }
-            }
-            for (i, c) in el.children.iter().enumerate() {
-                path.push(i);
-                walk(s, c, path, inside, out);
-                path.pop();
-            }
+    pub(crate) fn live_blocks(&self) -> Vec<reyvec_ui::UiLabel> {
+        if self.live.is_none() {
+            return Vec::new();
         }
-        let mut out = Vec::new();
-        if self.live.is_some()
-            && let Some(screen) = self.open.as_ref().and_then(|o| o.screen.as_ref())
-            && let Some(root) = screen.root()
-        {
-            walk(screen, root, &mut Vec::new(), None, &mut out);
-        }
-        out
+        let screen = self.open.as_ref().and_then(|o| o.screen.as_ref());
+        screen.map(UiScreen::labels).unwrap_or_default()
     }
 
     /// Середина кнопки с надписью `text` в пикселях раскладки (для тестов).

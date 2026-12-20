@@ -30,6 +30,7 @@ reyvec-vector.workspace = true
 glam.workspace = true
 ron.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 tracy-client.workspace = true
 tracing.workspace = true

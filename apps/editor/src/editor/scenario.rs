@@ -38,7 +38,7 @@ use std::path::{Path, PathBuf};
 use egui::accesskit::{Node, Role};
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
 
-use super::ui_screens::LiveBlock;
+use reyvec_ui::UiLabel;
 
 /// Сколько ждать, пока нужная надпись появится и станет доступна, секунд.
 const FIND_WAIT: f64 = 5.0;
@@ -496,7 +496,7 @@ impl Runner {
 
     /// Кнопки и надписи экрана игры, живущего в «Симуляции»: egui о них не знает. Звать
     /// после [`Self::see`]; `at` — где экран в окне.
-    pub fn see_game(&mut self, at: Rect, ppp: f32, blocks: Vec<LiveBlock>) {
+    pub fn see_game(&mut self, at: Rect, ppp: f32, blocks: Vec<UiLabel>) {
         for b in blocks {
             let [x0, y0, x1, y1] = b.rect.map(|v| v / ppp);
             let rect = Rect::from_min_max(pos2(x0, y0), pos2(x1, y1)).translate(at.min.to_vec2());
@@ -1116,7 +1116,7 @@ mod tests {
         assert!(r.all("Готово").is_empty());
         assert_eq!(r.all("Готово*").len(), 1);
 
-        let block = |button, text: &str, rect, sticks_out| LiveBlock {
+        let block = |button, text: &str, rect, sticks_out| UiLabel {
             button,
             text: text.into(),
             rect,
