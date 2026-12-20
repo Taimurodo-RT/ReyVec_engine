@@ -9,7 +9,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use egui::{Id, RichText, TextEdit, Ui};
+use egui::{Id, RichText, Ui};
 use reyvec_data::Data;
 
 use super::super::luau_text::{self, DataNames};
@@ -121,7 +121,7 @@ pub(super) fn field(
     // Пока есть подсказка, Tab не уводит из поля, а вставляет имя.
     let lock_id = salt.with("tab-lock");
     let lock = ui.data(|d| d.get_temp::<bool>(lock_id)).unwrap_or(false);
-    let out = TextEdit::singleline(&mut s)
+    let out = crate::editor::widgets::line(&mut s)
         .id(salt)
         .lock_focus(lock)
         .hint_text("условие Luau")

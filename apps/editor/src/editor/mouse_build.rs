@@ -919,13 +919,13 @@ mod tests {
             .expect("поле значка")
             .clone();
         let clear = bot
-            .all("×")
+            .all("Убрать значок, оставить надпись")
             .into_iter()
             .min_by(|a, b| {
                 let d = |w: &Widget| (w.rect.center().y - field.rect.center().y).abs();
                 d(a).total_cmp(&d(b))
             })
-            .expect("«×» у значка");
+            .expect("крестик у значка");
         bot.click_at(clear.rect.center());
         assert!(read().contains("Button(\"Играть\") {"), "{}", read());
         bot.add_block("Кнопка-значок");
@@ -1384,7 +1384,7 @@ mod tests {
         let file = dir.join("ui/new_screen.rui");
         let read = || std::fs::read_to_string(&file).unwrap();
         bot.add_block("Текст");
-        bot.click("+ Данные игры ▾");
+        bot.click("+ Данные игры");
         bot.click("game.hero.coins");
         assert!(
             read().contains("Text(\"Текст\\(game.hero.coins)\")"),
@@ -1407,7 +1407,7 @@ mod tests {
             "{}",
             read()
         );
-        bot.click("Виден по данным ▾");
+        bot.click("Виден по данным");
         bot.click("game.hero.dead");
         assert!(read().contains(".visible(game.hero.dead)"), "{}", read());
         let w = field(&bot, "Условие видимости");
@@ -1440,7 +1440,7 @@ mod tests {
         let file = dir.join("ui/new_screen.rui");
         let read = || std::fs::read_to_string(&file).unwrap();
         bot.add_block("Текст");
-        bot.click("+ Данные игры ▾");
+        bot.click("+ Данные игры");
         bot.click("game.hero.coins");
         bot.settle();
         let shown = |bot: &Bot| {

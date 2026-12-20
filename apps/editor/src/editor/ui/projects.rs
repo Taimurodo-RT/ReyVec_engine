@@ -291,11 +291,11 @@ fn create_page(
         .spacing(vec2(GAP_L, GAP_M))
         .show(ui, |ui| {
             ui.label("Имя");
-            ui.add(egui::TextEdit::singleline(&mut s.name).desired_width(420.0));
+            ui.add(crate::editor::widgets::line(&mut s.name).desired_width(420.0));
             ui.end_row();
             ui.label("Где");
             ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut s.parent).desired_width(320.0));
+                ui.add(crate::editor::widgets::line(&mut s.parent).desired_width(320.0));
                 if ui.button("Выбрать…").clicked() {
                     let p = PathBuf::from(s.parent.trim());
                     s.browse = if p.is_dir() {
@@ -421,7 +421,7 @@ fn browse_page(ui: &mut Ui, s: &mut ProjectsScreen, for_open: bool, open: &mut O
         }
         let hint = s.browse.display().to_string();
         let r = ui.add(
-            egui::TextEdit::singleline(&mut s.browse_text)
+            crate::editor::widgets::line(&mut s.browse_text)
                 .hint_text(hint)
                 .desired_width(500.0),
         );

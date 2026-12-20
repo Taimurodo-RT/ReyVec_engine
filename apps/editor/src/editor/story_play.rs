@@ -433,7 +433,7 @@ impl Player {
                 lang_name(&lang)
             };
             let langs: Vec<String> = story.lang.keys().cloned().collect();
-            egui::ComboBox::from_id_salt("play-lang")
+            crate::editor::widgets::combo("play-lang")
                 .selected_text(shown)
                 .show_ui(ui, |ui| {
                     ui.selectable_value(&mut lang, String::new(), "Основной язык");
@@ -602,7 +602,7 @@ impl Player {
         let mut go = false;
         ui.horizontal(|ui| {
             ui.label(RichText::new("Продолжить:").color(TEXT_DIM));
-            egui::ComboBox::from_id_salt("play-then")
+            crate::editor::widgets::combo("play-then")
                 .selected_text(title(&self.then))
                 .width(200.0)
                 .show_ui(ui, |ui| {
@@ -633,7 +633,7 @@ impl Player {
         if self.talk.is_some() {
             ui.horizontal(|ui| {
                 ui.add(
-                    egui::TextEdit::singleline(&mut self.world_name)
+                    crate::editor::widgets::line(&mut self.world_name)
                         .hint_text("после руды")
                         .desired_width(120.0),
                 );
@@ -662,13 +662,13 @@ impl Player {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(name).color(TEXT));
                 if ui
-                    .small_button("Начать с него")
+                    .add(crate::editor::widgets::mini("Начать с него"))
                     .on_hover_text("Сделать этот мир «миром в начале» прогона")
                     .clicked()
                 {
                     use_it = Some(name.clone());
                 }
-                if ui.small_button("Удалить").clicked() {
+                if ui.add(crate::editor::widgets::mini("Удалить")).clicked() {
                     drop_it = Some(name.clone());
                 }
             });

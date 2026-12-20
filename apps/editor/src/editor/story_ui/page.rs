@@ -352,7 +352,7 @@ impl StoryUi {
             return;
         };
         let r = ui.add(
-            TextEdit::singleline(typed)
+            crate::editor::widgets::line(typed)
                 .id(id)
                 .frame(Frame::NONE)
                 .font(FontId::proportional(FONT_INLINE_TITLE))

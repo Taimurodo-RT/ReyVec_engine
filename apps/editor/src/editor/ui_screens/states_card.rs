@@ -328,7 +328,7 @@ impl UiScreens {
                 }
                 if !fresh
                     && ui
-                        .small_button("Убрать")
+                        .add(crate::editor::widgets::mini("Убрать"))
                         .on_hover_text("Убрать условие вместе со всем, что в нём")
                         .clicked()
                 {
@@ -440,7 +440,7 @@ impl UiScreens {
                         .find(|a| a.0 == n)
                         .map_or_else(|| n.to_owned(), |a| a.1.to_owned()),
                 };
-                egui::ComboBox::from_id_salt("ui-state-motion")
+                crate::editor::widgets::combo("ui-state-motion")
                     .selected_text(shown)
                     .width(110.0)
                     .show_ui(ui, |ui| {

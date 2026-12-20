@@ -159,7 +159,7 @@ fn own_actions(
                     } else {
                         TEXT
                     });
-                    let mut b = ui.add_enabled(editing, egui::Button::new(text).small());
+                    let mut b = ui.add_enabled(editing, crate::editor::widgets::mini(text));
                     b = match &held {
                         Some(h) => b.on_hover_text(format!(
                             "Клавиша уже {h}: этому действию не достанется. Щелчок — убрать"
@@ -206,7 +206,7 @@ fn own_actions(
                     ui.label(RichText::new("без клавиши").small().color(MUTED));
                 }
                 if ui
-                    .add_enabled(editing, egui::Button::new("Убрать").small())
+                    .add_enabled(editing, crate::editor::widgets::mini("Убрать"))
                     .on_hover_text("Убрать действие из сцены (скрипты с ним перестанут его видеть)")
                     .clicked()
                 {
