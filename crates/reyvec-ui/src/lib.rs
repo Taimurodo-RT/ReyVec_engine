@@ -636,6 +636,17 @@ pub struct UiFollow {
     pub behind: model::Behind,
 }
 
+/// Кнопка или надпись экрана ([`UiScreen::labels`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct UiLabel {
+    pub button: bool,
+    pub text: String,
+    /// Слева, сверху, справа, снизу: пиксели раскладки.
+    pub rect: [f32; 4],
+    /// Надпись вылезает за свою кнопку.
+    pub sticks_out: bool,
+}
+
 /// Видимый блок экрана: путь в дереве и где он, пиксели окна.
 #[derive(Clone, Debug, PartialEq)]
 pub struct UiBlock {
@@ -643,6 +654,8 @@ pub struct UiBlock {
     pub rect: [f32; 4],
     /// Поворот блока (И.11ж), как у [`UiQuad::turn`].
     pub turn: Turn,
+    /// Непрозрачность вместе с родителями: 0 — место занято, но на глаз пусто.
+    pub opacity: f32,
 }
 
 /// Блок, который тащат мышью (И.8в).
@@ -3065,6 +3078,11 @@ impl UiScreen {
         self.covers(self.pointer)
     }
 
+    /// Мышь над кнопкой или другим блоком, который нажимается.
+    pub fn over_button(&self) -> bool {
+        self.hover.is_some()
+    }
+
     /// Время интерфейса идёт на `dt` секунд: плавные переходы (`.transition`) и
     /// появление блоков (`.enter`). Звать каждый кадр перед [`Self::draw`]. `true` —
     /// что-то ещё движется.
@@ -3965,6 +3983,56 @@ impl UiScreen {
         self.element(path).and_then(first_text)
     }
 
+    /// Кнопки и надписи экрана с местами: по ним сценарии находят, куда нажать.
+    pub fn labels(&self) -> Vec<UiLabel> {
+        fn walk(
+            s: &UiScreen,
+            el: &Element,
+            path: &mut Vec<usize>,
+            button: Option<[f32; 4]>,
+            out: &mut Vec<UiLabel>,
+        ) {
+            // Погасшая надпись (`.opacity(0)`) место занимает, но её не видно.
+            let block = s.draw.blocks.iter().find(|b| b.path == *path);
+            let rect = block.filter(|b| b.opacity > 0.05).map(|b| b.rect);
+            let mut inside = button;
+            if let Some(r) = rect {
+                let is_button = el.type_name == "Button";
+                if (is_button || el.type_name == "Text")
+                    && let Some(text) = s.text_inside(path)
+                {
+                    out.push(UiLabel {
+                        button: is_button,
+                        text,
+                        rect: r,
+                        sticks_out: button.is_some_and(|b| {
+                            r[0] < b[0] - 1.0
+                                || r[1] < b[1] - 1.0
+                                || r[2] > b[2] + 1.0
+                                || r[3] > b[3] + 1.0
+                        }),
+                    });
+                }
+                if is_button {
+                    inside = rect;
+                }
+            }
+            for (i, c) in el.children.iter().enumerate() {
+                path.push(i);
+                walk(s, c, path, inside, out);
+                path.pop();
+            }
+        }
+        let mut out = Vec::new();
+        // Пока уходит прошлый экран, на виду он, а не нынешний.
+        if self.leaving.is_none()
+            && let Some(root) = self.root()
+        {
+            walk(self, root, &mut Vec::new(), None, &mut out);
+        }
+        out
+    }
+
     /// Где блок `path` на экране после последнего [`Self::draw`].
     pub fn block_rect(&self, path: &[usize]) -> Option<[f32; 4]> {
         self.draw
@@ -4834,6 +4902,7 @@ impl UiScreen {
             turn: NO_TURN,
             path: path.clone(),
             rect,
+            opacity,
         });
         if el.interactive {
             // Тонкий ползунок ловит мышь и чуть выше и ниже себя.

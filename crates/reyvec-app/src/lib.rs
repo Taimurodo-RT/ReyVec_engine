@@ -27,6 +27,7 @@ pub use lab::Lab;
 mod logging;
 mod panel;
 mod rui_demo;
+mod scenario;
 pub mod snapshot;
 mod sound;
 mod story_screen;

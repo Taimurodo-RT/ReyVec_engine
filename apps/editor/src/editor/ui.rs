@@ -1070,7 +1070,7 @@ impl EditorUi {
     }
 
     /// Живой экран «Симуляции» «Интерфейса» для сценариев: где он в окне и его блоки.
-    pub(crate) fn live_blocks(&self) -> Option<(Rect, Vec<super::ui_screens::LiveBlock>)> {
+    pub(crate) fn live_blocks(&self) -> Option<(Rect, Vec<reyvec_ui::UiLabel>)> {
         let at = self.viewport.filter(|_| self.in_ui_screens())?;
         Some((at, self.screens.live_blocks()))
     }

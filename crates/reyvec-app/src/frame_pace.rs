@@ -57,16 +57,23 @@ impl FramePace {
 
     /// Итог или `None`, если кадров после разогрева не было.
     pub fn summary(&self) -> Option<PaceSummary> {
-        if self.ms.is_empty() {
+        PaceSummary::of(&self.ms)
+    }
+}
+
+impl PaceSummary {
+    /// Итог по длительностям кадров, мс; `None` — кадров нет.
+    pub(crate) fn of(ms: &[f32]) -> Option<Self> {
+        if ms.is_empty() {
             return None;
         }
-        let mut sorted = self.ms.clone();
+        let mut sorted = ms.to_vec();
         sorted.sort_by(f32::total_cmp);
         let at = |q: f32| {
             let i = ((sorted.len() - 1) as f32 * q).round() as usize;
             sorted[i.min(sorted.len() - 1)]
         };
-        Some(PaceSummary {
+        Some(Self {
             frames: sorted.len(),
             median_ms: at(0.5),
             p99_ms: at(0.99),
