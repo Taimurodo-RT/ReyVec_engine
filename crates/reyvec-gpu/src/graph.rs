@@ -68,6 +68,11 @@ impl ImageState {
     };
 }
 
+/// Стадии, на которых проходы пишут в картинку без шейдера: копия и заливка цветом.
+const TRANSFER_WRITE_STAGES: vk::PipelineStageFlags2 = vk::PipelineStageFlags2::from_raw(
+    vk::PipelineStageFlags2::COPY.as_raw() | vk::PipelineStageFlags2::CLEAR.as_raw(),
+);
+
 const WRITE_ACCESS: vk::AccessFlags2 = vk::AccessFlags2::from_raw(
     vk::AccessFlags2::COLOR_ATTACHMENT_WRITE.as_raw()
         | vk::AccessFlags2::TRANSFER_WRITE.as_raw()
@@ -115,7 +120,10 @@ impl Access {
             ),
             Access::TransferDst => (
                 vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-                vk::PipelineStageFlags2::COPY,
+                // Проходы «фон вместо сцены» и «в окно просмотра» не только копируют, но и
+                // заливают цветом, а для Vulkan это отдельная стадия. С одной COPY заливка
+                // не ждала смены раскладки картинки: две записи в неё шли наперегонки.
+                TRANSFER_WRITE_STAGES,
                 vk::AccessFlags2::TRANSFER_WRITE,
             ),
             Access::Present => (
@@ -867,6 +875,27 @@ mod tests {
         assert_eq!(w.old.stage, vk::PipelineStageFlags2::FRAGMENT_SHADER);
         // Чтения не надо «делать видимыми»: в барьере только ожидание по стадии.
         assert_eq!(w.old.access, vk::AccessFlags2::NONE);
+    }
+
+    /// Заливка цветом (`cmd_clear_color_image`) ждёт смены раскладки, а следующий проход
+    /// ждёт заливку: иначе обе пишут в картинку одновременно. Так было во вкладках
+    /// редактора без уровня («Логика», «Интерфейс») и в окне просмотра.
+    #[test]
+    fn clear_is_synchronized_on_both_sides() {
+        let initial = [ImageState::UNDEFINED];
+        let passes = vec![
+            vec![(A, Access::TransferDst)],
+            vec![(A, Access::TransferSrc)],
+        ];
+        let (before, _, _) = plan(&initial, &passes, &[None]);
+        let clear = vk::PipelineStageFlags2::CLEAR;
+        assert!(before[0][0].new.stage.contains(clear));
+        assert!(before[1][0].old.stage.contains(clear));
+        assert_eq!(
+            before[1][0].old.access,
+            vk::AccessFlags2::TRANSFER_WRITE,
+            "заливка видна копии"
+        );
     }
 
     /// Чтение вычислительным шейдером после пиксельного: своей стадии запись ещё не

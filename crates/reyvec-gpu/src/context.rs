@@ -319,7 +319,13 @@ unsafe extern "system" fn debug_callback(
                 .into_owned()
         }
     };
-    if severity.contains(vk::DebugUtilsMessageSeverityFlagsEXT::ERROR) {
+    // Загрузчик Vulkan жалуется на чужие слои (забытая запись удалённой программы). К движку
+    // это не относится, ошибкой проверки не считаем.
+    let foreign_layer = kind == vk::DebugUtilsMessageTypeFlagsEXT::GENERAL
+        && message.starts_with("loader_get_json");
+    if foreign_layer {
+        tracing::warn!(target: "vulkan", "{kind:?}: {message}");
+    } else if severity.contains(vk::DebugUtilsMessageSeverityFlagsEXT::ERROR) {
         let n = VALIDATION_ERRORS.fetch_add(1, Ordering::Relaxed);
         tracing::error!(target: "vulkan", "{kind:?}: {message}");
         // Первые ошибки ещё и в вывод ошибок: в тестах лог не настроен, а без текста
@@ -606,9 +612,12 @@ impl GpuContext {
             .push_next(&mut coop)
             .push_next(&mut f12);
         let loader = khr::cooperative_matrix::Instance::new(&core.entry, instance);
+        let mut p11 = vk::PhysicalDeviceVulkan11Properties::default();
+        let mut p2 = vk::PhysicalDeviceProperties2::default().push_next(&mut p11);
         // SAFETY: структуры живут до конца вызовов, расширение есть у видеокарты.
         let shapes = unsafe {
             instance.get_physical_device_features2(physical, &mut f2);
+            instance.get_physical_device_properties2(physical, &mut p2);
             loader.get_physical_device_cooperative_matrix_properties(physical)
         }
         .unwrap_or_default();
@@ -624,6 +633,13 @@ impl GpuContext {
                     && p.scope == vk::ScopeKHR::SUBGROUP
             })
         };
+        // Vulkan требует, чтобы группа матричного шейдера делилась на волну нацело. У Radeon
+        // волна 64, а группа `filter_tensor.slang` — 32 потока.
+        let wave = p11.subgroup_size;
+        if wave == 0 || !32u32.is_multiple_of(wave) {
+            tracing::info!("тензорные ядра недоступны: волна видеокарты {wave} больше группы");
+            return Ok(0);
+        }
         let side = [16, 8].into_iter().find(|&s| half_to_float(s)).unwrap_or(0);
         let ok = coop.cooperative_matrix == vk::TRUE
             && f12.shader_float16 == vk::TRUE
