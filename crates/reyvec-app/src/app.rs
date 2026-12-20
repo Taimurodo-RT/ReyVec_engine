@@ -2457,7 +2457,14 @@ impl App {
         for act in acts {
             let device_id = winit::event::DeviceId::dummy();
             let event = match act {
-                // Сохранить и загрузить: в окне эти клавиши идут мимо управления игрой.
+                // Панель счётчиков, сохранить и загрузить: в окне эти клавиши идут мимо
+                // управления игрой.
+                Act::Key(Input::Key(KeyCode::F1), down) => {
+                    if down && let Some(panel) = self.panel.as_mut() {
+                        panel.toggle();
+                    }
+                    continue;
+                }
                 Act::Key(Input::Key(code @ (KeyCode::F5 | KeyCode::F9)), down) => {
                     if down {
                         self.save_or_load(code == KeyCode::F5);
