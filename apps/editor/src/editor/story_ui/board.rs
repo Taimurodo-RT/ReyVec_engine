@@ -534,7 +534,7 @@ impl StoryUi {
             },
             |(_, n)| n.clone(),
         );
-        egui::ComboBox::from_id_salt(("board-place", id))
+        crate::editor::widgets::combo(("board-place", id))
             .width(COLUMN - 8.0)
             .selected_text(shown)
             .show_ui(ui, |ui| {

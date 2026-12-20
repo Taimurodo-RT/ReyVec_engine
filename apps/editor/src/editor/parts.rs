@@ -75,10 +75,7 @@ impl Part<'_> {
             ui.label(RichText::new(name).color(TEXT));
             add(ui, self);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .add_enabled(self.editing, egui::Button::new("×").small())
-                    .on_hover_text("Убрать эту часть")
-                    .clicked()
+                if crate::editor::widgets::cross(ui, self.editing, "Убрать эту часть").clicked()
                 {
                     self.remove = true;
                 }
@@ -249,9 +246,7 @@ pub(crate) fn parts_card(
                     actions.push(field("body", Some(t.to_ron())));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .add_enabled(editing, egui::Button::new("×").small())
-                        .clicked()
+                    if crate::editor::widgets::cross(ui, editing, "Убрать тело").clicked()
                     {
                         actions.push(field("body", None));
                     }
@@ -267,9 +262,7 @@ pub(crate) fn parts_card(
                         .color(TEXT_DIM),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .add_enabled(editing, egui::Button::new("×").small())
-                        .clicked()
+                    if crate::editor::widgets::cross(ui, editing, "Убрать зону касания").clicked()
                     {
                         actions.push(field("touch", None));
                     }
@@ -589,7 +582,7 @@ pub(crate) fn scene_settings(
                 prop(ui, "Фон");
                 ui.add_enabled_ui(editing, |ui| {
                     let mut bg = file.background;
-                    egui::ComboBox::from_id_salt("scene-background")
+                    crate::editor::widgets::combo("scene-background")
                         .selected_text(bg_name(bg))
                         .show_ui(ui, |ui| {
                             for b in [Background::Plain, Background::Lab] {

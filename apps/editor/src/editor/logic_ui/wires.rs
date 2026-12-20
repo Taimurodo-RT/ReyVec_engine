@@ -506,7 +506,7 @@ pub(crate) fn wires_card(
                         ui.spacing_mut().item_spacing.x = 4.0;
                         ui.label(RichText::new("когда").color(TEXT_DIM));
                         chip(ui, editing, KIND_SCRIPT, |ui| {
-                            egui::ComboBox::from_id_salt(("wire-on", path, i))
+                            crate::editor::widgets::combo(("wire-on", path, i))
                                 .selected_text(signal_title(w.on))
                                 .width(96.0)
                                 .height(520.0)
@@ -533,7 +533,7 @@ pub(crate) fn wires_card(
                             _ => "—".into(),
                         };
                         chip(ui, editing, SELECT, |ui| {
-                            egui::ComboBox::from_id_salt(("wire-to", path, i))
+                            crate::editor::widgets::combo(("wire-to", path, i))
                                 .selected_text(shown)
                                 .width(100.0)
                                 .show_ui(ui, |ui| {
@@ -587,7 +587,7 @@ pub(crate) fn wires_card(
                                     .all(|n| can(n, a))
                         };
                         chip(ui, editing, ACCENT, |ui| {
-                            egui::ComboBox::from_id_salt(("wire-do", path, i))
+                            crate::editor::widgets::combo(("wire-do", path, i))
                                 .selected_text(action_title(w.action))
                                 .width(96.0)
                                 .height(440.0)
@@ -635,10 +635,7 @@ pub(crate) fn wires_card(
                             Some(FieldEdit::End) => actions.push(Action::EndEdit),
                             None => {}
                         }
-                        if ui
-                            .add_enabled(editing, egui::Button::new("×").small())
-                            .on_hover_text("Убрать провод")
-                            .clicked()
+                        if crate::editor::widgets::cross(ui, editing, "Убрать провод").clicked()
                         {
                             let mut all = node.wires.clone();
                             all.remove(i);
@@ -658,7 +655,7 @@ pub(crate) fn wires_card(
                 let find = Id::unique(("wire-find", path));
                 let mut query: String = ui.data(|d| d.get_temp(find)).unwrap_or_default();
                 let r = ui.add(
-                    egui::TextEdit::singleline(&mut query)
+                    crate::editor::widgets::line(&mut query)
                         .hint_text("найти")
                         .desired_width(180.0),
                 );

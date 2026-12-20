@@ -19,8 +19,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use egui::{
-    Align, Color32, Frame, Id, Layout, Margin, Pos2, Rect, RichText, Sense, Stroke, TextEdit, Ui,
-    UiBuilder, vec2,
+    Align, Color32, Frame, Id, Layout, Margin, Pos2, Rect, RichText, Sense, Stroke, Ui, UiBuilder,
+    vec2,
 };
 use reyvec_data::{Data, Kind, Problem, Row, StoryKind, Table, Value, valid_id, write_table};
 
@@ -1142,7 +1142,7 @@ impl DataUi {
         });
         ui.add_space(GAP_S);
         ui.add(
-            TextEdit::singleline(&mut self.filter)
+            crate::editor::widgets::line(&mut self.filter)
                 .id(Id::unique("data-filter"))
                 .hint_text("Поиск по таблицам")
                 .desired_width(f32::INFINITY)
@@ -1340,7 +1340,7 @@ impl DataUi {
         ui.horizontal(|ui| {
             changed |= ui
                 .add(
-                    TextEdit::singleline(&mut t.title)
+                    crate::editor::widgets::line(&mut t.title)
                         .font(egui::FontId::proportional(22.0))
                         .frame(Frame::NONE)
                         .hint_text("Название таблицы")
@@ -1361,7 +1361,7 @@ impl DataUi {
         });
         changed |= ui
             .add(
-                TextEdit::singleline(&mut t.note)
+                crate::editor::widgets::line(&mut t.note)
                     .frame(Frame::NONE)
                     .hint_text("Зачем эта таблица")
                     .desired_width(f32::INFINITY),
@@ -1415,7 +1415,7 @@ impl DataUi {
             if self.view == View::Sheet {
                 ui.add_space(GAP_XL);
                 ui.add(
-                    TextEdit::singleline(&mut self.sheet.query)
+                    crate::editor::widgets::line(&mut self.sheet.query)
                         .id(Id::unique(("data-rows-filter", &id)))
                         .hint_text("Найти строку")
                         .desired_width(200.0),
@@ -1445,7 +1445,7 @@ impl DataUi {
                 }
                 if self.sheet.sort.is_some()
                     && ui
-                        .small_button("как в файле")
+                        .add(crate::editor::widgets::mini("как в файле"))
                         .on_hover_text("Убрать сортировку")
                         .clicked()
                 {

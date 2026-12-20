@@ -69,7 +69,7 @@ pub(super) fn typed(
     {
         // Набранное для другого поля не переносится сюда.
         let r = ui.add(
-            egui::TextEdit::singleline(&mut now.to_owned())
+            crate::editor::widgets::line(&mut now.to_owned())
                 .hint_text(hint)
                 .desired_width(width),
         );
@@ -81,7 +81,7 @@ pub(super) fn typed(
     }
     let (_, _, text) = typing.get_or_insert_with(|| (path.to_vec(), key, now.to_owned()));
     let r = ui.add(
-        egui::TextEdit::singleline(text)
+        crate::editor::widgets::line(text)
             .hint_text(hint)
             .desired_width(width),
     );
@@ -258,14 +258,17 @@ impl Card<'_> {
                 if !numbers.is_empty() {
                     ui.horizontal_wrapped(|ui| {
                         Card::label(ui, "");
-                        ui.menu_button("Данные экрана ▾", |ui| {
-                            for p in numbers {
-                                if ui.button(p).clicked() {
-                                    self.edits.push((Edit::First(p.to_owned()), true));
-                                    ui.close();
+                        ui.menu_button(
+                            crate::editor::widgets::with_arrow(ui, "Данные экрана"),
+                            |ui| {
+                                for p in numbers {
+                                    if ui.button(p).clicked() {
+                                        self.edits.push((Edit::First(p.to_owned()), true));
+                                        ui.close();
+                                    }
                                 }
-                            }
-                        });
+                            },
+                        );
                     });
                 }
             }
@@ -313,14 +316,17 @@ impl Card<'_> {
                 .map(|(p, _)| p.as_str())
                 .collect();
             if !same.is_empty() {
-                ui.menu_button("▾", |ui| {
-                    for p in same {
-                        if ui.button(p).clicked() {
-                            self.edits.push((Edit::First(format!("${p}")), true));
-                            ui.close();
+                ui.menu_button(
+                    crate::editor::widgets::arrow(ui, "Данные экрана"),
+                    |ui| {
+                        for p in same {
+                            if ui.button(p).clicked() {
+                                self.edits.push((Edit::First(format!("${p}")), true));
+                                ui.close();
+                            }
                         }
-                    }
-                })
+                    },
+                )
                 .response
                 .on_hover_text(format!(
                     "Данные вида «{}», которые экран уже читает",
