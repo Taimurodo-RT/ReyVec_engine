@@ -1107,20 +1107,7 @@ mod tests {
         bot.click("kalk.rui");
         bot.settle();
         bot.select_ui("Холст «Main»");
-        // «Создать» есть и в верхней строке: нужна та, что в строке «Скрипт».
-        let field = bot.find("Скрипт экрана").rect;
-        let at = bot
-            .widgets
-            .iter()
-            .find(|w| {
-                w.role == Role::Button
-                    && w.label == "Создать"
-                    && (w.rect.center().y - field.center().y).abs() < 4.0
-            })
-            .expect("«Создать» у скрипта")
-            .rect
-            .center();
-        bot.click_at(at);
+        bot.click("Создать скрипт");
         bot.settle();
         let script = dir.join("ui/vitrina/kalk.luau");
         let made = std::fs::read_to_string(&script)
@@ -1133,6 +1120,78 @@ mod tests {
             Some(script.clone()),
             "скрипт открыт в редакторе кода"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn screen_script_field_suggests_scripts_and_makes_a_graph() {
+        let dir =
+            std::env::temp_dir().join(format!("reyvec-mouse-script-hints-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui/menu")).unwrap();
+        std::fs::create_dir_all(dir.join("ui/vitrina")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        std::fs::write(dir.join("ui/menu/glavnoe.luau"), "-- меню\n").unwrap();
+        std::fs::write(dir.join("ui/menu/drugoe.luau"), "-- другое\n").unwrap();
+        let file = dir.join("ui/vitrina/schet.rui");
+        std::fs::write(
+            &file,
+            "screen Main {\n    Text(\"\\(screen.shown)\")\n    Button(\"Ещё\").id(more)\n}\n",
+        )
+        .unwrap();
+        let read = || std::fs::read_to_string(&file).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.click("Открыть");
+        bot.click("schet.rui");
+        bot.settle();
+        bot.select_ui("Холст «Main»");
+        // Набрали часть имени — под полем подсказки, щелчок берёт скрипт сразу.
+        bot.click("Скрипт экрана");
+        bot.type_only("glav");
+        bot.click("ui/menu/glavnoe.luau");
+        bot.settle();
+        assert!(
+            read().contains("script(\"ui/menu/glavnoe.luau\")"),
+            "{}",
+            read()
+        );
+        // Скрипт стёрли из поля — снова «Создать граф»: файл узлов с событиями экрана.
+        bot.click("Скрипт экрана");
+        for key in [Key::A, Key::Backspace, Key::Enter] {
+            bot.frame(vec![Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: if key == Key::A {
+                    Modifiers::COMMAND
+                } else {
+                    Modifiers::NONE
+                },
+            }]);
+        }
+        bot.settle();
+        assert!(!read().contains("script("), "{}", read());
+        bot.select_ui("Холст «Main»");
+        bot.click("Создать граф");
+        bot.settle();
+        let graph = dir.join("ui/vitrina/schet.rlogic");
+        let made = std::fs::read_to_string(&graph)
+            .unwrap_or_else(|_| panic!("граф не создан: {}", bot.ui.log_lines().join("\n")));
+        assert!(
+            read().contains("script(\"ui/vitrina/schet.rlogic\")"),
+            "{}",
+            read()
+        );
+        let g = reyvec_script::graph::parse(&made).unwrap();
+        let luau = reyvec_script::graph::to_luau(&g).unwrap().text;
+        assert!(luau.contains("ui.on_open(\"Main\""), "{luau}");
+        assert!(luau.contains("screen.shown = \"\""), "{luau}");
+        assert!(luau.contains("ui.on_click(\"more\""), "{luau}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

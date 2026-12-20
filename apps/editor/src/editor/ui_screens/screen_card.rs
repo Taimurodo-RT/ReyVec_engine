@@ -45,19 +45,20 @@ impl UiScreens {
         std::mem::take(&mut self.go)
     }
 
-    /// «Создать» у скрипта экрана (витрина UI): файл `<имя файла>.luau` рядом с
-    /// открытым `.rui`, с заготовкой; уже есть — берётся как есть. Ответ — путь для
-    /// `script(…)` от папки проекта. Файл открывается в редакторе кода.
-    pub(super) fn new_screen_script(&mut self) -> Option<String> {
-        let (file, rel) = self.make_screen_script()?;
+    /// «Создать скрипт» / «Создать граф» у скрипта экрана (витрина UI): файл
+    /// `<имя файла>.luau` или `.rlogic` рядом с открытым `.rui`, с заготовкой; уже есть —
+    /// берётся как есть. Ответ — путь для `script(…)` от папки проекта. Файл открывается
+    /// в редакторе кода или узлов.
+    pub(super) fn new_screen_script(&mut self, kind: ScriptKind) -> Option<String> {
+        let (file, rel) = self.make_screen_script(kind)?;
         self.go.push(Link::file(file));
         Some(rel)
     }
 
-    /// Файл `<имя файла>.luau` рядом с открытым `.rui`: нет — пишется заготовка
-    /// ([`script_help::starter`], Вт.6) со всем, что экран уже ждёт. Ответ — файл и путь
-    /// от папки проекта.
-    fn make_screen_script(&mut self) -> Option<(PathBuf, String)> {
+    /// Файл `<имя файла>.luau` (или `.rlogic`) рядом с открытым `.rui`: нет — пишется
+    /// заготовка ([`script_help::starter`], Вт.6, или [`script_help::graph_starter`])
+    /// со всем, что экран уже ждёт. Ответ — файл и путь от папки проекта.
+    fn make_screen_script(&mut self, kind: ScriptKind) -> Option<(PathBuf, String)> {
         let open = self.open.as_ref()?;
         let Some(project) = self.project.clone() else {
             self.said
@@ -68,7 +69,11 @@ impl UiScreens {
             .file_stem()?
             .to_string_lossy()
             .into_owned();
-        let file = open.dir.join(format!("{stem}.luau"));
+        let ext = match kind {
+            ScriptKind::Code => "luau",
+            ScriptKind::Graph => "rlogic",
+        };
+        let file = open.dir.join(format!("{stem}.{ext}"));
         let Ok(rel) = file.strip_prefix(&project) else {
             self.said
                 .push((BAD, "скрипт не создан: экран вне папки проекта".to_owned()));
@@ -76,10 +81,16 @@ impl UiScreens {
         };
         let rel = rel.to_string_lossy().replace('\\', "/");
         if !file.exists() {
-            let text = open.screen.as_ref().map_or_else(
-                || script_help::starter(&open.file, &script_help::Wants::default()),
-                |s| script_help::starter(&open.file, &script_help::Wants::of(s, &open.src)),
-            );
+            let wants = open
+                .screen
+                .as_ref()
+                .map_or_else(script_help::Wants::default, |s| {
+                    script_help::Wants::of(s, &open.src)
+                });
+            let text = match kind {
+                ScriptKind::Code => script_help::starter(&open.file, &wants),
+                ScriptKind::Graph => script_help::graph_starter(&wants),
+            };
             if let Err(e) = crate::editor::disk::write(&file, text) {
                 self.said.push((BAD, format!("скрипт не создан: {e}")));
                 return None;
@@ -121,7 +132,7 @@ impl UiScreens {
         let (file, head) = match self.screen_script_path() {
             Some(f) => (f, None),
             None => {
-                let (f, rel) = self.make_screen_script()?;
+                let (f, rel) = self.make_screen_script(ScriptKind::Code)?;
                 (f, Some(rel))
             }
         };
@@ -192,9 +203,87 @@ fn word_combo(
         .on_hover_text(hint);
 }
 
+/// Какой скрипт экрана создать: текстом (`.luau`) или узлами (`.rlogic`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ScriptKind {
+    Code,
+    Graph,
+}
+
+/// Поле «Скрипт» экрана с подсказками: пока его набирают, под ним до пяти скриптов
+/// проекта, подходящих к набранному; щелчок по подсказке — сразу она, не дожидаясь
+/// конца ввода. Как [`typed`]: `Some(текст)`, когда из поля ушли и текст другой.
+fn script_field(
+    ui: &mut Ui,
+    typing: &mut Typing,
+    path: &[usize],
+    now: &str,
+    scripts: &[String],
+) -> Option<String> {
+    const KEY: &str = "script";
+    let mine = typing
+        .as_ref()
+        .is_some_and(|(p, k, _)| p.as_slice() == path && *k == KEY);
+    let mut out = None;
+    ui.vertical(|ui| {
+        if !mine {
+            let r = ui.add(
+                egui::TextEdit::singleline(&mut now.to_owned())
+                    .hint_text("ui/menu.luau")
+                    .desired_width(190.0),
+            );
+            if r.gained_focus() && typing.is_none() {
+                *typing = Some((path.to_vec(), KEY, now.to_owned()));
+            }
+            r.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Скрипт экрана")
+            });
+            return;
+        }
+        let Some((_, _, text)) = typing.as_mut() else {
+            return;
+        };
+        let r = ui.add(
+            egui::TextEdit::singleline(text)
+                .hint_text("ui/menu.luau")
+                .desired_width(190.0),
+        );
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Скрипт экрана"));
+        let typed_now = text.clone();
+        let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let mut picked = None;
+        let mut over = false;
+        for s in script_help::script_matches(scripts, &typed_now) {
+            let b = ui.add(
+                egui::Button::new(RichText::new(s).small())
+                    .frame(false)
+                    .min_size(egui::vec2(190.0, 0.0)),
+            );
+            let b = b.on_hover_text("Взять этот скрипт");
+            // Нажатие мимо поля снимает с него фокус раньше, чем кнопка поймает щелчок:
+            // мышь над подсказкой в этот миг — значит, выбрали её.
+            over |= b.contains_pointer();
+            if b.clicked() || (b.contains_pointer() && r.lost_focus() && !enter) {
+                picked = Some(s.to_owned());
+            }
+        }
+        if let Some(p) = picked {
+            *typing = None;
+            out = (p != now).then_some(p);
+        } else if r.lost_focus() && (!over || enter) {
+            let (_, _, t) = typing.take().unwrap_or_default();
+            let t = t.trim().to_owned();
+            out = (t != now).then_some(t);
+        } else if !r.has_focus() && !over {
+            *typing = None;
+        }
+    });
+    out
+}
+
 impl Card<'_> {
-    /// Строки экрана в разделе «Холст»: роль, слой, скрипт экрана. `true` — нажата
-    /// «Создать» у скрипта.
+    /// Строки экрана в разделе «Холст»: роль, слой, скрипт экрана. Ответ — нажата
+    /// «Создать скрипт» или «Создать граф». `scripts` — скрипты проекта для подсказок.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn screen_rows(
         &mut self,
@@ -203,7 +292,8 @@ impl Card<'_> {
         path: &[usize],
         mods: &[(String, String)],
         script: Option<&str>,
-    ) -> bool {
+        scripts: &[String],
+    ) -> Option<ScriptKind> {
         let role = own_word(mods, "role");
         ui.horizontal(|ui| {
             Card::label(ui, "Роль");
@@ -255,36 +345,40 @@ impl Card<'_> {
                 "Что поверх чего: верхний слой забирает клавиши первым; окно, меню и панель останавливают ввод ниже",
             );
         });
-        let mut create = false;
+        let mut create = None;
         ui.horizontal(|ui| {
             Card::label(ui, "Скрипт");
-            let now = script.unwrap_or_default();
-            // Витрина UI: скрипт с заготовкой рядом с экраном одним щелчком.
-            if script.is_none()
-                && ui
-                    .button("Создать")
-                    .on_hover_text(
-                        "Новый файл .luau рядом с экраном с заготовкой ui.on_open; \
-                         он сразу откроется в редакторе кода",
-                    )
-                    .clicked()
-            {
-                create = true;
-            }
-            if let Some(t) = typed(
-                ui,
-                typing,
-                path,
-                "script",
-                now,
-                "scenes/scripts/ekrany/menu.rlogic",
-                "Скрипт экрана",
-                190.0,
-            ) {
+            if let Some(t) = script_field(ui, typing, path, script.unwrap_or_default(), scripts) {
                 self.edits
                     .push((Edit::Head("script", (!t.is_empty()).then_some(t)), true));
             }
         });
+        // Витрина UI: скрипт с заготовкой рядом с экраном одним щелчком.
+        if script.is_none() {
+            ui.horizontal(|ui| {
+                Card::label(ui, "");
+                if ui
+                    .button("Создать скрипт")
+                    .on_hover_text(
+                        "Новый файл .luau рядом с экраном: ui.on_open и события блоков \
+                         с именем; он сразу откроется в редакторе кода",
+                    )
+                    .clicked()
+                {
+                    create = Some(ScriptKind::Code);
+                }
+                if ui
+                    .button("Создать граф")
+                    .on_hover_text(
+                        "Новый файл узлов .rlogic рядом с экраном: «Экран открыли» и \
+                         события блоков с именем; он сразу откроется в «Логике»",
+                    )
+                    .clicked()
+                {
+                    create = Some(ScriptKind::Graph);
+                }
+            });
+        }
         ui.label(
             RichText::new("Скрипт — один на файл: события кнопок с именем, ui.on_click(…)")
                 .small()
