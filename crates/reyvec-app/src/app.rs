@@ -438,6 +438,9 @@ impl App {
                 .create_window(attributes)
                 .map_err(|e| AppError::Window(e.to_string()))?,
         );
+        if self.scenario.is_some() {
+            crate::desktop::send_away(&window);
+        }
         let size = window.inner_size();
         let mut renderer = WindowRenderer::new(
             window.clone(),
@@ -2457,6 +2460,20 @@ impl App {
         for act in acts {
             let device_id = winit::event::DeviceId::dummy();
             let event = match act {
+                // Панель счётчиков, сохранить и загрузить: в окне эти клавиши идут мимо
+                // управления игрой.
+                Act::Key(Input::Key(KeyCode::F1), down) => {
+                    if down && let Some(panel) = self.panel.as_mut() {
+                        panel.toggle();
+                    }
+                    continue;
+                }
+                Act::Key(Input::Key(code @ (KeyCode::F5 | KeyCode::F9)), down) => {
+                    if down {
+                        self.save_or_load(code == KeyCode::F5);
+                    }
+                    continue;
+                }
                 Act::Key(input, down) => {
                     if !self.game_input(input, down, false, false) && down {
                         scenario.ignored(input);
