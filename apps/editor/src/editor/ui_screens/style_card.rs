@@ -1013,8 +1013,20 @@ impl UiScreens {
                                     for (p, _) in &found.values {
                                         if ui.button(p).clicked() {
                                             let body = text_body(&first);
+                                            // «Монеты» + число без пробела слипаются: «Монеты12».
+                                            let gap = match body.chars().last() {
+                                                Some(c)
+                                                    if c.is_alphanumeric()
+                                                        || ":,;.!?".contains(c) =>
+                                                {
+                                                    " "
+                                                }
+                                                _ => "",
+                                            };
                                             card.edits.push((
-                                                Edit::First(body_text(&format!("{body}\\({p})"))),
+                                                Edit::First(body_text(&format!(
+                                                    "{body}{gap}\\({p})"
+                                                ))),
                                                 true,
                                             ));
                                             ui.close();
