@@ -400,10 +400,20 @@ fn words(src: &str) -> Vec<Word<'_>> {
 /// Вид значения по месту в файле и по имени.
 fn sort_of(w: &Word<'_>, last: &str) -> Sort {
     let b = w.before;
-    if b.ends_with("Toggle($") || b.ends_with('!') || (b.ends_with("when(") && w.after == ')') {
+    // `.toggle($путь)` и `.expand($путь)` переключают да/нет: с числом из примера окно в
+    // «Симуляции» было открыто сразу и не закрывалось.
+    let flag = ["Toggle($", ".toggle($", ".expand($"];
+    let whole = ["when(", ".visible(", ".disabled("];
+    if flag.iter().any(|f| b.ends_with(f))
+        || b.ends_with('!')
+        || (whole.iter().any(|f| b.ends_with(f)) && w.after == ')')
+    {
         return Sort::Flag;
     }
-    if b.ends_with("Slider($") || b.ends_with("Bar(") {
+    if ["Slider($", ".slide($", "Bar("]
+        .iter()
+        .any(|f| b.ends_with(f))
+    {
         return Sort::Number;
     }
     if b.ends_with("TextField($") {
