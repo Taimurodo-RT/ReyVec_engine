@@ -13,6 +13,8 @@
 //! щелчок Text*               «*» в конце — хватит начала надписи
 //! щелчок @640,360            точка окна; так же: правый, двойной, навести
 //! тащить @100,200 -> Корзина
+//! зажать Играть              кнопка мыши остаётся нажатой, пока нет «отпустить»
+//! отпустить
 //! колесо -3 @640,360         без места — где мышь
 //! текст привет               в поле, где курсор
 //! клавиша Ctrl+Shift+S
@@ -93,6 +95,9 @@ enum Cmd {
     },
     Hover(Target),
     Drag(Target, Target),
+    /// Нажать и держать кнопку мыши.
+    Hold(Target),
+    Release,
     Wheel(f32, Option<Target>),
     Type(String),
     Press(Modifiers, Key),
@@ -194,6 +199,9 @@ fn command(text: &str) -> Result<Cmd, String> {
                 .ok_or("пишется как: тащить откуда -> куда")?;
             Ok(Cmd::Drag(target(a)?, target(b)?))
         }
+        "зажать" => target(rest).map(Cmd::Hold),
+        "отпустить" if rest.is_empty() => Ok(Cmd::Release),
+        "отпустить" => Err("«отпустить» пишется без надписи".into()),
         "колесо" => {
             let (n, at) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
             let steps = n
@@ -692,6 +700,12 @@ impl Runner {
                 }
                 self.button(PointerButton::Primary, false);
             }
+            Cmd::Hold(t) => {
+                let p = find!(t);
+                self.move_to(p);
+                self.button(PointerButton::Primary, true);
+            }
+            Cmd::Release => self.button(PointerButton::Primary, false),
             Cmd::Wheel(steps, at) => {
                 if let Some(t) = at {
                     let p = find!(t);
@@ -1007,6 +1021,8 @@ mod tests {
             "клавиша Ctrl+Ы",
             "снимок ../чужое",
             "тащить А Б",
+            "зажать",
+            "отпустить Играть",
         ] {
             let e = parse(&format!("ждать 1\n{bad}")).unwrap_err();
             assert!(e.starts_with("строка 2:"), "{bad}: {e}");
