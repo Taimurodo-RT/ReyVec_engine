@@ -702,6 +702,9 @@ pub struct UiScreen {
     held: f32,
     /// О каком наведённом блоке скрипт уже знает (Вз.7): экран и путь.
     hover_told: Option<(usize, Vec<usize>)>,
+    /// Блоки без действия под мышью, которым нужно наведение (`.hover { … }`): мышь и
+    /// выбор они не забирают, только меняют вид.
+    over: Vec<Vec<usize>>,
     /// Озвучка (ТК.10): включена ли, про какой блок сказано последним и что сказать.
     speech_on: bool,
     spoken_at: Option<(usize, Vec<usize>)>,
@@ -1777,6 +1780,7 @@ impl UiScreen {
             carry: None,
             held: 0.0,
             hover_told: None,
+            over: Vec::new(),
             speech_on: false,
             spoken_at: None,
             speech: Vec::new(),
@@ -2063,7 +2067,66 @@ impl UiScreen {
             self.hover = hit;
             self.restyle = true;
         }
+        self.look_over();
         self.hover.is_some()
+    }
+
+    /// Пересчитывает [`Self::over`] по мыши.
+    fn look_over(&mut self) {
+        let over = self.over_now();
+        if over != self.over {
+            self.over = over;
+            self.restyle = true;
+        }
+    }
+
+    /// Блоки без действия под мышью, которые меняются от наведения: верхний и его
+    /// родители. Под чужой кнопкой, под слоем выше и за краем прокрутки не считаются.
+    fn over_now(&self) -> Vec<Vec<usize>> {
+        let p = self.pointer;
+        if self.pointer_out
+            || self.carrying()
+            || self.leaving.is_some()
+            || self.env.input != "mouse"
+        {
+            return Vec::new();
+        }
+        let Some(root) = self.screens.get(self.current).map(|s| &s.root) else {
+            return Vec::new();
+        };
+        let wants = |path: &[usize]| {
+            element_at(root, path)
+                .is_some_and(|e| !e.interactive && !e.disabled && model::watches_hover(e))
+        };
+        let hidden = |path: &[usize]| {
+            (0..=path.len()).any(|n| element_at(root, &path[..n]).is_some_and(|e| e.state_hidden))
+        };
+        let scrolled_out = |path: &[usize]| {
+            self.draw.scrolls.iter().any(|s| {
+                path.len() > s.path.len()
+                    && path.starts_with(&s.path)
+                    && !inside_turned(NO_TURN, s.rect, p, false)
+            })
+        };
+        let blocks = &self.draw.blocks;
+        let button = self
+            .hover
+            .as_ref()
+            .and_then(|h| Some((blocks.iter().position(|b| &b.path == h)?, h)));
+        let top = blocks.iter().enumerate().rev().find(|(i, b)| {
+            inside_turned(b.turn, b.rect, p, false)
+                && button.is_none_or(|(at, h)| *i > at || h.starts_with(&b.path))
+                && wants(&b.path)
+                && !hidden(&b.path)
+                && !scrolled_out(&b.path)
+                && !self.covered(&b.path, p)
+        });
+        top.map_or_else(Vec::new, |(_, b)| {
+            (0..=b.path.len())
+                .map(|n| b.path[..n].to_vec())
+                .filter(|path| wants(path))
+                .collect()
+        })
     }
 
     /// Кнопка под точкой `p` по последней раскладке.
@@ -2175,6 +2238,7 @@ impl UiScreen {
         if self.hover.take().is_some() || self.pressed.take().is_some() {
             self.restyle = true;
         }
+        self.look_over();
     }
 
     /// Кнопка мыши нажата. `true` — над кнопкой интерфейса: нажатие его, не игры.
@@ -3435,6 +3499,12 @@ impl UiScreen {
         // Над ним несут (Вз.2): пока тащат, «наведён» блок с `.drop` под мышью.
         let carrying = self.carry.as_ref().is_some_and(|c| c.moving);
         let drop_over = self.hover.clone().filter(|_| carrying);
+        // Подсветка одна: с клавиш и с предметом в руке карточки под мышью не светятся.
+        let over = self
+            .over
+            .iter()
+            .filter(|_| !carrying && self.env.input == "mouse")
+            .map(|p| (p, model::HOVER));
         let marks = [
             (self.hover.as_ref(), model::HOVER),
             (held.as_ref(), model::HELD),
@@ -3447,6 +3517,7 @@ impl UiScreen {
         for (path, bit) in marks
             .into_iter()
             .flat_map(|(p, b)| p.map(|p| (p, b)))
+            .chain(over)
             .chain(forced)
         {
             let mut el = &mut screen.root;
@@ -3971,6 +4042,7 @@ impl UiScreen {
         // Пути наведения и фокуса вели в дерево прежнего экрана.
         self.typing = None;
         self.hover = None;
+        self.over.clear();
         self.pressed = None;
         self.focus = None;
         self.drag = None;
@@ -4188,6 +4260,7 @@ impl UiScreen {
         let hover = (self.env.input == "mouse" && !self.pointer_out)
             .then(|| self.hit(self.pointer))
             .flatten();
+        self.look_over();
         let focus_ok = self
             .focus
             .as_ref()
@@ -7691,6 +7764,103 @@ mod tests {
         assert!(UiScreen::parse("screen A { Button(\"x\").double() }").is_err());
     }
 
+    /// Наведение работает и у блока без действия: карточка с `.hover` светится, часть
+    /// `.show_on(hover)` видна. Нажатие такой блок не забирает: оно уходит в игру.
+    #[test]
+    fn hover_works_on_blocks_without_an_action() {
+        let view = [1920.0, 1080.0];
+        let mut ui = UiScreen::parse(
+            r#"screen A {
+                Stack {
+                    Text("Меч")
+                    Text("×").show_on(hover)
+                    Button("Взять") { log("взять") }.size(50, 50).align(bottom_right)
+                }.size(200, 200).opacity(0.5).hover { .opacity(1) }.align(top_left)
+            }"#,
+        )
+        .unwrap();
+        ui.draw(view);
+        let look = |ui: &UiScreen| (el(ui, &[0]).look.opacity, el(ui, &[0, 1]).state_hidden);
+        assert_eq!(look(&ui), (0.5, true));
+        assert!(!ui.pointer_move([20.0, 100.0]), "карточка мышь не забирает");
+        ui.draw(view);
+        assert_eq!(look(&ui), (1.0, false));
+        assert!(!ui.pointer_down(), "нажатие мимо кнопки — не интерфейса");
+        ui.pointer_up();
+        // Над кнопкой внутри карточки карточка остаётся наведённой, как в CSS.
+        assert!(ui.pointer_move([180.0, 180.0]));
+        ui.draw(view);
+        assert_eq!(look(&ui), (1.0, false));
+        ui.pointer_move([500.0, 500.0]);
+        ui.draw(view);
+        assert_eq!(look(&ui), (0.5, true));
+        ui.pointer_move([20.0, 100.0]);
+        ui.pointer_leave();
+        ui.draw(view);
+        assert_eq!(look(&ui), (0.5, true), "мышь ушла из окна");
+    }
+
+    /// Блок под кнопкой другого окна не светится, а прокрученный за край — не ловит мышь.
+    #[test]
+    fn hover_without_an_action_is_not_seen_through_buttons_and_scroll() {
+        let view = [1920.0, 1080.0];
+        let card = ".opacity(0.5).hover { .opacity(1) }";
+        let mut ui = UiScreen::parse(&format!(
+            r#"screen A {{
+                Rect().size(200, 200){card}.align(top_left)
+                Button("Окно") {{ log("окно") }}.size(100, 100).align(top_left)
+                Scroll {{
+                    Rect().size(100, 100)
+                    Rect().size(100, 100){card}
+                }}.size(100, 100).align(top_right)
+            }}"#
+        ))
+        .unwrap();
+        ui.draw(view);
+        ui.pointer_move([50.0, 50.0]);
+        ui.draw(view);
+        assert_eq!(el(&ui, &[0]).look.opacity, 0.5, "под кнопкой");
+        ui.pointer_move([150.0, 150.0]);
+        ui.draw(view);
+        assert_eq!(el(&ui, &[0]).look.opacity, 1.0);
+        ui.pointer_move([1870.0, 150.0]);
+        ui.draw(view);
+        assert_eq!(el(&ui, &[2, 1]).look.opacity, 0.5, "за краем прокрутки");
+    }
+
+    /// Подсветка одна: пока управляют с клавиш или несут предмет, карточка без действия
+    /// под мышью не светится.
+    #[test]
+    fn hover_without_an_action_rests_while_keys_or_a_drag_lead() {
+        let view = [1920.0, 1080.0];
+        let mut ui = UiScreen::parse(
+            r#"screen A {
+                Stack {
+                    Rect().size(50, 50).drag(1).align(top_left)
+                }.size(200, 200).opacity(0.5).hover { .opacity(1) }.align(top_left)
+            }"#,
+        )
+        .unwrap();
+        ui.draw(view);
+        let seen = |ui: &mut UiScreen| {
+            ui.draw(view);
+            el(ui, &[0]).look.opacity
+        };
+        ui.pointer_move([150.0, 150.0]);
+        assert_eq!(seen(&mut ui), 1.0);
+        ui.set_input("keyboard");
+        assert_eq!(seen(&mut ui), 0.5, "клавиши");
+        ui.pointer_move([151.0, 150.0]);
+        assert_eq!(seen(&mut ui), 1.0, "снова мышь");
+        ui.pointer_move([20.0, 20.0]);
+        ui.pointer_down();
+        ui.pointer_move([120.0, 120.0]);
+        assert!(ui.carrying());
+        assert_eq!(seen(&mut ui), 0.5, "несут предмет");
+        ui.pointer_up();
+        assert_eq!(seen(&mut ui), 1.0, "отпустили над карточкой");
+    }
+
     /// СЛ.1: слой — холст на весь экран; непрозрачное в слое выше закрывает кнопки
     /// слоёв ниже от мыши, а слой `.passthrough()` пропускает нажатия насквозь.
     /// Ст.6б: `.show_on(hover)` прячет часть, пока родитель не под мышью; спрятанная
@@ -7718,7 +7888,7 @@ mod tests {
         ui.draw(view);
         let cross = el(&ui, &[0, 1, 0, 1]);
         assert!(cross.state_hidden && cross.look.opacity == 0.0);
-        assert!(el(&ui, &[0, 0, 1]).state_hidden, "у Stack нет наведения");
+        assert!(el(&ui, &[0, 0, 1]).state_hidden, "мыши над Stack ещё нет");
         // Спрятанная «Верх» лежит поверх «Низ», но нажимается «Низ».
         assert!(ui.pointer_move([100.0, 100.0]));
         ui.draw(view);
