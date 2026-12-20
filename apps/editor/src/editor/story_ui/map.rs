@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use egui::{Color32, CursorIcon, FontId, Pos2, Rect, RichText, Sense, Stroke, TextEdit, Ui, vec2};
+use egui::{Color32, CursorIcon, FontId, Pos2, Rect, RichText, Sense, Stroke, Ui, vec2};
 
 use super::schema::{Edge, SNode, edges, kind_of};
 use super::{Item, StoryOut, StoryUi, Wide, muted};
@@ -144,7 +144,7 @@ impl StoryUi {
             }
             ui.add_space(GAP_XL);
             ui.add(
-                TextEdit::singleline(&mut self.map_find)
+                crate::editor::widgets::line(&mut self.map_find)
                     .hint_text("Найти на карте")
                     .desired_width(180.0),
             );

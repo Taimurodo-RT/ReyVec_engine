@@ -195,7 +195,7 @@ pub(crate) fn problems_tab(ui: &mut Ui, file: Option<&SceneFile>) -> Option<Pick
             }
             ui.label(RichText::new(&p.text).color(BAD));
             if let Some((script, _)) = &p.script
-                && ui.small_button("Открыть").clicked()
+                && ui.add(crate::editor::widgets::mini("Открыть")).clicked()
             {
                 pick = Some(Pick::Script(script.clone()));
             }

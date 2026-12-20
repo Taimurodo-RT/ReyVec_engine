@@ -184,7 +184,7 @@ fn word_combo(
         .find(|(w, _)| *w == now)
         .map_or(now, |(_, l)| *l)
         .to_owned();
-    egui::ComboBox::from_id_salt(id)
+    crate::editor::widgets::combo(id)
         .selected_text(shown)
         .width(170.0)
         .show_ui(ui, |ui| {
@@ -230,7 +230,7 @@ fn script_field(
     ui.vertical(|ui| {
         if !mine {
             let r = ui.add(
-                egui::TextEdit::singleline(&mut now.to_owned())
+                crate::editor::widgets::line(&mut now.to_owned())
                     .hint_text("ui/menu.luau")
                     .desired_width(190.0),
             );
@@ -246,7 +246,7 @@ fn script_field(
             return;
         };
         let r = ui.add(
-            egui::TextEdit::singleline(text)
+            crate::editor::widgets::line(text)
                 .hint_text("ui/menu.luau")
                 .desired_width(190.0),
         );
@@ -444,10 +444,12 @@ impl Card<'_> {
                         new[i].1 = t;
                         changed = true;
                     }
-                    if ui
-                        .small_button("×")
-                        .on_hover_text(format!("Убрать свою {k}: будет как в теме"))
-                        .clicked()
+                    if crate::editor::widgets::cross(
+                        ui,
+                        true,
+                        &format!("Убрать свою {k}: будет как в теме"),
+                    )
+                    .clicked()
                     {
                         new.retain(|(n, _)| n != k);
                         changed = true;
@@ -538,7 +540,7 @@ impl Card<'_> {
                     {
                         self.edits.push((Edit::WrapHead(i, t), true));
                     }
-                    let r = ui.add_enabled(!w.has_else, egui::Button::new("Убрать").small());
+                    let r = ui.add_enabled(!w.has_else, crate::editor::widgets::mini("Убрать"));
                     let r = if w.has_else {
                         r.on_disabled_hover_text("У условия есть else: правится в файле")
                     } else {

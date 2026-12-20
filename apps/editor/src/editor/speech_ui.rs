@@ -17,12 +17,8 @@ use std::path::{Path, PathBuf};
 use dlg_studio::{Explain, Knows, Matrix, PreviewTurn, Severity, Studio, WordRow};
 use egui::{Color32, RichText, Ui};
 
+use super::theme::{BAD, GOOD, MUTED, WARN};
 use super::tool::Request;
-
-const RED: Color32 = Color32::from_rgb(0xe0, 0x6c, 0x6c);
-const YELLOW: Color32 = Color32::from_rgb(0xd8, 0xb0, 0x4c);
-const GREEN: Color32 = Color32::from_rgb(0x7c, 0xc0, 0x7c);
-const GRAY: Color32 = Color32::from_rgb(0x90, 0x90, 0x98);
 
 /// Страница вкладки.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -149,8 +145,8 @@ impl SpeechUi {
             return;
         };
         self.note = Some(match s.rebuild() {
-            Ok(()) => (GREEN, "Набор пересобран".to_string()),
-            Err(e) => (RED, format!("Не собралось, превью на старом наборе: {e}")),
+            Ok(()) => (GOOD, "Набор пересобран".to_string()),
+            Err(e) => (BAD, format!("Не собралось, превью на старом наборе: {e}")),
         });
         self.matrix = Some(s.knowledge());
     }
@@ -211,7 +207,7 @@ impl SpeechUi {
                 self.trust = self.trust_now();
                 self.matrix = self.studio.as_ref().map(Studio::knowledge);
             }
-            Err(e) => self.note = Some((RED, e)),
+            Err(e) => self.note = Some((BAD, e)),
         }
     }
 
@@ -225,7 +221,7 @@ impl SpeechUi {
     pub(crate) fn add_synonym(&mut self) {
         if !self.own {
             self.note = Some((
-                YELLOW,
+                WARN,
                 "Набор движка только для просмотра: заведите папку dialog в проекте".into(),
             ));
             return;
@@ -235,8 +231,8 @@ impl SpeechUi {
         };
         self.note = Some(
             match s.add_synonym(self.syn_key.trim(), self.syn_word.trim()) {
-                Ok(f) => (GREEN, format!("Синоним записан в {}", f.display())),
-                Err(e) => (RED, e),
+                Ok(f) => (GOOD, format!("Синоним записан в {}", f.display())),
+                Err(e) => (BAD, e),
             },
         );
     }
@@ -261,7 +257,7 @@ impl SpeechUi {
             } else {
                 "набор движка"
             };
-            ui.label(RichText::new(format!("{whose}: {}", self.content.display())).color(GRAY));
+            ui.label(RichText::new(format!("{whose}: {}", self.content.display())).color(MUTED));
             if ui.button("Пересобрать").clicked() {
                 self.rebuild();
             }
@@ -271,7 +267,7 @@ impl SpeechUi {
         }
         ui.separator();
         if let Some(e) = &self.error {
-            ui.colored_label(RED, format!("Набор не открылся: {e}"));
+            ui.colored_label(BAD, format!("Набор не открылся: {e}"));
             return out;
         }
         match self.page {
@@ -286,16 +282,16 @@ impl SpeechUi {
     fn problems(&mut self, ui: &mut Ui, out: &mut Vec<Request>) {
         let Some(s) = &self.studio else { return };
         if s.issues().is_empty() {
-            ui.colored_label(GREEN, "Проблем нет: набор собирается без ошибок и дыр.");
+            ui.colored_label(GOOD, "Проблем нет: набор собирается без ошибок и дыр.");
             return;
         }
         egui::ScrollArea::vertical().show(ui, |ui| {
             for i in s.issues() {
                 ui.horizontal_wrapped(|ui| {
                     let (c, name) = match i.severity {
-                        Severity::Error => (RED, "Ошибка"),
-                        Severity::Warning => (YELLOW, "Предупреждение"),
-                        Severity::Hole => (GRAY, "Дыра"),
+                        Severity::Error => (BAD, "Ошибка"),
+                        Severity::Warning => (WARN, "Предупреждение"),
+                        Severity::Hole => (MUTED, "Дыра"),
                     };
                     ui.colored_label(c, name);
                     if let Some(f) = &i.file {
@@ -310,7 +306,7 @@ impl SpeechUi {
                     ui.label(&i.text);
                 });
                 if let Some(sn) = &i.snippet {
-                    ui.label(RichText::new(sn).monospace().color(GRAY));
+                    ui.label(RichText::new(sn).monospace().color(MUTED));
                 }
                 ui.add_space(4.0);
             }
@@ -326,7 +322,7 @@ impl SpeechUi {
                 .find(|(k, _)| *k == self.who)
                 .map_or(self.who.clone(), |(k, n)| format!("{n} ({k})"));
             let mut picked = None;
-            egui::ComboBox::from_id_salt("speech_who")
+            crate::editor::widgets::combo("speech_who")
                 .selected_text(shown)
                 .show_ui(ui, |ui| {
                     for (k, n) in &self.people {
@@ -368,7 +364,7 @@ impl SpeechUi {
                     for l in &self.log {
                         let mut t = RichText::new(format!("{}: {}", l.who, l.text));
                         if l.hero {
-                            t = t.color(GRAY);
+                            t = t.color(MUTED);
                         }
                         let r = ui.label(t);
                         if l.lie {
@@ -389,12 +385,12 @@ impl SpeechUi {
                     });
                 }
                 if !t.topics.is_empty() {
-                    ui.label(RichText::new(format!("Темы: {}", t.topics.join(", "))).color(GRAY));
+                    ui.label(RichText::new(format!("Темы: {}", t.topics.join(", "))).color(MUTED));
                 }
             }
             ui.horizontal(|ui| {
                 let r = ui.add(
-                    egui::TextEdit::singleline(&mut self.input)
+                    crate::editor::widgets::line(&mut self.input)
                         .hint_text("Спросить своими словами…")
                         .desired_width(ui.available_width() - 90.0),
                 );
@@ -418,12 +414,12 @@ impl SpeechUi {
     fn why(&self, ui: &mut Ui) {
         let Some(t) = &self.last else {
             ui.label(
-                RichText::new("Начните разговор: здесь будет разбор каждого хода.").color(GRAY),
+                RichText::new("Начните разговор: здесь будет разбор каждого хода.").color(MUTED),
             );
             return;
         };
         for sec in &t.trace {
-            egui::CollapsingHeader::new(sec.step)
+            crate::editor::widgets::fold(sec.step)
                 .default_open(true)
                 .show(ui, |ui| {
                     for l in &sec.lines {
@@ -432,7 +428,7 @@ impl SpeechUi {
                 });
         }
         if !t.effects.is_empty() {
-            egui::CollapsingHeader::new("Эффекты для игры")
+            crate::editor::widgets::fold("Эффекты для игры")
                 .default_open(true)
                 .show(ui, |ui| {
                     for e in &t.effects {
@@ -441,18 +437,18 @@ impl SpeechUi {
                 });
         }
         if let Some(x) = &self.explain {
-            egui::CollapsingHeader::new("Правила для последней фразы")
+            crate::editor::widgets::fold("Правила для последней фразы")
                 .default_open(true)
                 .show(ui, |ui| {
                     ui.label(format!("Фрейм: {}", x.frame));
                     if let Some(w) = &x.winner {
-                        ui.colored_label(GREEN, format!("Победит: {w}"));
+                        ui.colored_label(GOOD, format!("Победит: {w}"));
                     }
                     for r in &x.rules {
                         let (c, verdict) = if r.passed {
-                            (GREEN, "подошло")
+                            (GOOD, "подошло")
                         } else {
-                            (GRAY, "нет")
+                            (MUTED, "нет")
                         };
                         let why: Vec<String> = r
                             .conds
@@ -472,10 +468,10 @@ impl SpeechUi {
     fn knowledge(&mut self, ui: &mut Ui) {
         let Some(m) = &self.matrix else { return };
         ui.horizontal(|ui| {
-            ui.colored_label(GREEN, "правда");
-            ui.colored_label(YELLOW, "слух");
-            ui.colored_label(RED, "заблуждение");
-            ui.colored_label(GRAY, "— не знает");
+            ui.colored_label(GOOD, "правда");
+            ui.colored_label(WARN, "слух");
+            ui.colored_label(BAD, "заблуждение");
+            ui.colored_label(MUTED, "— не знает");
         });
         egui::ScrollArea::both().show(ui, |ui| {
             egui::Grid::new("speech_matrix")
@@ -490,10 +486,10 @@ impl SpeechUi {
                         ui.label(topic);
                         for row in &m.cells {
                             let (c, t) = match row.get(ti).copied().unwrap_or(Knows::No) {
-                                Knows::Truth => (GREEN, "правда"),
-                                Knows::Rumor => (YELLOW, "слух"),
-                                Knows::Wrong => (RED, "заблуждение"),
-                                Knows::No => (GRAY, "—"),
+                                Knows::Truth => (GOOD, "правда"),
+                                Knows::Rumor => (WARN, "слух"),
+                                Knows::Wrong => (BAD, "заблуждение"),
+                                Knows::No => (MUTED, "—"),
                             };
                             ui.colored_label(c, t);
                         }
@@ -507,10 +503,10 @@ impl SpeechUi {
         ui.heading("Формы слова");
         ui.horizontal(|ui| {
             ui.label("Слово");
-            ui.add(egui::TextEdit::singleline(&mut self.lemma).desired_width(160.0));
+            ui.add(crate::editor::widgets::line(&mut self.lemma).desired_width(160.0));
             ui.label("Индекс");
             ui.add(
-                egui::TextEdit::singleline(&mut self.index)
+                crate::editor::widgets::line(&mut self.index)
                     .hint_text("мо 3a")
                     .desired_width(100.0),
             );
@@ -536,7 +532,7 @@ impl SpeechUi {
                     });
             }
             Some(Err(e)) => {
-                ui.colored_label(RED, e);
+                ui.colored_label(BAD, e);
             }
             None => {}
         }
@@ -549,7 +545,7 @@ impl SpeechUi {
             .unwrap_or_default();
         if unknown.is_empty() {
             ui.label(
-                RichText::new("Пока нет: они появятся после разговоров в превью.").color(GRAY),
+                RichText::new("Пока нет: они появятся после разговоров в превью.").color(MUTED),
             );
         }
         for (phrase, hints) in &unknown {
@@ -557,10 +553,10 @@ impl SpeechUi {
         }
         ui.horizontal(|ui| {
             ui.label("Синоним");
-            ui.add(egui::TextEdit::singleline(&mut self.syn_word).desired_width(140.0));
+            ui.add(crate::editor::widgets::line(&mut self.syn_word).desired_width(140.0));
             ui.label("для понятия");
             ui.add(
-                egui::TextEdit::singleline(&mut self.syn_key)
+                crate::editor::widgets::line(&mut self.syn_key)
                     .hint_text("demo.baron")
                     .desired_width(160.0),
             );
@@ -679,7 +675,7 @@ mod tests {
         s.syn_key = "demo.baron".into();
         s.syn_word = "господин".into();
         s.add_synonym();
-        assert_eq!(s.note.as_ref().map(|n| n.0), Some(YELLOW));
+        assert_eq!(s.note.as_ref().map(|n| n.0), Some(WARN));
     }
 
     /// Свой набор проекта: синоним пишется в его файл, и после пересборки слово понятно.
@@ -697,7 +693,7 @@ mod tests {
         s.syn_key = "demo.baron".into();
         s.syn_word = "господарь".into();
         s.add_synonym();
-        assert_eq!(s.note.as_ref().map(|n| n.0), Some(GREEN), "{:?}", s.note);
+        assert_eq!(s.note.as_ref().map(|n| n.0), Some(GOOD), "{:?}", s.note);
         let world = std::fs::read_to_string(tmp.join("dialog/demo/world.ron")).unwrap();
         assert!(world.contains("господарь"));
         let _ = std::fs::remove_dir_all(&tmp);

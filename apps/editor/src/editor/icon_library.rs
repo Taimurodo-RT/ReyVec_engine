@@ -327,7 +327,7 @@ impl IconLibrary {
                     }
                     sets.extend((0..self.pick.kol.len()).map(Set::Kol));
                     let mut picked = None;
-                    let r = egui::ComboBox::from_id_salt("icon-library-set")
+                    let r = crate::editor::widgets::combo("icon-library-set")
                         .selected_text(self.set_name(now))
                         .width(150.0)
                         .show_ui(ui, |ui| {
@@ -587,7 +587,7 @@ impl IconLibrary {
         if let (Some(f), None) = (&file, &kol) {
             ui.add_space(GAP_S);
             ui.horizontal(|ui| {
-                let r = ui.add(egui::TextEdit::singleline(&mut self.coll).desired_width(110.0));
+                let r = ui.add(crate::editor::widgets::line(&mut self.coll).desired_width(110.0));
                 r.widget_info(|| {
                     egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Имя коллекции")
                 });

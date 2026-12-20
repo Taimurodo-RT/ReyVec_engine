@@ -291,7 +291,7 @@ impl StoryUi {
                 let mut with = d.with.join(", ");
                 if ui
                     .add(
-                        TextEdit::singleline(&mut with)
+                        crate::editor::widgets::line(&mut with)
                             .frame(Frame::NONE)
                             .desired_width(f32::INFINITY),
                     )
@@ -307,7 +307,7 @@ impl StoryUi {
             });
             prop(ui, "Начало", |ui| {
                 let shown = d.start_node().unwrap_or("").to_string();
-                egui::ComboBox::from_id_salt("dialog-start")
+                crate::editor::widgets::combo("dialog-start")
                     .selected_text(&shown)
                     .show_ui(ui, |ui| {
                         for n in &node_ids {

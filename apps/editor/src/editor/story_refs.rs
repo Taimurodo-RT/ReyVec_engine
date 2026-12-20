@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use egui::{Align2, FontId, RichText, TextEdit};
+use egui::{Align2, FontId, RichText};
 use reyvec_story::rename::{Kind, luau_lines};
 use reyvec_story::{Node, Story};
 
@@ -137,7 +137,7 @@ pub(super) fn rename_window(
             ui.set_width(380.0);
             ui.label(RichText::new(format!("Сейчас: {}", r.old)).color(TEXT_DIM));
             let edit = ui.add(
-                TextEdit::singleline(&mut r.new)
+                crate::editor::widgets::line(&mut r.new)
                     .font(FontId::monospace(FONT_MONO))
                     .desired_width(f32::INFINITY)
                     .margin(PAD_FIELD),

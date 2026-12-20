@@ -481,7 +481,7 @@ impl StoryUi {
             .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, -80.0))
             .show(ctx, |ui| {
                 let r = ui.add(
-                    egui::TextEdit::singleline(&mut ask.name)
+                    crate::editor::widgets::line(&mut ask.name)
                         .hint_text("Глава 1")
                         .desired_width(260.0),
                 );

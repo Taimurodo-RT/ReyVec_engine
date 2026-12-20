@@ -186,7 +186,7 @@ impl Explorer {
                         egui::Label::new(RichText::new(label).color(TEXT_DIM)),
                     );
                     ui.add(
-                        egui::TextEdit::singleline(text)
+                        crate::editor::widgets::line(text)
                             .desired_width(400.0)
                             .hint_text(hint),
                     );

@@ -44,7 +44,7 @@ impl UiScreens {
             return false;
         };
         let find = ui.add(
-            egui::TextEdit::singleline(&mut op.find)
+            crate::editor::widgets::line(&mut op.find)
                 .id(egui::Id::unique("ui-open-find"))
                 .hint_text("найти файл или экран")
                 .desired_width(f32::INFINITY),
@@ -178,7 +178,7 @@ impl UiScreens {
                                     .color(TEXT_DIM),
                             );
                             if ui
-                                .small_button("В ui/")
+                                .add(crate::editor::widgets::mini("В ui/"))
                                 .on_hover_text(
                                     "Файл и его стили и темы переедут в ui/ \
                                      (занятые имена получат номер)",
@@ -276,7 +276,7 @@ impl UiScreens {
         };
         row(ui, "Название", &mut |ui| {
             let r = ui.add(
-                egui::TextEdit::singleline(name)
+                crate::editor::widgets::line(name)
                     .id(egui::Id::unique("ui-create-name"))
                     .hint_text("menu")
                     .desired_width(FIELD),
@@ -292,7 +292,7 @@ impl UiScreens {
                 } else {
                     format!("ui/{}/", folder.trim().trim_matches(['/', '\\']))
                 };
-                egui::ComboBox::from_id_salt("ui-create-folder-list")
+                crate::editor::widgets::combo("ui-create-folder-list")
                     .width(FIELD)
                     .selected_text(shown)
                     .show_ui(ui, |ui| {
@@ -325,7 +325,7 @@ impl UiScreens {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("ui/").color(TEXT_DIM));
                         ui.add(
-                            egui::TextEdit::singleline(folder)
+                            crate::editor::widgets::line(folder)
                                 .id(egui::Id::unique("ui-create-folder"))
                                 .hint_text("menu, hud, menu/settings…")
                                 .desired_width(FIELD - 30.0),
@@ -437,7 +437,7 @@ impl UiScreens {
         );
         ui.horizontal(|ui| {
             let r = ui.add(
-                egui::TextEdit::singleline(typed)
+                crate::editor::widgets::line(typed)
                     .id(egui::Id::unique("ui-import-path"))
                     .desired_width(400.0),
             );

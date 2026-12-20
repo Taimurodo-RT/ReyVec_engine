@@ -190,6 +190,13 @@ fn tool_button(
     resp.clicked()
 }
 
+/// Подпись перед кнопкой привязки, с промежутками по сторонам.
+fn snap_label(ui: &mut Ui, text: &str) {
+    ui.add_space(GAP_S);
+    ui.label(egui::RichText::new(text).size(FONT_SMALL).color(MUTED));
+    ui.add_space(GAP_S);
+}
+
 /// Кнопка с подписью и выпадающим списком шагов привязки.
 fn snap_button(ui: &mut Ui, on: &mut bool, step: &mut f64, steps: &[f64], unit: &str, hint: &str) {
     let text = format!("{}{unit}", fmt_step(*step));
@@ -272,7 +279,7 @@ impl Viewport {
                 self.local = !self.local;
             }
             ui.add(egui::Separator::default().vertical().spacing(GAP_L));
-            ui.label(egui::RichText::new("сетка").size(FONT_SMALL).color(MUTED));
+            snap_label(ui, "сетка");
             let s = &mut self.snap;
             snap_button(
                 ui,
@@ -282,7 +289,7 @@ impl Viewport {
                 "",
                 "Привязка места к сетке, шаг в единицах сцены",
             );
-            ui.label(egui::RichText::new("угол").size(FONT_SMALL).color(MUTED));
+            snap_label(ui, "угол");
             snap_button(
                 ui,
                 &mut s.angle_on,
@@ -291,7 +298,7 @@ impl Viewport {
                 "°",
                 "Привязка поворота",
             );
-            ui.label(egui::RichText::new("размер").size(FONT_SMALL).color(MUTED));
+            snap_label(ui, "размер");
             snap_button(
                 ui,
                 &mut s.scale_on,

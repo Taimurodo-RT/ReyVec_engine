@@ -199,7 +199,7 @@ impl Explorer {
                 .max_height(520.0)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
-                    egui::CollapsingHeader::new(format!("Одинаковые файлы: {}", r.same.len()))
+                    crate::editor::widgets::fold(format!("Одинаковые файлы: {}", r.same.len()))
                         .default_open(!r.same.is_empty())
                         .show(ui, |ui| {
                             if r.same.is_empty() {
@@ -225,14 +225,14 @@ impl Explorer {
                                 ui.add_space(GAP_M);
                             }
                         });
-                    egui::CollapsingHeader::new("Самые тяжёлые").show(ui, |ui| {
+                    crate::editor::widgets::fold("Самые тяжёлые").show(ui, |ui| {
                         for e in &r.heavy {
                             let rel = self.rel(&e.path).unwrap_or_default();
                             row(ui, e, &mut show, rel);
                         }
                     });
                     if !r.bad_video.is_empty() {
-                        egui::CollapsingHeader::new(format!(
+                        crate::editor::widgets::fold(format!(
                             "Ролики, которые игра не покажет: {}",
                             r.bad_video.len()
                         ))
@@ -246,7 +246,7 @@ impl Explorer {
                         });
                     }
                     let unused_size: u64 = r.unused.iter().map(|e| e.size).sum();
-                    egui::CollapsingHeader::new(format!(
+                    crate::editor::widgets::fold(format!(
                         "Не используются нигде: {} ({})",
                         r.unused.len(),
                         size_text(unused_size)

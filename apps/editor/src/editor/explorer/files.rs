@@ -208,7 +208,7 @@ impl Explorer {
         let mut over = ui.new_child(egui::UiBuilder::new().max_rect(*rect));
         let edit = over.put(
             *rect,
-            egui::TextEdit::singleline(text)
+            crate::editor::widgets::line(text)
                 .id(id)
                 .font(FontId::proportional(FONT_SMALL + 1.0))
                 .margin(Margin::symmetric(4, 1)),
