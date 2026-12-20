@@ -24,6 +24,7 @@ pub use reyvec_video as video;
 mod gamepad;
 mod lab;
 pub use lab::Lab;
+mod desktop;
 mod logging;
 mod panel;
 mod rui_demo;

@@ -9,6 +9,8 @@ pub use crate::controls::{Controls, Input, MouseKey, Wheel, controls_path};
 /// Отладочный показ физики и логики (9.19): что нарисовать и как. Сам показ дают
 /// `reyvec_scene::SceneWorld::debug_view` и `reyvec_scene::space_physics::SpacePhysics::debug_view`.
 pub use crate::debug_view::{DebugFrame, color as debug_color, draw as draw_debug_view};
+/// Окно сценария — на другой рабочий стол Windows (`REYVEC_DESKTOP`).
+pub use crate::desktop::send_away as send_to_desktop;
 /// Игра (Д.3в): мир сцен у программы. Графика игру не видит (Д.7г, Д.7в): файлы сцен,
 /// взрыв, человечек и мир к кадру (`GameHost::feed`) идут через `GameHost`.
 pub use crate::game_host::GameHost;

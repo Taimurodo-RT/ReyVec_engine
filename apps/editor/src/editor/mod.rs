@@ -1073,6 +1073,9 @@ impl Editor {
                 .create_window(attributes)
                 .map_err(|e| AppError::Window(e.to_string()))?,
         );
+        if self.scenario.is_some() {
+            reyvec_app::for_editor::send_to_desktop(&window);
+        }
         let size = window.inner_size();
         let files = reyvec_gpu::UserFiles {
             scene: self.doc.as_ref().map(|d| d.text().into()),
