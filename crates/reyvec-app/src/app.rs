@@ -938,7 +938,7 @@ impl App {
         // Геймпад: в игру, только пока открыта сцена с героем и не открыто меню.
         let in_file = renderer.scene() == DemoScene::File;
         let playing = in_file && !self.game_ui.menu_open() && !self.rui_demo.shown();
-        let talk_pause = self.config.talk_pauses_world && talking(&self.game);
+        let talk_pause = self.config.talk_pauses_world && talk_waits(&self.game);
         let world_paused = self.game_ui.menu_open()
             || self.rui_demo.main_menu_shown()
             || self.rui_demo.modal_open()
@@ -2173,11 +2173,11 @@ struct HeroTrace {
     said: Option<std::time::Instant>,
 }
 
-/// Идёт разговор сюжета сцены (герой стоит, клавиши у окна диалога).
-fn talking(game: &crate::GameHost) -> bool {
+/// Разговор сюжета сцены ждёт игрока (герой стоит, клавиши у окна диалога).
+fn talk_waits(game: &crate::GameHost) -> bool {
     game.logic()
         .and_then(|l| l.story())
-        .is_some_and(|s| reyvec_script::talking(&s))
+        .is_some_and(|s| reyvec_script::talk_waits(&s))
 }
 
 /// Папка проекта игры: где лежит `project.ron` над сценой `current`; без файла проекта —
