@@ -177,9 +177,15 @@ fn keys(s: &str) -> Result<Vec<Input>, String> {
     s.split('+')
         .map(|k| {
             let k = k.trim();
-            // Esc назначить в меню нельзя, поэтому среди его имён её нет.
-            if k.eq_ignore_ascii_case("esc") {
-                return Ok(Input::Key(KeyCode::Escape));
+            // Служебные клавиши в меню не назначить, поэтому среди его имён их нет.
+            for (name, code) in [
+                ("esc", KeyCode::Escape),
+                ("f5", KeyCode::F5),
+                ("f9", KeyCode::F9),
+            ] {
+                if k.eq_ignore_ascii_case(name) {
+                    return Ok(Input::Key(code));
+                }
             }
             parse_scene_key(k).ok_or(format!(
                 "нет клавиши «{k}»: имена как в меню управления, например D, Пробел, Esc"
@@ -884,6 +890,7 @@ mod tests {
         for (text, what) in [
             ("ждать 1\nпрыгнуть", "строка 2: не знаю шага «прыгнуть»"),
             ("держать Ы 1", "нет клавиши «Ы»"),
+            ("клавиша F7", "нет клавиши «F7»"),
             ("держать D", "держать D 1.5"),
             ("герой рост > 2", "герой x > 4"),
             ("снимок ../x", "не годится"),

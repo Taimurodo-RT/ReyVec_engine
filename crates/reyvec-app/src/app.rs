@@ -2457,6 +2457,13 @@ impl App {
         for act in acts {
             let device_id = winit::event::DeviceId::dummy();
             let event = match act {
+                // Сохранить и загрузить: в окне эти клавиши идут мимо управления игрой.
+                Act::Key(Input::Key(code @ (KeyCode::F5 | KeyCode::F9)), down) => {
+                    if down {
+                        self.save_or_load(code == KeyCode::F5);
+                    }
+                    continue;
+                }
                 Act::Key(input, down) => {
                     if !self.game_input(input, down, false, false) && down {
                         scenario.ignored(input);
