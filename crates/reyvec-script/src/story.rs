@@ -128,6 +128,13 @@ impl StoryHost {
         self.live.is_some() || self.talk.as_ref().is_some_and(|t| !t.ended())
     }
 
+    /// Разговор ждёт игрока: реплика или пауза на экране, ответа ещё нет. Только на это
+    /// время игра вправе остановить мир (`talk_pauses_world`): ответ забирает и следующую
+    /// реплику ставит шаг логики, а на паузе шагов нет.
+    pub fn waits(&self) -> bool {
+        self.busy() && self.screen.is_some() && self.answer.is_none() && self.typed.is_none()
+    }
+
     /// Начать живой разговор (Рч.2) с первой репликой персонажа. `false` — уже идёт другой.
     pub fn talk_live(&mut self, live: Box<dyn LiveTalk>, first: Shown) -> bool {
         if self.busy() {
@@ -326,6 +333,11 @@ impl StoryHost {
 /// Идёт ли разговор (для игры: герой стоит, клавиши — окну диалога).
 pub fn talking(s: &SharedStory) -> bool {
     lock(s).busy()
+}
+
+/// Разговор ждёт игрока ([`StoryHost::waits`]): мир можно остановить.
+pub fn talk_waits(s: &SharedStory) -> bool {
+    lock(s).waits()
 }
 
 /// Общий сюжет: скрипты и игра держат одну и ту же копию.
@@ -811,6 +823,31 @@ mod tests {
             Some(Screen::Line(s)) => (s.text.clone(), s.choices.len()),
             other => panic!("на экране {other:?}"),
         }
+    }
+
+    /// Мир стоит, пока разговор ждёт игрока (Дм.8д): после ответа он делает шаг, иначе
+    /// разговор навсегда застрял бы на первой реплике.
+    #[test]
+    fn a_talk_that_pauses_the_world_still_goes_to_the_end() {
+        let (_s, host) = scripts();
+        let mut h = lock(&host);
+        assert!(h.talk("kuznec.privet").unwrap());
+        let mut steps = 0;
+        for _ in 0..50 {
+            if !h.waits() {
+                // Мир идёт.
+                h.advance(0.016);
+                steps += 1;
+            } else if h.answer.is_none() {
+                // Мир стоит, игрок читает и отвечает.
+                h.answer = Some(match &h.screen {
+                    Some(Screen::Line(s)) if !s.choices.is_empty() => Answer::Choose(0),
+                    _ => Answer::Next,
+                });
+            }
+        }
+        assert!(!h.busy(), "разговор застрял: {:?}", h.screen);
+        assert!(steps > 5, "после разговора мир снова идёт: {steps}");
     }
 
     /// Окно диалога (Сю.7): реплика ждёт «дальше», варианты — выбор, событие

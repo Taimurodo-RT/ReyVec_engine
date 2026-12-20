@@ -393,6 +393,20 @@ impl CodeEditor {
         }
     }
 
+    /// Скрипт экрана: лежит в папке `ui` проекта.
+    fn of_screen(&self) -> bool {
+        self.project
+            .as_deref()
+            .and_then(|p| self.path.strip_prefix(p).ok())
+            .is_some_and(|rel| rel.starts_with("ui"))
+    }
+
+    /// Что не так в файле — для тестов других частей редактора.
+    #[cfg(test)]
+    pub(crate) fn problem_text(&self) -> Option<&str> {
+        self.problem.as_ref().map(|p| p.text.as_str())
+    }
+
     /// Проверить код, если его поменяли и печатать перестали.
     fn recheck(&mut self, now: f64) {
         if self.checked.as_deref() == Some(self.text.as_str()) {
@@ -405,7 +419,12 @@ impl CodeEditor {
             self.recheck_nodes();
             return;
         }
-        self.problem = luau_text::check(&self.lua, &self.name(), &self.text).map(|mut p| {
+        let check = if self.of_screen() {
+            luau_text::check_screen
+        } else {
+            luau_text::check
+        };
+        self.problem = check(&self.lua, &self.name(), &self.text).map(|mut p| {
             p.text = luau_text::russian(&p.text);
             p
         });

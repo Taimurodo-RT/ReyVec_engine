@@ -679,7 +679,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Вз.6: звук нажатия — в «Логика» → «Звук», звук наведения — в «Состояния».
+    /// Вз.6: звук нажатия — в «Поведение» → «Звук», звук наведения — в «Состояния».
     #[test]
     fn press_and_hover_sounds_are_set_with_the_mouse() {
         let dir = std::env::temp_dir().join(format!("reyvec-vz6-{}", std::process::id()));
@@ -700,7 +700,7 @@ mod tests {
         let read = || std::fs::read_to_string(&file).unwrap();
         bot.add_block("Кнопка");
         bot.settle();
-        bot.ui_tab("Логика");
+        bot.ui_tab("Поведение");
         bot.settle();
         bot.choose("Без звука", "assets/sounds/klik.ogg");
         bot.settle();

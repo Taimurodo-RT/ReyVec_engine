@@ -159,8 +159,8 @@ pub(crate) struct Problem {
 /// Проверить скрипт: Luau переводит его в байт-код (без запуска); ещё нужна функция
 /// `update` — её зовёт движок.
 pub(crate) fn check(lua: &mlua::Lua, name: &str, text: &str) -> Option<Problem> {
-    if let Err(e) = lua.load(text).set_name(format!("={name}")).into_function() {
-        return Some(problem_of(name, &e.to_string()));
+    if let Some(p) = check_screen(lua, name, text) {
+        return Some(p);
     }
     if !has_update(text) {
         return Some(Problem {
@@ -169,6 +169,15 @@ pub(crate) fn check(lua: &mlua::Lua, name: &str, text: &str) -> Option<Problem> 
         });
     }
     None
+}
+
+/// Проверить скрипт экрана: `update` ему не нужна, его функции зовут кнопки.
+pub(crate) fn check_screen(lua: &mlua::Lua, name: &str, text: &str) -> Option<Problem> {
+    lua.load(text)
+        .set_name(format!("={name}"))
+        .into_function()
+        .err()
+        .map(|e| problem_of(name, &e.to_string()))
 }
 
 /// Из сообщения Luau «имя:12: что не так» достать строку и текст.

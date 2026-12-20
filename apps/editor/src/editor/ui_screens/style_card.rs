@@ -259,6 +259,16 @@ impl<'a> Card<'a> {
         }
     }
 
+    /// Длинная подпись («При нажатии», «Направление») — мельче, чтобы влезла целиком.
+    fn label_text(text: &str) -> RichText {
+        let t = RichText::new(text).color(MUTED);
+        if text.chars().count() > 10 {
+            t.size(FONT_SMALL)
+        } else {
+            t
+        }
+    }
+
     /// Подпись, как [`Self::label`], с подсказкой при наведении.
     pub(super) fn label_tip(ui: &mut Ui, text: &str, tip: &str) {
         ui.allocate_ui_with_layout(
@@ -266,7 +276,7 @@ impl<'a> Card<'a> {
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
                 ui.set_min_width(LABEL_W);
-                ui.add(egui::Label::new(RichText::new(text).color(MUTED)).truncate())
+                ui.add(egui::Label::new(Self::label_text(text)).truncate())
                     .on_hover_text(tip);
             },
         );
@@ -279,7 +289,7 @@ impl<'a> Card<'a> {
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
                 ui.set_min_width(LABEL_W);
-                ui.add(egui::Label::new(RichText::new(text).color(MUTED)).truncate());
+                ui.add(egui::Label::new(Self::label_text(text)).truncate());
             },
         );
     }
@@ -1064,7 +1074,7 @@ impl UiScreens {
                             let (_, pick) = open.icon_pick.get_or_insert_with(|| {
                                 (path.clone(), quick::IconPick::new(&now, Some(ui_dir)))
                             });
-                            crate::editor::icon_pick::search_field(ui, pick, false);
+                            crate::editor::icon_pick::search_field(ui, pick, arrow.clicked());
                             if crate::editor::icon_pick::icon_grid(ui, pick) {
                                 let t = pick.name().to_owned();
                                 card.edits
@@ -1248,7 +1258,7 @@ impl UiScreens {
         if !table && let Some(b) = block.as_ref() {
             let args = reyvec_ui::edit::block_args(&src, el.pos.line, el.pos.column);
             card.values_section(ui, &mut open.typing_arg, &path, &b.kind, &args, &found);
-            // Поведение (СВ.2) — во вкладке «Логика» (И1).
+            // Поведение (СВ.2) — во вкладке «Поведение» (И1).
             // Цвета темы (СВ.5): свой тон и свои переменные.
             card.theme_section(ui, &mut open.typing_arg, &path, &own_mods);
             // Показ и повтор (СВ.6): if и for вокруг блока.
@@ -2923,7 +2933,7 @@ mod tests {
         bot.add_block("Кнопка");
         bot.settle();
         bot.click("▾");
-        bot.click("Поиск значка");
+        // Курсор уже в поиске: печатают сразу.
         bot.type_only("heart");
         // «heart» — и значение поля поиска: щёлкаем по кнопке-значку.
         let icon = bot
