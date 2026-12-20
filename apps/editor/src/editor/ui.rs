@@ -499,7 +499,7 @@ pub(crate) struct EditorUi {
     story: super::story_ui::StoryUi,
     /// Вкладка «Данные» (Д.1).
     data: super::data_ui::DataUi,
-    /// «Сборка» (Сб.1): настройки проекта, проверка и выпуск.
+    /// «Сборка» (Вп.1): настройки проекта, проверка и выпуск.
     build: super::build_ui::BuildUi,
     /// «Речь» (Рч.3): мастерская диалоговой системы.
     speech: super::speech_ui::SpeechUi,
