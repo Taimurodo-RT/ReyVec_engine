@@ -23,8 +23,9 @@ use super::doc::{Change, Edit};
 use super::explorer::Explorer;
 use super::geom;
 use super::layout::{
-    ASSETS_WORKSPACE, DATA_WORKSPACE, LOGIC_WORKSPACE, SHAPES_WORKSPACE, SPEECH_WORKSPACE,
-    START_WORKSPACE, STORY_WORKSPACE, Side, Tab, UI_WORKSPACE, WORKSPACES, Workspace,
+    ASSETS_WORKSPACE, BUILD_WORKSPACE, DATA_WORKSPACE, LOGIC_WORKSPACE, SHAPES_WORKSPACE,
+    SPEECH_WORKSPACE, START_WORKSPACE, STORY_WORKSPACE, Side, Tab, UI_WORKSPACE, WORKSPACES,
+    Workspace,
 };
 use super::link::{self, At, Link, Nav, Opens, Spot};
 use super::logic_ui::pages::{self, Page};
@@ -71,7 +72,8 @@ pub(crate) enum PlayState {
 const NAV_ICON: f32 = 22.0;
 /// Высота полосы страниц «Логики» (ЛК.1).
 const PAGE_BAR: f32 = 32.0;
-const TOOLS: [&str; 4] = [
+const TOOLS: [&str; 5] = [
+    BUILD_WORKSPACE,
     STORY_WORKSPACE,
     DATA_WORKSPACE,
     SPEECH_WORKSPACE,
@@ -497,6 +499,8 @@ pub(crate) struct EditorUi {
     story: super::story_ui::StoryUi,
     /// Вкладка «Данные» (Д.1).
     data: super::data_ui::DataUi,
+    /// «Сборка» (Сб.1): настройки проекта, проверка и выпуск.
+    build: super::build_ui::BuildUi,
     /// «Речь» (Рч.3): мастерская диалоговой системы.
     speech: super::speech_ui::SpeechUi,
     /// Пространство «Интерфейс»: экраны игры из папки ui/ (И.5а).
@@ -570,6 +574,7 @@ impl EditorUi {
             level_now: None,
             story: super::story_ui::StoryUi::default(),
             data: super::data_ui::DataUi::default(),
+            build: super::build_ui::BuildUi::default(),
             speech: super::speech_ui::SpeechUi::default(),
             screens: super::ui_screens::UiScreens::default(),
             icon_library: Default::default(),
@@ -588,6 +593,7 @@ impl EditorUi {
     /// строка здесь и имя в [`TOOLS`].
     pub(crate) fn tool_mut(&mut self, name: &str) -> Option<&mut dyn tab::Tool> {
         match name {
+            BUILD_WORKSPACE => Some(&mut self.build),
             STORY_WORKSPACE => Some(&mut self.story),
             DATA_WORKSPACE => Some(&mut self.data),
             SPEECH_WORKSPACE => Some(&mut self.speech),
@@ -598,6 +604,7 @@ impl EditorUi {
 
     fn tool(&self, name: &str) -> Option<&dyn tab::Tool> {
         match name {
+            BUILD_WORKSPACE => Some(&self.build),
             STORY_WORKSPACE => Some(&self.story),
             DATA_WORKSPACE => Some(&self.data),
             SPEECH_WORKSPACE => Some(&self.speech),
@@ -3792,6 +3799,7 @@ mod tests {
                 || space.name == STORY_WORKSPACE
                 || space.name == DATA_WORKSPACE
                 || space.name == SPEECH_WORKSPACE
+                || space.name == BUILD_WORKSPACE
                 || space.name == SHAPES_WORKSPACE
             {
                 // Во «Ассетах» — проводник вместо сцены, в «Сюжете» — заметки сюжета
@@ -5494,7 +5502,7 @@ mod tests {
                     ui.story.preview_sheet();
                 }
             }
-            if WORKSPACES[ws].name == "Сборка" {
+            if WORKSPACES[ws].name == BUILD_WORKSPACE {
                 // Сборка: профайлер справа; и он же внизу «Мира» в отдельной картинке ниже.
                 ui.frames = (0..FRAME_HISTORY)
                     .map(|i| 3.0 + (i as f32 * 0.21).sin() + if i % 37 == 0 { 3.5 } else { 0.0 })

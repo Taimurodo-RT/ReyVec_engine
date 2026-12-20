@@ -179,20 +179,19 @@ pub(crate) const WORKSPACES: &[Workspace] = &[
         // вкладке «Отладчик экрана».
         bottom: &[Tab::UiDebug, Tab::Console],
     },
+    // «Сборка» (Сб.1, `build_ui.rs`) тоже на всё место: слева категории настроек и кнопки
+    // «Проверить» и «Собрать», справа — настройки категории.
     Workspace {
-        name: "Сборка",
-        hint: "Проверка и выпуск: замеры, настройки игры, сборка для игроков",
-        left: &[soon(
-            "Настройки игры",
-            "Название, значок, первая сцена, языки, качество графики по умолчанию.",
-        )],
-        right: &[Tab::Profiler],
-        bottom: &[
-            Tab::Console,
-            soon("Выпуск", "Сборка игры для Windows в папку или установщик."),
-        ],
+        name: BUILD_WORKSPACE,
+        hint: "Настройки проекта, проверка и сборка игры для игроков",
+        left: &[],
+        right: &[],
+        bottom: &[Tab::Console],
     },
 ];
+
+/// Имя пространства «Сборка».
+pub(crate) const BUILD_WORKSPACE: &str = "Сборка";
 
 /// Имя пространства «Сюжет».
 pub(crate) const STORY_WORKSPACE: &str = "Сюжет";
@@ -225,9 +224,11 @@ mod tests {
     #[test]
     fn every_workspace_has_tabs_everywhere() {
         assert!(!WORKSPACES.is_empty());
-        // «Сюжет», «Данные», «Речь» и проводник «Ассетов» рисуют себя сами, без общих панелей.
+        // «Сюжет», «Данные», «Речь», «Сборка» и проводник «Ассетов» рисуют себя сами, без
+        // общих панелей.
         for w in WORKSPACES.iter().filter(|w| {
             ![
+                BUILD_WORKSPACE,
                 STORY_WORKSPACE,
                 DATA_WORKSPACE,
                 SPEECH_WORKSPACE,

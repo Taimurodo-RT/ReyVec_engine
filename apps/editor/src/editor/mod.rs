@@ -18,6 +18,7 @@
 mod arrange;
 mod assets;
 mod backup;
+mod build_ui;
 mod clay_edit;
 mod code;
 mod code_book;
