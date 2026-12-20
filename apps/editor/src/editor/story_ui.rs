@@ -309,6 +309,8 @@ pub(crate) struct StoryUi {
     script: bool,
     /// Скрипты проекта (Сю.8): где имена сюжета используются в коде.
     scripts: Vec<Script>,
+    /// Сцены проекта (`.rscene`): какие предметы уровней запускают разговоры.
+    scenes: Vec<Script>,
     /// Когда скрипты перечитаны.
     scripts_at: f64,
     /// Открытое окно переименования.
@@ -437,6 +439,7 @@ impl Default for StoryUi {
             player: Player::default(),
             script: false,
             scripts: Vec::new(),
+            scenes: Vec::new(),
             scripts_at: f64::NEG_INFINITY,
             data: reyvec_data::Data::default(),
             data_at: f64::NEG_INFINITY,
@@ -766,11 +769,14 @@ impl StoryUi {
     }
 
     fn reload_scripts(&mut self, now: f64) {
-        self.scripts = self
+        let files = self
             .loaded_for
             .as_deref()
             .map(story_refs::project_scripts)
             .unwrap_or_default();
+        (self.scripts, self.scenes) = files
+            .into_iter()
+            .partition(|(path, _)| story_refs::is_luau(path));
         self.scripts_at = now;
         if self.side == Side::Schema || self.schema_big || (self.wide != Wide::Off) {
             self.refresh_levels();

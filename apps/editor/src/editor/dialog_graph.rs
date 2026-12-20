@@ -2403,20 +2403,52 @@ fn arrange(d: &Dialog, rects: &HashMap<String, Rect>) -> HashMap<String, (f32, f
         .enumerate()
         .map(|(i, n)| (n.id(), i))
         .collect();
-    let mut depth: Vec<Option<usize>> = vec![None; d.nodes.len()];
-    let mut queue = std::collections::VecDeque::new();
-    if let Some(&s) = d.start_node().and_then(|s| index.get(s)) {
-        depth[s] = Some(0);
-        queue.push_back(s);
-    }
-    while let Some(i) = queue.pop_front() {
+    // Столбец — самый длинный путь от начала без возвратов назад: конец разговора стоит
+    // правее всех реплик перед ним, стрелки идут слева направо. Возвраты (стрелка на
+    // карточку, через которую уже прошли) в счёт не идут, иначе столбцы росли бы без конца.
+    let next = |i: usize| -> Vec<usize> {
         let n = &d.nodes[i];
-        for p in ports(n) {
-            if let Some(&j) = index.get(target(n, p))
-                && depth[j].is_none()
-            {
-                depth[j] = Some(depth[i].unwrap_or(0) + 1);
-                queue.push_back(j);
+        ports(n)
+            .into_iter()
+            .filter_map(|p| index.get(target(n, p)).copied())
+            .collect()
+    };
+    let mut order = Vec::new();
+    let mut state = vec![0u8; d.nodes.len()]; // 0 не был, 1 на пути, 2 пройден
+    let mut back = std::collections::HashSet::new();
+    if let Some(&s) = d.start_node().and_then(|s| index.get(s)) {
+        let mut stack = vec![(s, 0usize)];
+        state[s] = 1;
+        while let Some(&mut (i, ref mut k)) = stack.last_mut() {
+            let outs = next(i);
+            if let Some(&j) = outs.get(*k) {
+                *k += 1;
+                match state[j] {
+                    0 => {
+                        state[j] = 1;
+                        stack.push((j, 0));
+                    }
+                    1 => {
+                        back.insert((i, j));
+                    }
+                    _ => {}
+                }
+            } else {
+                state[i] = 2;
+                order.push(i);
+                stack.pop();
+            }
+        }
+    }
+    let mut depth: Vec<Option<usize>> = vec![None; d.nodes.len()];
+    if let Some(&first) = order.last() {
+        depth[first] = Some(0);
+    }
+    for &i in order.iter().rev() {
+        let Some(di) = depth[i] else { continue };
+        for j in next(i) {
+            if !back.contains(&(i, j)) && depth[j].is_none_or(|dj| dj < di + 1) {
+                depth[j] = Some(di + 1);
             }
         }
     }
@@ -2426,14 +2458,21 @@ fn arrange(d: &Dialog, rects: &HashMap<String, Rect>) -> HashMap<String, (f32, f
         columns[dep.unwrap_or(last)].push(i);
     }
     let height = |n: &Node| {
-        rects.get(n.id()).map_or_else(
-            || match n {
-                Node::Line { choices, .. } => 170.0 + 56.0 * choices.len() as f32,
-                _ => 110.0,
-            },
-            |r| r.height(),
-        )
+        rects
+            .get(n.id())
+            .map_or_else(|| card_height(n), |r| r.height())
     };
+    // По высоте карточка встаёт напротив тех, кто к ней ведёт (середина между ними): цепочка
+    // реплик идёт ровной строкой, а длинная стрелка из ветки не режет её карточки.
+    let mut into: Vec<Vec<usize>> = vec![Vec::new(); d.nodes.len()];
+    for i in 0..d.nodes.len() {
+        for j in next(i) {
+            if !back.contains(&(i, j)) {
+                into[j].push(i);
+            }
+        }
+    }
+    let mut middle: Vec<Option<f32>> = vec![None; d.nodes.len()];
     let mut out = HashMap::new();
     for (c, col) in columns.iter().enumerate() {
         let total: f32 = col
@@ -2441,14 +2480,45 @@ fn arrange(d: &Dialog, rects: &HashMap<String, Rect>) -> HashMap<String, (f32, f
             .map(|&i| height(&d.nodes[i]) + ROW_GAP)
             .sum::<f32>()
             - ROW_GAP;
-        let mut y = -total / 2.0;
-        for &i in col {
+        // Желаемая середина: по ведущим слева, без них — как раньше, столбец по центру.
+        let mut stacked = -total / 2.0;
+        let mut want: Vec<(f32, usize)> = col
+            .iter()
+            .map(|&i| {
+                let h = height(&d.nodes[i]);
+                let own = stacked + h / 2.0;
+                stacked += h + ROW_GAP;
+                let from: Vec<f32> = into[i].iter().filter_map(|&p| middle[p]).collect();
+                let y = if c == 0 || from.is_empty() {
+                    own
+                } else {
+                    from.iter().sum::<f32>() / from.len() as f32
+                };
+                (y, i)
+            })
+            .collect();
+        want.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut floor = f32::MIN;
+        for (y, i) in want {
             let n = &d.nodes[i];
-            out.insert(n.id().to_string(), (c as f32 * COLUMN, y.round()));
-            y += height(n) + ROW_GAP;
+            let h = height(n);
+            let top = (y - h / 2.0).max(floor);
+            middle[i] = Some(top + h / 2.0);
+            floor = top + h + ROW_GAP;
+            out.insert(n.id().to_string(), (c as f32 * COLUMN, top.round()));
         }
     }
     out
+}
+
+/// Высота карточки, пока её не нарисовали (свёрнутые «Настройки», масштаб 1). Мерено по
+/// снимку редактора: реплика 248, «Переменная» 198, «Развилка» 167.
+fn card_height(n: &Node) -> f32 {
+    match n {
+        Node::Line { choices, .. } => 250.0 + 56.0 * choices.len() as f32,
+        Node::Set { changes, .. } => 160.0 + 40.0 * changes.len() as f32,
+        _ => 170.0,
+    }
 }
 
 /// Подпись шага правки полей: «правка «hello»» — карточка, которую поменяли.
@@ -2519,6 +2589,46 @@ mod tests {
             v.sort_by(|a, b| a.0.cmp(b.0));
             println!("{}: {v:?}", d.id);
         }
+    }
+
+    /// Карточки диалогов демо не лежат друг на друге (раньше у лесника «snova» закрывала
+    /// «zapomnit»).
+    #[test]
+    fn demo_dialog_cards_do_not_overlap() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../games/demo/story");
+        let (s, problems) = Story::load_dir(&dir);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(!s.dialogs.is_empty());
+        for d in s.dialogs.values() {
+            let rect = |n: &Node| {
+                let (x, y) = node_at(n);
+                Rect::from_min_size(egui::pos2(x, y), egui::vec2(LINE_W, card_height(n)))
+            };
+            for (i, a) in d.nodes.iter().enumerate() {
+                for b in &d.nodes[i + 1..] {
+                    assert!(
+                        !rect(a).intersects(rect(b)),
+                        "{}: «{}» и «{}» лежат друг на друге",
+                        d.id,
+                        a.id(),
+                        b.id()
+                    );
+                }
+            }
+        }
+    }
+
+    /// Конец разговора — правее всех реплик перед ним (раньше «Разложить» ставила его
+    /// по кратчайшему пути во второй столбец, и стрелка шла назад через всю схему).
+    #[test]
+    fn arrange_puts_the_end_after_the_longest_branch() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../games/demo/story");
+        let (s, _) = Story::load_dir(&dir);
+        let d = &s.dialogs["lesnik.vstrecha"];
+        let place = arrange(d, &HashMap::new());
+        let right = place.values().map(|p| p.0).fold(f32::MIN, f32::max);
+        assert_eq!(place["konec"].0, right, "{place:?}");
+        assert!(place["konec"].0 > place["berezhis"].0);
     }
 
     #[test]
