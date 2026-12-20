@@ -163,6 +163,43 @@ use ui::{Action, EditorUi, Info, PlayState};
 
 /// Как часто пересчитывать счётчик кадров.
 const STATS_INTERVAL: Duration = Duration::from_millis(500);
+/// Покой: ничего не меняется (правка, руки не трогают мышь и клавиши, нет анимаций), и
+/// кадр рисуется раз в этот срок, а не 144 раза в секунду. Раньше «Мир» держал видеокарту
+/// занятой целиком: сцена перерисовывалась каждый кадр, хотя кадр тот же.
+const IDLE_STEP: Duration = Duration::from_millis(250);
+/// Столько после последнего касания мыши или клавиш кадры ещё идут подряд.
+const AWAKE_AFTER_INPUT: Duration = Duration::from_millis(1500);
+
+/// Что держит кадры подряд. Всё прочее ждёт касания или шага покоя [`IDLE_STEP`].
+#[derive(Clone, Copy, Debug, Default)]
+struct Awake {
+    /// Игра или симуляция идут.
+    playing: bool,
+    /// Сценарий водит редактор: ему нужны кадры подряд.
+    scenario: bool,
+    /// Экран игры на холсте живёт сам (живой фон, эффекты букв).
+    live_screen: bool,
+    /// egui просит кадр раньше шага покоя (анимация, подсказка, мигающий курсор).
+    egui_soon: bool,
+    /// С последнего касания прошло меньше [`AWAKE_AFTER_INPUT`].
+    touched: bool,
+    /// Первые кадры: окно раскладывается, камера встаёт.
+    starting: bool,
+}
+
+impl Awake {
+    fn keeps_drawing(self) -> bool {
+        let Awake {
+            playing,
+            scenario,
+            live_screen,
+            egui_soon,
+            touched,
+            starting,
+        } = self;
+        playing || scenario || live_screen || egui_soon || touched || starting
+    }
+}
 /// Сколько висит надпись о переходе на другой уровень в «Симуляции».
 const TRAVEL_NOTE: Duration = Duration::from_secs(4);
 /// Во сколько раз приближает один щелчок колеса мыши.
@@ -316,6 +353,10 @@ pub fn run_editor(config: EditorConfig) -> Result<EditorExit, AppError> {
         anim: AnimClock::default(),
         frames: 0,
         stats_at: Instant::now(),
+        last_input: Instant::now(),
+        last_frame: Instant::now(),
+        awake: true,
+        automated,
         stats_frames: 0,
         fps: 0.0,
         frame_ms: 0.0,
@@ -444,6 +485,14 @@ struct Editor {
     anim: AnimClock,
     frames: u64,
     stats_at: Instant,
+    /// Последнее касание мыши или клавиш (покой, [`IDLE_STEP`]).
+    last_input: Instant,
+    /// Начало последнего кадра (шаг покоя считается от него).
+    last_frame: Instant,
+    /// Кадры идут подряд; `false` — покой, кадр раз в [`IDLE_STEP`].
+    awake: bool,
+    /// Снимок, сценарий, обход вкладок, предел кадров: покоя нет.
+    automated: bool,
     stats_frames: u32,
     fps: f64,
     frame_ms: f64,
@@ -1786,6 +1835,7 @@ impl Editor {
         if self.closing {
             return;
         }
+        self.last_frame = Instant::now();
         self.sync_side();
         if self.levels_at.elapsed() > LEVELS_EVERY {
             self.refresh_levels();
@@ -1975,6 +2025,7 @@ impl Editor {
             maximized: window.is_maximized(),
             frameless: self.config.frameless,
             fps: self.fps,
+            idle: !self.awake,
             frame_ms: self.frame_ms,
             gpu_ms: self.gpu_ms,
             adapter: &self.adapter,
@@ -2129,6 +2180,10 @@ impl Editor {
                 zoom_scene(renderer, window, Some(at), steps);
             }
         }
+        let egui_soon = out
+            .viewport_output
+            .get(&egui::ViewportId::ROOT)
+            .is_none_or(|v| v.repaint_delay < IDLE_STEP);
         state.handle_platform_output(window, out.platform_output);
         let primitives = self.egui_ctx.tessellate(out.shapes, out.pixels_per_point);
         let ui_frame = UiFrame {
@@ -2282,7 +2337,16 @@ impl Editor {
             Ok(FrameStatus::Skipped) => {}
             Err(e) => return self.fail(event_loop, e.into()),
         }
-        if !self.minimized {
+        self.awake = Awake {
+            playing: self.play != PlayState::Edit || self.simulating,
+            scenario: self.automated || self.scenario.is_some(),
+            live_screen: self.game_ui_shown,
+            egui_soon,
+            touched: self.last_input.elapsed() < AWAKE_AFTER_INPUT,
+            starting: !self.centered || self.start.elapsed() < Duration::from_secs(3),
+        }
+        .keeps_drawing();
+        if !self.minimized && self.awake {
             window.request_redraw();
         }
     }
@@ -2378,6 +2442,14 @@ impl ApplicationHandler for Editor {
             },
             e => e,
         };
+        if !matches!(event, WindowEvent::RedrawRequested) {
+            // Касание будит покой: кадры снова идут подряд.
+            self.last_input = Instant::now();
+            self.awake = true;
+            if let Some(w) = &self.window {
+                w.request_redraw();
+            }
+        }
         let mut egui_took = false;
         if let (Some(state), Some(window)) = (self.egui_state.as_mut(), &self.window) {
             egui_took = state.on_window_event(window, &event).consumed;
@@ -2439,7 +2511,18 @@ impl ApplicationHandler for Editor {
             event_loop.set_control_flow(ControlFlow::Wait);
             return;
         }
-        event_loop.set_control_flow(ControlFlow::Poll);
+        // Покой: кадр раз в шаг, чтобы файлы, сохранённые снаружи, автосохранение и
+        // фоновые задачи всё же показались; касание будит сразу (`window_event`).
+        let due = self.last_frame + IDLE_STEP;
+        if !self.awake && Instant::now() < due {
+            event_loop.set_control_flow(ControlFlow::WaitUntil(due));
+            return;
+        }
+        event_loop.set_control_flow(if self.awake {
+            ControlFlow::Poll
+        } else {
+            ControlFlow::WaitUntil(Instant::now() + IDLE_STEP)
+        });
         if let Some(w) = &self.window {
             w.request_redraw();
         }
@@ -2799,6 +2882,40 @@ fn open_in_system(path: &std::path::Path, reveal: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Покой: в правке без касаний и анимаций кадры не идут подряд; любое из дел будит.
+    #[test]
+    fn idle_editor_stops_drawing_frames_in_a_row() {
+        assert!(!Awake::default().keeps_drawing());
+        for wake in [
+            Awake {
+                playing: true,
+                ..Awake::default()
+            },
+            Awake {
+                scenario: true,
+                ..Awake::default()
+            },
+            Awake {
+                live_screen: true,
+                ..Awake::default()
+            },
+            Awake {
+                egui_soon: true,
+                ..Awake::default()
+            },
+            Awake {
+                touched: true,
+                ..Awake::default()
+            },
+            Awake {
+                starting: true,
+                ..Awake::default()
+            },
+        ] {
+            assert!(wake.keeps_drawing(), "{wake:?}");
+        }
+    }
 
     #[test]
     fn scene_animation_stands_still_while_editing() {
