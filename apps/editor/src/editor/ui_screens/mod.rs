@@ -100,6 +100,7 @@ use canvas::*;
 use edit::*;
 pub(crate) use files::screen_files;
 use files::*;
+pub(crate) use live::LiveBlock;
 use shots::*;
 use style::*;
 use tree::*;
