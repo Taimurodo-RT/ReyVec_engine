@@ -89,6 +89,7 @@ impl Bot {
             maximized: false,
             frameless: true,
             fps: 60.0,
+            idle: false,
             frame_ms: 16.0,
             gpu_ms: None,
             adapter: "",
