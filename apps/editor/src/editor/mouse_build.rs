@@ -2398,9 +2398,20 @@ mod tests {
         assert!(code.dirty(), "новые места узлов — правка файла");
         // Значения, свёрнутые в поля, места на холсте не занимают.
         let g = code.nodes().unwrap().visible_graph();
-        let want = crate::editor::logic_nodes::arranged(&g);
-        for n in &g.nodes {
-            assert_eq!(n.at, want[&n.id], "узел {}", n.id);
+        assert!(g.nodes.len() > 4);
+        bot.settle();
+        // Нарисованные карточки — с полями, шапками и настройками — не перекрываются.
+        let cards = &bot.ui.code.as_ref().unwrap().nodes().unwrap().rects;
+        for a in &g.nodes {
+            for b in g.nodes.iter().filter(|b| b.id > a.id) {
+                let both = cards[&a.id].intersect(cards[&b.id]);
+                assert!(
+                    !both.is_positive(),
+                    "узлы {} и {} наехали: {both:?}",
+                    a.id,
+                    b.id
+                );
+            }
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
