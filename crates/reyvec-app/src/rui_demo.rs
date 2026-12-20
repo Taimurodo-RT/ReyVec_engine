@@ -1696,7 +1696,20 @@ impl RuiDemo {
                 return false;
             }
         }
-        false
+        // Идёт игра: мышь экрану героя не достаётся, но клавиша его кнопки работает
+        // («Карта» в углу). В паузе, меню и разговоре клавиша не его.
+        if pause || self.talk_open || self.modal_open() || !self.hud.ready() {
+            return false;
+        }
+        let Some(screen) = self.hud.host.as_mut().map(ScreenHost::ui_mut) else {
+            return false;
+        };
+        let (took, event) = screen.hotkey(names);
+        if let Some(UiEvent::Click { name, actions }) = event {
+            tracing::info!("интерфейс: клавиша нажала кнопку «{name}»");
+            self.run_hud(&actions);
+        }
+        took
     }
 
     /// Нажатия повтором (Вз.4, `.repeat`): зажатая кнопка любого экрана нажимается
@@ -4030,6 +4043,48 @@ mod tests {
         demo.frame([1920.0, 1080.0], Some(hero), sound_now(), None);
         assert!(!demo.hud_waiting());
         assert!(!demo.input_order(false).contains(&InputPage::Hud));
+    }
+
+    /// Клавиша действия (Вз.3) нажимает кнопку экрана героя и во время игры, хотя мышь
+    /// ему не достаётся; в паузе и в разговоре эта клавиша не его.
+    #[test]
+    fn hotkey_presses_the_hud_while_playing() {
+        let dir = std::env::temp_dir().join(format!("reyvec-hud-key-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::write(
+            dir.join("ui/hud.rui"),
+            "screen Hud { Button(\"Карта\") { load_checkpoint() }.hotkey(\"карта\") }",
+        )
+        .unwrap();
+        let mut demo = RuiDemo::new();
+        demo.set_project(&dir);
+        let hero = HeroData {
+            hp: 3,
+            hp_max: 5,
+            coins: 0,
+            keys: 0,
+            hurt: false,
+            dead: false,
+        };
+        for _ in 0..3 {
+            demo.frame([1920.0, 1080.0], Some(hero), sound_now(), None);
+        }
+        assert!(demo.hud.ready(), "экран героя не собрался");
+        demo.hud
+            .host
+            .as_mut()
+            .map(ScreenHost::ui_mut)
+            .unwrap()
+            .draw([1920.0, 1080.0]);
+        let names = ["карта".to_owned()];
+        assert!(!demo.hud_waiting(), "мышь не у HUD");
+        assert!(!demo.hotkey(&["прыжок".to_owned()], false), "чужая клавиша");
+        assert!(demo.hotkey(&names, false), "клавиша нажала кнопку HUD");
+        assert_eq!(demo.take_requests(), vec![Request::LoadCheckpoint]);
+        assert!(!demo.hotkey(&names, true), "в паузе экран героя молчит");
+        demo.talk_open = true;
+        assert!(!demo.hotkey(&names, false), "в разговоре тоже");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// Главное меню демо (Дм.5): своё у проекта, читается без ошибок, кнопки со
