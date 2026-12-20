@@ -213,17 +213,33 @@ pub(super) fn list_reads(rui: &str) -> Vec<String> {
     out
 }
 
-/// Первый граф узлами (`.rlogic`) нового скрипта экрана: «Экран открыли» с записью
-/// начальных значений всего, что экран читает, и пустые события блоков с именем — то
-/// же, что [`starter`], только узлами.
-pub(super) fn graph_starter(wants: &Wants) -> String {
+/// Первый граф узлами (`.rlogic`) нового скрипта экрана (Вт.10, Вт.11): отдельные
+/// стартовые узлы, от которых дальше собирают. «Экран открыли» → одна «Записать в
+/// экран» со строкой на всё, что экран читает (список кнопок — из «Списка кнопок»,
+/// другой список — пустой), и по событию на каждый блок с именем; кнопка в строке
+/// единственного списка — «Нажали кнопку из списка».
+pub(super) fn graph_starter(wants: &Wants, lists: &[String]) -> String {
     use reyvec_script::graph::{ArgValue, Graph, Node, Wire};
     let mut g = Graph {
         format: reyvec_script::graph::FORMAT.to_owned(),
         version: reyvec_script::graph::VERSION,
         ..Graph::default()
     };
-    let name = |n: &str| [("name".to_owned(), ArgValue::Text(n.to_owned()))].into();
+    let text = |t: &str| ArgValue::Text(t.to_owned());
+    let lists: Vec<&str> = lists
+        .iter()
+        .map(|l| l.strip_prefix("screen.").unwrap_or(l))
+        .collect();
+    let picked_list = match lists.as_slice() {
+        [one] => Some(*one),
+        _ => None,
+    };
+    let buttons_list = picked_list.filter(|_| {
+        wants
+            .handlers
+            .iter()
+            .any(|(kind, _, in_row)| *kind == "click" && *in_row)
+    });
     let screen = if wants.screen.is_empty() {
         "Main"
     } else {
@@ -233,48 +249,74 @@ pub(super) fn graph_starter(wants: &Wants) -> String {
         id: 1,
         kind: "ui.on_open".to_owned(),
         at: (0.0, 0.0),
-        args: name(screen),
+        args: [("name".to_owned(), text(screen))].into(),
     });
-    let mut last = 1;
-    let mut id = 2;
-    for (i, (path, list)) in wants.reads.iter().enumerate() {
-        let key = path.strip_prefix("screen.").unwrap_or(path);
-        let x = 260.0 * (i + 1) as f32;
-        let mut args: std::collections::BTreeMap<_, _> = name(key);
-        if !*list {
-            args.insert("value".to_owned(), ArgValue::Text(String::new()));
+    let mut id = 3;
+    if !wants.reads.is_empty() {
+        let rows: Vec<&str> = wants
+            .reads
+            .iter()
+            .map(|(p, _)| p.strip_prefix("screen.").unwrap_or(p))
+            .collect();
+        let mut args: std::collections::BTreeMap<String, ArgValue> =
+            [("rows".to_owned(), text(&rows.join(" ")))].into();
+        let mut list_nodes = Vec::new();
+        for ((_, list), row) in wants.reads.iter().zip(&rows) {
+            if !*list {
+                args.insert((*row).to_owned(), text(""));
+                continue;
+            }
+            let (kind, items) = if Some(*row) == buttons_list {
+                ("screen.buttons", Some("1 2 3"))
+            } else {
+                ("list.new", None)
+            };
+            let mut a = std::collections::BTreeMap::new();
+            if let Some(items) = items {
+                a.insert("items".to_owned(), text(items));
+            }
+            g.nodes.push(Node {
+                id,
+                kind: kind.to_owned(),
+                at: (0.0, 160.0 + 120.0 * list_nodes.len() as f32),
+                args: a,
+            });
+            list_nodes.push((id, (*row).to_owned()));
+            id += 1;
         }
         g.nodes.push(Node {
-            id,
-            kind: "set.screen".to_owned(),
-            at: (x, 0.0),
+            id: 2,
+            kind: "screen.write".to_owned(),
+            at: (280.0, 0.0),
             args,
         });
         g.wires.push(Wire {
-            from: (last, "next".to_owned()),
-            to: (id, "in".to_owned()),
+            from: (1, "next".to_owned()),
+            to: (2, "in".to_owned()),
         });
-        if *list {
-            g.nodes.push(Node {
-                id: id + 1,
-                kind: "list.new".to_owned(),
-                at: (x, 140.0),
-                args: Default::default(),
-            });
+        for (from, row) in list_nodes {
             g.wires.push(Wire {
-                from: (id + 1, "value".to_owned()),
-                to: (id, "value".to_owned()),
+                from: (from, "value".to_owned()),
+                to: (2, row),
             });
         }
-        last = id;
-        id += 2;
     }
-    for (i, (kind, key, _)) in wants.handlers.iter().enumerate() {
+    let top = 200.0 + 120.0 * wants.reads.iter().filter(|(_, l)| *l).count() as f32;
+    for (i, (kind, key, in_row)) in wants.handlers.iter().enumerate() {
+        let mut args: std::collections::BTreeMap<String, ArgValue> =
+            [("name".to_owned(), text(key))].into();
+        let kind = match picked_list {
+            Some(list) if *kind == "click" && *in_row => {
+                args.insert("list".to_owned(), text(list));
+                "ui.on_pick".to_owned()
+            }
+            _ => format!("ui.on_{kind}"),
+        };
         g.nodes.push(Node {
             id,
-            kind: format!("ui.on_{kind}"),
-            at: (0.0, 320.0 + 160.0 * i as f32),
-            args: name(key),
+            kind,
+            at: (0.0, top + 160.0 * i as f32),
+            args,
         });
         id += 1;
     }
@@ -437,5 +479,34 @@ mod tests {
         );
         assert_eq!(script_matches(&all, "m").len(), 5);
         assert!(!script_matches(&all, "ui/menu.luau").contains(&"ui/menu.luau"));
+    }
+
+    #[test]
+    fn graph_starter_gives_separate_nodes_to_start_from() {
+        let rui = "screen Main {\n    Text(\"\\(screen.shown)\")\n    for k in screen.keys {\n        Button(\"\\(k.text)\").id(key)\n    }\n    Button(\"Сброс\").id(reset)\n}\n";
+        let ui = UiScreen::parse(rui).unwrap();
+        let text = graph_starter(&Wants::of(&ui, rui), &list_reads(rui));
+        let g = reyvec_script::graph::parse(&text).unwrap();
+        let kinds: Vec<&str> = g.nodes.iter().map(|n| n.kind.as_str()).collect();
+        for k in [
+            "ui.on_open",
+            "screen.write",
+            "screen.buttons",
+            "ui.on_pick",
+            "ui.on_click",
+        ] {
+            assert!(kinds.contains(&k), "{k}: {kinds:?}");
+        }
+        let luau = reyvec_script::graph::to_luau(&g)
+            .unwrap_or_else(|e| panic!("{e:?}\n{text}"))
+            .text;
+        assert!(luau.contains("screen.keys = {{value = 1"), "{luau}");
+        assert!(luau.contains("screen.shown = \"\""), "{luau}");
+        assert!(
+            luau.contains("ui.on_click(\"key\", function(row)"),
+            "{luau}"
+        );
+        assert!(luau.contains("screen.keys or {})[row]"), "{luau}");
+        assert!(luau.contains("ui.on_click(\"reset\""), "{luau}");
     }
 }
