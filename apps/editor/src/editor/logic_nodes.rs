@@ -262,10 +262,31 @@ impl LNode {
         })
     }
 
+    /// Точки по настройкам (Вт.11): строки «Записать в экран», варианты «Выбора по
+    /// значению». `true` — точки поменялись.
+    fn respec(&mut self) -> bool {
+        let node = graph::Node {
+            id: self.id,
+            kind: self.kind.clone(),
+            at: (0.0, 0.0),
+            args: self.args.clone(),
+        };
+        match graph::node_spec(&node) {
+            Some(s) if s != self.spec => {
+                self.spec = s;
+                true
+            }
+            _ => false,
+        }
+    }
+
     fn base(&self) -> Base {
         if self.spec.event {
             Base::Event
-        } else if matches!(self.kind.as_str(), "flow.if" | "flow.each" | "flow.repeat") {
+        } else if matches!(
+            self.kind.as_str(),
+            "flow.if" | "flow.each" | "flow.repeat" | "flow.switch"
+        ) {
             Base::Branch
         } else if self.spec.pure {
             Base::Value
@@ -302,7 +323,9 @@ fn icon(kind: &str) -> &'static str {
         "value.number" => "hash",
         "value.text" => "type",
         "value.screen" => "monitor",
-        "set.screen" => "monitor-up",
+        "set.screen" | "screen.write" => "monitor-up",
+        "screen.buttons" => "layout-grid",
+        "flow.switch" => "signpost",
         "value.field" | "set.field" => "brackets",
         "flow.each" => "list-ordered",
         "flow.repeat" => "repeat",
@@ -407,6 +430,18 @@ pub(crate) fn about(kind: &str) -> String {
         "list.find" => "Номер элемента в списке (с 1); нет — 0",
         "flow.each" => "Для каждого элемента списка — ветка «каждый раз», потом дальше",
         "flow.repeat" => "Повторить ветку «каждый раз» N раз, потом дальше",
+        "ui.on_pick" => {
+            "Нажали кнопку, которая повторяется по списку экрана (for k in screen.keys): сразу значение и текст этой кнопки, искать её в списке не нужно"
+        }
+        "screen.write" => {
+            "Записать в экран сразу несколько данных: строка на каждое имя (shown, acc…). Строки — через пробел в «строки»"
+        }
+        "screen.buttons" => {
+            "Список кнопок для экрана: у каждой кнопки значение (его получает логика) и вид — текст или значок. Строка «значение | текст | значок», или одной строкой «7 8 9 +»"
+        }
+        "flow.switch" => {
+            "Выбор по значению: строка — вариант, слова в ней — значения, при которых он выбран. Не подошёл ни один — «иначе»"
+        }
         k if k.starts_with("ui.on_") => {
             "Событие экрана: имя — экран (для открылся/закрылся), .id блока или клавиша"
         }
@@ -515,6 +550,110 @@ fn typed(text: &str, ty: Ty) -> Option<ArgValue> {
     })
 }
 
+/// Что граф знает о своём экране (Вт.11): файл `.rui`, где он стоит в `script(…)`,
+/// экраны, блоки с именем, данные, которые экран читает, и списки `for`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct ScreenSight {
+    pub(crate) file: String,
+    pub(crate) screens: Vec<String>,
+    /// Блоки с `.id`: имя и стоит ли он в строке списка `for`.
+    pub(crate) blocks: Vec<(String, bool)>,
+    /// Данные `screen.*`, которые экран читает (верхние имена, без `screen.`).
+    pub(crate) reads: Vec<String>,
+    /// Списки, по которым идут `for … in screen.x` (без `screen.`).
+    pub(crate) lists: Vec<String>,
+}
+
+impl ScreenSight {
+    /// Экран, у которого граф `script` стоит в `script(…)`: ищется по `.rui` проекта.
+    pub(crate) fn find(project: &std::path::Path, script: &std::path::Path) -> Option<Self> {
+        let rel = script
+            .strip_prefix(project)
+            .ok()?
+            .to_string_lossy()
+            .replace('\\', "/");
+        let needle = format!("script(\"{rel}\")");
+        fn walk(dir: &std::path::Path, depth: usize, out: &mut Vec<std::path::PathBuf>) {
+            let Ok(rd) = std::fs::read_dir(dir) else {
+                return;
+            };
+            for e in rd.flatten() {
+                let p = e.path();
+                let name = e.file_name().to_string_lossy().into_owned();
+                if name.starts_with('.') || name == "target" || name == "dist" {
+                    continue;
+                }
+                if p.is_dir() {
+                    if depth < 6 {
+                        walk(&p, depth + 1, out);
+                    }
+                } else if p.extension().is_some_and(|e| e == "rui") {
+                    out.push(p);
+                }
+            }
+        }
+        let mut files = Vec::new();
+        walk(project, 0, &mut files);
+        files.sort();
+        files.into_iter().find_map(|f| {
+            let text = std::fs::read_to_string(&f).ok()?;
+            if !text.contains(&needle) {
+                return None;
+            }
+            let name = f
+                .strip_prefix(project)
+                .unwrap_or(&f)
+                .to_string_lossy()
+                .replace('\\', "/");
+            Self::of(&name, &text)
+        })
+    }
+
+    /// Из текста `.rui`: факты экрана и списки `for`.
+    pub(crate) fn of(file: &str, rui: &str) -> Option<Self> {
+        let ui = reyvec_ui::UiScreen::parse(rui).ok()?;
+        let mut lists: Vec<String> = Vec::new();
+        for l in rui.lines() {
+            let t = l.trim_start();
+            if let Some(rest) = t.strip_prefix("for ")
+                && let Some((_, after)) = rest.split_once(" in screen.")
+            {
+                let name: String = after
+                    .chars()
+                    .take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '.')
+                    .collect();
+                if !name.is_empty() && !lists.contains(&name) {
+                    lists.push(name);
+                }
+            }
+        }
+        let f = ui.facts();
+        let mut reads: Vec<String> = Vec::new();
+        for r in &f.reads {
+            let Some(rest) = r.strip_prefix("screen.") else {
+                continue;
+            };
+            let top = rest.split('.').next().unwrap_or(rest).to_owned();
+            if !reads.contains(&top) {
+                reads.push(top);
+            }
+        }
+        let mut blocks: Vec<(String, bool)> = Vec::new();
+        for e in &f.elements {
+            if !blocks.iter().any(|(id, _)| *id == e.id) {
+                blocks.push((e.id.clone(), e.in_row));
+            }
+        }
+        Some(Self {
+            file: file.to_owned(),
+            screens: f.screens,
+            blocks,
+            reads,
+            lists,
+        })
+    }
+}
+
 /// Граф поведения в редакторе.
 pub(crate) struct NodeGraph {
     pub(crate) snarl: Snarl<LNode>,
@@ -545,6 +684,8 @@ pub(crate) struct NodeGraph {
     press: Option<(Pos2, Option<NodeId>)>,
     /// Выделенные узлы. Своё, а не холста snarl: тот выделяет только с Shift.
     chosen: Vec<NodeId>,
+    /// Экран, к которому привязан граф (Вт.11): имена для полей узлов экрана.
+    sight: Option<ScreenSight>,
     /// Имена своих узлов прошлого кадра (номер «Свой узел» → имя): переименовали —
     /// вызовы переименовываются следом (Вт.9).
     own_names: BTreeMap<u32, String>,
@@ -615,6 +756,7 @@ impl NodeGraph {
             match LNode::new(n.id, &n.kind) {
                 Some(mut node) => {
                     node.args = n.args.clone();
+                    node.respec();
                     node.folded = into.remove(&n.id).unwrap_or_default().into_iter().collect();
                     let id = snarl.insert_node(pos2(n.at.0, n.at.1), node);
                     ids.insert(n.id, id);
@@ -656,6 +798,7 @@ impl NodeGraph {
             last_added: None,
             press: None,
             chosen: Vec::new(),
+            sight: None,
             own_names: BTreeMap::new(),
             own_note: None,
         };
@@ -833,6 +976,21 @@ impl NodeGraph {
     }
 
     /// Предметы уровня для полей «предмет».
+    /// Экран графа (Вт.11): имена для полей узлов экрана. Узел «Нажали кнопку из
+    /// списка» без списка берёт единственный список экрана.
+    pub(crate) fn set_sight(&mut self, sight: Option<ScreenSight>) {
+        if let Some(s) = &sight
+            && let [one] = s.lists.as_slice()
+        {
+            for n in self.snarl.nodes_mut() {
+                if n.kind == "ui.on_pick" && !n.args.contains_key("list") {
+                    n.args.insert("list".into(), ArgValue::Text(one.clone()));
+                }
+            }
+        }
+        self.sight = sight;
+    }
+
     pub(crate) fn set_things(&mut self, things: Vec<String>) {
         self.things = things;
     }
@@ -1122,6 +1280,7 @@ impl NodeGraph {
         let gone = std::mem::take(&mut v.gone);
         self.snarl = snarl;
         dirty |= self.remove_nodes(&gone);
+        dirty |= self.respec_nodes();
         dirty |= self.mouse_after(ui, real, &places);
         dirty |= self.delete_key(ui);
         self.minimap(ui, viewport);
@@ -1138,6 +1297,60 @@ impl NodeGraph {
 }
 
 impl NodeGraph {
+    /// Узлы, у которых точки зависят от настроек (Вт.11), получают новые точки; провода
+    /// переподключаются по именам точек, пропавшие точки теряют свои провода.
+    fn respec_nodes(&mut self) -> bool {
+        let ids: Vec<NodeId> = self
+            .snarl
+            .nodes_ids_data()
+            .filter(|(_, n)| matches!(n.value.kind.as_str(), "screen.write" | "flow.switch"))
+            .map(|(id, _)| id)
+            .collect();
+        let mut changed = false;
+        for id in ids {
+            let old = self.snarl[id].spec.clone();
+            let mut probe = self.snarl[id].clone();
+            if !probe.respec() {
+                continue;
+            }
+            // Провода узла по именам точек: (выход?, своя точка, другой конец).
+            let mut wires: Vec<(bool, String, OutPinId, InPinId)> = Vec::new();
+            for (from, to) in self.snarl.wires() {
+                if to.node == id {
+                    if let Some(p) = old.ins.get(to.input) {
+                        wires.push((false, p.name.clone(), from, to));
+                    }
+                } else if from.node == id
+                    && let Some(p) = old.outs.get(from.output)
+                {
+                    wires.push((true, p.name.clone(), from, to));
+                }
+            }
+            for (_, _, from, to) in &wires {
+                self.snarl.disconnect(*from, *to);
+            }
+            self.snarl[id] = probe;
+            let new = self.snarl[id].spec.clone();
+            for (out, name, from, to) in wires {
+                if out {
+                    if let Some(o) = new.outs.iter().position(|p| p.name == name) {
+                        self.snarl.connect(
+                            OutPinId {
+                                node: id,
+                                output: o,
+                            },
+                            to,
+                        );
+                    }
+                } else if let Some(i) = new.ins.iter().position(|p| p.name == name) {
+                    self.snarl.connect(from, InPinId { node: id, input: i });
+                }
+            }
+            changed = true;
+        }
+        changed
+    }
+
     /// Свои узлы графа: номер «Свой узел» → имя.
     fn own_starts(&self) -> BTreeMap<u32, String> {
         self.snarl
@@ -1917,12 +2130,13 @@ impl SnarlViewer<LNode> for Viewer<'_> {
         // Значение — «пилюля» в одну строку: название и его настройка рядом.
         let params = self.g.params.clone();
         let own = self.g.own_names();
+        let sight = self.g.sight.clone();
         let n = &mut snarl[node];
         let mut dirty = false;
         ui.horizontal(|ui| {
             ui.label(RichText::new(title(n)).size(13.0).color(TEXT));
             for key in n.spec.settings.clone() {
-                dirty |= setting(ui, n, key, &params, &own, false);
+                dirty |= setting(ui, n, key, &params, &own, sight.as_ref(), false);
             }
         });
         self.dirty |= dirty;
@@ -1956,7 +2170,17 @@ impl SnarlViewer<LNode> for Viewer<'_> {
                         node.kind.as_str(),
                         "value.formula" | "value.template" | "fn.do" | "fn.get"
                     );
+                    let memory = node.kind == "screen.write"
+                        && self
+                            .g
+                            .sight
+                            .as_ref()
+                            .is_some_and(|s| !s.reads.contains(&p.name));
                     let label = if letters {
+                        p.name.clone()
+                    } else if memory {
+                        format!("{} · память", p.name)
+                    } else if node.kind == "screen.write" {
                         p.name.clone()
                     } else if p.optional {
                         format!("{} (можно пусто)", pin_title(&p.name))
@@ -2010,13 +2234,36 @@ impl SnarlViewer<LNode> for Viewer<'_> {
             .rows
             .insert((node.id, true, pin.id.output), ui.max_rect().center().y);
         let p = &node.spec.outs[pin.id.output];
+        let case = p
+            .name
+            .strip_prefix("case")
+            .and_then(|n| n.parse::<usize>().ok())
+            .filter(|_| node.kind == "flow.switch")
+            .and_then(|n| {
+                let cases = match node.args.get("cases") {
+                    Some(ArgValue::Text(t)) => reyvec_script::graph_more::cases_of(t),
+                    _ => Vec::new(),
+                };
+                cases.get(n - 1).map(|c| {
+                    let t = c.join(" ");
+                    if t.chars().count() > 18 {
+                        format!("{}…", t.chars().take(17).collect::<String>())
+                    } else {
+                        t
+                    }
+                })
+            });
         let label = match (node.kind.as_str(), p.name.as_str()) {
             ("flow.if", "then") => "да",
             ("flow.if", "else") => "нет",
+            ("flow.switch", "else") => "иначе",
+            ("ui.on_pick", "value") => "значение",
             (_, "next") | (_, "value") => "",
             (_, other) => pin_title(other),
         };
-        if !label.is_empty() {
+        if let Some(case) = case {
+            node_canvas::pin_label(ui, &case);
+        } else if !label.is_empty() {
             node_canvas::pin_label(ui, label);
         }
         node_canvas::pin(pin_kind(p.kind))
@@ -2037,6 +2284,7 @@ impl SnarlViewer<LNode> for Viewer<'_> {
     ) {
         let params = self.g.params.clone();
         let own = self.g.own_names();
+        let sight = self.g.sight.clone();
         let errors = self.g.errors_of_node(&snarl[node]);
         let n = &mut snarl[node];
         let mut dirty = false;
@@ -2049,7 +2297,7 @@ impl SnarlViewer<LNode> for Viewer<'_> {
             let id = ui.scope_id().with(("settings", n.id));
             node_canvas::settings(ui, id, settings.len(), &[], !errors.is_empty(), |ui| {
                 for key in &settings {
-                    dirty |= setting(ui, n, key, &params, &own, true);
+                    dirty |= setting(ui, n, key, &params, &own, sight.as_ref(), true);
                 }
             });
             for e in &errors {
@@ -2251,12 +2499,14 @@ impl SnarlViewer<LNode> for Viewer<'_> {
 }
 
 /// Настройка узла: имя поля, сравнение, значение.
+#[allow(clippy::too_many_arguments)]
 fn setting(
     ui: &mut Ui,
     n: &mut LNode,
     key: &str,
     params: &[GraphParam],
     own: &[String],
+    sight: Option<&ScreenSight>,
     labeled: bool,
 ) -> bool {
     let now = n.args.get(key).map(shown).unwrap_or_default();
@@ -2348,6 +2598,124 @@ fn setting(
             });
             set_text(n, key, &pick, &now)
         }
+        ("screen.write", "rows") => {
+            let mut text = now.clone();
+            let have = reyvec_script::graph_more::rows_of(&now);
+            row(ui, "строки", &mut |ui| {
+                ui.horizontal(|ui| {
+                    ui.add_sized(
+                        [140.0, 20.0],
+                        egui::TextEdit::singleline(&mut text).hint_text("shown acc fresh"),
+                    );
+                    if let Some(sight) = sight {
+                        let left: Vec<&String> =
+                            sight.reads.iter().filter(|r| !have.contains(r)).collect();
+                        egui::ComboBox::from_id_salt(("rows", n.id))
+                            .width(24.0)
+                            .selected_text("+")
+                            .show_ui(ui, |ui| {
+                                if left.is_empty() {
+                                    ui.label("экран больше ничего не читает");
+                                }
+                                for r in left {
+                                    if ui.selectable_label(false, r.as_str()).clicked() {
+                                        if !text.trim().is_empty() {
+                                            text.push(' ');
+                                        }
+                                        text.push_str(r);
+                                    }
+                                }
+                            });
+                    }
+                })
+                .response
+            });
+            set_text(n, key, &text, &now)
+        }
+        ("ui.on_pick", "list") if sight.is_some_and(|s| !s.lists.is_empty()) => {
+            let lists = sight.map(|s| s.lists.clone()).unwrap_or_default();
+            let mut pick = now.clone();
+            row(ui, "список", &mut |ui| {
+                egui::ComboBox::from_id_salt(("list", n.id))
+                    .width(100.0)
+                    .selected_text(if pick.is_empty() { "…" } else { &pick })
+                    .show_ui(ui, |ui| {
+                        for l in &lists {
+                            ui.selectable_value(&mut pick, l.clone(), l);
+                        }
+                    })
+                    .response
+            });
+            set_text(n, key, &pick, &now)
+        }
+        (k, "name")
+            if k.starts_with("ui.on_")
+                && k != "ui.on_key"
+                && sight.is_some_and(|s| !s.blocks.is_empty() || !s.screens.is_empty()) =>
+        {
+            let Some(sight) = sight else {
+                return false;
+            };
+            let screens = matches!(k, "ui.on_open" | "ui.on_close");
+            let names: Vec<String> = if screens {
+                sight.screens.clone()
+            } else {
+                sight
+                    .blocks
+                    .iter()
+                    .filter(|(_, in_row)| k != "ui.on_pick" || *in_row)
+                    .map(|(id, _)| id.clone())
+                    .collect()
+            };
+            let mut pick = now.clone();
+            row(
+                ui,
+                if screens { "экран" } else { "блок" },
+                &mut |ui| {
+                    egui::ComboBox::from_id_salt(("name", n.id))
+                        .width(100.0)
+                        .selected_text(if pick.is_empty() { "…" } else { &pick })
+                        .show_ui(ui, |ui| {
+                            for b in &names {
+                                ui.selectable_value(&mut pick, b.clone(), b);
+                            }
+                        })
+                        .response
+                },
+            );
+            set_text(n, key, &pick, &now)
+        }
+        ("flow.switch", "cases") | ("screen.buttons", "items") => {
+            let mut text = now.clone();
+            let (label, hint) = if key == "cases" {
+                ("варианты", "0 1 2 3\nC\n=")
+            } else {
+                ("кнопки", "7 8 9\nplus | + | plus")
+            };
+            row(ui, label, &mut |ui| {
+                ui.add_sized(
+                    [180.0, 60.0],
+                    egui::TextEdit::multiline(&mut text).hint_text(hint),
+                )
+            });
+            if key == "items" && !labeled {
+                return set_text(n, key, &text, &now);
+            }
+            if key == "items" {
+                ui.label(
+                    RichText::new("строка: значение | текст | значок")
+                        .size(11.0)
+                        .color(TEXT_DIM),
+                );
+            } else {
+                ui.label(
+                    RichText::new("строка — вариант, слова — значения")
+                        .size(11.0)
+                        .color(TEXT_DIM),
+                );
+            }
+            set_text(n, key, &text, &now)
+        }
         (_, "value") => {
             let mut changed = false;
             row(ui, "значение", &mut |ui| {
@@ -2371,12 +2739,16 @@ fn setting(
                 ("ui.on_key", "name") => "клавиша",
                 (k, "name") if k.starts_with("ui.on_") => "блок .id",
                 ("value.screen" | "set.screen", "name") => "screen.",
+                ("screen.write", "rows") => "строки",
+                ("ui.on_pick", "list") => "список screen.",
                 (_, "name") => "имя",
                 (_, "expr") => "формула",
                 (_, "text") => "шаблон",
                 _ => key,
             };
             let (width, hint) = match key {
+                "rows" => (160.0, "shown acc fresh"),
+                "list" => (90.0, "keys"),
                 "expr" => (160.0, "a * 2 + b"),
                 "text" => (160.0, "{a} из {b}"),
                 _ => (90.0, "имя"),
@@ -2527,6 +2899,106 @@ mod tests {
             graph::to_luau(&again).unwrap().text,
             graph::to_luau(&first).unwrap().text
         );
+    }
+
+    /// Вт.11: калькулятор на узлах, которые видят экран, открывается на холсте и
+    /// сохраняется тем же. Новая строка «Записать в экран» и новый вариант «Выбора по
+    /// значению» дают новые точки, провода к прежним точкам остаются.
+    #[test]
+    fn screen_nodes_open_and_grow_pins_from_settings() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let text = std::fs::read_to_string(
+            root.join("crates/reyvec-script/tests/data/calculator-screen.rlogic"),
+        )
+        .unwrap();
+        let mut g = NodeGraph::parse(&text).unwrap();
+        let first = graph::parse(&text).unwrap();
+        let again = graph::parse(&g.text()).unwrap();
+        assert_eq!(
+            graph::to_luau(&again).unwrap().text,
+            graph::to_luau(&first).unwrap().text
+        );
+        let find = |g: &NodeGraph, id: u32| {
+            g.snarl
+                .nodes_ids_data()
+                .find(|(_, n)| n.value.id == id)
+                .map(|(i, _)| i)
+                .unwrap()
+        };
+        let write = find(&g, 2);
+        assert_eq!(g.snarl[write].spec.ins.len(), 6, "in + 5 строк");
+        g.snarl[write].args.insert(
+            "rows".into(),
+            ArgValue::Text("keys shown acc op fresh title".into()),
+        );
+        let switch = find(&g, 11);
+        g.snarl[switch].args.insert(
+            "cases".into(),
+            ArgValue::Text("0 1 2 3 4 5 6 7 8 9\nC\n=\n+ − × ÷\n%".into()),
+        );
+        assert!(g.respec_nodes());
+        assert_eq!(g.snarl[write].spec.ins.len(), 7);
+        assert_eq!(g.snarl[switch].spec.outs.len(), 6, "5 вариантов и «иначе»");
+        let out = g.graph();
+        assert!(
+            out.wires
+                .iter()
+                .any(|w| w.from == (3, "value".into()) && w.to == (2, "keys".into())),
+            "провод к прежней строке остался"
+        );
+        assert!(
+            out.wires
+                .iter()
+                .any(|w| w.from == (11, "case4".into()) && w.to == (20, "in".into()))
+        );
+        let errors = graph::to_luau(&out).unwrap_err();
+        assert!(
+            errors.iter().any(|e| e.text.contains("«title»")),
+            "новая строка без значения названа: {errors:?}"
+        );
+    }
+
+    /// Вт.11: граф находит свой экран по `script(…)` в `.rui` проекта и берёт оттуда
+    /// имена: что экран читает, списки `for`, блоки в строках списка.
+    #[test]
+    fn a_graph_sees_its_screen() {
+        let dir = std::env::temp_dir().join(format!("reyvec-sight-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::write(
+            dir.join("ui/calc.rui"),
+            "head { script(\"ui/calc.rlogic\") }\nscreen Main {\n    Text(\"\\(screen.shown)\")\n    for k in screen.keys {\n        Button(\"\\(k.text)\").id(key)\n    }\n    Button(\"Выход\").id(quit)\n}\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("ui/other.rui"), "screen A { }\n").unwrap();
+        let sight = ScreenSight::find(&dir, &dir.join("ui/calc.rlogic")).expect("экран найден");
+        assert_eq!(sight.file, "ui/calc.rui");
+        assert_eq!(sight.screens, ["Main"]);
+        assert_eq!(sight.lists, ["keys"]);
+        assert!(
+            sight.reads.contains(&"shown".to_owned()),
+            "{:?}",
+            sight.reads
+        );
+        assert!(
+            sight.reads.contains(&"keys".to_owned()),
+            "{:?}",
+            sight.reads
+        );
+        assert!(
+            sight.blocks.contains(&("key".to_owned(), true)),
+            "{:?}",
+            sight.blocks
+        );
+        assert!(sight.blocks.contains(&("quit".to_owned(), false)));
+        assert!(ScreenSight::find(&dir, &dir.join("ui/none.rlogic")).is_none());
+        let mut g = NodeGraph::parse(
+            "(format: \"reyvec-logic\", version: 1, nodes: [(id: 1, kind: \"ui.on_pick\", args: {\"name\": \"key\"})])",
+        )
+        .unwrap();
+        g.set_sight(Some(sight));
+        assert!(g.text().contains("\"list\": \"keys\""), "{}", g.text());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Вт.9: «Сделать узлом» на холсте — выделенная ветка «=» калькулятора становится

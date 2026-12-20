@@ -254,3 +254,51 @@ fn the_calculator_made_of_nodes_runs_in_a_real_screen() {
     );
     assert!(h.name_problems().is_empty(), "{:?}", h.name_problems());
 }
+
+/// Вт.11: калькулятор на узлах, которые видят экран, в настоящем экране: кнопки из
+/// «Списка кнопок» показывают текст `\(k.text)`, нажатие даёт значение кнопки.
+#[test]
+fn the_calculator_on_screen_nodes_runs_in_a_real_screen() {
+    let dir = project();
+    std::fs::write(
+        dir.join("scenes/scripts/ekrany/calculator-screen.rlogic"),
+        include_str!("../../reyvec-script/tests/data/calculator-screen.rlogic"),
+    )
+    .unwrap();
+    let rui = r#"
+        head { script("scenes/scripts/ekrany/calculator-screen.rlogic") }
+        screen Main {
+            Column(spacing: 12, align: stretch) {
+                Text("\(screen.shown)").text_size(48).text_align(right)
+                Grid(columns: 4, spacing: 8) {
+                    for k in screen.keys {
+                        Button("\(k.text)").id(key).size(64, 64)
+                    }
+                }
+            }.align(top_left)
+        }
+    "#;
+    let mut ui = UiScreen::parse(rui).unwrap();
+    ui.set_text("screen.shown", "");
+    let mut h = ScreenHost::new(ui, &dir);
+    assert!(h.has_logic(), "{:?}", h.errors());
+    h.ui_mut().announce_opened();
+    h.step(0.016);
+    assert!(h.errors().is_empty(), "{:?}", h.errors());
+    let keys = [
+        "7", "8", "9", "÷", "4", "5", "6", "×", "1", "2", "3", "−", "C", "0", "=", "+",
+    ];
+    for k in ["1", "2", "+", "3", "="] {
+        let row = keys.iter().position(|x| *x == k).unwrap();
+        tap(&mut h, "key", Some(row));
+        h.step(0.016);
+        assert!(h.errors().is_empty(), "{k}: {:?}", h.errors());
+    }
+    let shown = h.ui().data().get("screen.shown").cloned();
+    assert!(
+        matches!(&shown, Some(syntax::Value::Number(n)) if *n == 15.0)
+            || matches!(&shown, Some(syntax::Value::Text(t)) if t == "15"),
+        "{shown:?}"
+    );
+    assert!(h.name_problems().is_empty(), "{:?}", h.name_problems());
+}

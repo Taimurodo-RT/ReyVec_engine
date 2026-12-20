@@ -24,11 +24,17 @@ pub const SCREEN_EVENTS: [(&str, &str, &[&str]); 10] = [
     ("key", "Клавиша", &["key"]),
 ];
 
+/// Слова Luau, которые формула не принимает за данные экрана.
+const LUAU_WORDS: [&str; 14] = [
+    "and", "or", "not", "nil", "true", "false", "function", "end", "local", "return", "if", "then",
+    "else", "os",
+];
+
 /// Входы формулы и шаблона: буквы, которые можно писать в тексте.
 pub const LETTERS: [&str; 4] = ["a", "b", "c", "d"];
 
 /// Функции, которые понимает «Формула»: имя в формуле → Luau.
-const FORMULA_FUNCS: [(&str, &str); 10] = [
+const FORMULA_FUNCS: [(&str, &str); 11] = [
     ("min", "math.min"),
     ("max", "math.max"),
     ("abs", "math.abs"),
@@ -40,6 +46,8 @@ const FORMULA_FUNCS: [(&str, &str); 10] = [
     ("mod", "math.fmod"),
     // choose(n, x, y, …) — n-е из значений (с 1): действие калькулятора по номеру.
     ("choose", "__choose"),
+    // pick(x, "ключ", значение, …, иначе) — значение по ключу (Вт.11).
+    ("pick", "__pick"),
 ];
 
 /// Свои узлы этого файла, для поиска в редакторе.
@@ -72,6 +80,10 @@ pub fn kinds() -> Vec<String> {
             "fn.return",
             "fn.do",
             "fn.get",
+            "ui.on_pick",
+            "screen.write",
+            "screen.buttons",
+            "flow.switch",
         ]
         .map(str::to_owned),
     );
@@ -98,6 +110,118 @@ fn letters() -> Vec<Pin> {
     LETTERS.iter().map(|l| value(l, Ty::Value, true)).collect()
 }
 
+/// Строки «Записать в экран»: имена данных экрана из настройки `rows` (через пробел,
+/// запятую или с новой строки), без повторов.
+pub fn rows_of(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for w in text.split(|c: char| c.is_whitespace() || c == ',') {
+        if !w.is_empty() && !out.iter().any(|o| o == w) {
+            out.push(w.to_owned());
+        }
+    }
+    out
+}
+
+/// Варианты «Выбора по значению»: строка настройки `cases` — один вариант, слова в ней
+/// через пробел — значения, при которых он выбран. Пустые строки пропускаются.
+pub fn cases_of(text: &str) -> Vec<Vec<String>> {
+    text.lines()
+        .map(|l| l.split_whitespace().map(str::to_owned).collect::<Vec<_>>())
+        .filter(|c| !c.is_empty())
+        .collect()
+}
+
+/// Кнопка «Списка кнопок»: значение (его получает логика), текст и значок (что видно).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ButtonItem {
+    pub value: String,
+    pub text: String,
+    pub icon: String,
+}
+
+/// Кнопки из настройки `items`: строка — кнопка `значение | текст | значок`. Без текста
+/// текст — значение; одна строка без `|` с пробелами — сразу много кнопок, каждое слово
+/// и значение, и текст («7 8 9 +»).
+pub fn items_of(text: &str) -> Vec<ButtonItem> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if !line.contains('|') {
+            for w in line.split_whitespace() {
+                out.push(ButtonItem {
+                    value: w.to_owned(),
+                    text: w.to_owned(),
+                    icon: String::new(),
+                });
+            }
+            continue;
+        }
+        let mut parts = line.split('|').map(str::trim);
+        let value = parts.next().unwrap_or_default().to_owned();
+        let text = parts.next().unwrap_or_default().to_owned();
+        let icon = parts.next().unwrap_or_default().to_owned();
+        out.push(ButtonItem {
+            text: if text.is_empty() && icon.is_empty() {
+                value.clone()
+            } else {
+                text
+            },
+            value,
+            icon,
+        });
+    }
+    out
+}
+
+/// Кнопки обратно в текст настройки `items` (строка на кнопку).
+pub fn items_text(items: &[ButtonItem]) -> String {
+    items
+        .iter()
+        .map(|i| {
+            if i.icon.is_empty() && i.text == i.value {
+                i.value.clone()
+            } else if i.icon.is_empty() {
+                format!("{} | {}", i.value, i.text)
+            } else {
+                format!("{} | {} | {}", i.value, i.text, i.icon)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Точки узла по его настройкам: строки «Записать в экран» — входы, варианты «Выбора
+/// по значению» — выходы `case1`… и «иначе».
+pub fn adapt(
+    spec: &mut NodeSpec,
+    kind: &str,
+    args: &std::collections::BTreeMap<String, super::graph::ArgValue>,
+) {
+    let text = |k: &str| match args.get(k) {
+        Some(super::graph::ArgValue::Text(t)) => t.clone(),
+        _ => String::new(),
+    };
+    match kind {
+        "screen.write" => {
+            for r in rows_of(&text("rows")) {
+                if r != "rows" {
+                    spec.ins.push(value(&r, Ty::Value, false));
+                }
+            }
+        }
+        "flow.switch" => {
+            for i in 1..=cases_of(&text("cases")).len() {
+                spec.outs.push(flow(&format!("case{i}")));
+            }
+            spec.outs.push(flow("else"));
+        }
+        _ => {}
+    }
+}
+
 /// Точки узлов этого файла. `None` — вид не отсюда.
 pub fn spec(kind: &str) -> Option<NodeSpec> {
     let node = |title: &str, ins, outs, pure, settings| NodeSpec {
@@ -109,6 +233,22 @@ pub fn spec(kind: &str) -> Option<NodeSpec> {
         settings,
     };
     let out = |ty| vec![value("value", ty, false)];
+    if kind == "ui.on_pick" {
+        // Нажали кнопку, которая повторяется по списку (Вт.11): сразу её строка списка.
+        return Some(NodeSpec {
+            title: "Нажали кнопку из списка".to_owned(),
+            ins: vec![],
+            outs: vec![
+                flow("next"),
+                value("value", Ty::Value, false),
+                value("text", Ty::Text, false),
+                value("row", Ty::Number, false),
+            ],
+            event: true,
+            pure: false,
+            settings: vec!["name", "list"],
+        });
+    }
     if let Some(e) = kind.strip_prefix("ui.on_") {
         let (_, title, args) = SCREEN_EVENTS.iter().find(|(n, ..)| *n == e)?;
         let mut outs = vec![flow("next")];
@@ -167,6 +307,23 @@ pub fn spec(kind: &str) -> Option<NodeSpec> {
             vec![flow("next")],
             false,
             vec!["name"],
+        ),
+        // Узлы, которые видят экран (Вт.11). Точки «Записать в экран» — строки `rows`,
+        // выходы «Выбора по значению» — варианты `cases`: их добавляет [`adapt`].
+        "screen.write" => node(
+            "Записать в экран",
+            vec![flow("in")],
+            vec![flow("next")],
+            false,
+            vec!["rows"],
+        ),
+        "screen.buttons" => node("Список кнопок", vec![], out(Ty::Value), true, vec!["items"]),
+        "flow.switch" => node(
+            "Выбор по значению",
+            vec![flow("in"), value("value", Ty::Value, false)],
+            vec![],
+            false,
+            vec!["cases"],
         ),
         "value.formula" => node("Формула", letters(), out(Ty::Number), true, vec!["expr"]),
         "value.template" => node(
@@ -325,7 +482,7 @@ pub fn make_own(g: &mut super::graph::Graph, picked: &[u32], name: &str) -> Resu
     let mut flowing = false;
     for n in g.nodes.iter().filter(|n| set.contains(&n.id)) {
         let sp =
-            super::graph::spec(&n.kind).ok_or_else(|| format!("неизвестный узел «{}»", n.kind))?;
+            super::graph::node_spec(n).ok_or_else(|| format!("неизвестный узел «{}»", n.kind))?;
         if sp.event {
             return Err(format!(
                 "«{}» — событие: его в свой узел не положить",
@@ -341,7 +498,7 @@ pub fn make_own(g: &mut super::graph::Graph, picked: &[u32], name: &str) -> Resu
         g.nodes
             .iter()
             .find(|n| n.id == node)
-            .and_then(|n| super::graph::spec(&n.kind))
+            .and_then(super::graph::node_spec)
             .and_then(|s| {
                 let list = if outs { s.outs } else { s.ins };
                 list.into_iter()
@@ -407,7 +564,7 @@ pub fn make_own(g: &mut super::graph::Graph, picked: &[u32], name: &str) -> Resu
             .nodes
             .iter()
             .filter(|n| set.contains(&n.id))
-            .filter(|n| super::graph::spec(&n.kind).is_some_and(|s| !s.pure))
+            .filter(|n| super::graph::node_spec(n).is_some_and(|s| !s.pure))
             .map(|n| n.id)
             .find(|id| {
                 !g.wires.iter().any(|w| {
@@ -542,14 +699,20 @@ pub const HELPERS: &[(&str, &str)] = &[
         "local function __choose(n, ...) local k = select(\"#\", ...) if k == 0 then return nil end return (select(math.clamp(math.floor(n), 1, k), ...)) end",
     ),
     (
+        "pick",
+        "local function __pick(k, ...) local n = select(\"#\", ...) for i = 1, n - 1, 2 do if select(i, ...) == k then return (select(i + 1, ...)) end end if n % 2 == 1 then return (select(n, ...)) end return nil end",
+    ),
+    (
         "value.field",
         "local function __field(t, k) if type(t) == \"table\" then return t[k] end return nil end",
     ),
 ];
 
 /// Формула в Luau: буквы `a`–`d` заменяются выражениями входов (`inputs`, `None` — вход
-/// не задан), функции — на `math.*`. Ответ — выражение или почему нельзя.
-pub fn formula(expr: &str, inputs: &[Option<String>; 4]) -> Result<String, String> {
+/// не задан), функции — на `math.*`, текст в кавычках остаётся текстом. `names` — граф
+/// скрипта экрана: другие слова — данные экрана (`shown` → `screen.shown`, Вт.11).
+/// Ответ — выражение или почему нельзя.
+pub fn formula(expr: &str, inputs: &[Option<String>; 4], names: bool) -> Result<String, String> {
     let mut out = String::from("(");
     let chars: Vec<char> = expr.chars().collect();
     let mut i = 0;
@@ -567,9 +730,31 @@ pub fn formula(expr: &str, inputs: &[Option<String>; 4]) -> Result<String, Strin
                 i += 1;
             }
             any = true;
+        } else if c == '"' {
+            let Some(len) = chars[i + 1..].iter().position(|&q| q == '"') else {
+                return Err("в формуле текст в кавычках не закрыт".to_owned());
+            };
+            let text: String = chars[i + 1..i + 1 + len].iter().collect();
+            if text.contains('\\') {
+                return Err("в тексте формулы нельзя «\\»".to_owned());
+            }
+            out.push('"');
+            out.push_str(&text);
+            out.push('"');
+            i += len + 2;
+            any = true;
+        } else if c == '=' && chars.get(i + 1) == Some(&'=') {
+            out.push_str("==");
+            i += 2;
         } else if c.is_ascii_alphabetic() || c == '_' {
             let start = i;
-            while i < chars.len() && (chars[i].is_ascii_alphanumeric() || chars[i] == '_') {
+            while i < chars.len()
+                && (chars[i].is_ascii_alphanumeric()
+                    || chars[i] == '_'
+                    || (names
+                        && chars[i] == '.'
+                        && chars.get(i + 1).is_some_and(|n| n.is_ascii_alphabetic())))
+            {
                 i += 1;
             }
             let word: String = chars[start..i].iter().collect();
@@ -580,17 +765,21 @@ pub fn formula(expr: &str, inputs: &[Option<String>; 4]) -> Result<String, Strin
                 }
             } else if let Some((_, lua)) = FORMULA_FUNCS.iter().find(|(f, _)| *f == word) {
                 out.push_str(lua);
+            } else if names && !LUAU_WORDS.contains(&word.as_str()) {
+                out.push_str(&format!("screen.{word}"));
             } else {
                 return Err(format!(
-                    "в формуле «{word}» не знаю: входы a, b, c, d и функции min, max, abs, floor, ceil, round, sqrt, mod, pi, choose"
+                    "в формуле «{word}» не знаю: входы a, b, c, d и функции min, max, abs, floor, ceil, round, sqrt, mod, pi, choose, pick"
                 ));
             }
             any = true;
-        } else if "+-*/%^(),".contains(c) {
+        } else if "+-*/%^(),<>".contains(c) {
             out.push(c);
             i += 1;
         } else {
-            return Err(format!("в формуле знак «{c}» не знаю: + - * / % ^ ( )"));
+            return Err(format!(
+                "в формуле знак «{c}» не знаю: + - * / % ^ ( ) < > =="
+            ));
         }
     }
     if !any {
@@ -605,6 +794,7 @@ pub fn formula(expr: &str, inputs: &[Option<String>; 4]) -> Result<String, Strin
 pub fn template(
     text: &str,
     inputs: &[Option<String>; 4],
+    names: bool,
     lit: impl Fn(&str) -> String,
 ) -> Result<String, String> {
     let mut parts: Vec<String> = Vec::new();
@@ -629,13 +819,28 @@ pub fn template(
                     name.push(n);
                 }
                 let name = name.trim().to_owned();
-                let Some(n) = LETTERS.iter().position(|l| *l == name) else {
-                    return Err(format!(
-                        "в шаблоне {{{name}}}: можно {{a}}, {{b}}, {{c}}, {{d}}"
-                    ));
-                };
-                let Some(e) = &inputs[n] else {
-                    return Err(format!("в шаблоне {{{name}}}, а вход «{name}» не задан"));
+                let e = match LETTERS.iter().position(|l| *l == name) {
+                    Some(n) => match &inputs[n] {
+                        Some(e) => e.clone(),
+                        None => {
+                            return Err(format!("в шаблоне {{{name}}}, а вход «{name}» не задан"));
+                        }
+                    },
+                    // Скрипт экрана: {shown} — данные экрана (Вт.11).
+                    None if names
+                        && !name.is_empty()
+                        && name.split('.').all(|w| {
+                            w.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+                                && w.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                        }) =>
+                    {
+                        format!("screen.{name}")
+                    }
+                    None => {
+                        return Err(format!(
+                            "в шаблоне {{{name}}}: можно {{a}}, {{b}}, {{c}}, {{d}}"
+                        ));
+                    }
                 };
                 if !plain.is_empty() {
                     parts.push(lit(&plain));
@@ -855,6 +1060,105 @@ mod tests {
         assert_eq!(press(&mut s, "7 ÷ 2 ="), Some(Value::Text("3.5".into())));
     }
 
+    /// Калькулятор на узлах, которые видят экран (Вт.11): 15 узлов вместо 42.
+    /// «Список кнопок» даёт кнопки со значениями, «Нажали кнопку из списка» — значение
+    /// нажатой, «Выбор по значению» ведёт к цифре, C, = или действию, «Записать в
+    /// экран» пишет несколько данных сразу, формула читает данные экрана по имени.
+    #[test]
+    fn the_calculator_on_screen_nodes_counts() {
+        let g = parse(include_str!("../tests/data/calculator-screen.rlogic")).unwrap();
+        assert_eq!(g.nodes.len(), 15);
+        let l = to_luau(&g).unwrap_or_else(|e| panic!("{e:?}"));
+        let mut s = crate::Scripts::new();
+        let id = s.load_screen_text("calculator-screen.rlogic", &l.text);
+        assert!(s.errors().is_empty(), "{:?}\n{}", s.errors(), l.text);
+        let a = s.actor(id).unwrap();
+        let call = |kind: &'static str, key: &str, row: Option<usize>| ScreenCall {
+            kind,
+            key: key.into(),
+            row,
+            value: None,
+        };
+        let keys = [
+            "7", "8", "9", "÷", "4", "5", "6", "×", "1", "2", "3", "−", "C", "0", "=", "+",
+        ];
+        s.screen_event(&a, &call("open", "Main", None), 0.0);
+        let w = std::mem::take(&mut lock(s.screen_data()).writes);
+        assert_eq!(
+            screen_value(&w, "screen.keys.count"),
+            Some(Value::Int(16)),
+            "{w:?}"
+        );
+        assert_eq!(
+            screen_value(&w, "screen.keys.3.text"),
+            Some(Value::Text("÷".into())),
+            "{w:?}"
+        );
+        let press = |s: &mut crate::Scripts, list: &str| -> String {
+            for k in list.split(' ') {
+                let row = keys.iter().position(|x| *x == k).unwrap();
+                s.screen_event(&a, &call("click", "key", Some(row)), 0.0);
+            }
+            assert!(s.errors().is_empty(), "{:?}\n{}", s.errors(), l.text);
+            let w = std::mem::take(&mut lock(s.screen_data()).writes);
+            match screen_value(&w, "screen.shown") {
+                Some(Value::Text(t)) => t.to_string(),
+                Some(Value::Int(n)) => n.to_string(),
+                Some(Value::Float(f)) => f.to_string(),
+                other => format!("{other:?}"),
+            }
+        };
+        assert_eq!(press(&mut s, "1 2 + 3 ="), "15");
+        assert_eq!(press(&mut s, "C"), "0");
+        assert_eq!(press(&mut s, "9 × 4 ="), "36");
+        assert_eq!(press(&mut s, "7 ÷ 2 ="), "3.5");
+        assert_eq!(press(&mut s, "C 8 − 1 0 ="), "-2");
+    }
+
+    #[test]
+    fn button_items_switch_cases_and_screen_names() {
+        let items = items_of("7 8\n3 | × | x\nok | | check");
+        assert_eq!(items.len(), 4);
+        assert_eq!(
+            (
+                items[2].value.as_str(),
+                items[2].text.as_str(),
+                items[2].icon.as_str()
+            ),
+            ("3", "×", "x")
+        );
+        assert_eq!(
+            (items[3].text.as_str(), items[3].icon.as_str()),
+            ("", "check")
+        );
+        assert_eq!(items_of(&items_text(&items)), items);
+        assert_eq!(
+            cases_of("0 1\n\nC\n"),
+            vec![vec!["0".to_owned(), "1".to_owned()], vec!["C".to_owned()]]
+        );
+        assert_eq!(rows_of("a, b a\nc"), ["a", "b", "c"]);
+        let ins = [None, None, None, None];
+        assert_eq!(
+            formula("acc + shown", &ins, true).unwrap(),
+            "(screen.acc + screen.shown)"
+        );
+        assert!(formula("acc + shown", &ins, false).is_err());
+        assert_eq!(
+            formula("pick(op, \"+\", 1, 2)", &ins, true).unwrap(),
+            "(__pick(screen.op, \"+\", 1, 2))"
+        );
+        assert_eq!(
+            formula("player.hp == 0", &ins, true).unwrap(),
+            "(screen.player.hp == 0)"
+        );
+        let lit = |s: &str| format!("{s:?}");
+        assert_eq!(
+            template("{shown}!", &ins, true, lit).unwrap(),
+            "(tostring(screen.shown) .. \"!\")"
+        );
+        assert!(template("{shown}", &ins, false, lit).is_err());
+    }
+
     /// Свои узлы (Вт.9): «Сбросить» (делает) зовут два события, «Удвоить» (значение)
     /// считает формулой от своего входа a и возвращает.
     #[test]
@@ -1049,14 +1353,20 @@ mod tests {
     #[test]
     fn formula_uses_letters_and_functions() {
         let ins = [Some("x".to_owned()), Some("2.0".to_owned()), None, None];
-        assert_eq!(formula("a * b + 1", &ins).unwrap(), "((x) * (2.0) + 1)");
-        assert_eq!(formula("max(a, 0)", &ins).unwrap(), "(math.max((x), 0))");
-        assert!(formula("a + c", &ins).unwrap_err().contains("«c»"));
-        assert!(formula("a + zz", &ins).unwrap_err().contains("zz"));
-        assert!(formula("a; os.exit()", &ins).is_err());
-        assert!(formula("", &ins).is_err());
         assert_eq!(
-            formula("choose(a, 1, 2)", &ins).unwrap(),
+            formula("a * b + 1", &ins, false).unwrap(),
+            "((x) * (2.0) + 1)"
+        );
+        assert_eq!(
+            formula("max(a, 0)", &ins, false).unwrap(),
+            "(math.max((x), 0))"
+        );
+        assert!(formula("a + c", &ins, false).unwrap_err().contains("«c»"));
+        assert!(formula("a + zz", &ins, false).unwrap_err().contains("zz"));
+        assert!(formula("a; os.exit()", &ins, false).is_err());
+        assert!(formula("", &ins, false).is_err());
+        assert_eq!(
+            formula("choose(a, 1, 2)", &ins, false).unwrap(),
             "(__choose((x), 1, 2))"
         );
     }
@@ -1066,12 +1376,12 @@ mod tests {
         let ins = [Some("n".to_owned()), Some("m".to_owned()), None, None];
         let lit = |s: &str| format!("{s:?}");
         assert_eq!(
-            template("{a} из {b}", &ins, lit).unwrap(),
+            template("{a} из {b}", &ins, false, lit).unwrap(),
             "(tostring(n) .. \" из \" .. tostring(m))"
         );
-        assert_eq!(template("", &ins, lit).unwrap(), "(\"\")");
-        assert_eq!(template("{{a}}", &ins, lit).unwrap(), "(\"{a}\")");
-        assert!(template("{c}", &ins, lit).is_err());
-        assert!(template("{x}", &ins, lit).is_err());
+        assert_eq!(template("", &ins, false, lit).unwrap(), "(\"\")");
+        assert_eq!(template("{{a}}", &ins, false, lit).unwrap(), "(\"{a}\")");
+        assert!(template("{c}", &ins, false, lit).is_err());
+        assert!(template("{x}", &ins, false, lit).is_err());
     }
 }
