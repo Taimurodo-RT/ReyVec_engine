@@ -8,11 +8,12 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use egui::accesskit::{Node, Role};
+use egui::accesskit::Role;
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
 use reyvec_scene::SceneFile;
 
 use super::doc::SceneDoc;
+use super::scenario::{Widget, widget};
 use super::ui::{EditorUi, Info, PlayState};
 use super::viewport::View;
 
@@ -20,30 +21,6 @@ const W: f32 = 1600.0;
 const H: f32 = 2400.0;
 
 static NO_HIDDEN: std::sync::LazyLock<HashSet<Vec<usize>>> = std::sync::LazyLock::new(HashSet::new);
-
-/// Что нашлось на экране: роль, надпись, значение, место.
-#[derive(Clone, Debug)]
-pub(super) struct Widget {
-    pub role: Role,
-    pub label: String,
-    pub value: String,
-    pub rect: Rect,
-    pub disabled: bool,
-}
-
-fn widget(n: &Node) -> Option<Widget> {
-    let b = n.bounds()?;
-    Some(Widget {
-        role: n.role(),
-        label: n.label().unwrap_or_default().to_owned(),
-        value: n.value().unwrap_or_default().to_owned(),
-        rect: Rect::from_min_max(
-            pos2(b.x0 as f32, b.y0 as f32),
-            pos2(b.x1 as f32, b.y1 as f32),
-        ),
-        disabled: n.is_disabled(),
-    })
-}
 
 /// Редактор без окна, которым управляют мышью и клавишами.
 pub(super) struct Bot {

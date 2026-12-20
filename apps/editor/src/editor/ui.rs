@@ -1061,6 +1061,12 @@ impl EditorUi {
         self.log.iter().map(|(_, l)| l.clone()).collect()
     }
 
+    /// Живой экран «Симуляции» «Интерфейса» для сценариев: где он в окне и его блоки.
+    pub(crate) fn live_blocks(&self) -> Option<(Rect, Vec<super::ui_screens::LiveBlock>)> {
+        let at = self.viewport.filter(|_| self.in_ui_screens())?;
+        Some((at, self.screens.live_blocks()))
+    }
+
     /// Середина кнопки экрана «Интерфейса» с надписью `text` в точках окна (для тестов).
     #[cfg(test)]
     pub(crate) fn ui_button_at(&self, text: &str) -> Option<egui::Pos2> {
