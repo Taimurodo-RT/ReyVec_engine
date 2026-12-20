@@ -213,6 +213,144 @@ pub(super) fn list_reads(rui: &str) -> Vec<String> {
     out
 }
 
+/// Первый граф узлами (`.rlogic`) нового скрипта экрана: «Экран открыли» с записью
+/// начальных значений всего, что экран читает, и пустые события блоков с именем — то
+/// же, что [`starter`], только узлами.
+pub(super) fn graph_starter(wants: &Wants) -> String {
+    use reyvec_script::graph::{ArgValue, Graph, Node, Wire};
+    let mut g = Graph {
+        format: reyvec_script::graph::FORMAT.to_owned(),
+        version: reyvec_script::graph::VERSION,
+        ..Graph::default()
+    };
+    let name = |n: &str| [("name".to_owned(), ArgValue::Text(n.to_owned()))].into();
+    let screen = if wants.screen.is_empty() {
+        "Main"
+    } else {
+        &wants.screen
+    };
+    g.nodes.push(Node {
+        id: 1,
+        kind: "ui.on_open".to_owned(),
+        at: (0.0, 0.0),
+        args: name(screen),
+    });
+    let mut last = 1;
+    let mut id = 2;
+    for (i, (path, list)) in wants.reads.iter().enumerate() {
+        let key = path.strip_prefix("screen.").unwrap_or(path);
+        let x = 260.0 * (i + 1) as f32;
+        let mut args: std::collections::BTreeMap<_, _> = name(key);
+        if !*list {
+            args.insert("value".to_owned(), ArgValue::Text(String::new()));
+        }
+        g.nodes.push(Node {
+            id,
+            kind: "set.screen".to_owned(),
+            at: (x, 0.0),
+            args,
+        });
+        g.wires.push(Wire {
+            from: (last, "next".to_owned()),
+            to: (id, "in".to_owned()),
+        });
+        if *list {
+            g.nodes.push(Node {
+                id: id + 1,
+                kind: "list.new".to_owned(),
+                at: (x, 140.0),
+                args: Default::default(),
+            });
+            g.wires.push(Wire {
+                from: (id + 1, "value".to_owned()),
+                to: (id, "value".to_owned()),
+            });
+        }
+        last = id;
+        id += 2;
+    }
+    for (i, (kind, key, _)) in wants.handlers.iter().enumerate() {
+        g.nodes.push(Node {
+            id,
+            kind: format!("ui.on_{kind}"),
+            at: (0.0, 320.0 + 160.0 * i as f32),
+            args: name(key),
+        });
+        id += 1;
+    }
+    reyvec_script::graph::to_text(&g)
+}
+
+/// Скрипты проекта (`.luau` и `.rlogic`) путями от папки проекта, для подсказок поля
+/// «Скрипт» экрана. Папка обходится не чаще раза в две секунды.
+pub(super) fn project_scripts(project: &std::path::Path) -> std::rc::Rc<Vec<String>> {
+    use std::path::{Path, PathBuf};
+    use std::time::{Duration, Instant};
+    type Cache = std::collections::HashMap<PathBuf, (Instant, std::rc::Rc<Vec<String>>)>;
+    thread_local! {
+        static CACHE: std::cell::RefCell<Cache> = std::cell::RefCell::default();
+    }
+    fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<String>) {
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for e in rd.flatten() {
+            let p = e.path();
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') || name == "target" || name == "dist" {
+                continue;
+            }
+            if p.is_dir() {
+                if depth < 6 {
+                    walk(root, &p, depth + 1, out);
+                }
+            } else if p.extension().is_some_and(|e| e == "luau" || e == "rlogic")
+                && let Ok(rel) = p.strip_prefix(root)
+            {
+                out.push(rel.to_string_lossy().replace('\\', "/"));
+            }
+        }
+    }
+    CACHE.with(|c| {
+        let mut c = c.borrow_mut();
+        if let Some((at, list)) = c.get(project)
+            && at.elapsed() < Duration::from_secs(2)
+        {
+            return list.clone();
+        }
+        let mut list = Vec::new();
+        walk(project, project, 0, &mut list);
+        list.sort();
+        let list = std::rc::Rc::new(list);
+        c.insert(project.to_path_buf(), (Instant::now(), list.clone()));
+        list
+    })
+}
+
+/// До пяти подсказок для набранного в поле «Скрипт»: сначала те, у кого имя файла
+/// начинается с набранного, потом те, где оно есть где-то в пути (без учёта регистра).
+/// То, что набрано целиком, в подсказки не идёт.
+pub(super) fn script_matches<'a>(all: &'a [String], typed: &str) -> Vec<&'a str> {
+    let t = typed.trim().to_lowercase();
+    let mut first = Vec::new();
+    let mut rest = Vec::new();
+    for s in all {
+        let low = s.to_lowercase();
+        if low == t {
+            continue;
+        }
+        let file = low.rsplit('/').next().unwrap_or(&low);
+        if file.starts_with(&t) {
+            first.push(s.as_str());
+        } else if low.contains(&t) {
+            rest.push(s.as_str());
+        }
+    }
+    first.extend(rest);
+    first.truncate(5);
+    first
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -276,5 +414,28 @@ mod tests {
             lua.load(&s).into_function().is_ok(),
             "заготовка — верный Luau:\n{s}"
         );
+    }
+
+    #[test]
+    fn script_hints_put_file_names_first_and_stop_at_five() {
+        let all: Vec<String> = [
+            "ui/menu.luau",
+            "scripts/old_menu.luau",
+            "ui/menu2.rlogic",
+            "a/m1.luau",
+            "a/m2.luau",
+            "a/m3.luau",
+            "a/m4.luau",
+            "a/zz.luau",
+        ]
+        .map(String::from)
+        .to_vec();
+        let hint = script_matches(&all, "MEN");
+        assert_eq!(
+            hint,
+            ["ui/menu.luau", "ui/menu2.rlogic", "scripts/old_menu.luau"]
+        );
+        assert_eq!(script_matches(&all, "m").len(), 5);
+        assert!(!script_matches(&all, "ui/menu.luau").contains(&"ui/menu.luau"));
     }
 }

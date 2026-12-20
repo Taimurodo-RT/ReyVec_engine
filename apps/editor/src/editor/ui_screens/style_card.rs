@@ -562,6 +562,11 @@ impl UiScreens {
     /// Карточка «Своё у блока» разделами.
     pub(super) fn edit_card(&mut self, ui: &mut Ui) {
         let ui_dir = self.dir.clone();
+        let scripts = self
+            .project
+            .as_deref()
+            .map(super::script_help::project_scripts)
+            .unwrap_or_default();
         let Some(open) = self.open.as_mut() else {
             return;
         };
@@ -599,7 +604,7 @@ impl UiScreens {
         // Новый слой (СЛ.3): где и каким текстом.
         let mut add_layer: Option<(Place, String)> = None;
         // «Создать» у скрипта экрана (витрина UI).
-        let mut make_script = false;
+        let mut make_script = None;
         if table {
             heading(ui, &format!("БАЗОВЫЙ СТИЛЬ: {}", el.type_name));
             ui.label(
@@ -1287,8 +1292,14 @@ impl UiScreens {
                     "",
                 );
                 // Экран (СВ.5): роль, слой, скрипт.
-                make_script =
-                    card.screen_rows(ui, &mut open.typing_arg, &path, &own_mods, screen.script());
+                make_script = card.screen_rows(
+                    ui,
+                    &mut open.typing_arg,
+                    &path,
+                    &own_mods,
+                    screen.script(),
+                    &scripts,
+                );
                 // Слои (СЛ.3): новый — в конец экрана, поверх прежних.
                 if el.pos.file == 0
                     && ui
@@ -2079,7 +2090,9 @@ impl UiScreens {
         ui.add_space(GAP_L);
         let pos = el.pos;
         let mut edits = card.edits;
-        if make_script && let Some(rel) = self.new_screen_script() {
+        if let Some(kind) = make_script
+            && let Some(rel) = self.new_screen_script(kind)
+        {
             edits.push((Edit::Head("script", Some(rel)), true));
         }
         if let Some((file, from, to)) = lang_font {
