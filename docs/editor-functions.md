@@ -182,6 +182,8 @@
 | «Проверить проект» | `example_is_clean_and_breakage_is_found` |
 | Где используется (один проход для карты сюжета) | `users_by_ext_matches_used_in_in_one_pass` |
 | Редактор кода: проверка типов, подсказки, сохранение, закрытие, пары скобок, поиск, переход к строке | `type_check_complete_save_and_close`, `pairs_comment_find_goto_and_warnings`, `luau_text.rs` (9 тестов) |
+| Скрипту экрана не нужна `update`; инструменты не закрывают экран игры и его ошибку | `screen_script_is_created_from_the_card`, `tools_do_not_cover_the_screen_or_the_error` |
+| Избранные значки ищутся по-русски | `favourites_are_searched_in_russian` |
 | Скрипт поменяли снаружи — правки не затираются | `script_changed_elsewhere_is_not_overwritten` |
 | Редактор моделей: Esc, ошибки, колесо, клавиши частей, ручки, глина, контуры | `shape_view_closes_on_esc_and_shows_error`, `shape_view_wheel_keys_and_part_commands`, `turn_and_size_handles_edit_the_part`, `brush_on_clay_dabs_and_click_beside_selects`, `contour_points_are_dragged_and_added_with_the_mouse`, `new_extrude_and_revolve_parts_read_and_stretch` |
 | Переход «Мир» → «Формы» без мелькания уровня; «Формы» без модели — список моделей | `switch_to_shapes_does_not_flash_level`, `every_workspace_lays_out` |
