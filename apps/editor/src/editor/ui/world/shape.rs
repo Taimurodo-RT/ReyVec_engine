@@ -760,7 +760,7 @@ impl EditorUi {
                     ui.horizontal(|ui| {
                         prop(ui, "Материал");
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            egui::ComboBox::from_id_salt("shape-paint")
+                            crate::editor::widgets::combo("shape-paint")
                                 .selected_text(name(now))
                                 .show_ui(ui, |ui| {
                                     for m in
@@ -1059,7 +1059,7 @@ impl EditorUi {
                             Some((j, b)) if *j == i => b.clone(),
                             _ => p.name.clone(),
                         };
-                        let r = ui.add(egui::TextEdit::singleline(&mut buf).desired_width(140.0));
+                        let r = ui.add(crate::editor::widgets::line(&mut buf).desired_width(140.0));
                         if r.has_focus() {
                             st.naming = Some((i, buf.clone()));
                         }
@@ -1800,7 +1800,7 @@ pub(in crate::editor::ui) fn object_card(
                     Some((at, b)) if *at == o => b.clone(),
                     _ => name.clone(),
                 };
-                let r = ui.add(egui::TextEdit::singleline(&mut buf).desired_width(170.0));
+                let r = ui.add(crate::editor::widgets::line(&mut buf).desired_width(170.0));
                 if r.has_focus() {
                     *naming = Some((o, buf.clone()));
                 }
@@ -1818,7 +1818,7 @@ pub(in crate::editor::ui) fn object_card(
         ui.horizontal(|ui| {
             prop(ui, "Материал");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                egui::ComboBox::from_id_salt("object-material")
+                crate::editor::widgets::combo("object-material")
                     .selected_text(&now)
                     .show_ui(ui, |ui| {
                         for m in materials {

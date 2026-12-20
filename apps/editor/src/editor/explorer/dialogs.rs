@@ -65,7 +65,7 @@ impl Explorer {
                 let ext = c.kind.ext();
                 let id = egui::Id::unique("explorer-create-name");
                 let edit = ui.add(
-                    egui::TextEdit::singleline(&mut c.name)
+                    crate::editor::widgets::line(&mut c.name)
                         .id(id)
                         .desired_width(460.0 - 90.0)
                         .hint_text("Имя"),

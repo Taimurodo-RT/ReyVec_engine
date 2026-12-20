@@ -278,7 +278,7 @@ impl UiScreens {
         let mut write: Vec<(PathBuf, String)> = Vec::new();
         let mut make: Option<String> = None;
         let mut cancel = false;
-        egui::CollapsingHeader::new(RichText::new("Переводы").strong())
+        crate::editor::widgets::fold(RichText::new("Переводы").strong())
             .id_salt("ui-style-langs")
             .default_open(true)
             .show(ui, |ui| {
@@ -300,7 +300,7 @@ impl UiScreens {
                                 .data(|d| d.get_temp(id))
                                 .unwrap_or_else(|| now.clone().unwrap_or_default());
                             let r = ui.add(
-                                egui::TextEdit::singleline(&mut typed)
+                                crate::editor::widgets::line(&mut typed)
                                     .hint_text("нет перевода")
                                     .desired_width(f32::INFINITY),
                             );
@@ -362,7 +362,7 @@ impl UiScreens {
                             ui.horizontal(|ui| {
                                 ui.label("Ключ");
                                 let r =
-                                    ui.add(egui::TextEdit::singleline(key).desired_width(160.0));
+                                    ui.add(crate::editor::widgets::line(key).desired_width(160.0));
                                 let enter =
                                     r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                                 if enter || ui.button("Создать ключ").clicked() {

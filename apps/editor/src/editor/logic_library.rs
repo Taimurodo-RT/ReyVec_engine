@@ -189,7 +189,7 @@ pub(crate) fn panel(ui: &mut Ui, nodes: bool, find: &mut String) -> Option<Picke
     );
     ui.add_space(GAP_S);
     ui.add(
-        egui::TextEdit::singleline(find)
+        crate::editor::widgets::line(find)
             .hint_text(if nodes {
                 "Найти узел: ждать, звук, сигнал…"
             } else {
@@ -216,7 +216,7 @@ pub(crate) fn panel(ui: &mut Ui, nodes: bool, find: &mut String) -> Option<Picke
                 }
                 any = true;
                 let head = RichText::new(format!("{title}  ·  {}", list.len())).color(TEXT);
-                let mut h = egui::CollapsingHeader::new(head)
+                let mut h = crate::editor::widgets::fold(head)
                     .id_salt(("logic-library-group", nodes, g))
                     .default_open(false);
                 if searching {

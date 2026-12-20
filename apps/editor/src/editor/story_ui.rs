@@ -1316,7 +1316,7 @@ impl StoryUi {
         });
         ui.add_space(GAP_S);
         ui.add(
-            TextEdit::singleline(&mut self.filter)
+            crate::editor::widgets::line(&mut self.filter)
                 .id(Id::unique("story-filter"))
                 .hint_text("Поиск по сюжету")
                 .desired_width(f32::INFINITY)
@@ -2578,7 +2578,7 @@ pub(super) fn value_edit(ui: &mut Ui, v: &mut Value, salt: &str) -> bool {
         Value::Float(f) => ui.add(egui::DragValue::new(f).speed(0.05)).changed(),
         Value::Text(t) => ui
             .add(
-                TextEdit::singleline(t)
+                crate::editor::widgets::line(t)
                     .id_salt(("var-text", salt))
                     .desired_width(220.0)
                     .margin(PAD_FIELD),
@@ -2590,7 +2590,7 @@ pub(super) fn value_edit(ui: &mut Ui, v: &mut Value, salt: &str) -> bool {
 /// Крупный заголовок прямо в тексте (как «inline title» Obsidian).
 fn inline_title(ui: &mut Ui, text: &mut String, hint: &str) -> bool {
     ui.add(
-        TextEdit::singleline(text)
+        crate::editor::widgets::line(text)
             .frame(Frame::NONE)
             .font(FontId::proportional(FONT_INLINE_TITLE))
             .text_color(Color32::WHITE)
@@ -2664,7 +2664,7 @@ fn callout(ui: &mut Ui, text: &str) {
 fn cond_line(ui: &mut Ui, when: &mut String, i: usize) -> bool {
     ui.push_id(("chat-when", i), |ui| {
         ui.add(
-            TextEdit::singleline(when)
+            crate::editor::widgets::line(when)
                 .hint_text("если (пусто — всегда): quest.mech.state == \"active\"")
                 .font(FontId::monospace(FONT_MONO))
                 .desired_width(f32::INFINITY)
@@ -2730,7 +2730,7 @@ fn line_settings(ui: &mut Ui, s: &mut LineSettings, salt: &str) -> bool {
             Some(View::Bubble) => "над головой",
             Some(View::Voiceover) => "за кадром",
         };
-        egui::ComboBox::from_id_salt(("view", salt))
+        crate::editor::widgets::combo(("view", salt))
             .selected_text(name(s.view))
             .show_ui(ui, |ui| {
                 for v in [
@@ -2753,7 +2753,7 @@ fn line_settings(ui: &mut Ui, s: &mut LineSettings, salt: &str) -> bool {
             let mut t = field.clone().unwrap_or_default();
             if ui
                 .add(
-                    TextEdit::singleline(&mut t)
+                    crate::editor::widgets::line(&mut t)
                         .id_salt((key, salt))
                         .frame(Frame::NONE)
                         .hint_text(hint)
@@ -2772,7 +2772,7 @@ fn line_settings(ui: &mut Ui, s: &mut LineSettings, salt: &str) -> bool {
             Some(true) => "да",
             Some(false) => "нет",
         };
-        egui::ComboBox::from_id_salt(("camera", salt))
+        crate::editor::widgets::combo(("camera", salt))
             .selected_text(name(s.camera))
             .show_ui(ui, |ui| {
                 for v in [None, Some(true), Some(false)] {
@@ -2813,7 +2813,7 @@ fn choice_row(
         let w = (ui.available_width() - 140.0).max(120.0);
         changed |= ui
             .add(
-                TextEdit::singleline(&mut c.text)
+                crate::editor::widgets::line(&mut c.text)
                     .id_salt(("choice", node, i))
                     .frame(Frame::NONE)
                     .font(FontId::proportional(FONT_NOTE))
@@ -2846,7 +2846,7 @@ fn goal_row(ui: &mut Ui, g: &mut Goal) -> (bool, bool) {
         );
         changed |= ui
             .add(
-                TextEdit::singleline(&mut g.text)
+                crate::editor::widgets::line(&mut g.text)
                     .id_salt(("goal", &g.id))
                     .frame(Frame::NONE)
                     .font(FontId::proportional(FONT_NOTE))
@@ -2860,7 +2860,7 @@ fn goal_row(ui: &mut Ui, g: &mut Goal) -> (bool, bool) {
             .changed();
         changed |= ui
             .add(
-                TextEdit::singleline(&mut g.id)
+                crate::editor::widgets::line(&mut g.id)
                     .id_salt(("goal-id", &g.text))
                     .font(FontId::monospace(FONT_SMALL))
                     .desired_width(70.0),
