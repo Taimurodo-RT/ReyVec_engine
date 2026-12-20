@@ -13,6 +13,8 @@
 //! щелчок Text*               «*» в конце — хватит начала надписи
 //! щелчок @640,360            точка окна; так же: правый, двойной, навести
 //! тащить @100,200 -> Корзина
+//! зажать Играть              кнопка мыши остаётся нажатой, пока нет «отпустить»
+//! отпустить
 //! колесо -3 @640,360         без места — где мышь
 //! текст привет               в поле, где курсор
 //! клавиша Ctrl+Shift+S
@@ -38,7 +40,7 @@ use std::path::{Path, PathBuf};
 use egui::accesskit::{Node, Role};
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
 
-use super::ui_screens::LiveBlock;
+use reyvec_ui::UiLabel;
 
 /// Сколько ждать, пока нужная надпись появится и станет доступна, секунд.
 const FIND_WAIT: f64 = 5.0;
@@ -93,6 +95,9 @@ enum Cmd {
     },
     Hover(Target),
     Drag(Target, Target),
+    /// Нажать и держать кнопку мыши.
+    Hold(Target),
+    Release,
     Wheel(f32, Option<Target>),
     Type(String),
     Press(Modifiers, Key),
@@ -194,6 +199,9 @@ fn command(text: &str) -> Result<Cmd, String> {
                 .ok_or("пишется как: тащить откуда -> куда")?;
             Ok(Cmd::Drag(target(a)?, target(b)?))
         }
+        "зажать" => target(rest).map(Cmd::Hold),
+        "отпустить" if rest.is_empty() => Ok(Cmd::Release),
+        "отпустить" => Err("«отпустить» пишется без надписи".into()),
         "колесо" => {
             let (n, at) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
             let steps = n
@@ -486,17 +494,18 @@ impl Runner {
                 find_drawn(&s.shape, s.clip_rect, &mut drawn);
             }
             for w in &mut self.widgets {
-                // Кнопка окна «Закрыть» или ползунок могут быть без рисунка: их не прячем,
-                // а надпись без рисунка — за краем прокрутки.
-                w.seen = w.rect.is_positive()
-                    && visible(w.rect, &drawn).unwrap_or(w.role != Role::Label);
+                // За краем прокрутки egui не рисует вовсе: кнопка или надпись без рисунка
+                // человеку не видна. Граница панелей и полоса прокрутки бывают без рисунка
+                // и на виду.
+                let bare = matches!(w.role, Role::Splitter | Role::ScrollBar | Role::Unknown);
+                w.seen = w.rect.is_positive() && visible(w.rect, &drawn).unwrap_or(bare);
             }
         }
     }
 
     /// Кнопки и надписи экрана игры, живущего в «Симуляции»: egui о них не знает. Звать
     /// после [`Self::see`]; `at` — где экран в окне.
-    pub fn see_game(&mut self, at: Rect, ppp: f32, blocks: Vec<LiveBlock>) {
+    pub fn see_game(&mut self, at: Rect, ppp: f32, blocks: Vec<UiLabel>) {
         for b in blocks {
             let [x0, y0, x1, y1] = b.rect.map(|v| v / ppp);
             let rect = Rect::from_min_max(pos2(x0, y0), pos2(x1, y1)).translate(at.min.to_vec2());
@@ -692,6 +701,12 @@ impl Runner {
                 }
                 self.button(PointerButton::Primary, false);
             }
+            Cmd::Hold(t) => {
+                let p = find!(t);
+                self.move_to(p);
+                self.button(PointerButton::Primary, true);
+            }
+            Cmd::Release => self.button(PointerButton::Primary, false),
             Cmd::Wheel(steps, at) => {
                 if let Some(t) = at {
                     let p = find!(t);
@@ -1007,6 +1022,8 @@ mod tests {
             "клавиша Ctrl+Ы",
             "снимок ../чужое",
             "тащить А Б",
+            "зажать",
+            "отпустить Играть",
         ] {
             let e = parse(&format!("ждать 1\n{bad}")).unwrap_err();
             assert!(e.starts_with("строка 2:"), "{bad}: {e}");
@@ -1104,6 +1121,7 @@ mod tests {
                     .show(ui, |ui| {
                         for i in 0..30 {
                             ui.label(format!("строка {i}"));
+                            let _ = ui.button(format!("кнопка {i}"));
                         }
                     });
                 let _ = ui.button("Готово к игре");
@@ -1112,11 +1130,12 @@ mod tests {
             out.textures_delta.clear();
         }
         assert!(r.all("строка 0").is_empty(), "прокручена за край");
-        assert_eq!(r.all("строка 29").len(), 1);
+        assert!(r.all("кнопка 0").is_empty(), "прокручена за край");
+        assert_eq!(r.all("кнопка 29").len(), 1);
         assert!(r.all("Готово").is_empty());
         assert_eq!(r.all("Готово*").len(), 1);
 
-        let block = |button, text: &str, rect, sticks_out| LiveBlock {
+        let block = |button, text: &str, rect, sticks_out| UiLabel {
             button,
             text: text.into(),
             rect,
