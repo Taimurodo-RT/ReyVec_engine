@@ -2416,6 +2416,53 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Каждый узел каталога рисуется карточкой обычного размера: ничто внутри не
+    /// растягивает её на весь холст.
+    #[test]
+    fn every_node_card_has_a_sane_size() {
+        let dir = std::env::temp_dir().join(format!("reyvec-cards-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let kinds = reyvec_script::graph::kinds();
+        let nodes: String = kinds
+            .iter()
+            .enumerate()
+            .map(|(i, k)| {
+                let at = ((i % 10) * 600, (i / 10) * 500);
+                format!(
+                    "(id: {}, kind: \"{k}\", at: ({}, {})),\n",
+                    i + 1,
+                    at.0,
+                    at.1
+                )
+            })
+            .collect();
+        let file = dir.join("vse.rlogic");
+        std::fs::write(
+            &file,
+            format!("(format: \"reyvec-logic\", version: 1, nodes: [{nodes}])"),
+        )
+        .unwrap();
+        let scene = root().join("scenes/logic-room.rscene");
+        let text = std::fs::read_to_string(&scene).unwrap();
+        let mut bot = Bot::new(&root(), scene, text);
+        bot.click("Логика");
+        bot.settle();
+        bot.ui.show_script(&file);
+        bot.settle();
+        let cards = &bot.ui.code.as_ref().unwrap().nodes().unwrap().rects;
+        assert!(cards.len() > 50, "{}", cards.len());
+        for (id, r) in cards {
+            assert!(
+                r.width() < 560.0 && r.height() < 420.0,
+                "{}: {:?}",
+                kinds[*id as usize - 1],
+                r.size()
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn puzzle_room_logic_is_built_with_the_mouse() {
         let dir = root().join("scenes");

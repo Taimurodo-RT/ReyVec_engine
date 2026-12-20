@@ -286,15 +286,20 @@ impl Default for Look {
     }
 }
 
+/// Скругление карточки-значения.
+const VALUE_ROUND: u8 = 16;
+
 /// Толщина полосы сверху при [`HeaderLook::Strip`].
 const STRIP: f32 = 3.0;
 
 impl Look {
     /// Рамка карточки основы `base`. `mark` — подсветка (узел выбран извне или в нём
-    /// ошибка). У значения — «пилюля»: углы скруглены до половины высоты.
+    /// ошибка). У значения углы круглее ([`VALUE_ROUND`]).
     pub(crate) fn node_frame(&self, default: Frame, base: Base, mark: Option<Color32>) -> Frame {
+        // Круглее остальных, но не до половины высоты: у высокой карточки поля вылезали
+        // за круглый край.
         let radius = if base == Base::Value {
-            u8::MAX
+            VALUE_ROUND
         } else {
             self.radius
         };
@@ -1099,12 +1104,12 @@ mod tests {
         );
     }
 
-    /// Стиль: у значения — «пилюля» без заливки шапки, у полосы и значка шапка не залита.
+    /// Стиль: у значения углы круглее и шапка не залита, у полосы и значка шапка не залита.
     #[test]
     fn look_follows_the_base() {
         let look = Look::default();
         let pill = look.node_frame(Frame::new(), Base::Value, None);
-        assert_eq!(pill.corner_radius, CornerRadius::same(u8::MAX));
+        assert_eq!(pill.corner_radius, CornerRadius::same(VALUE_ROUND));
         let red = Color32::from_rgb(200, 60, 60);
         assert_ne!(
             look.header_frame(Frame::new(), Base::Action, red).fill,
