@@ -34,7 +34,7 @@ const LUAU_WORDS: [&str; 14] = [
 pub const LETTERS: [&str; 4] = ["a", "b", "c", "d"];
 
 /// Функции, которые понимает «Формула»: имя в формуле → Luau.
-const FORMULA_FUNCS: [(&str, &str); 11] = [
+const FORMULA_FUNCS: [(&str, &str); 12] = [
     ("min", "math.min"),
     ("max", "math.max"),
     ("abs", "math.abs"),
@@ -48,7 +48,44 @@ const FORMULA_FUNCS: [(&str, &str); 11] = [
     ("choose", "__choose"),
     // pick(x, "ключ", значение, …, иначе) — значение по ключу (Вт.11).
     ("pick", "__pick"),
+    // join(x, y, …) — склеить в один текст.
+    ("join", "__join"),
 ];
+
+/// Слова условий, которые формула понимает как есть.
+const FORMULA_WORDS: [&str; 5] = ["and", "or", "not", "true", "false"];
+
+/// Узлы, у которых входы (или выходы) — буквы a–d.
+pub fn has_letters(kind: &str) -> bool {
+    matches!(
+        kind,
+        "value.formula" | "value.template" | "fn.do" | "fn.get" | "fn.start"
+    )
+}
+
+/// Какие буквы a–d нужны формуле или шаблону `text`: остальные входы на холсте не
+/// показываются.
+pub fn letters_in(kind: &str, text: &str) -> [bool; 4] {
+    let mut out = [false; 4];
+    let mut mark = |w: &str| {
+        if let Some(i) = LETTERS.iter().position(|l| *l == w.trim()) {
+            out[i] = true;
+        }
+    };
+    if kind == "value.template" {
+        for part in text.replace("{{", "").split('{').skip(1) {
+            mark(part.split('}').next().unwrap_or_default());
+        }
+    } else {
+        // Текст в кавычках — не буквы входов.
+        for part in text.split('"').step_by(2) {
+            for w in part.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.')) {
+                mark(w);
+            }
+        }
+    }
+    out
+}
 
 /// Свои узлы этого файла, для поиска в редакторе.
 pub fn kinds() -> Vec<String> {
@@ -58,8 +95,10 @@ pub fn kinds() -> Vec<String> {
         .collect();
     out.extend(
         [
+            // "set.screen" в списке нет: то же делает "screen.write" с одной строкой.
+            // Старые графы с ним работают.
             "value.screen",
-            "set.screen",
+            "value.calc",
             "value.formula",
             "value.template",
             "value.number",
@@ -325,7 +364,17 @@ pub fn spec(kind: &str) -> Option<NodeSpec> {
             false,
             vec!["cases"],
         ),
-        "value.formula" => node("Формула", letters(), out(Ty::Number), true, vec!["expr"]),
+        "value.calc" => node(
+            "Посчитать выражение",
+            vec![
+                value("text", Ty::Value, false),
+                value("bad", Ty::Value, true),
+            ],
+            out(Ty::Value),
+            true,
+            vec![],
+        ),
+        "value.formula" => node("Формула", letters(), out(Ty::Value), true, vec!["expr"]),
         "value.template" => node(
             "Текст по шаблону",
             letters(),
@@ -703,6 +752,17 @@ pub const HELPERS: &[(&str, &str)] = &[
         "local function __pick(k, ...) local n = select(\"#\", ...) for i = 1, n - 1, 2 do if select(i, ...) == k then return (select(i + 1, ...)) end end if n % 2 == 1 then return (select(n, ...)) end return nil end",
     ),
     (
+        "join",
+        "local function __join(...) local o = \"\" for i = 1, select(\"#\", ...) do o = o .. tostring((select(i, ...))) end return o end",
+    ),
+    // Выражение из текста: + − × ÷, скобки, минус перед числом; порядок действий как в
+    // школе. Не выражение, деление на ноль — `bad`. Лишние знаки дробей (0.1 + 0.2)
+    // срезаны до 12 цифр.
+    (
+        "value.calc",
+        "local function __calc(s, bad) if bad == nil then bad = \"Ошибка\" end s = tostring(s or \"\") if #s > 500 then return bad end for a, b in pairs({[\"×\"] = \"*\", [\"÷\"] = \"/\", [\"−\"] = \"-\", [\"–\"] = \"-\", [\",\"] = \".\"}) do s = (string.gsub(s, a, b)) end local i = 1 local sum local function at() while string.sub(s, i, i) == \" \" do i += 1 end return string.sub(s, i, i) end local function atom() local c = at() if c == \"(\" then i += 1 local v = sum() if v == nil or at() ~= \")\" then return nil end i += 1 return v end if c == \"-\" or c == \"+\" then i += 1 local v = atom() if v == nil then return nil end return if c == \"-\" then -v else v end local w = string.match(s, \"^%d*%.?%d*[eE][%+%-]?%d+\", i) or string.match(s, \"^%d*%.?%d*\", i) local n = tonumber(w) if n == nil then return nil end i += #w return n end local function term() local v = atom() while v ~= nil do local c = at() if c ~= \"*\" and c ~= \"/\" then return v end i += 1 local r = atom() if r == nil or (c == \"/\" and r == 0) then return nil end v = if c == \"*\" then v * r else v / r end return nil end sum = function() local v = term() while v ~= nil do local c = at() if c ~= \"+\" and c ~= \"-\" then return v end i += 1 local r = term() if r == nil then return nil end v = if c == \"+\" then v + r else v - r end return nil end local v = sum() if v == nil or at() ~= \"\" or v ~= v or math.abs(v) == math.huge then return bad end return tonumber(string.format(\"%.12g\", v)) + 0 end",
+    ),
+    (
         "value.field",
         "local function __field(t, k) if type(t) == \"table\" then return t[k] end return nil end",
     ),
@@ -765,11 +825,13 @@ pub fn formula(expr: &str, inputs: &[Option<String>; 4], names: bool) -> Result<
                 }
             } else if let Some((_, lua)) = FORMULA_FUNCS.iter().find(|(f, _)| *f == word) {
                 out.push_str(lua);
+            } else if FORMULA_WORDS.contains(&word.as_str()) {
+                out.push_str(&word);
             } else if names && !LUAU_WORDS.contains(&word.as_str()) {
                 out.push_str(&format!("screen.{word}"));
             } else {
                 return Err(format!(
-                    "в формуле «{word}» не знаю: входы a, b, c, d и функции min, max, abs, floor, ceil, round, sqrt, mod, pi, choose, pick"
+                    "в формуле «{word}» не знаю: входы a, b, c, d и функции min, max, abs, floor, ceil, round, sqrt, mod, pi, choose, pick, join, слова and, or, not, true, false"
                 ));
             }
             any = true;
@@ -1058,6 +1120,133 @@ mod tests {
         assert_eq!(press(&mut s, "C"), Some(Value::Text("0".into())));
         assert_eq!(press(&mut s, "9 × 4 ="), Some(Value::Text("36".into())));
         assert_eq!(press(&mut s, "7 ÷ 2 ="), Some(Value::Text("3.5".into())));
+    }
+
+    /// «Посчитать выражение»: порядок действий, скобки, знаки калькулятора; ошибка —
+    /// «Ошибка» или свой текст.
+    #[test]
+    fn an_expression_is_counted_from_text() {
+        let count = |text: &str, bad: &str| {
+            let g = parse(&format!(
+                r#"(format: "reyvec-logic", version: 1, nodes: [
+                    (id: 1, kind: "ui.on_open", args: {{"name": "Main"}}),
+                    (id: 2, kind: "screen.write", args: {{"rows": "x"}}),
+                    (id: 3, kind: "value.calc", args: {{"text": "{text}"{bad}}}),
+                ], wires: [
+                    (from: (1, "next"), to: (2, "in")),
+                    (from: (3, "value"), to: (2, "x")),
+                ])"#
+            ))
+            .unwrap();
+            let l = to_luau(&g).unwrap_or_else(|e| panic!("{e:?}"));
+            let mut s = crate::Scripts::new();
+            let id = s.load_screen_text("calc.rlogic", &l.text);
+            assert!(s.errors().is_empty(), "{:?}", s.errors());
+            let a = s.actor(id).unwrap();
+            let open = ScreenCall {
+                kind: "open",
+                key: "Main".into(),
+                row: None,
+                value: None,
+            };
+            s.screen_event(&a, &open, 0.0);
+            assert!(s.errors().is_empty(), "{text}: {:?}", s.errors());
+            let w = std::mem::take(&mut lock(s.screen_data()).writes);
+            match screen_value(&w, "screen.x") {
+                Some(Value::Text(t)) => t.to_string(),
+                Some(Value::Int(n)) => n.to_string(),
+                Some(Value::Float(f)) => f.to_string(),
+                other => format!("{other:?}"),
+            }
+        };
+        for (text, want) in [
+            ("2+3×4", "14"),
+            ("(2+3)×4", "20"),
+            ("7−9", "-2"),
+            ("−5 + 2", "-3"),
+            ("2×−3", "-6"),
+            ("9÷2", "4.5"),
+            ("10−2−3", "5"),
+            ("16÷4÷2", "2"),
+            ("0.1+0.2", "0.3"),
+            ("1,5×2", "3"),
+            ("007", "7"),
+            ("1e3+1", "1001"),
+            ("5÷0", "Ошибка"),
+            ("5+", "Ошибка"),
+            ("(2+3", "Ошибка"),
+            ("2 3", "Ошибка"),
+            (".", "Ошибка"),
+            ("", "Ошибка"),
+            ("привет", "Ошибка"),
+        ] {
+            assert_eq!(count(text, ""), want, "{text}");
+        }
+        assert_eq!(count("5÷0", r#", "bad": "нельзя""#), "нельзя");
+    }
+
+    /// Короткий калькулятор: порядок действий, после «=» цифра начинает заново, а знак
+    /// продолжает, деление на ноль пишет «Ошибка» и не портит следующий счёт.
+    #[test]
+    fn the_short_calculator_counts() {
+        let g = parse(include_str!("../tests/data/calculator-short.rlogic")).unwrap();
+        assert_eq!(g.nodes.len(), 13);
+        let l = to_luau(&g).unwrap_or_else(|e| panic!("{e:?}"));
+        let mut s = crate::Scripts::new();
+        let id = s.load_screen_text("calculator-short.rlogic", &l.text);
+        assert!(s.errors().is_empty(), "{:?}\n{}", s.errors(), l.text);
+        let a = s.actor(id).unwrap();
+        let call = |kind: &'static str, key: &str, row: Option<usize>| ScreenCall {
+            kind,
+            key: key.into(),
+            row,
+            value: None,
+        };
+        let keys = [
+            "7", "8", "9", "÷", "4", "5", "6", "×", "1", "2", "3", "−", "C", "0", "=", "+",
+        ];
+        s.screen_event(&a, &call("open", "Main", None), 0.0);
+        let mut press = |list: &str| -> String {
+            for k in list.split(' ') {
+                let row = keys.iter().position(|x| *x == k).unwrap();
+                s.screen_event(&a, &call("click", "key", Some(row)), 0.0);
+            }
+            assert!(s.errors().is_empty(), "{:?}\n{}", s.errors(), l.text);
+            let w = std::mem::take(&mut lock(s.screen_data()).writes);
+            match screen_value(&w, "screen.shown") {
+                Some(Value::Text(t)) => t.to_string(),
+                Some(Value::Int(n)) => n.to_string(),
+                Some(Value::Float(f)) => f.to_string(),
+                other => format!("{other:?}"),
+            }
+        };
+        assert_eq!(press("1 2 + 3"), "12+3");
+        assert_eq!(press("="), "15");
+        assert_eq!(press("× 2 ="), "30");
+        assert_eq!(press("2 + 3 × 4 ="), "14");
+        assert_eq!(press("7"), "7");
+        assert_eq!(press("C"), "0");
+        assert_eq!(press("− 5 + 2 ="), "-3");
+        assert_eq!(press("C 5 ÷ 0 ="), "Ошибка");
+        assert_eq!(press("8 − 1 ="), "7");
+        assert_eq!(press("5 ÷ 0 = +"), "0+");
+    }
+
+    /// Буквы, которые нужны формуле и шаблону: буква внутри слова или текста — не вход.
+    #[test]
+    fn only_used_letters_are_inputs() {
+        assert_eq!(
+            letters_in("value.formula", "max(a, 2) + c"),
+            [true, false, true, false]
+        );
+        assert_eq!(
+            letters_in("value.formula", "pick(op, \"b\", acc)"),
+            [false; 4]
+        );
+        assert_eq!(
+            letters_in("value.template", "{a} из {b}, d {{c}}"),
+            [true, true, false, false]
+        );
     }
 
     /// Калькулятор на узлах, которые видят экран (Вт.11): 15 узлов вместо 42.
