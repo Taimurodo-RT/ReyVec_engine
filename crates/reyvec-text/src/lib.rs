@@ -557,6 +557,14 @@ impl TextLibrary {
         Ok(names)
     }
 
+    /// Уже добавленный шрифт `family` — ещё и запасной: буквы, которых нет в шрифте
+    /// блока, берутся и из него.
+    pub fn use_as_fallback(&mut self, family: &str) {
+        if !self.fallbacks.iter().any(|f| f == family) {
+            self.fallbacks.push(family.to_owned());
+        }
+    }
+
     /// Ещё одно имя шрифта для тега `{font=…}`: например, имя файла `Pixel` для
     /// семейства из этого файла.
     pub fn alias(&mut self, name: &str, family: &str) {
