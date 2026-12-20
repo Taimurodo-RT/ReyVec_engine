@@ -122,7 +122,7 @@ pub(super) fn bar(
                 c.title.clone()
             }
         };
-        egui::ComboBox::from_id_salt("data-bulk-col")
+        crate::editor::widgets::combo("data-bulk-col")
             .selected_text(name(col))
             .width(150.0)
             .show_ui(ui, |ui| {

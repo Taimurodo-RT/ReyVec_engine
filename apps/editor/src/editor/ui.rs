@@ -617,7 +617,15 @@ impl EditorUi {
         let tool = self.tool_mut(name).filter(|t| !t.panels())?;
         tool.sync(project.as_deref());
         let mut out = Vec::new();
-        egui::CentralPanel::no_frame().show(ui, |ui| out = tool.draw(ui));
+        // Фон и поля у всех вкладок одни; вкладка со своими панелями рисует их сама.
+        let frame = if tool.padded() {
+            Frame::NONE.fill(BG).inner_margin(PAD_PANEL)
+        } else {
+            Frame::NONE.fill(BG)
+        };
+        egui::CentralPanel::default()
+            .frame(frame)
+            .show(ui, |ui| out = tool.draw(ui));
         // Сцены и панелей нет.
         self.files_shown = true;
         self.viewport = None;
@@ -1467,12 +1475,7 @@ impl EditorUi {
                                         if r.clicked() {
                                             pick = Some(path.clone());
                                         }
-                                        if ui
-                                            .add(
-                                                egui::Button::new(RichText::new("×").color(MUTED))
-                                                    .frame(false),
-                                            )
-                                            .on_hover_text("Закрыть (Esc)")
+                                        if crate::editor::widgets::cross(ui, true, "Закрыть (Esc)")
                                             .clicked()
                                         {
                                             close = Some(path.clone());

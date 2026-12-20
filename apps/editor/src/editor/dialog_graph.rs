@@ -870,7 +870,7 @@ impl DialogGraph {
                             ui.label(egui::RichText::new("Рамка:").color(TEXT_DIM));
                             changed |= ui
                                 .add(
-                                    egui::TextEdit::singleline(&mut d.groups[i].title)
+                                    crate::editor::widgets::line(&mut d.groups[i].title)
                                         .desired_width(160.0),
                                 )
                                 .changed();
@@ -1484,7 +1484,7 @@ fn line_marks(s: &LineSettings) -> Vec<String> {
 fn line_card_settings(ui: &mut Ui, who: &str, s: &mut LineSettings, around: &Around) -> bool {
     let mut changed = false;
     node_canvas::setting_row(ui, "вид", s.view.is_some(), |ui| {
-        egui::ComboBox::from_id_salt("view")
+        crate::editor::widgets::combo("view")
             .width(130.0)
             .selected_text(view_name(s.view))
             .show_ui(ui, |ui| {
@@ -1508,7 +1508,7 @@ fn line_card_settings(ui: &mut Ui, who: &str, s: &mut LineSettings, around: &Aro
             Some(m) if bad => RichText::new(format!("{m} (нет картинки)")).color(BAD),
             Some(m) => RichText::new(m).color(TEXT),
         };
-        egui::ComboBox::from_id_salt("mood")
+        crate::editor::widgets::combo("mood")
             .width(130.0)
             .selected_text(text)
             .show_ui(ui, |ui| {
@@ -1529,7 +1529,7 @@ fn line_card_settings(ui: &mut Ui, who: &str, s: &mut LineSettings, around: &Aro
             Some(true) => "к говорящему",
             Some(false) => "стоит",
         };
-        egui::ComboBox::from_id_salt("camera")
+        crate::editor::widgets::combo("camera")
             .width(130.0)
             .selected_text(name(s.camera))
             .show_ui(ui, |ui| {
@@ -1567,7 +1567,7 @@ fn line_card_settings(ui: &mut Ui, who: &str, s: &mut LineSettings, around: &Aro
         node_canvas::setting_row(ui, label, field.is_some(), |ui| {
             let mut t = field.clone().unwrap_or_default();
             let r = ui.add(
-                TextEdit::singleline(&mut t)
+                crate::editor::widgets::line(&mut t)
                     .id_salt(label)
                     .hint_text(hint)
                     .desired_width(130.0)
@@ -1636,7 +1636,7 @@ fn mood_row(ui: &mut Ui, who: &str, mood: &mut Option<String>, around: &Around) 
             Some(m) if known => RichText::new(m).color(TEXT),
             Some(m) => RichText::new(format!("{m} (нет картинки)")).color(BAD),
         };
-        egui::ComboBox::from_id_salt("mood")
+        crate::editor::widgets::combo("mood")
             .width(150.0)
             .selected_text(text)
             .show_ui(ui, |ui| {
@@ -1660,7 +1660,7 @@ fn scene_body(ui: &mut Ui, shot: &mut reyvec_story::Shot, around: &Around) -> bo
         ui.horizontal(|ui| {
             ui.label(RichText::new(label).color(MUTED));
             ui.add(
-                TextEdit::singleline(path)
+                crate::editor::widgets::line(path)
                     .hint_text(hint)
                     .font(FontId::monospace(FONT_MONO))
                     .desired_width(f32::INFINITY)
@@ -1687,7 +1687,7 @@ fn scene_body(ui: &mut Ui, shot: &mut reyvec_story::Shot, around: &Around) -> bo
                         .find(|s| s.id == a.who)
                         .map_or_else(|| (a.who.clone(), BAD), |s| (s.name.clone(), s.color)),
                 };
-                egui::ComboBox::from_id_salt("actor")
+                crate::editor::widgets::combo("actor")
                     .width(150.0)
                     .selected_text(RichText::new(shown.0).color(shown.1))
                     .show_ui(ui, |ui| {
@@ -1743,7 +1743,7 @@ fn who_combo(ui: &mut Ui, who: &mut String, around: &Around) -> bool {
         .iter()
         .find(|s| s.id == *who)
         .map_or_else(|| (who.clone(), BAD), |s| (s.name.clone(), s.color));
-    egui::ComboBox::from_id_salt("who")
+    crate::editor::widgets::combo("who")
         .width(150.0)
         .selected_text(RichText::new(shown.0).color(shown.1))
         .show_ui(ui, |ui| {
@@ -1911,7 +1911,7 @@ fn card_body(ui: &mut Ui, n: &mut Node, around: &Around) -> bool {
                 });
                 changed |= ui
                     .add(
-                        TextEdit::singleline(name)
+                        crate::editor::widgets::line(name)
                             .hint_text("quest.start")
                             .font(FontId::monospace(FONT_MONO))
                             .desired_width(f32::INFINITY)
@@ -1924,7 +1924,7 @@ fn card_body(ui: &mut Ui, n: &mut Node, around: &Around) -> bool {
         Node::Run { func, args, .. } => {
             changed |= ui
                 .add(
-                    TextEdit::singleline(func)
+                    crate::editor::widgets::line(func)
                         .hint_text("имя функции Luau")
                         .font(FontId::monospace(FONT_MONO))
                         .desired_width(f32::INFINITY)
@@ -1954,7 +1954,7 @@ fn card_body(ui: &mut Ui, n: &mut Node, around: &Around) -> bool {
         }
         Node::Scene { shot, .. } => changed |= scene_body(ui, shot, around),
         Node::Jump { dialog, node, .. } => {
-            egui::ComboBox::from_id_salt("jump")
+            crate::editor::widgets::combo("jump")
                 .width(ui.available_width())
                 .selected_text(if dialog.is_empty() {
                     "выберите диалог"
@@ -1975,7 +1975,7 @@ fn card_body(ui: &mut Ui, n: &mut Node, around: &Around) -> bool {
             ui.label(RichText::new("разговор окончен").color(MUTED));
             changed |= ui
                 .add(
-                    TextEdit::singleline(ending)
+                    crate::editor::widgets::line(ending)
                         .hint_text("название концовки (пусто — просто конец)")
                         .desired_width(f32::INFINITY)
                         .margin(PAD_FIELD),
@@ -1992,7 +1992,7 @@ fn choice_fields(ui: &mut Ui, c: &mut Choice, i: usize) -> bool {
     ui.vertical(|ui| {
         changed |= ui
             .add(
-                TextEdit::singleline(&mut c.text)
+                crate::editor::widgets::line(&mut c.text)
                     .id_salt(("choice", i))
                     .hint_text(format!("Ответ {}", i + 1))
                     .desired_width(f32::INFINITY)
@@ -2007,7 +2007,7 @@ fn choice_fields(ui: &mut Ui, c: &mut Choice, i: usize) -> bool {
                 ui,
                 "если",
                 FONT_SMALL,
-                TextEdit::singleline(&mut c.when)
+                crate::editor::widgets::line(&mut c.when)
                     .id_salt(("when", i))
                     .hint_text("всегда")
                     .font(font.clone())
@@ -2028,7 +2028,7 @@ fn cond_field(ui: &mut Ui, when: &mut String, hint: &str) -> bool {
             ui,
             "если",
             FONT_BODY,
-            TextEdit::singleline(when)
+            crate::editor::widgets::line(when)
                 .hint_text(hint)
                 .font(font.clone())
                 .desired_width(f32::INFINITY)
@@ -2078,7 +2078,7 @@ fn args_field(ui: &mut Ui, args: &mut Vec<Value>) -> bool {
         .collect::<Vec<_>>()
         .join(", ");
     let r = ui.add(
-        TextEdit::singleline(&mut text)
+        crate::editor::widgets::line(&mut text)
             .hint_text("аргументы через запятую")
             .font(FontId::monospace(FONT_MONO))
             .desired_width(f32::INFINITY)
@@ -2124,7 +2124,7 @@ pub(crate) fn change_row(
     let stacked = ui.available_width() < 320.0;
     let var = |ui: &mut Ui, text: &mut String, width: f32| {
         ui.add(
-            TextEdit::singleline(text)
+            crate::editor::widgets::line(text)
                 .id_salt(("change-var", salt))
                 .hint_text("переменная")
                 .font(FontId::monospace(FONT_MONO))
@@ -2150,7 +2150,7 @@ pub(crate) fn change_row(
             changed |= var(ui, &mut c.var, width);
         }
         let mut add = c.add.is_some();
-        egui::ComboBox::from_id_salt(("change-op", salt))
+        crate::editor::widgets::combo(("change-op", salt))
             .width(40.0)
             .selected_text(if add { "+=" } else { "=" })
             .show_ui(ui, |ui| {
@@ -2188,7 +2188,7 @@ fn value_field(ui: &mut Ui, v: &mut Value, i: usize) -> bool {
         Value::Float(f) => ui.add(egui::DragValue::new(f).speed(0.1)).changed(),
         Value::Text(t) => ui
             .add(
-                TextEdit::singleline(t)
+                crate::editor::widgets::line(t)
                     .id_salt(("val", i))
                     .desired_width(70.0)
                     .margin(PAD_FIELD),

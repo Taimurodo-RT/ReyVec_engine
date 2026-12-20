@@ -18,7 +18,7 @@ pub(crate) mod wires;
 
 use std::collections::BTreeMap;
 
-use egui::{Id, RichText, TextEdit, Ui, vec2};
+use egui::{Id, RichText, Ui, vec2};
 use reyvec_scene::{NodeDesc, Prop};
 
 use super::doc::{Change, Edit};
@@ -237,7 +237,7 @@ fn commit_field(ui: &mut Ui, salt: Id, current: &str, width: f32, enabled: bool)
         .add_enabled_ui(enabled, |ui| {
             ui.add_sized(
                 [width, 22.0],
-                TextEdit::singleline(&mut buf)
+                crate::editor::widgets::line(&mut buf)
                     .id(salt.with("edit"))
                     .margin(PAD_FIELD),
             )
@@ -497,7 +497,7 @@ pub(crate) fn logic_cards(
                         if known.is_none() {
                             let kind = PropKind::of(value);
                             ui.add_enabled_ui(editing, |ui| {
-                                egui::ComboBox::from_id_salt(row.with("kind"))
+                                crate::editor::widgets::combo(row.with("kind"))
                                     .selected_text(kind.title())
                                     .width(64.0)
                                     .show_ui(ui, |ui| {
@@ -511,10 +511,7 @@ pub(crate) fn logic_cards(
                                     });
                             });
                         }
-                        if ui
-                            .add_enabled(editing, egui::Button::new("×").small())
-                            .on_hover_text("Убрать свойство")
-                            .clicked()
+                        if crate::editor::widgets::cross(ui, editing, "Убрать свойство").clicked()
                         {
                             let mut p = node.props.clone();
                             p.remove(name);
@@ -584,12 +581,8 @@ pub(crate) fn logic_cards(
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing = vec2(4.0, 0.0);
                             ui.label(RichText::new(t).color(TEXT));
-                            let x = ui.add_enabled(
-                                editing,
-                                egui::Label::new(RichText::new("×").color(MUTED))
-                                    .sense(egui::Sense::click()),
-                            );
-                            if x.on_hover_text("Убрать метку").clicked() {
+                            if crate::editor::widgets::cross(ui, editing, "Убрать метку").clicked()
+                            {
                                 let mut tags = node.tags.clone();
                                 tags.remove(i);
                                 next = Some(tags);
@@ -601,7 +594,7 @@ pub(crate) fn logic_cards(
         let mut buf: String = ui.data(|d| d.get_temp(salt)).unwrap_or_default();
         let r = ui.add_enabled(
             editing,
-            TextEdit::singleline(&mut buf)
+            crate::editor::widgets::line(&mut buf)
                 .id(salt.with("new"))
                 .hint_text("новая метка, Enter")
                 .margin(PAD_FIELD)

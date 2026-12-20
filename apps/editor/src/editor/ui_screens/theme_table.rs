@@ -709,7 +709,7 @@ impl UiScreens {
                         [90.0, 20.0],
                         egui::Label::new(RichText::new(title).color(TEXT_DIM)),
                     );
-                    egui::ComboBox::from_id_salt(("ui-head", kind))
+                    crate::editor::widgets::combo(("ui-head", kind))
                         .width(200.0)
                         .selected_text(now.map_or("—", String::as_str))
                         .show_ui(ui, |ui| {

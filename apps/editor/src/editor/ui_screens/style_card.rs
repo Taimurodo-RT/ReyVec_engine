@@ -443,7 +443,7 @@ impl<'a> Card<'a> {
         ui.horizontal(|ui| {
             Self::label(ui, label);
             let mode = SizeMode::of(len);
-            egui::ComboBox::from_id_salt(("ui-style-size", name))
+            crate::editor::widgets::combo(("ui-style-size", name))
                 .selected_text(mode.label())
                 .width(86.0)
                 .show_ui(ui, |ui| {
@@ -716,7 +716,7 @@ impl UiScreens {
                         let (_, text) = open
                             .typing
                             .get_or_insert_with(|| (path.clone(), now.clone()));
-                        let shown = egui::TextEdit::singleline(text)
+                        let shown = crate::editor::widgets::line(text)
                             .desired_width(f32::INFINITY)
                             .show(ui);
                         let r = shown.response.response;
@@ -751,33 +751,36 @@ impl UiScreens {
                             .iter()
                             .find(|(k, _)| *k == key)
                             .map(|(_, w)| w.clone());
-                        ui.menu_button(format!("{key} ▾"), |ui| {
-                            egui::ScrollArea::vertical()
-                                .max_height(300.0)
-                                .show(ui, |ui| {
-                                    for (k, w) in lang_keys.iter() {
-                                        if ui
-                                            .selectable_label(*k == key, k)
-                                            .on_hover_text(w)
-                                            .clicked()
-                                        {
-                                            card.edits.push((
-                                                Edit::First(format!(
-                                                    "tr({})",
-                                                    reyvec_ui::edit::quote(k)
-                                                )),
-                                                true,
-                                            ));
-                                            ui.close();
+                        ui.menu_button(
+                            crate::editor::widgets::with_arrow(ui, key.to_string()),
+                            |ui| {
+                                egui::ScrollArea::vertical()
+                                    .max_height(300.0)
+                                    .show(ui, |ui| {
+                                        for (k, w) in lang_keys.iter() {
+                                            if ui
+                                                .selectable_label(*k == key, k)
+                                                .on_hover_text(w)
+                                                .clicked()
+                                            {
+                                                card.edits.push((
+                                                    Edit::First(format!(
+                                                        "tr({})",
+                                                        reyvec_ui::edit::quote(k)
+                                                    )),
+                                                    true,
+                                                ));
+                                                ui.close();
+                                            }
                                         }
-                                    }
-                                });
-                        })
+                                    });
+                            },
+                        )
                         .response
                         .on_hover_text("Ключ слова в файлах языков: выбрать другой");
                         if let Some(w) = word
                             && ui
-                                .small_button("Строкой")
+                                .add(crate::editor::widgets::mini("Строкой"))
                                 .on_hover_text(format!(
                                     "Вместо ключа — строка «{w}» прямо в экране (без перевода)"
                                 ))
@@ -848,7 +851,7 @@ impl UiScreens {
                         let mut put = |tag: String| {
                             card.edits.push((Edit::Text(insert_at(&now, at, &tag)), true));
                         };
-                        ui.menu_button("+ Вставить ▾", |ui| {
+                        ui.menu_button(crate::editor::widgets::with_arrow(ui, "+ Вставить"), |ui| {
                             ui.menu_button("Значок", |ui| {
                                 for name in INLINE_ICONS {
                                     if ui.button(*name).clicked() {
@@ -886,7 +889,7 @@ impl UiScreens {
                             "Значок, картинка или клавиша действия прямо в строке: {icon=…}, {image=…}, {key=…}. Клавишу игра показывает ту, что назначена сейчас",
                         );
                         // Эффекты по буквам (ТК.7): холст сразу их показывает.
-                        ui.menu_button("Эффект ▾", |ui| {
+                        ui.menu_button(crate::editor::widgets::with_arrow(ui, "Эффект"), |ui| {
                             for (tag, label) in LETTER_FX {
                                 if ui.button(*label).clicked() {
                                     let pick = open
@@ -946,7 +949,7 @@ impl UiScreens {
                         Card::label(ui, "");
                         // Ссылки (ТК.8): выделенное становится ссылкой, как кнопка.
                         let screens: Vec<String> = screen.names().map(str::to_owned).collect();
-                        ui.menu_button("Ссылка ▾", |ui| {
+                        ui.menu_button(crate::editor::widgets::with_arrow(ui, "Ссылка"), |ui| {
                             let mut targets: Vec<(String, String)> = screens
                                 .iter()
                                 .map(|n| (format!("На экран {n}"), format!("open({n})")))
@@ -1006,22 +1009,27 @@ impl UiScreens {
                 if (literal || inserts) && !found.values.is_empty() {
                     ui.horizontal(|ui| {
                         Card::label(ui, "");
-                        ui.menu_button("+ Данные игры ▾", |ui| {
-                            egui::ScrollArea::vertical()
-                                .max_height(300.0)
-                                .show(ui, |ui| {
-                                    for (p, _) in &found.values {
-                                        if ui.button(p).clicked() {
-                                            let body = text_body(&first);
-                                            card.edits.push((
-                                                Edit::First(body_text(&format!("{body}\\({p})"))),
-                                                true,
-                                            ));
-                                            ui.close();
+                        ui.menu_button(
+                            crate::editor::widgets::with_arrow(ui, "+ Данные игры"),
+                            |ui| {
+                                egui::ScrollArea::vertical()
+                                    .max_height(300.0)
+                                    .show(ui, |ui| {
+                                        for (p, _) in &found.values {
+                                            if ui.button(p).clicked() {
+                                                let body = text_body(&first);
+                                                card.edits.push((
+                                                    Edit::First(body_text(&format!(
+                                                        "{body}\\({p})"
+                                                    ))),
+                                                    true,
+                                                ));
+                                                ui.close();
+                                            }
                                         }
-                                    }
-                                });
-                        })
+                                    });
+                            },
+                        )
                         .response
                         .on_hover_text("Вставить в конец строки значение из игры: \\(путь)");
                     });
@@ -1041,7 +1049,7 @@ impl UiScreens {
                         .typing_icon
                         .get_or_insert_with(|| (path.clone(), now.clone()));
                     let r = ui.add(
-                        egui::TextEdit::singleline(name)
+                        crate::editor::widgets::line(name)
                             .hint_text("play, ph:gear…")
                             .desired_width(120.0),
                     );
@@ -1064,7 +1072,7 @@ impl UiScreens {
                     }
                     let ui_dir = open.dir.clone();
                     let arrow = ui
-                        .button("▾")
+                        .button(crate::editor::widgets::arrow(ui, "Выбрать значок"))
                         .on_hover_text("Выбрать значок из списка: свои из ui/icons и Lucide");
                     let mut chosen = false;
                     egui::Popup::from_toggle_button_response(&arrow)
@@ -1088,10 +1096,12 @@ impl UiScreens {
                     }
                     if !now.is_empty()
                         && has_text(el)
-                        && ui
-                            .small_button("×")
-                            .on_hover_text("Убрать значок, оставить надпись")
-                            .clicked()
+                        && crate::editor::widgets::cross(
+                            ui,
+                            true,
+                            "Убрать значок, оставить надпись",
+                        )
+                        .clicked()
                     {
                         card.edits.push((Edit::Arg("icon", None), true));
                     }
@@ -1121,7 +1131,7 @@ impl UiScreens {
             let (names, unfit) = font_choices(&screen.theme_fonts(), &fonts, &letters, &now);
             ui.horizontal(|ui| {
                 Card::label(ui, "Шрифт");
-                egui::ComboBox::from_id_salt("ui-style-family")
+                crate::editor::widgets::combo("ui-style-family")
                     .selected_text(now.as_str())
                     .width(150.0)
                     .show_ui(ui, |ui| {
@@ -1168,7 +1178,7 @@ impl UiScreens {
                     .map(|(_, to)| to.clone());
                 ui.horizontal(|ui| {
                     Card::label(ui, &format!("Для «{lang}»"));
-                    egui::ComboBox::from_id_salt("ui-style-lang-family")
+                    crate::editor::widgets::combo("ui-style-lang-family")
                         .selected_text(mine.clone().unwrap_or_else(|| "как у всех".into()))
                         .width(150.0)
                         .show_ui(ui, |ui| {
@@ -1393,7 +1403,7 @@ impl UiScreens {
                     ];
                     ui.horizontal(|ui| {
                         Card::label(ui, "Положение");
-                        egui::ComboBox::from_id_salt("ui-style-position")
+                        crate::editor::widgets::combo("ui-style-position")
                             .selected_text(MODES[mode].0)
                             .width(150.0)
                             .show_ui(ui, |ui| {
@@ -1527,19 +1537,22 @@ impl UiScreens {
                 if !found.values.is_empty() {
                     ui.horizontal(|ui| {
                         Card::label(ui, "");
-                        ui.menu_button("Виден по данным ▾", |ui| {
-                            egui::ScrollArea::vertical()
-                                .max_height(300.0)
-                                .show(ui, |ui| {
-                                    for (p, _) in &found.values {
-                                        if ui.button(p).clicked() {
-                                            card.edits
-                                                .push((Edit::Set("visible", p.clone()), true));
-                                            ui.close();
+                        ui.menu_button(
+                            crate::editor::widgets::with_arrow(ui, "Виден по данным"),
+                            |ui| {
+                                egui::ScrollArea::vertical()
+                                    .max_height(300.0)
+                                    .show(ui, |ui| {
+                                        for (p, _) in &found.values {
+                                            if ui.button(p).clicked() {
+                                                card.edits
+                                                    .push((Edit::Set("visible", p.clone()), true));
+                                                ui.close();
+                                            }
                                         }
-                                    }
-                                });
-                        })
+                                    });
+                            },
+                        )
                         .response
                         .on_hover_text("Блок виден, только когда в данных игры это «да»");
                     });
@@ -1588,7 +1601,7 @@ impl UiScreens {
                         .iter()
                         .find(|l| l.0 == look_now)
                         .map_or(look_now.as_str(), |l| l.1);
-                    egui::ComboBox::from_id_salt("ui-style-look")
+                    crate::editor::widgets::combo("ui-style-look")
                         .selected_text(shown)
                         .width(150.0)
                         .show_ui(ui, |ui| {
@@ -1630,7 +1643,7 @@ impl UiScreens {
             ui.horizontal(|ui| {
                 Card::label(ui, "Вид");
                 let mut to = fill;
-                egui::ComboBox::from_id_salt("ui-style-fill")
+                crate::editor::widgets::combo("ui-style-fill")
                     .selected_text(fill.label())
                     .width(150.0)
                     .height(320.0)
@@ -1726,7 +1739,7 @@ impl UiScreens {
                     };
                     ui.horizontal(|ui| {
                         Card::label(ui, "Файл");
-                        egui::ComboBox::from_id_salt("ui-style-image")
+                        crate::editor::widgets::combo("ui-style-image")
                             .selected_text(now.as_str())
                             .width(180.0)
                             .show_ui(ui, |ui| {
@@ -1758,7 +1771,7 @@ impl UiScreens {
                     let now = look.effect.map(reyvec_ui::image::path).unwrap_or_default();
                     ui.horizontal(|ui| {
                         Card::label(ui, "Файл");
-                        egui::ComboBox::from_id_salt("ui-style-fx")
+                        crate::editor::widgets::combo("ui-style-fx")
                             .selected_text(now.as_str())
                             .width(180.0)
                             .show_ui(ui, |ui| {
@@ -1879,7 +1892,7 @@ impl UiScreens {
                 Card::label(ui, "Появление");
                 let (now, secs) = look.enter.map_or((None, 0.25), |(e, s)| (Some(e), s));
                 let shown = ENTERS.iter().find(|e| e.0 == now).map_or("Нет", |e| e.2);
-                egui::ComboBox::from_id_salt("ui-style-enter")
+                crate::editor::widgets::combo("ui-style-enter")
                     .selected_text(shown)
                     .width(110.0)
                     .show_ui(ui, |ui| {
@@ -1989,7 +2002,7 @@ impl UiScreens {
                         .map_or_else(|| n.to_owned(), |a| a.1.to_owned()),
                 };
                 let secs = using.as_ref().map_or(1.2, |u| u.1);
-                egui::ComboBox::from_id_salt("ui-style-attention")
+                crate::editor::widgets::combo("ui-style-attention")
                     .selected_text(shown)
                     .width(110.0)
                     .show_ui(ui, |ui| {
@@ -2175,8 +2188,10 @@ const MARKUP_COLORS: &[&str] = &[
 fn markup_color(ui: &mut Ui) -> Option<String> {
     let id = egui::Id::unique("ui-markup-color");
     let mut out = None;
+    let palette =
+        crate::editor::icons::image(ui.ctx(), "palette", ACCENT).map(|i| i.alt_text("Цвет букв"));
     ui.menu_button(
-        RichText::new("●▾").color(Color32::from_rgb(0xF5, 0xA5, 0x4A)),
+        crate::editor::widgets::with_arrow(ui, palette.into_iter().collect::<egui::Atoms<'_>>()),
         |ui| {
             ui.label(RichText::new("Цвет выделенного").small().color(MUTED));
             ui.horizontal_wrapped(|ui| {
@@ -2350,7 +2365,7 @@ fn letter_shaders(dir: &std::path::Path) -> Vec<String> {
 fn text_lines_rows(ui: &mut Ui, l: &reyvec_ui::model::TextLines, card: &mut Card<'_>) {
     // Свёрнуто, пока всё как по умолчанию: раздел «Текст» и так длинный.
     let plain = *l == reyvec_ui::model::TextLines::default();
-    egui::CollapsingHeader::new(RichText::new("Строки и буквы").color(MUTED))
+    crate::editor::widgets::fold(RichText::new("Строки и буквы").color(MUTED))
         .id_salt("ui-style-text-lines")
         .default_open(!plain)
         .show(ui, |ui| text_lines_body(ui, l, card));
@@ -2402,7 +2417,7 @@ fn text_lines_body(ui: &mut Ui, l: &reyvec_ui::model::TextLines, card: &mut Card
             .iter()
             .find(|(b, ..)| *b == l.line_break)
             .map_or("строго", |n| n.2);
-        egui::ComboBox::from_id_salt("ui-style-break")
+        crate::editor::widgets::combo("ui-style-break")
             .selected_text(now)
             .width(150.0)
             .show_ui(ui, |ui| {
@@ -2745,8 +2760,8 @@ mod tests {
         bot.click("Ж");
         bot.settle();
         assert!(!read().contains("{b}"), "{}", read());
-        // А.4: свой цвет из меню «●▾» доходит до файла (раньше уходил #000000).
-        bot.click("●▾");
+        // А.4: свой цвет из меню «Цвет букв» доходит до файла (раньше уходил #000000).
+        bot.click("Цвет букв");
         bot.settle();
         bot.click("Применить");
         bot.settle();
@@ -2776,12 +2791,12 @@ mod tests {
         let read = || std::fs::read_to_string(&file).unwrap();
         bot.add_block("Текст");
         bot.settle();
-        bot.click("+ Вставить ▾");
+        bot.click("+ Вставить");
         bot.click("Значок");
         bot.click("star");
         bot.settle();
         assert!(read().contains("{icon=star}\""), "{}", read());
-        bot.click("+ Вставить ▾");
+        bot.click("+ Вставить");
         bot.click("Клавиша действия");
         bot.click("Прыжок");
         bot.settle();
@@ -2932,7 +2947,7 @@ mod tests {
         let read = || std::fs::read_to_string(&file).unwrap();
         bot.add_block("Кнопка");
         bot.settle();
-        bot.click("▾");
+        bot.click("Выбрать значок");
         // Курсор уже в поиске: печатают сразу.
         bot.type_only("heart");
         // «heart» — и значение поля поиска: щёлкаем по кнопке-значку.
@@ -2945,7 +2960,7 @@ mod tests {
         bot.settle();
         assert!(read().contains("icon: \"heart\""), "{}", read());
         // Зн.5: снова «▾» — без поиска базовые значки, категорий нет; корона в один щелчок.
-        bot.click("▾");
+        bot.click("Выбрать значок");
         bot.find("Базовые");
         assert!(bot.all("Игры").is_empty(), "категорий в маленьком окне нет");
         let crown = bot
@@ -2978,7 +2993,7 @@ mod tests {
         let read = || std::fs::read_to_string(&file).unwrap();
         bot.add_block("Кнопка");
         bot.settle();
-        bot.click("▾");
+        bot.click("Выбрать значок");
         bot.click("Библиотека значков…");
         bot.settle();
         assert!(bot.ui.icon_library().open, "панель библиотеки открыта");
@@ -3117,13 +3132,13 @@ mod tests {
         let read = || std::fs::read_to_string(&file).unwrap();
         bot.add_block("Текст");
         bot.settle();
-        bot.click("Эффект ▾");
+        bot.click("Эффект");
         bot.click("Волна");
         bot.settle();
         assert!(read().contains("\"{wave}"), "{}", read());
         assert!(read().contains("{/wave}\""), "{}", read());
         // ТК.7б: свой эффект — файл с `letter`, живой фон в списке не нужен.
-        bot.click("Эффект ▾");
+        bot.click("Эффект");
         assert!(!bot.all("Свой: blesk").is_empty());
         assert!(
             bot.all("Свой: fon").is_empty(),
@@ -3134,7 +3149,7 @@ mod tests {
         assert!(read().contains("{fx=blesk}{wave}"), "{}", read());
         assert!(read().contains("{/wave}{/fx}"), "{}", read());
         // ТК.8: ссылка на экран — из «Ссылка ▾».
-        bot.click("Ссылка ▾");
+        bot.click("Ссылка");
         bot.click("Назад");
         bot.settle();
         assert!(read().contains("{a=back()}{fx=blesk}"), "{}", read());

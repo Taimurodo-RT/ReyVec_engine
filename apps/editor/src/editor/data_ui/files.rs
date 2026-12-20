@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use egui::{Id, RichText, TextEdit, Ui};
+use egui::{Id, RichText, Ui};
 
 use super::super::theme::*;
 
@@ -173,7 +173,7 @@ pub(super) fn picker(
         let qid = salt.with("query");
         let mut q: String = ui.data(|d| d.get_temp(qid)).unwrap_or_default();
         ui.add(
-            TextEdit::singleline(&mut q)
+            crate::editor::widgets::line(&mut q)
                 .hint_text("Найти файл")
                 .desired_width(320.0),
         )

@@ -442,7 +442,7 @@ impl EditorUi {
                         Some((at, b)) if *at == i => b.clone(),
                         _ => m.name.clone(),
                     };
-                    let r = ui.add(egui::TextEdit::singleline(&mut buf).desired_width(110.0));
+                    let r = ui.add(crate::editor::widgets::line(&mut buf).desired_width(110.0));
                     if r.has_focus() {
                         *naming = Some((i, buf.clone()));
                     }

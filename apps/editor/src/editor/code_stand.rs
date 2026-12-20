@@ -324,7 +324,7 @@ impl Stand {
                 self.event(ScriptEvent::Leave);
             }
             ui.separator();
-            ui.add(egui::TextEdit::singleline(&mut self.signal).desired_width(90.0));
+            ui.add(crate::editor::widgets::line(&mut self.signal).desired_width(90.0));
             if ui.button("Сигнал").clicked() {
                 let name = self.signal.trim().to_owned();
                 self.event(ScriptEvent::Signal {

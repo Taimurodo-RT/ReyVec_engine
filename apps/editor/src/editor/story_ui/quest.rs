@@ -54,7 +54,7 @@ impl StoryUi {
             prop(ui, "Провал, если", |ui| {
                 changed |= ui
                     .add(
-                        TextEdit::singleline(&mut q.fail_when)
+                        crate::editor::widgets::line(&mut q.fail_when)
                             .frame(Frame::NONE)
                             .font(FontId::monospace(FONT_MONO))
                             .desired_width(f32::INFINITY)
@@ -107,7 +107,7 @@ impl StoryUi {
                 let mut sid = s.id.clone();
                 if ui
                     .add(
-                        TextEdit::singleline(&mut sid)
+                        crate::editor::widgets::line(&mut sid)
                             .id_salt(("stage-id", i))
                             .frame(Frame::NONE)
                             .font(FontId::monospace(FONT_H2 - 2.0))
@@ -188,7 +188,7 @@ impl StoryUi {
                 muted(ui, "и если");
                 changed |= ui
                     .add(
-                        TextEdit::singleline(&mut s.done_when)
+                        crate::editor::widgets::line(&mut s.done_when)
                             .id_salt(("stage-when", i))
                             .font(FontId::monospace(FONT_MONO))
                             .desired_width(260.0)
@@ -210,7 +210,7 @@ impl StoryUi {
                 } else {
                     s.next.clone()
                 };
-                egui::ComboBox::from_id_salt(("stage-next", i))
+                crate::editor::widgets::combo(("stage-next", i))
                     .selected_text(shown)
                     .show_ui(ui, |ui| {
                         if ui

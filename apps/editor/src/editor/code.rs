@@ -890,16 +890,15 @@ impl CodeEditor {
         let full = egui::vec2(ui.available_width(), STATUS_H);
         ui.allocate_ui_with_layout(full, Layout::left_to_right(Align::Center), |ui| {
             ui.set_min_size(full);
-            let arrow = if self.console_open { "▾" } else { "▸" };
-            if ui
-                .add(egui::Button::new(RichText::new(arrow).color(TEXT_DIM)).frame(false))
-                .on_hover_text(if self.console_open {
-                    "Свернуть консоль"
-                } else {
-                    "Развернуть консоль: проблемы файла, ошибки из игры"
-                })
-                .clicked()
-            {
+            let (arrow, hint) = if self.console_open {
+                ("chevron-down", "Свернуть консоль")
+            } else {
+                (
+                    "chevron-right",
+                    "Развернуть консоль: проблемы файла, ошибки из игры",
+                )
+            };
+            if crate::editor::widgets::mini_icon(ui, arrow, true, hint).clicked() {
                 self.console_open = !self.console_open;
             }
             let count = |n: usize| {
@@ -1006,7 +1005,9 @@ impl CodeEditor {
                     .small()
                     .color(MUTED),
             );
-            if !self.game_errors.is_empty() && ui.small_button("Очистить").clicked() {
+            if !self.game_errors.is_empty()
+                && ui.add(crate::editor::widgets::mini("Очистить")).clicked()
+            {
                 self.game_errors.clear();
             }
         });
@@ -1423,7 +1424,7 @@ impl CodeEditor {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Найти").small().color(MUTED));
                     let r = ui.add(
-                        egui::TextEdit::singleline(&mut find.query)
+                        crate::editor::widgets::line(&mut find.query)
                             .id(egui::Id::unique("code-find"))
                             .desired_width(220.0),
                     );
@@ -1447,28 +1448,32 @@ impl CodeEditor {
                             .small()
                             .color(if n == 0 { BAD } else { MUTED }),
                     );
-                    if ui
-                        .small_button("↑")
-                        .on_hover_text("Прошлое (Shift+Enter)")
-                        .clicked()
+                    if crate::editor::widgets::mini_icon(
+                        ui,
+                        "chevron-up",
+                        true,
+                        "Прошлое (Shift+Enter)",
+                    )
+                    .clicked()
                     {
                         next = Some(true);
                     }
-                    if ui
-                        .small_button("↓")
-                        .on_hover_text("Следующее (Enter)")
-                        .clicked()
+                    if crate::editor::widgets::mini_icon(
+                        ui,
+                        "chevron-down",
+                        true,
+                        "Следующее (Enter)",
+                    )
+                    .clicked()
                     {
                         next = Some(false);
                     }
-                    if !find.replacing && ui.small_button("Заменить…").clicked() {
+                    if !find.replacing
+                        && ui.add(crate::editor::widgets::mini("Заменить…")).clicked()
+                    {
                         find.replacing = true;
                     }
-                    if ui
-                        .small_button("✕")
-                        .on_hover_text("Закрыть (Esc)")
-                        .clicked()
-                    {
+                    if crate::editor::widgets::cross(ui, true, "Закрыть (Esc)").clicked() {
                         close = true;
                     }
                 });
@@ -1476,18 +1481,21 @@ impl CodeEditor {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("На").small().color(MUTED));
                         ui.add(
-                            egui::TextEdit::singleline(&mut find.replace)
+                            crate::editor::widgets::line(&mut find.replace)
                                 .id(egui::Id::unique("code-replace"))
                                 .desired_width(220.0),
                         );
                         if ui
-                            .small_button("Заменить")
+                            .add(crate::editor::widgets::mini("Заменить"))
                             .on_hover_text("Выделенное найденное")
                             .clicked()
                         {
                             replace_one = true;
                         }
-                        if ui.small_button("Заменить все").clicked() {
+                        if ui
+                            .add(crate::editor::widgets::mini("Заменить все"))
+                            .clicked()
+                        {
                             replace_all = true;
                         }
                     });
@@ -1536,7 +1544,7 @@ impl CodeEditor {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Перейти к строке").small().color(MUTED));
                     let r = ui.add(
-                        egui::TextEdit::singleline(&mut text)
+                        crate::editor::widgets::line(&mut text)
                             .id(egui::Id::unique("code-goto"))
                             .desired_width(80.0),
                     );

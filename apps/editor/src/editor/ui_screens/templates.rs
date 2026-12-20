@@ -179,7 +179,7 @@ impl UiScreens {
             Some(i) => SCREENS[*i].0,
             None => "Новый",
         };
-        egui::ComboBox::from_id_salt("ui-create-source")
+        crate::editor::widgets::combo("ui-create-source")
             .width(width)
             .selected_text(shown)
             .show_ui(ui, |ui| {
@@ -279,7 +279,7 @@ impl UiScreens {
                 ui.horizontal(|ui| {
                     ui.label("Имя куска");
                     let r = ui.add(
-                        egui::TextEdit::singleline(name)
+                        crate::editor::widgets::line(name)
                             .hint_text("карточка")
                             .desired_width(120.0),
                     );

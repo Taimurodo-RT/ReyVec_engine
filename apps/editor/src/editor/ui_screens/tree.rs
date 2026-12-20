@@ -133,7 +133,7 @@ pub(super) fn tree(
         if let Some((_, typed)) = view.renaming.as_mut() {
             let field = ui.put(
                 text_r.shrink2(vec2(0.0, 2.0)),
-                egui::TextEdit::singleline(typed)
+                crate::editor::widgets::line(typed)
                     .id(egui::Id::unique(("ui-rename", path.clone())))
                     .hint_text("имя блока (.id)"),
             );
