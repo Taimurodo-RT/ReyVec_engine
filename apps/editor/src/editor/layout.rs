@@ -48,7 +48,7 @@ impl Tab {
             Tab::Profiler => "Профайлер",
             Tab::UiScreens => "Экран",
             Tab::UiProps => "Стиль",
-            Tab::UiLogic => "Логика",
+            Tab::UiLogic => "Поведение",
             Tab::UiDebug => "Отладчик экрана",
             Tab::Controls => "Управление",
             Tab::Problems => "Проблемы",

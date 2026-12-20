@@ -319,6 +319,22 @@ pub(crate) fn icon_results(i: &IconPick) -> Vec<(String, bool)> {
     // Привычки: свои, из коллекций и из наборов вперемешку, в своём порядке.
     if matches!(i.shelf, Shelf::Favourites | Shelf::Recent) {
         let h = habits_now();
+        // Поиск и здесь понимает русские слова и теги: «меч» находит `sword`.
+        let found: std::collections::HashSet<String> = if q.is_empty() {
+            Default::default()
+        } else {
+            let word = q.strip_prefix(ph).unwrap_or(&q);
+            reyvec_icons::search(word, usize::MAX)
+                .into_iter()
+                .map(str::to_owned)
+                .chain(
+                    reyvec_icons::phosphor::search(shelf_dir, word, usize::MAX)
+                        .into_iter()
+                        .map(|n| format!("{ph}{n}")),
+                )
+                .filter(|n| !q.starts_with(ph) || n.starts_with(ph))
+                .collect()
+        };
         let list = if i.shelf == Shelf::Favourites {
             h.favourites
         } else {
@@ -326,7 +342,7 @@ pub(crate) fn icon_results(i: &IconPick) -> Vec<(String, bool)> {
         };
         return list
             .into_iter()
-            .filter(|n| n.contains(&q) && i.exists(n))
+            .filter(|n| i.exists(n) && (n.contains(&q) || found.contains(n)))
             .map(|n| {
                 let own = i.file_of(&n).is_some();
                 (n, own)
@@ -414,6 +430,8 @@ pub(crate) fn search_field_wide(ui: &mut Ui, i: &mut IconPick, focus: bool, widt
     }
 }
 
+const FAVOURITE_HINT: &str = "Правый щелчок — в «Избранное» или убрать оттуда";
+
 /// Одна клетка: свой значок картинкой, из набора — по имени. Правый щелчок —
 /// в «Избранное» или из него.
 fn cell(ui: &mut Ui, i: &IconPick, name: &str, own: bool, size: f32, star: bool) -> egui::Response {
@@ -449,7 +467,7 @@ fn cell(ui: &mut Ui, i: &IconPick, name: &str, own: bool, size: f32, star: bool)
         let icon = (size * 0.6)
             .round()
             .max(crate::editor::icons::SIZE.min(size - 4.0));
-        crate::editor::icons::button_drawn(ui, name, size, icon, name, "", true)
+        crate::editor::icons::button_drawn(ui, name, size, icon, name, FAVOURITE_HINT, true)
     };
     if star {
         ui.painter().text(
@@ -460,11 +478,13 @@ fn cell(ui: &mut Ui, i: &IconPick, name: &str, own: bool, size: f32, star: bool)
             ACCENT,
         );
     }
-    let hint = format!("{label}\nПравый щелчок — в «Избранное» или убрать оттуда");
-    let r = r.on_hover_text(hint);
-    if own {
-        r.widget_info(move || egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
-    }
+    // У значка из набора подсказку уже показывает сама кнопка: вторая была лишней.
+    let r = if own {
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
+        r.on_hover_text(format!("{label}\n{FAVOURITE_HINT}"))
+    } else {
+        r
+    };
     if r.secondary_clicked() {
         change_habits(|h| h.flip_favourite(name));
     }
@@ -579,7 +599,11 @@ fn grid_of(
     ui.vertical(|ui| {
         ui.set_width(width);
         if found.is_empty() {
+            let searched = !i.query.trim().is_empty();
             let text = match i.shelf {
+                Shelf::Favourites | Shelf::Recent if searched => {
+                    "На этой полке такого нет: поищите во «Все»"
+                }
                 Shelf::Favourites => {
                     "В избранном пусто: звёздочка у значка или правый щелчок по нему"
                 }
@@ -643,7 +667,7 @@ pub(crate) fn icon_grid(ui: &mut Ui, i: &mut IconPick) -> bool {
         chosen = Some(n);
     }
     if ui
-        .small_button("Библиотека значков…")
+        .button("Библиотека значков…")
         .on_hover_text("Панель внизу окна: категории, все наборы, предпросмотр и настройки значка")
         .clicked()
     {
@@ -686,6 +710,25 @@ mod tests {
         h.flip_favourite("sword");
         h.flip_favourite("heart");
         assert_eq!(h.favourites, ["sword"]);
+    }
+
+    /// «меч» в «Избранном» находит `sword`: раньше там искали только по имени и писали,
+    /// что избранное пустое.
+    #[test]
+    fn favourites_are_searched_in_russian() {
+        change_habits(|h| {
+            h.favourites = vec!["sword".into(), "heart".into(), "ph:sword".into()];
+        });
+        let mut i = IconPick::new("star", None);
+        i.shelf = Shelf::Favourites;
+        let names =
+            |i: &IconPick| -> Vec<String> { icon_results(i).into_iter().map(|(n, _)| n).collect() };
+        i.query = "меч".into();
+        assert_eq!(names(&i), ["sword", "ph:sword"]);
+        i.query = "ph:меч".into();
+        assert_eq!(names(&i), ["ph:sword"]);
+        i.query.clear();
+        assert_eq!(names(&i).len(), 3);
     }
 
     /// Базовые значки окна выбора все есть в Lucide (имена не устарели).

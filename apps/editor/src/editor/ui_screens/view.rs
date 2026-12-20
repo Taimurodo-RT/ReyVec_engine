@@ -729,7 +729,7 @@ impl UiScreens {
 
     /// Окно просмотра: экран рисует движок, здесь — выбор щелчком и обводка. `ppp` —
     /// пикселей на точку интерфейса.
-    /// Плавающая панель внизу экрана (И.11з): быстро добавить текст, кнопку, столбец,
+    /// Панель под холстом (И.11з): быстро добавить текст, кнопку, столбец,
     /// строку, прямоугольник (внутрь выбранного или после него), копия и удаление
     /// выбранного. «Отменить» — общая кнопка в верхней полосе окна.
     pub(super) fn toolbar(&mut self, ui: &mut Ui, area: Rect) {
@@ -751,18 +751,14 @@ impl UiScreens {
             ("Row", "Строка", "Добавить строку"),
             ("Rect", "Прямоугольник", "Добавить прямоугольник"),
         ];
-        let width = 13.0 * 30.0 + 15.0 * 2.0 + 2.0 * 9.0 + 2.0 * GAP_M + 4.0;
-        let bar = Rect::from_center_size(
-            pos2(area.center().x, area.bottom() - GAP_L - 21.0),
-            vec2(width, 42.0),
-        );
-        ui.painter().rect(
-            bar,
-            12,
-            PANEL,
-            Stroke::new(LINE, BORDER_STRONG),
-            StrokeKind::Inside,
-        );
+        // Посередине полосы; если слева мешают кнопки формы окна — сразу за ними.
+        let from = if shapes_fit(area) {
+            area.left() + GAP_L + SHAPES_WIDTH + GAP_L
+        } else {
+            area.left()
+        };
+        let left = (area.center().x - TOOLS_WIDTH * 0.5).max(from);
+        let bar = Rect::from_min_size(pos2(left, area.center().y - 21.0), vec2(TOOLS_WIDTH, 42.0));
         let mut ops = Vec::new();
         let mut many = None;
         let mut align = None;
@@ -1268,7 +1264,7 @@ impl UiScreens {
             }
         }
         if let Some(e) = &open.error {
-            let bar = Rect::from_min_size(view.min, vec2(view.width(), 28.0));
+            let bar = Rect::from_min_size(view.min, vec2(view.width(), ERROR_BAR));
             painter.rect_filled(bar, 0, Color32::from_rgba_unmultiplied(60, 16, 16, 230));
             painter.text(
                 bar.left_center() + vec2(GAP_L, 0.0),
@@ -1292,12 +1288,40 @@ impl UiScreens {
         self.paint_gaps(ui, &ui.painter_at(view), rect, ppp);
         if self.mode == Mode::Visual {
             self.clipboard_keys(ui.ctx());
-            self.toolbar(ui, view);
-            self.lens_badge(ui, view);
-            self.shape_bar(ui, view);
+            // Кнопки сверху встают под полосу ошибки: поверх неё текст не прочитать.
+            let mut free = view;
+            if self.open.as_ref().is_some_and(|o| o.error.is_some()) {
+                free.min.y += ERROR_BAR;
+            }
+            self.lens_badge(ui, free);
+            let strip = self.tools;
+            if let Some(strip) = strip {
+                self.toolbar(ui, strip);
+            }
+            // Форма окна — слева в той же полосе; в узком окне — над холстом.
+            match strip.filter(|s| shapes_fit(*s)) {
+                Some(strip) => self.shape_bar(
+                    ui,
+                    Rect::from_center_size(strip.center(), vec2(strip.width(), 24.0 + 2.0 * GAP_L)),
+                ),
+                None => self.shape_bar(ui, free),
+            }
         }
     }
 }
+
+/// Ширина кнопок панели инструментов: 13 кнопок, промежутки, две черты и поля.
+const TOOLS_WIDTH: f32 = 13.0 * 30.0 + 15.0 * 2.0 + 2.0 * 9.0 + 2.0 * GAP_M + 4.0;
+/// Ширина кнопок формы окна.
+const SHAPES_WIDTH: f32 = 260.0;
+
+/// Помещаются ли в полосу под холстом и инструменты, и кнопки формы окна.
+fn shapes_fit(strip: Rect) -> bool {
+    strip.width() >= SHAPES_WIDTH + TOOLS_WIDTH + 3.0 * GAP_L
+}
+
+/// Высота полосы ошибки над холстом.
+const ERROR_BAR: f32 = 28.0;
 
 /// Мышь и клавиши лупы холста: Ctrl+колесо — крупнее и мельче вокруг мыши, колесо —
 /// сдвиг (с Shift — вбок), средняя кнопка тянет экран, Ctrl + «+» / «−» / «0» — шаг
@@ -1401,18 +1425,24 @@ impl UiScreens {
             vec2(320.0, 24.0),
         );
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(at));
-        child.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            for (name, hint, index) in SHAPES {
-                let on = self.custom_frame.is_none() && self.frame == index;
-                let r = ui
-                    .selectable_label(on, RichText::new(name).size(FONT_SMALL))
-                    .on_hover_text(hint);
-                if r.clicked() {
-                    self.custom_frame = None;
-                    self.frame = if on { 0 } else { index };
+        // Подложка: под кнопками бывает верхняя полоса игры, и надписи сливались.
+        let back = egui::Frame::NONE
+            .fill(PANEL.gamma_multiply(0.9))
+            .corner_radius(RADIUS_S);
+        back.show(&mut child, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                for (name, hint, index) in SHAPES {
+                    let on = self.custom_frame.is_none() && self.frame == index;
+                    let r = ui
+                        .selectable_label(on, RichText::new(name).size(FONT_SMALL))
+                        .on_hover_text(hint);
+                    if r.clicked() {
+                        self.custom_frame = None;
+                        self.frame = if on { 0 } else { index };
+                    }
                 }
-            }
+            });
         });
     }
 
@@ -1450,6 +1480,39 @@ impl UiScreens {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Ошибка экрана — полосой сверху холста: кнопки формы окна встают под неё.
+    #[test]
+    fn tools_do_not_cover_the_screen_or_the_error() {
+        use crate::editor::mouse_build::Bot;
+        let dir = std::env::temp_dir().join(format!("reyvec-shape-error-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        std::fs::write(
+            dir.join("ui/a.rui"),
+            "screen Main {\n    Text(\"Раз\")\n}\n",
+        )
+        .unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.settle();
+        bot.select_ui("Text «Раз»");
+        bot.click("Раз");
+        bot.type_text("А{zap}");
+        let error = bot.widgets.iter().find(|w| w.value.contains("{zap}"));
+        assert!(error.is_some(), "ошибка видна слева над деревом");
+        let canvas = bot.ui.viewport().expect("холст");
+        let error = Rect::from_min_size(canvas.min, vec2(canvas.width(), ERROR_BAR));
+        let shape = bot.find("Обычное").rect;
+        assert!(!error.intersects(shape), "{error:?} {shape:?}");
+        // Инструменты — под холстом: низ экрана игры ничем не закрыт.
+        let tool = bot.find("Добавить кнопку").rect;
+        assert!(tool.top() >= canvas.bottom(), "{canvas:?} {tool:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// Ад.2: кнопки формы окна над холстом — экран перестраивается по `window.narrow`.
     #[test]
