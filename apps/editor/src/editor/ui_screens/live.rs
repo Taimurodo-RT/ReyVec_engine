@@ -118,6 +118,33 @@ fn same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
+/// Скрипт ли это экрана: в нём есть обработчики `ui.on_click("…", …)`. Такой работает
+/// только через строку `script("…")` своего экрана, набором функций он не читается.
+fn is_screen_script(text: &str) -> bool {
+    text.lines().any(|l| {
+        let code = l.split("--").next().unwrap_or(l);
+        reyvec_script::SCREEN_HANDLERS
+            .iter()
+            .any(|kind| code.contains(&format!("ui.on_{kind}(")))
+    })
+}
+
+/// Привязан ли скрипт `script` к одному из экранов его папки.
+fn has_screen(script: &Path) -> bool {
+    let (Some(dir), Some(name)) = (script.parent(), script.file_name()) else {
+        return false;
+    };
+    let name = name.to_string_lossy();
+    let ends = [format!("/{name}\""), format!("\"{name}\"")];
+    std::fs::read_dir(dir).is_ok_and(|list| {
+        list.flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x == "rui"))
+            .filter_map(|p| std::fs::read_to_string(p).ok())
+            .any(|text| ends.iter().any(|e| text.contains(e)))
+    })
+}
+
 /// Скрипты `.luau` рядом с экраном на время «Симуляции» (И.13в): функции кнопок
 /// выполняются по-настоящему, их команды `ui.*` и `game.*` складываются в `sink`.
 pub(crate) struct LiveScripts {
@@ -142,14 +169,27 @@ impl LiveScripts {
             })
             .unwrap_or_default();
         files.sort();
+        let mut said = Vec::new();
         for f in &files {
-            scripts.load_module(f);
+            if !std::fs::read_to_string(f).is_ok_and(|t| is_screen_script(&t)) {
+                scripts.load_module(f);
+            } else if !has_screen(f) {
+                let name = f.file_name().unwrap_or_default().to_string_lossy();
+                said.push((
+                    WARN,
+                    format!(
+                        "«{name}» — скрипт экрана, но ни к одному экрану не привязан, поэтому \
+                         не работает. Выбрать его: свойства экрана, поле «Скрипт»"
+                    ),
+                ));
+            }
         }
-        let said = scripts
-            .errors()
-            .into_iter()
-            .map(|e| (BAD, format!("скрипт не читается: {e}")))
-            .collect();
+        said.extend(
+            scripts
+                .errors()
+                .into_iter()
+                .map(|e| (BAD, format!("скрипт не читается: {e}"))),
+        );
         (Self { scripts, sink }, said)
     }
 
@@ -535,6 +575,14 @@ impl UiScreens {
             }
             None => screen.pointer_leave(),
         }
+        // Tab и стрелки egui отдаёт и кнопкам редактора. В «Симуляции» они ходят по кнопкам
+        // экрана, поэтому фокус остаётся только у полей, где пишут.
+        let ctx = ui.ctx();
+        if !ctx.text_edit_focused()
+            && let Some(id) = ctx.memory(|m| m.focused())
+        {
+            ctx.memory_mut(|m| m.surrender_focus(id));
+        }
         // Клавиши — экрану, только если ни одно поле редактора их не ждёт.
         let free = ui.ctx().memory(|m| m.focused().is_none());
         let (down, up, scroll, keys, text, esc) = ui.input(|i| {
@@ -574,7 +622,8 @@ impl UiScreens {
                 i.key_pressed(egui::Key::Escape),
             )
         });
-        let mut events = Vec::new();
+        // Нажатия зажатой кнопки с `.repeat` экран копит сам (Вз.4).
+        let mut events = screen.take_repeats();
         if down && response.hovered() {
             screen.pointer_down();
         }
@@ -716,6 +765,40 @@ impl UiScreens {
 
 #[cfg(test)]
 mod tests {
+    /// Скрипты экранов, лежащие рядом, — не ошибка «Симуляции»: привязанный к соседнему
+    /// экрану молчит, про ничей сказано по-русски, что его надо привязать.
+    #[test]
+    fn screen_scripts_nearby_are_not_errors() {
+        let dir = std::env::temp_dir().join(format!("reyvec-live-near-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let put = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+        let screen_script = "ui.on_click(\"go\", function()\nend)\n";
+        put(
+            "shop.rui",
+            "head {\n    script(\"ui/shop.luau\")\n}\nscreen Shop { }\n",
+        );
+        put("shop.luau", screen_script);
+        put(
+            "main.luau",
+            "-- ui.on_click тут только упомянут\nfunction go() ui.close() end\n",
+        );
+        let (_, said) = super::LiveScripts::load(&dir, None);
+        assert!(said.is_empty(), "{said:?}");
+        put("lost.luau", screen_script);
+        put("bad.luau", "function (\n");
+        let (_, said) = super::LiveScripts::load(&dir, None);
+        let said: Vec<String> = said.into_iter().map(|(_, t)| t).collect();
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert!(said.iter().any(|t| t.contains("bad.luau:1")), "{said:?}");
+        assert!(
+            said.iter()
+                .any(|t| t.contains("lost.luau") && t.contains("не привязан")),
+            "{said:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Витрина UI: в «Симуляции» работает скрипт экрана, как в игре: `ui.on_open`
     /// пишет список кнопок `screen.keys`, `ui.on_click` с номером строки считает,
     /// табло показывает `screen.shown`. Скрипт — калькулятор из инструкции Роману.
@@ -857,6 +940,89 @@ mod tests {
         press(&mut bot, "В меню");
         assert!(bot.ui.ui_screens().live());
         assert!(bot.ui.ui_button_at("Калькулятор").is_some(), "назад в меню");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Вз.4: зажатая кнопка с `.repeat` в «Симуляции» нажимается снова и снова.
+    #[test]
+    fn simulation_repeats_a_held_button() {
+        use crate::editor::mouse_build::Bot;
+        let dir = std::env::temp_dir().join(format!("reyvec-live-repeat-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        std::fs::write(
+            dir.join("ui/hud.rui"),
+            "screen Main {\n    Button(\"Ещё\") { log(\"плюс\") }.repeat(0.05).size(200, 50)\n}\n",
+        )
+        .unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.settle();
+        bot.click("Симуляция");
+        bot.settle();
+        let at = bot.ui.ui_button_at("Ещё").unwrap();
+        bot.frame(vec![egui::Event::PointerMoved(at)]);
+        bot.frame(vec![egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        // Часы экрана идут вместе с рисованием, не быстрее 0,1 с за кадр.
+        for _ in 0..12 {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            bot.frame(vec![]);
+        }
+        let pressed = bot.ui.log_lines().join("\n").matches("плюс").count();
+        assert!(pressed >= 3, "нажатий: {pressed}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Tab в «Симуляции» ходит по кнопкам экрана, а не редактора, сколько ни нажимай.
+    #[test]
+    fn simulation_keeps_tab_to_the_screen() {
+        use crate::editor::mouse_build::Bot;
+        let dir = std::env::temp_dir().join(format!("reyvec-live-tab-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        std::fs::write(
+            dir.join("ui/hud.rui"),
+            "screen Main {\n    Column {\n        Button(\"Раз\") { log(\"1\") }\n        \
+             Button(\"Два\") { log(\"2\") }\n        Button(\"Три\") { log(\"3\") }\n    }\n}\n",
+        )
+        .unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.settle();
+        bot.click("Симуляция");
+        bot.settle();
+        let mut pressed = Vec::new();
+        for _ in 0..3 {
+            for key in [egui::Key::Tab, egui::Key::Enter] {
+                bot.frame(vec![egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }]);
+                bot.settle();
+            }
+            let log = bot.ui.log_lines().join("\n");
+            pressed.push(log.matches("Нажата кнопка").count());
+        }
+        assert_eq!(pressed, [1, 2, 3]);
+        let log = bot.ui.log_lines().join("\n");
+        let names = ["«Раз»", "«Два»", "«Три»"];
+        assert!(names.iter().all(|n| log.contains(n)), "{log}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
