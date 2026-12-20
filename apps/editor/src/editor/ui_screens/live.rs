@@ -525,6 +525,14 @@ impl UiScreens {
             }
             None => screen.pointer_leave(),
         }
+        // Tab и стрелки egui отдаёт и кнопкам редактора. В «Симуляции» они ходят по кнопкам
+        // экрана, поэтому фокус остаётся только у полей, где пишут.
+        let ctx = ui.ctx();
+        if !ctx.text_edit_focused()
+            && let Some(id) = ctx.memory(|m| m.focused())
+        {
+            ctx.memory_mut(|m| m.surrender_focus(id));
+        }
         // Клавиши — экрану, только если ни одно поле редактора их не ждёт.
         let free = ui.ctx().memory(|m| m.focused().is_none());
         let (down, up, scroll, keys, text, esc) = ui.input(|i| {
@@ -921,6 +929,50 @@ mod tests {
         }
         let pressed = bot.ui.log_lines().join("\n").matches("плюс").count();
         assert!(pressed >= 3, "нажатий: {pressed}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Tab в «Симуляции» ходит по кнопкам экрана, а не редактора, сколько ни нажимай.
+    #[test]
+    fn simulation_keeps_tab_to_the_screen() {
+        use crate::editor::mouse_build::Bot;
+        let dir = std::env::temp_dir().join(format!("reyvec-live-tab-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        std::fs::write(
+            dir.join("ui/hud.rui"),
+            "screen Main {\n    Column {\n        Button(\"Раз\") { log(\"1\") }\n        \
+             Button(\"Два\") { log(\"2\") }\n        Button(\"Три\") { log(\"3\") }\n    }\n}\n",
+        )
+        .unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.settle();
+        bot.click("Симуляция");
+        bot.settle();
+        let mut pressed = Vec::new();
+        for _ in 0..3 {
+            for key in [egui::Key::Tab, egui::Key::Enter] {
+                bot.frame(vec![egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }]);
+                bot.settle();
+            }
+            let log = bot.ui.log_lines().join("\n");
+            pressed.push(log.matches("Нажата кнопка").count());
+        }
+        assert_eq!(pressed, [1, 2, 3]);
+        let log = bot.ui.log_lines().join("\n");
+        let names = ["«Раз»", "«Два»", "«Три»"];
+        assert!(names.iter().all(|n| log.contains(n)), "{log}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
