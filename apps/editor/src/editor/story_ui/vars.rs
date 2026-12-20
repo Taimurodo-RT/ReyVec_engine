@@ -31,7 +31,7 @@ impl StoryUi {
                     ui.label(RichText::new(&name).monospace().color(TEXT));
                     let v = self.story.vars.get_mut(&name).expect("имя из списка");
                     let mut kind = kind_index(v);
-                    egui::ComboBox::from_id_salt(("var-kind", &name))
+                    crate::editor::widgets::combo(("var-kind", &name))
                         .width(110.0)
                         .selected_text(KINDS[kind])
                         .show_ui(ui, |ui| {
@@ -66,13 +66,13 @@ impl StoryUi {
         ui.add_space(GAP_L);
         ui.horizontal(|ui| {
             ui.add(
-                TextEdit::singleline(&mut self.new_var.0)
+                crate::editor::widgets::line(&mut self.new_var.0)
                     .hint_text("новая.переменная")
                     .desired_width(200.0)
                     .font(FontId::monospace(FONT_MONO))
                     .margin(PAD_FIELD),
             );
-            egui::ComboBox::from_id_salt("new-var-kind")
+            crate::editor::widgets::combo("new-var-kind")
                 .width(110.0)
                 .selected_text(KINDS[self.new_var.1])
                 .show_ui(ui, |ui| {

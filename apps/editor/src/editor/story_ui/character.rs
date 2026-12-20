@@ -817,7 +817,7 @@ fn add_card(
                         let id = Id::unique(("part-find", cid));
                         let mut find: String = ui.data(|d| d.get_temp(id)).unwrap_or_default();
                         ui.add(
-                            TextEdit::singleline(&mut find)
+                            crate::editor::widgets::line(&mut find)
                                 .hint_text("Найти блок…")
                                 .desired_width(f32::INFINITY),
                         )
@@ -1152,7 +1152,7 @@ fn relations_edit(ui: &mut Ui, rel: &mut BTreeMap<String, i64>, others: &[Other]
     let free: Vec<&Other> = others.iter().filter(|o| !rel.contains_key(&o.id)).collect();
     if !free.is_empty() {
         let mut add = None;
-        egui::ComboBox::from_id_salt("story-relation-add")
+        crate::editor::widgets::combo("story-relation-add")
             .selected_text(RichText::new("+ отношение к…").color(GOOD))
             .show_ui(ui, |ui| {
                 for o in free {
@@ -1323,7 +1323,7 @@ fn day_edit(ui: &mut Ui, day: &mut Vec<Routine>, places: &Places) -> bool {
             for (text, hint) in fields {
                 changed |= ui
                     .add(
-                        TextEdit::singleline(text)
+                        crate::editor::widgets::line(text)
                             .hint_text(hint)
                             .font(FontId::monospace(FONT_MONO))
                             .desired_width(w)
@@ -1373,7 +1373,7 @@ fn place_combo(ui: &mut Ui, place: &mut String, places: &Places, w: f32, row: us
         RichText::new(format!("{place} — нет такого")).color(BAD)
     };
     let mut changed = false;
-    egui::ComboBox::from_id_salt(("day-place", row))
+    crate::editor::widgets::combo(("day-place", row))
         .selected_text(shown)
         .width(w)
         .show_ui(ui, |ui| {
@@ -1532,7 +1532,7 @@ fn chats_edit(
                     let (dot, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
                     ui.painter().circle_filled(dot.center(), 5.0, color);
                     ui.label(RichText::new("с").color(MUTED));
-                    egui::ComboBox::from_id_salt(("chat-with", i))
+                    crate::editor::widgets::combo(("chat-with", i))
                         .selected_text(RichText::new(name).color(color))
                         .show_ui(ui, |ui| {
                             for o in others {
@@ -1546,7 +1546,7 @@ fn chats_edit(
                             }
                         });
                     ui.label(RichText::new("диалог").color(MUTED));
-                    egui::ComboBox::from_id_salt(("chat-dialog", i))
+                    crate::editor::widgets::combo(("chat-dialog", i))
                         .selected_text(if ch.dialog.is_empty() {
                             "выберите"
                         } else {

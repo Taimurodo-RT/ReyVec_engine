@@ -142,7 +142,7 @@ impl StoryUi {
             ui.label(RichText::new("Машинный перевод (Google):").color(MUTED));
             if let Some(edit) = &mut self.lang.key_edit {
                 ui.add(
-                    TextEdit::singleline(edit)
+                    crate::editor::widgets::line(edit)
                         .password(true)
                         .hint_text("ключ API Google Cloud Translation")
                         .desired_width(300.0),
@@ -194,7 +194,7 @@ impl StoryUi {
                 self.machine_translate(code, None);
             }
             if ui
-                .small_button("ключ…")
+                .add(crate::editor::widgets::mini("ключ…"))
                 .on_hover_text("Поменять ключ службы")
                 .clicked()
             {
@@ -274,7 +274,7 @@ impl StoryUi {
                     lang_name(l)
                 }
             };
-            egui::ComboBox::from_id_salt("lang-src")
+            crate::editor::widgets::combo("lang-src")
                 .selected_text(shown(&self.lang.src))
                 .show_ui(ui, |ui| {
                     ui.selectable_value(&mut self.lang.src, String::new(), shown(""));
@@ -359,7 +359,7 @@ impl StoryUi {
                         "Переведено службой Google и может быть неточным: проверьте смысл,                          тон героя и подстановки. Правка строки снимает пометку.",
                     );
                     if ui
-                        .small_button("проверено")
+                        .add(crate::editor::widgets::mini("проверено"))
                         .on_hover_text("Снять пометку «машинный»")
                         .clicked()
                     {
@@ -369,7 +369,7 @@ impl StoryUi {
                 if can_machine
                     && t.trim().is_empty()
                     && ui
-                        .small_button("перевести")
+                        .add(crate::editor::widgets::mini("перевести"))
                         .on_hover_text("Перевести эту строку машиной")
                         .clicked()
                 {

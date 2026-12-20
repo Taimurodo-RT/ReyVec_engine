@@ -219,7 +219,7 @@ impl Explorer {
                 ui.add_space(GAP_M);
             }
             ui.label(RichText::new("Папка проекта").color(TEXT_DIM));
-            ui.add(egui::TextEdit::singleline(&mut m.target).desired_width(f32::INFINITY));
+            ui.add(crate::editor::widgets::line(&mut m.target).desired_width(f32::INFINITY));
             ui.add_space(GAP_L);
             let mut ready = false;
             match m.plan.as_ref().map(|(_, p)| p) {

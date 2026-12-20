@@ -103,7 +103,7 @@ pub(super) fn sound_combo(
     let shown = now.map_or("Без звука".to_owned(), |n| {
         n.rsplit('/').next().unwrap_or(n).to_owned()
     });
-    egui::ComboBox::from_id_salt(id)
+    crate::editor::widgets::combo(id)
         .selected_text(shown)
         .width(150.0)
         .height(320.0)
@@ -181,7 +181,7 @@ impl Card<'_> {
                     .unwrap_or(0);
                 ui.horizontal(|ui| {
                     Card::label(ui, "Что делает");
-                    egui::ComboBox::from_id_salt("ui-behaviour")
+                    crate::editor::widgets::combo("ui-behaviour")
                         .selected_text(DOES[now].1)
                         .width(170.0)
                         .show_ui(ui, |ui| {
@@ -282,7 +282,7 @@ impl Card<'_> {
                 let mut new_axis = axis;
                 ui.horizontal(|ui| {
                     Card::label(ui, "");
-                    egui::ComboBox::from_id_salt("ui-drag-axis")
+                    crate::editor::widgets::combo("ui-drag-axis")
                         .selected_text(match axis {
                             Some("x") => "только вбок",
                             Some("y") => "только вверх-вниз",
@@ -398,7 +398,7 @@ impl Card<'_> {
                     .find(|(k, _)| *k == n)
                     .map_or_else(|| n.to_owned(), |(_, l)| (*l).to_owned()),
             };
-            egui::ComboBox::from_id_salt("ui-hotkey")
+            crate::editor::widgets::combo("ui-hotkey")
                 .selected_text(shown)
                 .width(120.0)
                 .show_ui(ui, |ui| {
@@ -677,7 +677,7 @@ impl Card<'_> {
                 }
                 if follow.is_some() {
                     let behind = arg(&args, Some("behind")).unwrap_or("hide");
-                    egui::ComboBox::from_id_salt("ui-follow-behind")
+                    crate::editor::widgets::combo("ui-follow-behind")
                         .selected_text(
                             BEHIND
                                 .iter()
@@ -770,15 +770,18 @@ impl Card<'_> {
                 .map(|(p, _)| p.as_str())
                 .collect();
             if !same.is_empty() {
-                ui.menu_button("▾", |ui| {
-                    for p in same {
-                        if ui.button(p).clicked() {
-                            self.edits
-                                .push((Edit::Set(name, join(format!("${p}"), &rest)), true));
-                            ui.close();
+                ui.menu_button(
+                    crate::editor::widgets::arrow(ui, "Данные экрана"),
+                    |ui| {
+                        for p in same {
+                            if ui.button(p).clicked() {
+                                self.edits
+                                    .push((Edit::Set(name, join(format!("${p}"), &rest)), true));
+                                ui.close();
+                            }
                         }
-                    }
-                });
+                    },
+                );
             }
         });
         match name {

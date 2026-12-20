@@ -53,7 +53,7 @@ pub fn card(
             icons::paint_sized(
                 painter,
                 pos2(rect.right() - GAP_M, rect.center().y),
-                12.0,
+                icons::SMALL,
                 if open {
                     "chevron-down"
                 } else {
@@ -111,6 +111,90 @@ pub fn toggle_icon(
     } else {
         r.on_hover_text(format!("{label}\n{hint}"))
     }
+}
+
+/// Выпадающий список с общей стрелкой. Вместо `egui::ComboBox::from_id_salt`.
+pub fn combo<'a>(id: impl egui::AsIdSalt) -> egui::ComboBox<'a> {
+    egui::ComboBox::from_id_salt(id).icon(|ui, rect, visuals, _| {
+        icons::paint_sized(
+            ui.painter(),
+            rect.center(),
+            icons::SMALL,
+            "chevron-down",
+            visuals.fg_stroke.color,
+        );
+    })
+}
+
+/// Раскрывающийся раздел с общей стрелкой. Вместо `egui::CollapsingHeader::new`.
+pub fn fold(title: impl Into<egui::WidgetText>) -> egui::CollapsingHeader {
+    egui::CollapsingHeader::new(title).icon(|ui, openness, r| {
+        icons::paint_sized(
+            ui.painter(),
+            r.rect.center(),
+            icons::SMALL,
+            if openness > 0.5 {
+                "chevron-down"
+            } else {
+                "chevron-right"
+            },
+            ui.style().interact(r).fg_stroke.color,
+        );
+    })
+}
+
+/// Надпись кнопки, которая открывает меню: текст и стрелка вниз.
+pub fn with_arrow<'a>(ui: &Ui, text: impl egui::IntoAtoms<'a>) -> egui::Atoms<'a> {
+    let mut atoms = text.into_atoms();
+    if let Some(arrow) = icons::image_sized(
+        ui.ctx(),
+        "chevron-down",
+        icons::SMALL,
+        icons::WEIGHT,
+        TEXT_DIM,
+    ) {
+        atoms.push_right(arrow);
+    }
+    atoms
+}
+
+/// Кнопка из одной стрелки, которая открывает меню. `label` — её имя: оно видно при
+/// наведении и читается программой экрана.
+pub fn arrow<'a>(ui: &Ui, label: &str) -> egui::Atoms<'a> {
+    icons::image_sized(
+        ui.ctx(),
+        "chevron-down",
+        icons::SMALL,
+        icons::WEIGHT,
+        TEXT_DIM,
+    )
+    .map(|i| i.alt_text(label))
+    .into_iter()
+    .collect()
+}
+
+/// Поле ввода в одну строку, текст посередине высоты. Вместо
+/// `egui::TextEdit::singleline`: у того текст прижат к верху.
+pub fn line<'a>(text: &'a mut dyn egui::TextBuffer) -> egui::TextEdit<'a> {
+    egui::TextEdit::singleline(text).align(Align2::LEFT_CENTER)
+}
+
+/// Маленькая кнопка с надписью внутри строки, высотой [`MINI_HEIGHT`]. Вместо
+/// `ui.small_button`: у egui она ниже, в неё трудно попасть мышью.
+pub fn mini<'a>(text: impl egui::IntoAtoms<'a>) -> egui::Button<'a> {
+    egui::Button::new(text)
+        .small()
+        .min_size(vec2(0.0, MINI_HEIGHT))
+}
+
+/// Крестик «убрать» или «закрыть» в строке. `label` — что он сделает.
+pub fn cross(ui: &mut Ui, enabled: bool, label: &str) -> egui::Response {
+    mini_icon(ui, "x", enabled, label)
+}
+
+/// Маленькая кнопка-значок в строке, высотой [`MINI_HEIGHT`].
+pub fn mini_icon(ui: &mut Ui, name: &str, enabled: bool, label: &str) -> egui::Response {
+    icons::button_drawn(ui, name, MINI_HEIGHT, icons::SMALL, label, "", enabled)
 }
 
 /// Подпись поля (второстепенный цвет).

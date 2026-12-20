@@ -1051,7 +1051,7 @@ impl Quick {
                                 for (deg, hint) in [(0.0, "сверху вниз"), (90.0, "слева направо")]
                                 {
                                     if ui
-                                        .small_button(format!("{deg}"))
+                                        .add(crate::editor::widgets::mini(format!("{deg}")))
                                         .on_hover_text(hint)
                                         .clicked()
                                     {
@@ -1220,7 +1220,7 @@ impl Quick {
                             ui.separator();
                             ui.horizontal(|ui| {
                                 let r = ui.add(
-                                    egui::TextEdit::singleline(&mut f.new_name)
+                                    crate::editor::widgets::line(&mut f.new_name)
                                         .hint_text("new_game")
                                         .desired_width(140.0),
                                 );
@@ -1279,7 +1279,7 @@ impl Quick {
                                     }));
                                     let mut w = word.clone().unwrap_or_default();
                                     let r = ui.add(
-                                        egui::TextEdit::singleline(&mut w)
+                                        crate::editor::widgets::line(&mut w)
                                             .hint_text("нет перевода")
                                             .desired_width(200.0),
                                     );
