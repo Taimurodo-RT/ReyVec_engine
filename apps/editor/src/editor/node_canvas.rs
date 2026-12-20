@@ -584,6 +584,8 @@ pub(crate) struct View {
     pub(crate) transform: Option<TSTransform>,
     /// Подъехать к этой точке холста при следующем показе.
     focus: Option<Pos2>,
+    /// Показать этот прямоугольник холста целиком при следующем показе.
+    fit: Option<Rect>,
     /// Номер кадра прошлого показа.
     pass: Option<u64>,
     /// Сдвиг экрана, который холст ещё не взял (`nudge`).
@@ -598,6 +600,11 @@ impl View {
     /// середину видимой части при следующем показе.
     pub(crate) fn focus(&mut self, at: Pos2) {
         self.focus = Some(at);
+    }
+
+    /// Показать `all` целиком; не влезает и мелко — начало, в масштабе, который читается.
+    pub(crate) fn fit(&mut self, all: Rect) {
+        self.fit = Some(all);
     }
 
     /// Вызывать из `SnarlViewer::current_transform`; `viewport` — прямоугольник холста
@@ -624,6 +631,18 @@ impl View {
         if let Some(at) = self.focus.take() {
             // Масштаб тот же; точка `at` — в середину видимой части.
             now.translation = viewport.center().to_vec2() - at.to_vec2() * now.scaling;
+        }
+        if let Some(all) = self.fit.take() {
+            const SMALLEST: f32 = 0.5;
+            let room = viewport.shrink(30.0);
+            let scale = (room.width() / all.width())
+                .min(room.height() / all.height())
+                .clamp(SMALLEST, 1.0);
+            let size = all.size() * scale;
+            // По стороне, которая влезла, — в середину, иначе от начала.
+            let left = room.left() + ((room.width() - size.x) * 0.5).max(0.0);
+            let top = room.top() + ((room.height() - size.y) * 0.5).max(0.0);
+            now = TSTransform::new(egui::vec2(left, top) - all.min.to_vec2() * scale, scale);
         }
         *t = now;
         self.transform = Some(now);

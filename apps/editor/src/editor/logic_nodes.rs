@@ -19,130 +19,13 @@ use reyvec_script::graph::{
     self, ArgValue, Graph, GraphError, GraphParam, Luau, NodeSpec, PinKind as GPin,
 };
 
+use super::logic_arrange::{self, GAP_X, LANE, arranged};
 use super::node_canvas::{self, Base, Look, PinKind, View};
 use super::theme::*;
 
-/// Шаг столбцов и строк «Разложить».
-const COL: f32 = 270.0;
-const ROW: f32 = 300.0;
-/// Сдвиг значения под узлом, который его берёт.
-const VALUE_DROP: f32 = 175.0;
-
-/// «Разложить» (ЛВ.4): места узлов по ходу. Каждое событие начинает свою полосу; узел
-/// встаёт в столбец на шаг правее предыдущего по проводу порядка, вторая ветвь «Если» —
-/// строкой ниже. Значение — под узлом, который его берёт, чуть левее. Остальное —
-/// последней строкой.
-pub(crate) fn arranged(g: &Graph) -> BTreeMap<u32, (f32, f32)> {
-    let mut next: BTreeMap<(u32, &str), u32> = BTreeMap::new();
-    let mut takes: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
-    for w in &g.wires {
-        let flow = graph::spec(
-            g.nodes
-                .iter()
-                .find(|n| n.id == w.from.0)
-                .map_or("", |n| n.kind.as_str()),
-        )
-        .and_then(|s| s.outs.iter().find(|p| p.name == w.from.1).map(|p| p.kind))
-            == Some(GPin::Flow);
-        if flow {
-            next.insert((w.from.0, w.from.1.as_str()), w.to.0);
-        } else {
-            takes.entry(w.to.0).or_default().push(w.from.0);
-        }
-    }
-    let spec_of = |id: u32| {
-        g.nodes
-            .iter()
-            .find(|n| n.id == id)
-            .and_then(|n| graph::spec(&n.kind))
-    };
-    let mut at: BTreeMap<u32, (f32, f32)> = BTreeMap::new();
-    let mut row = 0usize;
-    let mut events: Vec<u32> = g
-        .nodes
-        .iter()
-        .filter(|n| spec_of(n.id).is_some_and(|s| s.event))
-        .map(|n| n.id)
-        .collect();
-    events.sort();
-    // Узлы порядка: (узел, столбец, строка) по веткам.
-    fn walk(
-        id: u32,
-        col: usize,
-        row: &mut usize,
-        here: usize,
-        next: &BTreeMap<(u32, &str), u32>,
-        spec_of: &dyn Fn(u32) -> Option<NodeSpec>,
-        at: &mut BTreeMap<u32, (f32, f32)>,
-    ) {
-        if at.contains_key(&id) {
-            return;
-        }
-        at.insert(id, (col as f32 * COL, here as f32 * ROW));
-        let Some(spec) = spec_of(id) else { return };
-        let mut first = true;
-        for out in spec.outs.iter().filter(|p| p.kind == GPin::Flow) {
-            let Some(&to) = next.get(&(id, out.name.as_str())) else {
-                continue;
-            };
-            let line = if first {
-                here
-            } else {
-                *row += 1;
-                *row
-            };
-            first = false;
-            walk(to, col + 1, row, line, next, spec_of, at);
-        }
-    }
-    for e in events {
-        if at.contains_key(&e) {
-            continue;
-        }
-        let here = row;
-        walk(e, 0, &mut row, here, &next, &spec_of, &mut at);
-        // Полоса события: строка узлов и строка значений под ними.
-        row += 2;
-    }
-    // Значения — под тем, кто берёт; цепочки значений — ещё левее и ниже.
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for (&user, from) in &takes {
-            let Some(&(x, y)) = at.get(&user) else {
-                continue;
-            };
-            for (k, &v) in from.iter().enumerate() {
-                if at.contains_key(&v) {
-                    continue;
-                }
-                let place = (
-                    x - COL * 0.6 + k as f32 * 40.0,
-                    y + VALUE_DROP + k as f32 * 70.0,
-                );
-                at.insert(v, place);
-                changed = true;
-            }
-        }
-    }
-    let mut free = 0.0;
-    let mut ids: Vec<u32> = g.nodes.iter().map(|n| n.id).collect();
-    ids.sort();
-    for id in ids {
-        if let std::collections::btree_map::Entry::Vacant(e) = at.entry(id) {
-            e.insert((free, row as f32 * ROW));
-            free += COL;
-        }
-    }
-    // Не уходить влево за начало.
-    let left = at.values().map(|p| p.0).fold(0.0_f32, f32::min);
-    for p in at.values_mut() {
-        // Целые точки: так места пишутся в файл.
-        p.0 = (p.0 - left + 40.0).round();
-        p.1 = (p.1 + 70.0).round();
-    }
-    at
-}
+/// Куда встают в файле значения, свёрнутые в поля: чуть левее и ниже своего узла.
+const FOLD_LEFT: f32 = 162.0;
+const FOLD_DROP: f32 = 175.0;
 
 /// Текст Luau поведения из файла `path` с текстом `text`: у `.luau` — сам текст, у
 /// узлов (`.rlogic`) — перевод графа, как его соберёт движок. Ошибки графа — строками
@@ -1125,7 +1008,7 @@ impl NodeGraph {
         let Some(info) = self.snarl.get_node_info(node) else {
             return;
         };
-        let at = (info.pos.x - COL * 0.6, info.pos.y + VALUE_DROP);
+        let at = (info.pos.x - FOLD_LEFT, info.pos.y + FOLD_DROP);
         let f = Folded {
             id: self.next_id,
             kind: kind.to_owned(),
@@ -1154,14 +1037,103 @@ impl NodeGraph {
     /// «Разложить»: все узлы по ходу (ЛВ.4).
     pub(crate) fn arrange(&mut self) {
         // Свёрнутые значения места на холсте не занимают; в файле они встают под узлом.
-        let places = arranged(&self.visible_graph());
+        let g = self.visible_graph();
+        let sizes = self.sizes(&g);
+        let places = arranged(&g, &|id| sizes[&id]);
+        let framed: Vec<Vec<NodeId>> = (0..self.frames.len())
+            .map(|i| self.inside_frame(i))
+            .collect();
         let ids: Vec<(NodeId, u32)> = self.snarl.node_ids().map(|(i, n)| (i, n.id)).collect();
         for (i, id) in ids {
             if let (Some(info), Some(&(x, y))) = (self.snarl.get_node_info_mut(i), places.get(&id))
             {
                 info.pos = pos2(x, y);
                 for f in info.value.folded.values_mut() {
-                    f.at = ((x - COL * 0.6).round(), (y + VALUE_DROP).round());
+                    f.at = ((x - FOLD_LEFT).round(), (y + FOLD_DROP).round());
+                }
+                self.rects
+                    .insert(id, Rect::from_min_size(pos2(x, y), sizes[&id]));
+            }
+        }
+        // Рамки — заново вокруг своих узлов.
+        for (i, nodes) in framed.into_iter().enumerate() {
+            if let Some(r) = self.frame_for(&nodes) {
+                let f = &mut self.frames[i];
+                f.at = (r.min.x.round(), r.min.y.round());
+                f.size = (r.width().round(), r.height().round());
+            }
+        }
+        if let Some(all) = self.rects.values().copied().reduce(|a, b| a.union(b)) {
+            self.view.fit(all);
+        }
+    }
+
+    /// Размеры карточек: с холста, а пока он узел не рисовал — прикидка.
+    fn sizes(&self, g: &Graph) -> BTreeMap<u32, egui::Vec2> {
+        g.nodes
+            .iter()
+            .map(|n| {
+                let wired = |pin: &str| g.wires.iter().any(|w| w.to.0 == n.id && w.to.1 == pin);
+                let size = self
+                    .rects
+                    .get(&n.id)
+                    .map_or_else(|| logic_arrange::guess(n, &wired), |r| r.size());
+                (n.id, size)
+            })
+            .collect()
+    }
+
+    /// Ближайшее к `at` свободное место для нового узла `kind`.
+    fn free_place(&self, kind: &str, at: Pos2) -> Pos2 {
+        let node = graph::Node {
+            id: 0,
+            kind: kind.to_owned(),
+            at: (0.0, 0.0),
+            args: BTreeMap::new(),
+        };
+        let taken: Vec<Rect> = self.card_rects().map(|(_, r)| r).collect();
+        logic_arrange::free_place(at, logic_arrange::guess(&node, &|_| false), &taken)
+    }
+
+    /// Карточки на холсте (номера убранных узлов в `rects` остаются).
+    fn card_rects(&self) -> impl Iterator<Item = (NodeId, Rect)> + '_ {
+        self.snarl
+            .node_ids()
+            .filter_map(|(i, n)| Some((i, *self.rects.get(&n.id)?)))
+    }
+
+    /// Раздвинуть узлы для вставки после `prev`: всё, что связано с ним проводами и стоит
+    /// правее `x`, уезжает вправо на `by`. Едут целыми столбцами, поэтому друг на друга
+    /// не наезжают.
+    fn make_room(&mut self, prev: NodeId, x: f32, by: f32) {
+        let wires: Vec<(NodeId, NodeId)> =
+            self.snarl.wires().map(|(f, t)| (f.node, t.node)).collect();
+        let mut near = vec![prev];
+        let mut i = 0;
+        while i < near.len() {
+            let n = near[i];
+            for &(a, b) in &wires {
+                let other = if a == n {
+                    b
+                } else if b == n {
+                    a
+                } else {
+                    continue;
+                };
+                if !near.contains(&other) {
+                    near.push(other);
+                }
+            }
+            i += 1;
+        }
+        for n in near {
+            let id = self.snarl[n].id;
+            if let Some(info) = self.snarl.get_node_info_mut(n)
+                && info.pos.x >= x
+            {
+                info.pos.x += by;
+                if let Some(r) = self.rects.get_mut(&id) {
+                    *r = r.translate(egui::vec2(by, 0.0));
                 }
             }
         }
@@ -1191,21 +1163,38 @@ impl NodeGraph {
 
     /// Рамка вокруг узлов `picked` (по прямоугольникам прошлого кадра).
     pub(crate) fn frame_around(&mut self, picked: &[NodeId], title: &str) -> bool {
-        let rect = picked
-            .iter()
-            .filter_map(|&i| self.rects.get(&self.snarl.get_node(i)?.id))
-            .copied()
-            .reduce(|a, b| a.union(b));
-        let Some(r) = rect else { return false };
-        let r = r
-            .expand2(egui::vec2(FRAME_PAD, FRAME_PAD))
-            .with_min_y(r.min.y - FRAME_HEAD - FRAME_PAD);
+        let Some(r) = self.frame_for(picked) else {
+            return false;
+        };
         self.frames.push(graph::FrameBox {
             title: title.to_owned(),
             at: (r.min.x.round(), r.min.y.round()),
             size: (r.width().round(), r.height().round()),
         });
         true
+    }
+
+    /// Какой быть рамке вокруг узлов `picked`.
+    fn frame_for(&self, picked: &[NodeId]) -> Option<Rect> {
+        let r = picked
+            .iter()
+            .filter_map(|&i| self.rects.get(&self.snarl.get_node(i)?.id))
+            .copied()
+            .reduce(|a, b| a.union(b))?;
+        Some(
+            r.expand2(egui::vec2(FRAME_PAD, FRAME_PAD))
+                .with_min_y(r.min.y - FRAME_HEAD - FRAME_PAD),
+        )
+    }
+
+    /// Узлы, которые стоят в рамке `i`.
+    fn inside_frame(&self, i: usize) -> Vec<NodeId> {
+        let r = self.frame_rect(i);
+        self.snarl
+            .nodes_pos_ids()
+            .filter(|(_, p, _)| r.contains(*p))
+            .map(|(id, _, _)| id)
+            .collect()
     }
 
     /// Прямоугольник рамки `i` на холсте.
@@ -1216,14 +1205,7 @@ impl NodeGraph {
 
     /// Сдвинуть рамку `i` вместе с узлами внутри неё.
     pub(crate) fn move_frame(&mut self, i: usize, by: egui::Vec2) {
-        let r = self.frame_rect(i);
-        let inside: Vec<NodeId> = self
-            .snarl
-            .nodes_pos_ids()
-            .filter(|(_, p, _)| r.contains(*p))
-            .map(|(id, _, _)| id)
-            .collect();
-        for id in inside {
+        for id in self.inside_frame(i) {
             if let Some(n) = self.snarl.get_node_info_mut(id) {
                 n.pos += by;
             }
@@ -1441,7 +1423,7 @@ impl NodeGraph {
         let Some(at) = self.view.to_canvas(at) else {
             return false;
         };
-        let id = self.add(&drag.0, at);
+        let id = self.add(&drag.0, self.free_place(&drag.0, at));
         self.last_added = id;
         id.is_some()
     }
@@ -1479,25 +1461,52 @@ impl NodeGraph {
             _ => None,
         };
         let at = if spec.event {
-            let bottom = self
-                .snarl
-                .nodes_pos()
-                .map(|(p, _)| p.y)
-                .fold(f32::NAN, f32::max);
-            let left = self
-                .snarl
-                .nodes_pos()
-                .map(|(p, _)| p.x)
-                .fold(f32::NAN, f32::min);
-            if bottom.is_nan() {
-                self.view.middle(self.area)
-            } else {
-                Pos2::new(left, bottom + ROW)
+            let all = self.card_rects().map(|(_, r)| r).reduce(|a, b| a.union(b));
+            match all {
+                Some(all) => pos2(all.min.x, all.max.y + LANE),
+                // Холст ещё не рисовал узлов, а они есть: ниже самого нижнего.
+                None => self
+                    .snarl
+                    .nodes_pos()
+                    .map(|(p, _)| p)
+                    .reduce(|a, b| pos2(a.x.min(b.x), a.y.max(b.y)))
+                    .map_or_else(
+                        || self.view.middle(self.area),
+                        |p| pos2(p.x, p.y + 2.0 * FOLD_DROP),
+                    ),
             }
-        } else if let Some(prev) = after.and_then(|n| self.snarl.get_node_info(n)) {
-            Pos2::new(prev.pos.x + COL, prev.pos.y)
+        } else if let Some(prev) = after {
+            let at = self.snarl.get_node_info(prev)?.pos;
+            let wide = self
+                .rects
+                .get(&self.snarl[prev].id)
+                .map_or(200.0, |r| r.width());
+            let at = pos2(at.x + wide + GAP_X, at.y);
+            // Встаёт в середину цепочки — следующие узлы отъезжают.
+            let taken = self.snarl.wires().any(|(f, _)| {
+                f.node == prev
+                    && self.snarl[prev]
+                        .spec
+                        .outs
+                        .iter()
+                        .position(|p| p.kind == GPin::Flow)
+                        == Some(f.output)
+            });
+            let flows = spec.ins.iter().any(|p| p.kind == GPin::Flow);
+            if flows && taken && self.free_place(kind, at) != at {
+                let node = graph::Node {
+                    id: 0,
+                    kind: kind.to_owned(),
+                    at: (0.0, 0.0),
+                    args: BTreeMap::new(),
+                };
+                let size = logic_arrange::guess(&node, &|_| false);
+                // Полшага запаса: столбцы, расставленные рукой, стоят неровно.
+                self.make_room(prev, at.x - GAP_X * 0.5, size.x + GAP_X);
+            }
+            self.free_place(kind, at)
         } else {
-            self.view.middle(self.area)
+            self.free_place(kind, self.view.middle(self.area))
         };
         let new = self.add(kind, at)?;
         self.last_added = Some(new);
@@ -3208,7 +3217,8 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let text = std::fs::read_to_string(root.join("scenes/scripts/trap-nodes.rlogic")).unwrap();
         let g = graph::parse(&text).unwrap();
-        let at = arranged(&g);
+        let size = |_: u32| egui::vec2(200.0, 100.0);
+        let at = arranged(&g, &size);
         assert_eq!(at.len(), g.nodes.len());
         // Событие — левее всех; «Если» правее события; у «Если» подключена одна ветка
         // («нет») — она идёт той же строкой.
@@ -3228,13 +3238,40 @@ mod tests {
         (from: (2, "else"), to: (4, "in"))])"#,
         )
         .unwrap();
-        let b = arranged(&two);
+        let b = arranged(&two, &size);
         assert_eq!(b[&3].0, b[&4].0);
         assert!(b[&4].1 > b[&3].1, "{b:?}");
         let mut seen: Vec<(i32, i32)> = at.values().map(|p| (p.0 as i32, p.1 as i32)).collect();
         seen.sort();
         seen.dedup();
         assert_eq!(seen.len(), at.len());
+    }
+
+    /// Узел, вставленный в середину цепочки, встаёт на её строку, а остальные отъезжают и
+    /// не наезжают друг на друга.
+    #[test]
+    fn a_node_in_the_middle_gets_its_place() {
+        let mut g = NodeGraph::parse(include_str!(
+            "../../../../crates/reyvec-script/tests/data/calculator.rlogic"
+        ))
+        .unwrap();
+        // Так же прикидывает размеры и «Разложить», пока холст узлы не рисовал.
+        g.arrange();
+        let (prev, _) = g.snarl.node_ids().find(|(_, n)| n.id == 16).unwrap();
+        let row = g.snarl.get_node_info(prev).unwrap().pos.y;
+        g.chosen = vec![prev];
+        let new = g.add_next(&egui::Context::default(), "wait").unwrap();
+        let at = g.snarl.get_node_info(new).unwrap().pos;
+        assert_eq!(at.y, row, "на строке цепочки");
+        let size = g.sizes(&g.visible_graph())[&g.snarl[new].id];
+        let mut cards: Vec<Rect> = g.card_rects().map(|(_, r)| r).collect();
+        assert!(cards.len() > 30, "{}", cards.len());
+        cards.push(Rect::from_min_size(at, size));
+        for (i, a) in cards.iter().enumerate() {
+            for b in &cards[i + 1..] {
+                assert!(!a.intersect(*b).is_positive(), "{a:?} и {b:?}");
+            }
+        }
     }
 
     #[test]
