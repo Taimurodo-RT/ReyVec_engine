@@ -378,6 +378,57 @@ pub fn spec(kind: &str) -> Option<NodeSpec> {
     }
 }
 
+/// Подпись точки `name` узла вида `kind` по-русски: на холсте и в ошибках одна и та же.
+pub fn pin_title<'a>(kind: &str, name: &'a str) -> &'a str {
+    if crate::graph_more::has_letters(kind) && crate::graph_more::LETTERS.contains(&name) {
+        return name;
+    }
+    match name {
+        "condition" => "условие",
+        "value" => "значение",
+        "a" => "что",
+        "b" => "с чем",
+        "name" => "имя",
+        "from" => "от кого",
+        "dt" => "шаг, с",
+        "yes" => "если да",
+        "no" => "если нет",
+        "item" => "элемент",
+        "index" => "номер",
+        "list" => "список",
+        "count" => "сколько раз",
+        "body" => "каждый раз",
+        "row" => "строка",
+        "text" => "текст",
+        "by" => "разделитель",
+        "bad" => "если ошибка",
+        "of" => "запись",
+        "key" => "клавиша",
+        "what" => "что",
+        other => other,
+    }
+}
+
+/// Название настройки `key` узла вида `kind` для ошибок.
+fn setting_title<'a>(kind: &str, key: &'a str) -> &'a str {
+    match (kind, key) {
+        ("ui.on_open" | "ui.on_close", "name") => "экран",
+        ("ui.on_key", "name") => "клавиша",
+        (k, "name") if k.starts_with("ui.on_") => "блок",
+        ("value.screen" | "set.screen", "name") => "имя данных экрана",
+        ("value.param", "name") => "настройка",
+        ("value.me" | "set.me" | "clear.me" | "value.hero", "name")
+        | ("value.field" | "set.field", "name") => "поле",
+        (k, "name") if k.starts_with("fn.") => "имя своего узла",
+        (_, "name") => "имя",
+        (_, "expr") => "формула",
+        (_, "text") => "шаблон",
+        (_, "op") => "действие",
+        (_, "list") => "список",
+        (_, other) => other,
+    }
+}
+
 /// Ошибка графа: на каком узле (если на узле) и что не так.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GraphError {
@@ -516,10 +567,14 @@ impl Ctx<'_> {
     }
 
     fn err(&mut self, node: Option<u32>, text: impl Into<String>) {
-        self.errors.push(GraphError {
+        let e = GraphError {
             node,
             text: text.into(),
-        });
+        };
+        // Значение могут спросить дважды — ошибка одна.
+        if !self.errors.contains(&e) {
+            self.errors.push(e);
+        }
     }
 
     fn setting(&mut self, id: u32, key: &str) -> Option<String> {
@@ -528,10 +583,13 @@ impl Ctx<'_> {
             .get(&id)
             .and_then(|(n, _)| n.args.get(key).cloned());
         match v {
-            Some(ArgValue::Text(t)) => Some(t),
-            Some(other) => Some(self.lit(Some(id), &other)),
-            None => {
-                self.err(Some(id), format!("не задано «{key}»"));
+            // Пустой шаблон — это пустой текст, остальное пустым не бывает.
+            Some(ArgValue::Text(t)) if key == "text" || !t.trim().is_empty() => Some(t),
+            Some(other) if !matches!(other, ArgValue::Text(_)) => Some(self.lit(Some(id), &other)),
+            _ => {
+                let kind = self.nodes.get(&id).map_or("", |(n, _)| n.kind.as_str());
+                let what = setting_title(kind, key);
+                self.err(Some(id), format!("не задано: {what}"));
                 None
             }
         }
@@ -550,7 +608,9 @@ impl Ctx<'_> {
             Some(v) => Some(self.lit(Some(id), &v)),
             None if pin.optional => None,
             None => {
-                self.err(Some(id), format!("нет значения «{}»", pin.name));
+                let kind = self.nodes.get(&id).map_or("", |(n, _)| n.kind.as_str());
+                let what = pin_title(kind, &pin.name);
+                self.err(Some(id), format!("нет значения «{what}»"));
                 Some("nil".to_owned())
             }
         }
@@ -592,7 +652,7 @@ impl Ctx<'_> {
             match node.kind.as_str() {
                 "value.me" | "value.hero" | "value.param" => {
                     let name = self.setting(id, "name").unwrap_or_default();
-                    if !is_ident(&name) {
+                    if !name.is_empty() && !is_ident(&name) {
                         self.err(Some(id), format!("имя «{name}»: только латиница и _"));
                     }
                     if node.kind == "value.hero" && !self.handler_hero {
@@ -698,7 +758,7 @@ impl Ctx<'_> {
             "fn.get" => self.own_call(id, spec, seen),
             "value.screen" => {
                 let name = self.setting(id, "name").unwrap_or_default();
-                if !is_path(&name) {
+                if !name.is_empty() && !is_path(&name) {
                     self.err(
                         Some(id),
                         format!("имя «{name}»: слова латиницей через точку"),
@@ -727,6 +787,9 @@ impl Ctx<'_> {
                 if made.as_ref().is_ok_and(|m| m.contains("__choose(")) {
                     self.helpers.insert("choose");
                 }
+                if made.as_ref().is_ok_and(|m| m.contains("__join(")) {
+                    self.helpers.insert("join");
+                }
                 if made.as_ref().is_ok_and(|m| m.contains("__pick(")) {
                     self.helpers.insert("pick");
                 }
@@ -735,11 +798,18 @@ impl Ctx<'_> {
                     "nil".to_owned()
                 })
             }
+            "value.calc" => {
+                let t = arg(self, 0);
+                match self.input(id, &spec.ins[1], seen) {
+                    Some(bad) => format!("__calc({t}, {bad})"),
+                    None => format!("__calc({t})"),
+                }
+            }
             "value.number" => format!("(tonumber({}) or 0)", arg(self, 0)),
             "value.text" => format!("tostring({})", arg(self, 0)),
             "value.field" => {
                 let name = self.setting(id, "name").unwrap_or_default();
-                if !is_ident(&name) {
+                if !name.is_empty() && !is_ident(&name) {
                     self.err(Some(id), format!("поле «{name}»: только латиница и _"));
                 }
                 format!("__field({}, \"{name}\")", arg(self, 0))
@@ -853,7 +923,7 @@ impl Ctx<'_> {
                 }
                 "set.me" => {
                     let name = self.setting(cur, "name").unwrap_or_default();
-                    if !is_ident(&name) {
+                    if !name.is_empty() && !is_ident(&name) {
                         self.err(Some(cur), format!("имя «{name}»: только латиница и _"));
                     }
                     let v = self
@@ -863,7 +933,7 @@ impl Ctx<'_> {
                 }
                 "clear.me" => {
                     let name = self.setting(cur, "name").unwrap_or_default();
-                    if !is_ident(&name) {
+                    if !name.is_empty() && !is_ident(&name) {
                         self.err(Some(cur), format!("имя «{name}»: только латиница и _"));
                     }
                     out.line(depth, &format!("me.{name} = nil"), Some(cur));
@@ -888,7 +958,7 @@ impl Ctx<'_> {
                 }
                 "set.screen" => {
                     let name = self.setting(cur, "name").unwrap_or_default();
-                    if !is_path(&name) {
+                    if !name.is_empty() && !is_path(&name) {
                         self.err(
                             Some(cur),
                             format!("имя «{name}»: слова латиницей через точку"),
@@ -957,7 +1027,7 @@ impl Ctx<'_> {
                 }
                 "set.field" => {
                     let name = self.setting(cur, "name").unwrap_or_default();
-                    if !is_ident(&name) {
+                    if !name.is_empty() && !is_ident(&name) {
                         self.err(Some(cur), format!("поле «{name}»: только латиница и _"));
                     }
                     let of = self
@@ -1136,8 +1206,8 @@ pub fn to_luau(g: &Graph) -> Result<Luau, Vec<GraphError>> {
     for (id, kind) in &events {
         if kind == "fn.start" {
             let name = ctx.setting(*id, "name").unwrap_or_default();
-            if name.trim().is_empty() {
-                ctx.err(Some(*id), "у своего узла нет имени");
+            if name.is_empty() {
+                continue;
             }
             let n = ctx.functions.len() + 1;
             if ctx.functions.insert(name, format!("__fn{n}")).is_some() {
@@ -1169,7 +1239,13 @@ pub fn to_luau(g: &Graph) -> Result<Luau, Vec<GraphError>> {
         } else {
             kind.clone()
         };
-        if !names.insert(key) {
+        // Без имени — уже «не задано»: двойником не считается.
+        let nameless = kind.starts_with("ui.on_")
+            && !matches!(
+                ctx.nodes.get(id).and_then(|(n, _)| n.args.get("name")),
+                Some(ArgValue::Text(t)) if !t.trim().is_empty()
+            );
+        if !names.insert(key) && !nameless {
             ctx.err(Some(*id), "такое событие в графе уже есть");
         }
         if screen && kind.starts_with("handlers.") {
@@ -1208,7 +1284,7 @@ pub fn to_luau(g: &Graph) -> Result<Luau, Vec<GraphError>> {
             // Кнопка из списка: строка списка `screen.<list>` по номеру нажатой.
             let name = ctx.setting(id, "name").unwrap_or_default();
             let list = ctx.setting(id, "list").unwrap_or_default();
-            if !is_path(&list) {
+            if !list.is_empty() && !is_path(&list) {
                 ctx.err(
                     Some(id),
                     format!("список «{list}»: слова латиницей через точку"),
