@@ -16,6 +16,8 @@
 //! - `--seconds <S>`, `--frames <N>`: закрыть окно через S секунд или N кадров;
 //! - `--snapshot <файл.png>`: снять окно редактора в файл и закрыть
 //!   (`--snapshot-after <S>`: через сколько секунд, по умолчанию 3);
+//! - `--scenario <файл>`: выполнить шаги из файла (`editor/scenario.rs`) на временной копии
+//!   проекта и закрыться; снимки, осмотры и `result.json` — в папке `--out <папка>`;
 //! - `--version`, `--help`.
 
 mod editor;
@@ -43,6 +45,8 @@ const HELP: &str = "\
   --frames <N>           закрыть окно после N кадров
   --snapshot <файл.png>  снять окно редактора в файл и закрыть
   --snapshot-after <S>   для --snapshot: через сколько секунд снимать (по умолчанию 3)
+  --scenario <файл>      выполнить шаги из файла на копии проекта (нужен --project) и закрыть
+  --out <папка>          для --scenario: куда сложить снимки и result.json
   --version, -V          версия
   --help, -h             эта справка
 
@@ -66,6 +70,8 @@ struct Args {
     frames: Option<u64>,
     snapshot: Option<String>,
     snapshot_after: Option<f64>,
+    scenario: Option<String>,
+    out: Option<String>,
 }
 
 fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
@@ -114,10 +120,43 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             "--snapshot" => {
                 out.snapshot = Some(it.next().ok_or("после --snapshot нужно имя файла")?);
             }
+            "--scenario" => {
+                out.scenario = Some(it.next().ok_or("после --scenario нужен файл сценария")?);
+            }
+            "--out" => out.out = Some(it.next().ok_or("после --out нужна папка")?),
             other => return Err(format!("неизвестный флаг «{other}». Справка: --help")),
         }
     }
+    if out.scenario.is_some() {
+        if out.project.is_none() || out.out.is_none() {
+            return Err("для --scenario нужны --project и --out".into());
+        }
+        // Эти файлы открылись бы мимо копии проекта, и сценарий правил бы настоящие.
+        if out.scene_file.is_some() || out.shape.is_some() {
+            return Err("--scenario не дружит с --scene-file и --shape: открой их шагами".into());
+        }
+    }
     Ok(out)
+}
+
+/// Временная копия проекта для сценария; убирается за собой.
+struct ProjectCopy(PathBuf);
+
+impl ProjectCopy {
+    fn new(project: &Path) -> std::io::Result<Self> {
+        let name = format!("reyvec-scenario-{}", std::process::id());
+        let copy = Self(std::env::temp_dir().join(name));
+        editor::scenario::copy_project(project, &copy.0)?;
+        Ok(copy)
+    }
+}
+
+impl Drop for ProjectCopy {
+    fn drop(&mut self) {
+        if let Err(e) = std::fs::remove_dir_all(&self.0) {
+            tracing::warn!("Копия проекта «{}» не убрана: {e}", self.0.display());
+        }
+    }
 }
 
 /// Папка проекта: в ней `scenes` и `assets`. Рядом с `dist` (где лежит собранный
@@ -223,6 +262,17 @@ fn main() -> ExitCode {
         }
         None => project_dir(),
     };
+    let copy = match (&args.scenario, &project) {
+        (Some(_), Some(dir)) => match ProjectCopy::new(dir) {
+            Ok(c) => Some(c),
+            Err(e) => {
+                tracing::error!("Не скопировать проект для сценария: {e}");
+                return ExitCode::FAILURE;
+            }
+        },
+        _ => None,
+    };
+    let project = copy.as_ref().map(|c| c.0.clone()).or(project);
     // Окно «Проекты» — при обычном запуске, не в проверках и не с явным проектом.
     let start_screen = args.project.is_none()
         && args.scene_file.is_none()
@@ -232,7 +282,7 @@ fn main() -> ExitCode {
         && args.seconds.is_none()
         && args.frames.is_none()
         && !recent.skip_start;
-    if let Some(dir) = &project {
+    if let (Some(dir), None) = (&project, &copy) {
         recent.touch(dir);
         recent.save(&recent_path);
     }
@@ -297,6 +347,10 @@ fn main() -> ExitCode {
             std::path::absolute(&p).unwrap_or(p)
         }),
         snapshot_after: args.snapshot_after.unwrap_or(3.0),
+        scenario: args.scenario.zip(args.out).map(|(file, out)| {
+            let full = |p: String| std::path::absolute(&p).unwrap_or_else(|_| p.into());
+            (full(file), full(out))
+        }),
     };
     let relaunch = Relaunch {
         window_frame: args.window_frame,
@@ -327,6 +381,9 @@ fn main() -> ExitCode {
             if validation {
                 tracing::info!("Ошибок валидации Vulkan: 0");
             }
+            if exit.scenario_ok == Some(false) {
+                return ExitCode::FAILURE;
+            }
             ExitCode::SUCCESS
         }
         Err(e) => {
@@ -356,6 +413,9 @@ mod tests {
         assert!(parse("--seconds -1").is_err());
         assert!(parse("--frames x").is_err());
         assert!(parse("--что-то").is_err());
+        assert!(parse("--project a --scenario b --out c").is_ok());
+        assert!(parse("--scenario b --out c").is_err());
+        assert!(parse("--project a --scenario b --out c --scene-file d").is_err());
     }
 
     #[test]
