@@ -336,7 +336,7 @@ pub(crate) fn pieces_cards(
                 .show(ui, |ui| piece_fields(ui, piece, node, &mut f));
             ui.add_space(GAP_S);
             if ui
-                .add_enabled(editing, egui::Button::new("Убрать деталь").small())
+                .add_enabled(editing, crate::editor::widgets::mini("Убрать деталь"))
                 .clicked()
             {
                 remove = true;
@@ -471,10 +471,7 @@ fn piece_fields(ui: &mut Ui, piece: Piece, node: &NodeDesc, f: &mut Form) {
                         f.set(path_text(&n), c);
                     }
                     if p.points.len() > 2
-                        && ui
-                            .add_enabled(f.editing, egui::Button::new("×").small())
-                            .on_hover_text("Убрать точку")
-                            .clicked()
+                        && crate::editor::widgets::cross(ui, f.editing, "Убрать точку").clicked()
                     {
                         let mut n = p.clone();
                         n.points.remove(i);
@@ -485,7 +482,7 @@ fn piece_fields(ui: &mut Ui, piece: Piece, node: &NodeDesc, f: &mut Form) {
             }
             prop(ui, "");
             if ui
-                .add_enabled(f.editing, egui::Button::new("+ точка").small())
+                .add_enabled(f.editing, crate::editor::widgets::mini("+ точка"))
                 .on_hover_text("Ещё точка на метр правее последней")
                 .clicked()
             {
@@ -564,7 +561,7 @@ fn piece_fields(ui: &mut Ui, piece: Piece, node: &NodeDesc, f: &mut Form) {
             let Some(t) = &node.talk else { return };
             prop(ui, "Диалог");
             ui.add_enabled_ui(f.editing, |ui| {
-                egui::ComboBox::from_id_salt("logic-talk")
+                crate::editor::widgets::combo("logic-talk")
                     .selected_text(t.as_str())
                     .width(170.0)
                     .show_ui(ui, |ui| {
@@ -590,7 +587,7 @@ fn piece_fields(ui: &mut Ui, piece: Piece, node: &NodeDesc, f: &mut Form) {
             let Some(x) = &node.exit else { return };
             prop(ui, "Уровень");
             ui.add_enabled_ui(f.editing, |ui| {
-                egui::ComboBox::from_id_salt("logic-exit-to")
+                crate::editor::widgets::combo("logic-exit-to")
                     .selected_text(x.to.as_str())
                     .width(190.0)
                     .show_ui(ui, |ui| {
@@ -624,7 +621,7 @@ fn piece_fields(ui: &mut Ui, piece: Piece, node: &NodeDesc, f: &mut Form) {
                 } else {
                     x.point.as_str()
                 };
-                egui::ComboBox::from_id_salt("logic-exit-point")
+                crate::editor::widgets::combo("logic-exit-point")
                     .selected_text(shown)
                     .width(190.0)
                     .show_ui(ui, |ui| {

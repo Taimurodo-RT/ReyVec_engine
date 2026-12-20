@@ -279,7 +279,7 @@ impl Explorer {
                     let (rect, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
                     ui.painter()
                         .circle_filled(rect.center(), DOT / 2.0 + 1.0, COLORS[i]);
-                    ui.add(egui::TextEdit::singleline(name).desired_width(260.0));
+                    ui.add(crate::editor::widgets::line(name).desired_width(260.0));
                 });
             }
             ui.add_space(GAP_L);

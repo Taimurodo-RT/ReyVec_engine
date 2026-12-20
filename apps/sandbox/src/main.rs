@@ -44,6 +44,9 @@
 //! - `--validation`: включить слои валидации Vulkan (нужен Vulkan SDK);
 //! - `--frames <N>`: закрыть окно после N кадров;
 //! - `--seconds <S>`: закрыть окно через S секунд;
+//! - `--scenario <файл>`: игра играет сама по шагам из файла (меню, клавиши, снимки,
+//!   проверки героя, замеры), итоги — в папку `--out <папка>`; шаги описаны в
+//!   `crates/reyvec-app/src/scenario.rs`;
 //! - `--snapshot <файл.png>`: нарисовать кадр без окна и сохранить его в файл
 //!   (`--time <S>`: момент сцены, `--size <ШxВ>`: размер, по умолчанию 1280x720;
 //!   `--level-view sdf|field|triangles`: сцена из файла в 2.5D-виде, рисуется так);
@@ -121,6 +124,10 @@ const HELP: &str = "\
                          scenes\\3d\\modeller-bench.rspace: камера сама обходит модели,
                          таблица дописывается в файл, окно закрывается (так работает
                          tools\\zamer-isoclay.bat)
+  --scenario <файл>      игра играет сама по шагам из файла: нажимает кнопки меню, держит
+                         клавиши, снимает кадры, проверяет героя, меряет скорость
+  --out <папка>          для --scenario: куда сложить снимки и result.json
+                         (по умолчанию snapshots\\scenario)
   --snapshot <файл.png>  без окна: нарисовать кадр и сохранить в PNG
   --time <S>             для --snapshot: момент сцены в секундах (по умолчанию 0)
   --size <ШxВ>           для --snapshot: размер картинки (по умолчанию 1280x720)
@@ -151,6 +158,8 @@ struct Args {
     maximized: bool,
     frames: Option<u64>,
     seconds: Option<f64>,
+    scenario: Option<String>,
+    out: Option<String>,
     snapshot: Option<String>,
     time: Option<f32>,
     size: Option<(u32, u32)>,
@@ -197,6 +206,10 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                 let n = it.next().ok_or("после --frames нужно число")?;
                 out.frames = Some(n.parse().map_err(|_| format!("--frames: «{n}» не число"))?);
             }
+            "--scenario" => {
+                out.scenario = Some(it.next().ok_or("после --scenario нужен файл с шагами")?);
+            }
+            "--out" => out.out = Some(it.next().ok_or("после --out нужна папка")?),
             "--seconds" => {
                 let n = it.next().ok_or("после --seconds нужно число")?;
                 out.seconds = Some(
@@ -852,6 +865,10 @@ pub(crate) fn run(player: bool) -> ExitCode {
         player,
         talk_pauses_world: project.as_ref().is_some_and(|p| p.talk_pauses_world),
         app,
+        scenario: args.scenario.as_ref().map(|file| {
+            let out = args.out.as_deref().unwrap_or("snapshots/scenario");
+            (file.into(), out.into())
+        }),
     };
 
     if args.isoclay_bench.is_some() && args.space_file.is_none() {
@@ -864,6 +881,7 @@ pub(crate) fn run(player: bool) -> ExitCode {
         Some(path) => lab::SandboxLab::with_isoclay_bench(path),
         None => lab::SandboxLab::default(),
     };
+    let scenario = config.scenario.is_some();
     let result = reyvec_app::run_with(config, Some(Box::new(lab)));
     let errors = reyvec_app::validation_error_count();
     match result {
@@ -892,6 +910,9 @@ pub(crate) fn run(player: bool) -> ExitCode {
             }
             if validation {
                 tracing::info!("Ошибок валидации Vulkan: 0");
+            }
+            if scenario && summary.scenario != Some(true) {
+                return ExitCode::FAILURE;
             }
             ExitCode::SUCCESS
         }
@@ -963,6 +984,7 @@ mod tests {
             average_fps: 61.4,
             gpu: None,
             pace: None,
+            scenario: None,
         };
         let line = report_line("scenes/first-room.rscene", &summary);
         assert_eq!(
@@ -988,6 +1010,14 @@ mod tests {
         assert_eq!(a.gpu.as_deref(), Some("radeon"));
         assert!(a.no_vsync && a.no_hot_reload && a.validation);
         assert_eq!(a.frames, Some(120));
+    }
+
+    #[test]
+    fn scenario_flags() {
+        let a = parse("--scenario шаги.txt --out итог").unwrap();
+        assert_eq!(a.scenario.as_deref(), Some("шаги.txt"));
+        assert_eq!(a.out.as_deref(), Some("итог"));
+        assert!(parse("--scenario").is_err());
     }
 
     #[test]

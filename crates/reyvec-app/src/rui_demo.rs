@@ -1743,6 +1743,27 @@ impl RuiDemo {
         }
     }
 
+    /// Кнопки и надписи показанных экранов (пиксели картинки), нижние экраны раньше.
+    /// За главным меню игры ещё нет, и её надписи не в счёт.
+    pub(crate) fn labels(&self) -> Vec<reyvec_ui::UiLabel> {
+        let menu = self.main_menu_shown();
+        [&self.space, &self.hud, &self.story, &self.demo, &self.pause]
+            .into_iter()
+            .filter(|p| p.visible && (!menu || std::ptr::eq(*p, &raw const self.demo)))
+            .filter_map(|p| p.host.as_ref().map(ScreenHost::ui))
+            .flat_map(UiScreen::labels)
+            .collect()
+    }
+
+    /// Мышь над тем, что нажимается, на одном из показанных экранов.
+    pub(crate) fn over_button(&self) -> bool {
+        [&self.hud, &self.story, &self.demo, &self.pause]
+            .into_iter()
+            .filter(|p| p.visible)
+            .filter_map(|p| p.host.as_ref().map(ScreenHost::ui))
+            .any(UiScreen::over_button)
+    }
+
     /// Меню F3 показано (тогда геймпад — его, а не героя).
     pub(crate) fn shown(&self) -> bool {
         self.shown

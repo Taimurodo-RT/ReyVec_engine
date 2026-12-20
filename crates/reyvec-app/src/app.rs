@@ -81,6 +81,8 @@ pub struct AppConfig {
     pub talk_pauses_world: bool,
     /// Проект — приложение (витрина UI): сразу его экран, окно своего размера, мира нет.
     pub app: Option<reyvec_files::project::ProjectApp>,
+    /// Сценарий (файл с шагами и папка для итогов): игра играет сама и закрывается.
+    pub scenario: Option<(std::path::PathBuf, std::path::PathBuf)>,
 }
 
 /// Итог работы окна.
@@ -96,6 +98,8 @@ pub struct RunSummary {
     pub gpu: Option<GpuFrameTimings>,
     /// Ровность кадров (Дм.0): обычный, 1 % худших и худший кадр.
     pub pace: Option<crate::PaceSummary>,
+    /// Сценарий: `Some(удался ли)`; `None` — его не было или окно закрыли раньше конца.
+    pub scenario: Option<bool>,
 }
 
 /// Ошибки запуска окна.
@@ -104,6 +108,9 @@ pub enum AppError {
     /// Ошибка системы окон.
     #[error("окно: {0}")]
     Window(String),
+    /// Сценарий не прочитался.
+    #[error("сценарий: {0}")]
+    Scenario(String),
     /// Ошибка видеокарты.
     #[error(transparent)]
     Gpu(#[from] GpuError),
@@ -127,6 +134,13 @@ pub fn run_with(
             "Tracy: замеры доступны. Откройте Tracy 0.14.1 и нажмите Connect (адрес 127.0.0.1)"
         );
     }
+    let scenario = match &config.scenario {
+        Some((file, out)) => {
+            crate::controls::keep_settings_in(out.join("settings"));
+            Some(crate::scenario::Scenario::open(file, out).map_err(AppError::Scenario)?)
+        }
+        None => None,
+    };
     let event_loop = EventLoop::new().map_err(|e| AppError::Window(e.to_string()))?;
     event_loop.set_control_flow(ControlFlow::Poll);
     let mut game = crate::GameHost::new();
@@ -235,6 +249,9 @@ pub fn run_with(
         hand: crate::close_up::Hand::default(),
         last_frame: Instant::now(),
         lab,
+        scenario,
+        scenario_ok: None,
+        acting: false,
     };
     event_loop
         .run_app(&mut app)
@@ -257,6 +274,7 @@ pub fn run_with(
         },
         gpu: app.gpu_total.average(),
         pace: app.pace.summary(),
+        scenario: app.scenario_ok,
     })
 }
 
@@ -375,6 +393,11 @@ struct App {
     /// Идущее сравнение поля расстояний (7.10) и отчёт последнего.
     /// Опыты песочницы (Д.7б): у игры их нет.
     lab: Option<Box<dyn crate::Lab>>,
+    /// Сценарий, который играет вместо человека, и чем он кончился.
+    scenario: Option<crate::scenario::Scenario>,
+    scenario_ok: Option<bool>,
+    /// Событие окна сейчас придумал сценарий, а не человек.
+    acting: bool,
 }
 
 impl App {
@@ -407,12 +430,17 @@ impl App {
             .with_inner_size(LogicalSize::new(size[0], size[1]))
             .with_min_inner_size(LogicalSize::new(160.0, 120.0))
             .with_resizable(resizable)
-            .with_maximized(self.config.maximized);
+            .with_maximized(self.config.maximized)
+            // Сценарий не отбирает клавиатуру у программы, в которой работает человек.
+            .with_active(self.scenario.is_none());
         let window = Arc::new(
             event_loop
                 .create_window(attributes)
                 .map_err(|e| AppError::Window(e.to_string()))?,
         );
+        if self.scenario.is_some() {
+            crate::desktop::send_away(&window);
+        }
         let size = window.inner_size();
         let mut renderer = WindowRenderer::new(
             window.clone(),
@@ -475,8 +503,9 @@ impl App {
             }
         }
         self.panel = Some(Panel::new(&window));
-        // Игроку панель счётчиков не показывается (и F1 её не откроет).
-        if self.config.player
+        // Игроку панель счётчиков не показывается (и F1 её не откроет). Сценарию тоже: она
+        // закрыла бы кнопки меню от его мыши и попала в снимки.
+        if (self.config.player || self.scenario.is_some())
             && let Some(panel) = self.panel.as_mut()
         {
             panel.toggle();
@@ -1595,7 +1624,14 @@ impl App {
             Ok(FrameStatus::Presented) => {
                 self.frames += 1;
                 self.pace.shown(Instant::now());
-                if let Some(image) = renderer.take_snapshot()
+                if let Some(s) = self.scenario.as_mut()
+                    && let Some(path) = s.shot_path().map(std::path::Path::to_path_buf)
+                {
+                    if let Some(image) = renderer.take_snapshot() {
+                        let saved = crate::snapshot::save_png(&path, &image);
+                        s.shot_done(saved.map_err(|e| e.to_string()));
+                    }
+                } else if let Some(image) = renderer.take_snapshot()
                     && let Some((name, handle)) = save_snapshot(image)
                 {
                     self.last_snapshot = Some(name);
@@ -2265,6 +2301,217 @@ fn next_scene_path(current: &std::path::Path) -> Option<std::path::PathBuf> {
     all.get(next).cloned()
 }
 
+impl App {
+    /// Клавиша, кнопка мыши или колесо в сцене с героем; `true` — событие забрали экраны
+    /// игры, меню или сам герой. Отсюда же играет сценарий.
+    fn game_input(&mut self, input: Input, down: bool, repeat: bool, panel_took: bool) -> bool {
+        // Клавиша действия игры нажимает блок с `.hotkey(действие)` (Вз.3).
+        let capturing = self.game_ui.capturing();
+        if !panel_took
+            && !capturing
+            && down
+            && !repeat
+            && !input.is_mouse()
+            && self.rui_demo.hotkey(
+                &self.game_ui.action_names_of(input),
+                self.game_ui.menu_open(),
+            )
+        {
+            return true;
+        }
+        // Управление (6.12): клавиши, кнопки мыши и колесо в сцене с героем идут через
+        // схемы (консоль, меню, игра, песочница) — нажатие получает верхняя схема, у
+        // которой оно что-то значит. Без игры всё достаётся песочнице, как раньше.
+        if down
+            && !repeat
+            && let Some(trace) = &mut self.trace
+        {
+            trace.keys += 1;
+        }
+        // Меню ждёт клавишу или кнопку для назначения (6.10б): её забирает меню.
+        if self.game_ui.capturing() {
+            if down && !repeat {
+                self.game_ui.capture_input(input);
+            }
+            return true;
+        }
+        // Щелчок по панели песочницы — панели, а не игре.
+        if panel_took && down && input.is_mouse() && !self.game_ui.menu_open() {
+            return true;
+        }
+        // Разговор и журнал сюжета (Сю.7): цифры, пробел, Enter, J.
+        if !repeat && self.game_ui.story_key(input, down) {
+            return true;
+        }
+        let stack = schemes(
+            true,
+            self.game_ui.menu_open(),
+            self.game_ui.console.is_open(),
+        );
+        match self.game_ui.controls().route(&stack, input) {
+            Route::Sandbox => {}
+            Route::Ui => return true,
+            // У игрока консоли нет.
+            Route::OpenConsole | Route::CloseConsole if self.config.player => return true,
+            Route::OpenConsole | Route::CloseConsole => {
+                if down && !repeat {
+                    self.game_ui.console.toggle();
+                    if self.game_ui.console.is_open() {
+                        self.game.flat.release_all();
+                    }
+                }
+                return true;
+            }
+            // За главным меню (Пр.4) игры ещё нет: ни паузы, ни героя.
+            Route::OpenMenu | Route::Menu(_) | Route::Game(_)
+                if self.rui_demo.main_menu_shown() =>
+            {
+                return true;
+            }
+            Route::OpenMenu => {
+                if down && !repeat {
+                    self.game_ui.escape();
+                    self.dragging = false;
+                    self.game.flat.release_all();
+                }
+                return true;
+            }
+            Route::Menu(key) => {
+                if down {
+                    // Меню из файла выбирает кнопки само; «назад» — у игры.
+                    if self.game_ui.file_menu && key != MenuAction::Back {
+                        self.rui_demo.pause_key(key);
+                    } else {
+                        self.game_ui.menu_key(key);
+                    }
+                }
+                return true;
+            }
+            Route::Game(action) => {
+                if repeat {
+                    return true;
+                }
+                let aimed = down
+                    && input.is_mouse()
+                    && action == Action::Attack
+                    && self.game_ui.controls().attack_toward_cursor();
+                if aimed && let Some(logic) = self.game.logic() {
+                    logic.press_aimed(action);
+                } else {
+                    self.game.flat.action(action, down);
+                }
+                // Колесо — щелчок: нажато и сразу отпущено.
+                if matches!(input, Input::Wheel(_)) {
+                    self.game.flat.action(action, false);
+                }
+                return true;
+            }
+            Route::GameOwn(i) => {
+                if repeat {
+                    return true;
+                }
+                self.game.flat.custom_action(i, down);
+                if matches!(input, Input::Wheel(_)) {
+                    self.game.flat.custom_action(i, false);
+                }
+                return true;
+            }
+            Route::Camera => {
+                self.dragging = down && !panel_took;
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Шаг сценария: он смотрит на экран и нажимает вместо человека.
+    fn play_scenario(&mut self, event_loop: &ActiveEventLoop) {
+        use crate::scenario::{Act, Hero, Label, Seen};
+        let Some(mut scenario) = self.scenario.take() else {
+            return;
+        };
+        let mut seen = Seen::default();
+        if let Some(r) = self.renderer.as_ref() {
+            seen.gpu_ms = r.gpu_timings().map(|t| t.total_ms);
+            seen.hero = r.file_player().map(|p| Hero {
+                at: p.at,
+                hp: p.hp,
+                coins: self.game_ui.coins(),
+                keys: p.keys,
+                on_ground: p.on_ground,
+                anim: p.anim,
+            });
+            if !scenario.measuring() {
+                let [x, y] = r
+                    .view_rect()
+                    .map_or([0.0, 0.0], |r| [r[0] as f32, r[1] as f32]);
+                let labels = self.rui_demo.labels().into_iter().map(|l| Label {
+                    button: l.button,
+                    text: l.text,
+                    rect: [l.rect[0] + x, l.rect[1] + y, l.rect[2] + x, l.rect[3] + y],
+                });
+                seen.labels = labels.collect();
+                seen.over = self.rui_demo.over_button();
+            }
+        }
+        let acts = scenario.drive(self.start.elapsed().as_secs_f64(), &seen);
+        self.scenario_ok = scenario.finished();
+        self.acting = true;
+        for act in acts {
+            let device_id = winit::event::DeviceId::dummy();
+            let event = match act {
+                // Панель счётчиков, сохранить и загрузить: в окне эти клавиши идут мимо
+                // управления игрой.
+                Act::Key(Input::Key(KeyCode::F1), down) => {
+                    if down && let Some(panel) = self.panel.as_mut() {
+                        panel.toggle();
+                    }
+                    continue;
+                }
+                Act::Key(Input::Key(code @ (KeyCode::F5 | KeyCode::F9)), down) => {
+                    if down {
+                        self.save_or_load(code == KeyCode::F5);
+                    }
+                    continue;
+                }
+                Act::Key(input, down) => {
+                    if !self.game_input(input, down, false, false) && down {
+                        scenario.ignored(input);
+                    }
+                    continue;
+                }
+                Act::Shot => {
+                    if !self.renderer.as_mut().is_some_and(|r| r.request_snapshot()) {
+                        scenario.shot_done(Err("видеокарта не умеет копировать окно".into()));
+                    }
+                    continue;
+                }
+                Act::Move([x, y]) => WindowEvent::CursorMoved {
+                    device_id,
+                    position: PhysicalPosition::new(f64::from(x), f64::from(y)),
+                },
+                Act::Click(down) => WindowEvent::MouseInput {
+                    device_id,
+                    state: if down {
+                        ElementState::Pressed
+                    } else {
+                        ElementState::Released
+                    },
+                    button: MouseButton::Left,
+                },
+            };
+            if let Some(id) = self.window.as_ref().map(|w| w.id()) {
+                self.window_event(event_loop, id, event);
+            }
+        }
+        self.acting = false;
+        self.scenario = Some(scenario);
+        if self.scenario_ok.is_some() {
+            self.close(event_loop);
+        }
+    }
+}
+
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_some() {
@@ -2276,6 +2523,10 @@ impl ApplicationHandler for App {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        // Играет сценарий: мышь и клавиши человека и потеря окном фокуса ему не мешают.
+        if self.scenario.is_some() && !self.acting && from_a_person(&event) {
+            return;
+        }
         let mut panel_took = false;
         if let (Some(panel), Some(window)) = (self.panel.as_mut(), &self.window) {
             panel_took = panel.on_window_event(window, &event);
@@ -2300,118 +2551,12 @@ impl ApplicationHandler for App {
             {
                 return;
             }
-            // Клавиша действия игры нажимает блок с `.hotkey(действие)` (Вз.3).
-            if in_game
-                && !self.game_ui.capturing()
-                && let Some((input, true, false)) = input_of(&event)
-                && !input.is_mouse()
-                && self
-                    .rui_demo
-                    .hotkey(&self.game_ui.action_names_of(input), pause)
-            {
-                return;
-            }
         }
-        // Управление (6.12): клавиши, кнопки мыши и колесо в сцене с героем идут через
-        // схемы (консоль, меню, игра, песочница) — нажатие получает верхняя схема, у
-        // которой оно что-то значит. Без игры всё достаётся песочнице, как раньше.
-        if let (Some(trace), Some((_, true, false))) = (&mut self.trace, input_of(&event)) {
-            trace.keys += 1;
-        }
-        if in_game && let Some((input, down, repeat)) = input_of(&event) {
-            // Меню ждёт клавишу или кнопку для назначения (6.10б): её забирает меню.
-            if self.game_ui.capturing() {
-                if down && !repeat {
-                    self.game_ui.capture_input(input);
-                }
-                return;
-            }
-            // Щелчок по панели песочницы — панели, а не игре.
-            if panel_took && down && input.is_mouse() && !self.game_ui.menu_open() {
-                return;
-            }
-            // Разговор и журнал сюжета (Сю.7): цифры, пробел, Enter, J.
-            if !repeat && self.game_ui.story_key(input, down) {
-                return;
-            }
-            let stack = schemes(
-                true,
-                self.game_ui.menu_open(),
-                self.game_ui.console.is_open(),
-            );
-            match self.game_ui.controls().route(&stack, input) {
-                Route::Sandbox => {}
-                Route::Ui => return,
-                // У игрока консоли нет.
-                Route::OpenConsole | Route::CloseConsole if self.config.player => return,
-                Route::OpenConsole | Route::CloseConsole => {
-                    if down && !repeat {
-                        self.game_ui.console.toggle();
-                        if self.game_ui.console.is_open() {
-                            self.game.flat.release_all();
-                        }
-                    }
-                    return;
-                }
-                // За главным меню (Пр.4) игры ещё нет: ни паузы, ни героя.
-                Route::OpenMenu | Route::Menu(_) | Route::Game(_)
-                    if self.rui_demo.main_menu_shown() =>
-                {
-                    return;
-                }
-                Route::OpenMenu => {
-                    if down && !repeat {
-                        self.game_ui.escape();
-                        self.dragging = false;
-                        self.game.flat.release_all();
-                    }
-                    return;
-                }
-                Route::Menu(key) => {
-                    if down {
-                        // Меню из файла выбирает кнопки само; «назад» — у игры.
-                        if self.game_ui.file_menu && key != MenuAction::Back {
-                            self.rui_demo.pause_key(key);
-                        } else {
-                            self.game_ui.menu_key(key);
-                        }
-                    }
-                    return;
-                }
-                Route::Game(action) => {
-                    if repeat {
-                        return;
-                    }
-                    let aimed = down
-                        && input.is_mouse()
-                        && action == Action::Attack
-                        && self.game_ui.controls().attack_toward_cursor();
-                    if aimed && let Some(logic) = self.game.logic() {
-                        logic.press_aimed(action);
-                    } else {
-                        self.game.flat.action(action, down);
-                    }
-                    // Колесо — щелчок: нажато и сразу отпущено.
-                    if matches!(input, Input::Wheel(_)) {
-                        self.game.flat.action(action, false);
-                    }
-                    return;
-                }
-                Route::GameOwn(i) => {
-                    if repeat {
-                        return;
-                    }
-                    self.game.flat.custom_action(i, down);
-                    if matches!(input, Input::Wheel(_)) {
-                        self.game.flat.custom_action(i, false);
-                    }
-                    return;
-                }
-                Route::Camera => {
-                    self.dragging = down && !panel_took;
-                    return;
-                }
-            }
+        if in_game
+            && let Some((input, down, repeat)) = input_of(&event)
+            && self.game_input(input, down, repeat, panel_took)
+        {
+            return;
         }
         // Игроку служебные клавиши и колесо песочницы не достаются (Дм.8а).
         if self.config.player && !player_may(&event) {
@@ -2902,7 +3047,10 @@ impl ApplicationHandler for App {
                     w.request_redraw();
                 }
             }
-            WindowEvent::RedrawRequested => self.redraw(event_loop),
+            WindowEvent::RedrawRequested => {
+                self.play_scenario(event_loop);
+                self.redraw(event_loop);
+            }
             _ => {}
         }
     }
@@ -3035,6 +3183,22 @@ fn save_snapshot(image: reyvec_gpu::FrameImage) -> Option<(String, std::thread::
         Err(e) => tracing::error!("Снимок кадра не сохранён: {e}"),
     });
     Some((name, handle))
+}
+
+/// Событие от рук человека: мышь, клавиатура, смена окна.
+fn from_a_person(event: &WindowEvent) -> bool {
+    matches!(
+        event,
+        WindowEvent::KeyboardInput { .. }
+            | WindowEvent::ModifiersChanged(_)
+            | WindowEvent::Ime(_)
+            | WindowEvent::CursorMoved { .. }
+            | WindowEvent::CursorEntered { .. }
+            | WindowEvent::CursorLeft { .. }
+            | WindowEvent::MouseInput { .. }
+            | WindowEvent::MouseWheel { .. }
+            | WindowEvent::Focused(_)
+    )
 }
 
 /// Источник ввода события окна: клавиша, кнопка мыши или щелчок колеса, нажато ли и

@@ -347,7 +347,7 @@ impl UiScreens {
                     // прежних), а «+» — добавляет класс к прежним, как в CSS.
                     if mine
                         && ui
-                            .small_button("Применить")
+                            .add(crate::editor::widgets::mini("Применить"))
                             .on_hover_text(format!(
                                 "Сделать блок таким: .class({class}) вместо прежних классов. Стиль сразу подействует"
                             ))
@@ -358,7 +358,7 @@ impl UiScreens {
                     if mine
                         && !own_classes.is_empty()
                         && ui
-                            .small_button("+")
+                            .add(crate::editor::widgets::mini("+"))
                             .on_hover_text(format!(
                                 "Добавить класс {class} к прежним: .class({}, {class}) — действуют оба стиля",
                                 own_classes.join(", ")
@@ -428,7 +428,7 @@ impl UiScreens {
                 ui.horizontal(|ui| {
                     ui.label("Имя стиля");
                     let r = ui.add(
-                        egui::TextEdit::singleline(name)
+                        crate::editor::widgets::line(name)
                             .hint_text("card")
                             .desired_width(120.0),
                     );

@@ -622,7 +622,7 @@ mod tests {
             };
             let mut out = ctx.run_ui(input, |root| {
                 egui::CentralPanel::default().show(root, |ui| {
-                    ui.add(egui::TextEdit::singleline(text).id(id));
+                    ui.add(crate::editor::widgets::line(text).id(id));
                 });
             });
             out.textures_delta.clear();

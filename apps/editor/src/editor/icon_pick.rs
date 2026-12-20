@@ -420,7 +420,7 @@ pub(crate) fn search_field(ui: &mut Ui, i: &mut IconPick, focus: bool) {
 /// Поле поиска шириной `width`.
 pub(crate) fn search_field_wide(ui: &mut Ui, i: &mut IconPick, focus: bool, width: f32) {
     let r = ui.add(
-        egui::TextEdit::singleline(&mut i.query)
+        crate::editor::widgets::line(&mut i.query)
             .hint_text("Поиск: меч, сердце, sword; ph:меч — Phosphor")
             .desired_width(width),
     );

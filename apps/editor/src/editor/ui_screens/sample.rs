@@ -507,13 +507,13 @@ fn val_row(ui: &mut Ui, label: &str, v: &mut Val, hint: &str) -> (bool, bool) {
             (r.changed(), r.changed())
         }
         Val::Text(t) => {
-            let r = ui.add(egui::TextEdit::singleline(t).desired_width(160.0));
+            let r = ui.add(crate::editor::widgets::line(t).desired_width(160.0));
             (r.changed(), r.changed())
         }
     };
     let mut sort = v.sort();
     let before = sort;
-    egui::ComboBox::from_id_salt(("sample-sort", label))
+    crate::editor::widgets::combo(("sample-sort", label))
         .selected_text(match sort {
             Sort::Number => "число",
             Sort::Flag => "да/нет",

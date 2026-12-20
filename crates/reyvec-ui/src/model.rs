@@ -2533,6 +2533,22 @@ fn state_on(m: &Modifier, el: &Element, states: u16, env: &Env) -> Result<bool, 
     })
 }
 
+/// Меняется ли блок от мыши над ним: у него есть `.hover { … }` или `.when(hover)`, или
+/// часть `.show_on(hover)`. Наведение такому блоку нужно, даже если он не нажимается.
+pub(crate) fn watches_hover(el: &Element) -> bool {
+    el.children.iter().any(|c| c.show_on & HOVER != 0)
+        || el.script.iter().any(|s| match s {
+            Step::Mod(m, _) => {
+                m.name == "hover"
+                    || (m.name == "when"
+                        && m.args
+                            .iter()
+                            .any(|a| matches!(&a.value, Value::Name(n) if n == "hover")))
+            }
+            Step::Args(..) => false,
+        })
+}
+
 /// `.show_on(hover)` или `.show_on(hover, focus)` (Ст.6б): в каких состояниях часть
 /// видна. Пишется у самого блока, не в стиле.
 fn show_on_of(modifiers: &[Modifier]) -> Result<u16, UiError> {

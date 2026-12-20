@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use egui::{Color32, DragValue, Id, RichText, TextEdit, Ui};
+use egui::{Color32, DragValue, Id, RichText, Ui};
 use reyvec_data::{Column, Data, Kind, Row, StoryKind, Table, Value};
 
 use super::super::menu;
@@ -227,7 +227,7 @@ pub(super) fn sheet(
                                     _ => 0,
                                 };
                                 if ui
-                                    .small_button(format!("{n} шт."))
+                                    .add(crate::editor::widgets::mini(format!("{n} шт.")))
                                     .on_hover_text("Открыть в карточке")
                                     .clicked()
                                 {
@@ -478,7 +478,7 @@ pub(super) fn card(
         {
             *row -= 1;
         }
-        egui::ComboBox::from_id_salt(("data-card-pick", id))
+        crate::editor::widgets::combo(("data-card-pick", id))
             .selected_text(row_label(&t, &t.rows[*row]))
             .width(240.0)
             .show_ui(ui, |ui| {
@@ -734,7 +734,7 @@ fn row_cell(
 fn base_picker(ui: &mut Ui, t: &Table, r: &mut Row, salt: Id) -> bool {
     let banned: Vec<String> = t.based_on(&r.id).iter().map(|x| x.id.clone()).collect();
     let mut cur = r.base.clone();
-    egui::ComboBox::from_id_salt(salt)
+    crate::editor::widgets::combo(salt)
         .selected_text(cur.as_deref().and_then(|b| t.row(b)).map_or_else(
             || cur.clone().unwrap_or_else(|| "—".into()),
             |b| row_label(t, b),
@@ -844,7 +844,8 @@ pub(crate) fn list_editor(
                     }
                 });
         }
-        if ui.small_button("+ добавить").clicked() && !ui.ctx().will_discard() {
+        if ui.add(crate::editor::widgets::mini("+ добавить")).clicked() && !ui.ctx().will_discard()
+        {
             let mut item = BTreeMap::new();
             for c in inner {
                 item.insert(c.id.clone(), c.kind.empty());
@@ -987,7 +988,10 @@ fn value_widgets(
                 _ => {
                     // Неверный текст из файла или вставки: правится как текст.
                     let mut s = text.clone();
-                    ui.add_sized([w, 22.0], TextEdit::singleline(&mut s).hint_text("3..7"));
+                    ui.add_sized(
+                        [w, 22.0],
+                        crate::editor::widgets::line(&mut s).hint_text("3..7"),
+                    );
                     if s != text {
                         new = Some(Value::Text(s));
                     }
@@ -1039,7 +1043,7 @@ fn value_widgets(
         }
         Kind::Choice(options) => {
             let mut cur = text.clone();
-            egui::ComboBox::from_id_salt(salt)
+            crate::editor::widgets::combo(salt)
                 .selected_text(if cur.is_empty() {
                     "—".to_string()
                 } else {
@@ -1059,7 +1063,7 @@ fn value_widgets(
         Kind::Ref(table) => {
             let mut cur = text.clone();
             let rows = data.tables.get(table);
-            egui::ComboBox::from_id_salt(salt)
+            crate::editor::widgets::combo(salt)
                 .selected_text(if cur.is_empty() {
                     "—".to_string()
                 } else {
@@ -1094,7 +1098,7 @@ fn value_widgets(
                 }
                 ui.add_sized(
                     [w - 40.0, 22.0],
-                    TextEdit::singleline(&mut s)
+                    crate::editor::widgets::line(&mut s)
                         .id(salt)
                         .font(egui::TextStyle::Monospace)
                         .hint_text("#RRGGBB"),
@@ -1106,7 +1110,7 @@ fn value_widgets(
         }
         Kind::Story(k) if !story.get(*k).is_empty() => {
             let mut cur = text.clone();
-            egui::ComboBox::from_id_salt(salt)
+            crate::editor::widgets::combo(salt)
                 .selected_text(if cur.is_empty() {
                     "—".to_string()
                 } else {
@@ -1139,7 +1143,7 @@ fn value_widgets(
             let field_w = (w - side - 34.0).max(60.0);
             ui.add_sized(
                 [field_w, 22.0],
-                TextEdit::singleline(&mut s)
+                crate::editor::widgets::line(&mut s)
                     .id(salt)
                     .hint_text("assets/fail.png")
                     .font(egui::TextStyle::Monospace),
@@ -1161,7 +1165,9 @@ fn value_widgets(
                 Kind::Story(StoryKind::Var) => "переменная",
                 _ => "",
             };
-            let mut edit = TextEdit::singleline(&mut s).id(salt).hint_text(hint);
+            let mut edit = crate::editor::widgets::line(&mut s)
+                .id(salt)
+                .hint_text(hint);
             if matches!(kind, Kind::Story(_)) {
                 edit = edit.font(egui::TextStyle::Monospace);
             }
@@ -1200,7 +1206,7 @@ pub(super) fn id_field(ui: &mut Ui, salt: Id, current: &str, w: f32) -> Option<S
         .unwrap_or_else(|| current.to_string());
     let r = ui.add_sized(
         [w, 22.0],
-        TextEdit::singleline(&mut buf)
+        crate::editor::widgets::line(&mut buf)
             .id(salt.with("edit"))
             .font(egui::TextStyle::Monospace),
     );

@@ -141,10 +141,12 @@ pub(crate) fn behaviours_card(
                             actions.push(Action::OpenScript(full.clone()));
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui
-                                .add_enabled(editing, egui::Button::new("×").small())
-                                .on_hover_text("Убрать поведение с предмета (файл остаётся)")
-                                .clicked()
+                            if crate::editor::widgets::cross(
+                                ui,
+                                editing,
+                                "Убрать поведение с предмета (файл остаётся)",
+                            )
+                            .clicked()
                             {
                                 let mut all = list.clone();
                                 all.remove(i);
@@ -236,7 +238,7 @@ pub(crate) fn behaviours_card(
                                 }
                                 if value.is_some() {
                                     if ui
-                                        .add_enabled(editing, egui::Button::new("↺").small())
+                                        .add_enabled(editing, crate::editor::widgets::mini("↺"))
                                         .on_hover_text(format!("Как в скрипте: {}", p.default))
                                         .clicked()
                                     {
@@ -260,9 +262,7 @@ pub(crate) fn behaviours_card(
                                 .small()
                                 .color(WARN),
                             );
-                            if ui
-                                .add_enabled(editing, egui::Button::new("×").small())
-                                .on_hover_text("Убрать из уровня")
+                            if crate::editor::widgets::cross(ui, editing, "Убрать из уровня")
                                 .clicked()
                             {
                                 next = Some((set(key, None), true));
@@ -307,7 +307,7 @@ fn add_menu(
             let find = Id::unique(("behaviour-find", dir));
             let mut query: String = ui.data(|d| d.get_temp(find)).unwrap_or_default();
             let r = ui.add(
-                egui::TextEdit::singleline(&mut query)
+                crate::editor::widgets::line(&mut query)
                     .hint_text("найти скрипт")
                     .desired_width(220.0),
             );
@@ -433,7 +433,7 @@ fn param_field(
             };
             let mut pick = now.clone();
             ui.add_enabled_ui(editing, |ui| {
-                egui::ComboBox::from_id_salt(id)
+                crate::editor::widgets::combo(id)
                     .selected_text(if now.is_empty() { "—" } else { now.as_str() })
                     .width(150.0)
                     .show_ui(ui, |ui| {

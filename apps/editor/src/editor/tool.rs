@@ -84,6 +84,10 @@ pub(crate) trait Tool {
     fn panels(&self) -> bool {
         false
     }
+    /// Вкладка на всё окно без своих панелей: каркас оставляет поля по краям.
+    fn padded(&self) -> bool {
+        false
+    }
     /// Спрятать сейчас общую панель `side` (у «Интерфейса» в текстовом режиме — правую:
     /// её место занимают быстрые панели у кода). Размер панели каркас помнит.
     fn hides(&self, _side: Side) -> bool {
@@ -192,6 +196,9 @@ impl Tool for super::data_ui::DataUi {
 }
 
 impl Tool for super::speech_ui::SpeechUi {
+    fn padded(&self) -> bool {
+        true
+    }
     fn sync(&mut self, project: Option<&Path>) {
         Self::sync(self, project);
     }

@@ -454,7 +454,7 @@ impl Ui {
             ui.separator();
             let style = m.doc.state().style;
             let mut pick = style;
-            egui::ComboBox::from_id_salt("isoclay-style")
+            reyvec_tool_theme::widgets::combo("isoclay-style")
                 .selected_text(style_name(style))
                 .show_ui(ui, |ui| {
                     ui.selectable_value(
@@ -1088,7 +1088,7 @@ fn look_card(ui: &mut egui::Ui, m: &mut Model, e: &Edit) {
         let mut pick = now;
         let mut add = false;
         ui.horizontal(|ui| {
-            egui::ComboBox::from_id_salt("isoclay-paint")
+            reyvec_tool_theme::widgets::combo("isoclay-paint")
                 .selected_text(label(now))
                 .show_ui(ui, |ui| {
                     ui.selectable_value(&mut pick, None, "как у модели");

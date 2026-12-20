@@ -70,6 +70,11 @@ pub const TAB_HEIGHT: f32 = 32.0;
 pub const ROW_HEIGHT: f32 = 26.0;
 /// Кнопка с подписью в верхней полосе («Играть»).
 pub const BUTTON_HEIGHT: f32 = 30.0;
+/// Маленькая кнопка внутри строки (`widgets::mini`, крестик, стрелка): ниже неё кнопок нет,
+/// иначе в неё трудно попасть мышью.
+pub const MINI_HEIGHT: f32 = 22.0;
+/// Самое узкое поле числа.
+pub const FIELD_WIDTH: f32 = 56.0;
 /// Кнопка окна (свернуть, развернуть, закрыть).
 pub const WINDOW_BUTTON_WIDTH: f32 = 46.0;
 
@@ -108,7 +113,7 @@ pub const RADIUS_L: u8 = 10;
 
 /// Шрифты: подписи, метки на сцене, основной, заголовок карточки, название движка,
 /// заголовок панели, цифры.
-pub const FONT_SMALL: f32 = 11.5;
+pub const FONT_SMALL: f32 = 12.0;
 pub const FONT_CHIP: f32 = 12.5;
 pub const FONT_BODY: f32 = 13.5;
 pub const FONT_TITLE: f32 = 14.0;
@@ -168,9 +173,13 @@ pub fn apply(ctx: &egui::Context, heading_font: &str) {
         let s = &mut style.spacing;
         s.item_spacing = egui::vec2(GAP_L, GAP_M);
         s.button_padding = egui::vec2(10.0, 5.0);
-        s.interact_size.y = ROW_HEIGHT;
+        s.interact_size = egui::vec2(FIELD_WIDTH, ROW_HEIGHT);
+        // Место под стрелку списка и раскрывающегося раздела.
+        s.icon_width = crate::icons::SMALL;
         s.window_margin = egui::Margin::same(GAP_XL as i8);
         s.menu_margin = egui::Margin::same(GAP_M as i8);
+        // Место под полосу прокрутки: иначе она ложится на правый край полей.
+        s.scroll.floating_allocated_width = GAP_L;
 
         style.text_styles = [
             (
