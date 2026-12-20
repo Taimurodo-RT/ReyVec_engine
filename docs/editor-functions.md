@@ -32,6 +32,9 @@
 | Шаг, который возвращает себя сам (модель, глина), хранит подпись при отмене и повторе | `steps_taken_out_keep_their_labels` |
 | Панели вокруг сцены (`egui_dock`): вкладку тащат в другую область, брошенная у края сцены панель встаёт прежней ширины (слева 280, справа 320, снизу 220); щелчок по открытой вкладке внизу сворачивает область и обратно; скрипт и «Консоль» открываются сами | `tab_moves_to_another_area_by_drag`, `panel_dropped_by_the_scene_keeps_its_width`, `bottom_tabs_open_and_fold_by_click`, `script_links_open_in_logic` |
 | Ошибка во вкладке не роняет редактор, «Сбросить вкладку» | `monkey_cannot_break_the_editor` (бот-хулиган), руками |
+| Сценарий из файла нажимает по надписям, печатает, проверяет, снимает и меряет; сбой останавливает его и объясняет причину | `a_scenario_presses_types_and_measures`, `a_failed_step_stops_and_tells_why` |
+| Сценарий находит только видимое человеку и кнопки живого экрана игры | `only_what_a_person_sees_is_found`, `simulation_runs_the_screen_script` |
+| Осмотр экрана называет обрезанные надписи | `the_look_finds_cut_text` |
 
 ## «Данные»
 

@@ -60,6 +60,7 @@ mod model_params;
 mod node_canvas;
 mod notes;
 mod project_check;
+pub(crate) mod scenario;
 mod select;
 
 /// Клавиши с Ctrl или Alt и особые (Delete, Esc, Enter, F1…) — в журнал действий.
@@ -207,6 +208,8 @@ pub struct EditorConfig {
     pub snapshot: Option<PathBuf>,
     /// Через сколько секунд после открытия делать снимок.
     pub snapshot_after: f64,
+    /// Выполнить сценарий (`scenario.rs`) и закрыться: файл и папка итогов.
+    pub scenario: Option<(PathBuf, PathBuf)>,
 }
 
 /// Чем закончилась работа редактора.
@@ -214,10 +217,18 @@ pub struct EditorExit {
     pub summary: RunSummary,
     /// Открыть этот проект: редактор перезапускается на его папке (П.1).
     pub reopen: Option<PathBuf>,
+    /// Сценарий выполнен до конца без ошибок (`None` — сценария не было).
+    pub scenario_ok: Option<bool>,
 }
 
 /// Открывает редактор и работает, пока его не закроют.
 pub fn run_editor(config: EditorConfig) -> Result<EditorExit, AppError> {
+    let scenario = config
+        .scenario
+        .as_ref()
+        .map(|(file, out)| scenario::Runner::open(file, out))
+        .transpose()
+        .map_err(AppError::Window)?;
     let event_loop = EventLoop::new().map_err(|e| AppError::Window(e.to_string()))?;
     event_loop.set_control_flow(ControlFlow::Poll);
     let scene_text = config
@@ -255,6 +266,7 @@ pub fn run_editor(config: EditorConfig) -> Result<EditorExit, AppError> {
     let automated = config.snapshot.is_some()
         || config.max_frames.is_some()
         || config.max_seconds.is_some()
+        || config.scenario.is_some()
         || config.tour;
     if let Some(project) = config.project.clone().filter(|_| !automated) {
         ui.backup_done = Some(backup::daily_in_background(project));
@@ -321,6 +333,7 @@ pub fn run_editor(config: EditorConfig) -> Result<EditorExit, AppError> {
         endless_cursor: endless::EndlessCursor::default(),
         broke: false,
         snapshot_requested: false,
+        scenario,
         scenes,
         restore,
         autosave_at: Instant::now(),
@@ -343,6 +356,8 @@ pub fn run_editor(config: EditorConfig) -> Result<EditorExit, AppError> {
     if let Some(e) = editor.error.take() {
         return Err(e);
     }
+    // Закрыли раньше конца (вышло время) — сценарий не удался.
+    let scenario_ok = (editor.scenario.as_ref()).map(|s| s.finished() == Some(true));
     let end = editor.closed_at.unwrap_or_else(Instant::now);
     let seconds = end.duration_since(editor.start).as_secs_f64();
     Ok(EditorExit {
@@ -358,6 +373,7 @@ pub fn run_editor(config: EditorConfig) -> Result<EditorExit, AppError> {
             pace: None,
         },
         reopen: editor.reopen.take(),
+        scenario_ok,
     })
 }
 
@@ -449,6 +465,8 @@ struct Editor {
     game_ui_shown: bool,
     endless_cursor: endless::EndlessCursor,
     snapshot_requested: bool,
+    /// Сценарий, который редактор выполняет сам (`--scenario`).
+    scenario: Option<scenario::Runner>,
     /// Проверочная ошибка (`REYVEC_EDITOR_BREAK`) уже была.
     broke: bool,
     /// Уровни проекта (меню «Файл → Открыть уровень»).
@@ -810,6 +828,10 @@ impl Editor {
         let Some(project) = &self.config.project else {
             return;
         };
+        // Сценарий работает на временной копии: в списке проектов ей не место.
+        if self.scenario.is_some() {
+            return;
+        }
         let at = project::recent_path();
         let mut recent = project::Recent::load(&at);
         recent.set_level(project, path);
@@ -1019,12 +1041,22 @@ impl Editor {
     }
 
     fn create_window(&mut self, event_loop: &ActiveEventLoop) -> Result<(), AppError> {
-        let attributes = Window::default_attributes()
+        let mut attributes = Window::default_attributes()
             .with_title(&self.config.title)
             .with_decorations(!self.config.frameless)
             .with_inner_size(LogicalSize::new(1600.0, 900.0))
             .with_min_inner_size(LogicalSize::new(960.0, 600.0))
             .with_maximized(true);
+        if self.scenario.is_some() {
+            // Окно сценария всегда одного размера, позади остальных и не забирает клавиатуру:
+            // человек за этим компьютером работает дальше.
+            attributes = attributes
+                .with_maximized(false)
+                .with_inner_size(winit::dpi::PhysicalSize::new(1920, 1080))
+                .with_position(PhysicalPosition::new(0, 0))
+                .with_active(false)
+                .with_window_level(winit::window::WindowLevel::AlwaysOnBottom);
+        }
         let window = Arc::new(
             event_loop
                 .create_window(attributes)
@@ -1782,7 +1814,14 @@ impl Editor {
             let i = (self.start.elapsed().as_secs_f64() * 2.0) as usize % n;
             self.ui.open_workspace(layout::WORKSPACES[i].name);
         }
-        self.ui.push_log(reyvec_app::for_editor::take_log());
+        let log = reyvec_app::for_editor::take_log();
+        if let Some(s) = self.scenario.as_mut() {
+            use reyvec_app::for_editor::{GOLD, RED};
+            for (_, text) in log.iter().filter(|(c, _)| [GOLD, RED].contains(c)) {
+                s.note_problem(text);
+            }
+        }
+        self.ui.push_log(log);
 
         let view = self.view();
         let level_3d = self.level_3d().map(|s| s.path.clone());
@@ -1996,10 +2035,27 @@ impl Editor {
         // Правка текста из меню правой кнопки (КМ.5): событием, как от клавиш.
         let cmds = menu::take_text_cmds(&self.egui_ctx);
         if !cmds.is_empty() {
-            let clip = state.clipboard_text();
+            let clip = match &self.scenario {
+                Some(s) => Some(s.clipboard().to_owned()),
+                None => state.clipboard_text(),
+            };
             input
                 .events
                 .extend(menu::text_events(&cmds, || clip.clone()));
+        }
+        let mut orders = scenario::Orders::default();
+        if let Some(s) = self.scenario.as_mut() {
+            orders = s.drive(self.start.elapsed().as_secs_f64());
+            if s.finished().is_some() {
+                return self.close(event_loop);
+            }
+            input.events.append(&mut orders.events);
+            input.focused = true;
+            if s.measuring() {
+                self.egui_ctx.disable_accesskit();
+            } else {
+                self.egui_ctx.enable_accesskit();
+            }
         }
         note_keys(&input);
         // Проверка ловли ошибок (CI): REYVEC_EDITOR_BREAK=tab — ошибка во вкладке «Мир»
@@ -2013,7 +2069,7 @@ impl Editor {
         let break_tab = break_at.as_deref() == Some("tab");
         self.broke |= break_tab;
         let editor_ui = &mut self.ui;
-        let out = self.egui_ctx.run_ui(input, |ui| {
+        let mut out = self.egui_ctx.run_ui(input, |ui| {
             // Ошибка внутри вкладки не роняет редактор: вкладка встаёт с плашкой.
             if let Err(e) = journal::guard(|| {
                 if break_tab {
@@ -2033,6 +2089,32 @@ impl Editor {
             }
         }
         self.endless = ui::take_endless_drag(&self.egui_ctx);
+        if let Some(s) = self.scenario.as_mut() {
+            s.see(&out);
+            if !s.measuring()
+                && let Some((at, blocks)) = self.ui.live_blocks()
+            {
+                s.see_game(at, out.pixels_per_point, blocks);
+            }
+            // Буфер обмена Windows и браузер — человека за компьютером, не сценария.
+            for c in std::mem::take(&mut out.platform_output.commands) {
+                if let egui::OutputCommand::CopyText(text) = c {
+                    s.copied(text);
+                }
+            }
+            if orders.shot && !renderer.request_snapshot() {
+                s.shot_done(Err("эта видеокарта не умеет снимать окно".into()));
+            }
+            if let Some((steps, at)) = orders.wheel
+                && (self.play == PlayState::Edit || self.ejected)
+                && self.ui.viewport_hovered()
+                && self.shape.is_none()
+            {
+                let ppp = f64::from(out.pixels_per_point);
+                let at = PhysicalPosition::new(f64::from(at.x) * ppp, f64::from(at.y) * ppp);
+                zoom_scene(renderer, window, Some(at), steps);
+            }
+        }
         state.handle_platform_output(window, out.platform_output);
         let primitives = self.egui_ctx.tessellate(out.shapes, out.pixels_per_point);
         let ui_frame = UiFrame {
@@ -2125,6 +2207,15 @@ impl Editor {
                 if let Some(t) = renderer.gpu_timings() {
                     self.gpu_ms = Some(t.total_ms);
                     self.gpu_avg.add(t);
+                }
+                if let Some(s) = self.scenario.as_mut() {
+                    s.note_gpu(self.gpu_ms);
+                    if let Some(path) = s.shot_path().map(Path::to_path_buf)
+                        && let Some(image) = renderer.take_snapshot()
+                    {
+                        let saved = reyvec_app::snapshot::save_png(&path, &image);
+                        s.shot_done(saved.map_err(|e| e.to_string()));
+                    }
                 }
                 let now = Instant::now();
                 let since = now.duration_since(self.stats_at);
@@ -2251,6 +2342,18 @@ impl ApplicationHandler for Editor {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        // Сценарий водит мышью и клавишами сам: настоящие ему только мешают.
+        if self.scenario.is_some()
+            && !matches!(
+                event,
+                WindowEvent::RedrawRequested
+                    | WindowEvent::Resized(_)
+                    | WindowEvent::ScaleFactorChanged { .. }
+                    | WindowEvent::CloseRequested
+            )
+        {
+            return;
+        }
         let event = match event {
             WindowEvent::CursorMoved {
                 device_id,
@@ -2307,13 +2410,7 @@ impl ApplicationHandler for Editor {
                 if self.shape.is_none()
                     && let (Some(r), Some(w)) = (self.engine.as_mut(), &self.window)
                 {
-                    let size = w.inner_size();
-                    let at = self
-                        .cursor
-                        .map_or(Point::ZERO, |c| to_screen(c, size).to_point());
-                    let mut camera = r.camera();
-                    camera.zoom_at(at, ZOOM_STEP.powf(steps));
-                    r.set_camera(camera);
+                    zoom_scene(r, w, self.cursor, steps);
                 }
             }
             _ => {}
@@ -2354,6 +2451,14 @@ impl Editor {
         }
         PhysicalPosition::new(shown[0], shown[1])
     }
+}
+
+/// Приближает сцену 2D колесом к точке под мышью.
+fn zoom_scene(r: &mut EditorEngine, w: &Window, cursor: Option<PhysicalPosition<f64>>, steps: f64) {
+    let at = cursor.map_or(Point::ZERO, |c| to_screen(c, w.inner_size()).to_point());
+    let mut camera = r.camera();
+    camera.zoom_at(at, ZOOM_STEP.powf(steps));
+    r.set_camera(camera);
 }
 
 /// Действие с камерой подставки «Форм».
