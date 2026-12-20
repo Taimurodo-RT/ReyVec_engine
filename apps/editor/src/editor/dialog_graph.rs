@@ -2512,10 +2512,10 @@ fn arrange(d: &Dialog, rects: &HashMap<String, Rect>) -> HashMap<String, (f32, f
 }
 
 /// Высота карточки, пока её не нарисовали (свёрнутые «Настройки», масштаб 1). Мерено по
-/// снимку редактора: реплика 248, «Переменная» 198, «Развилка» 167.
+/// снимку редактора: реплика 248 и по 83 на вариант ответа, «Переменная» 198, «Развилка» 167.
 fn card_height(n: &Node) -> f32 {
     match n {
-        Node::Line { choices, .. } => 250.0 + 56.0 * choices.len() as f32,
+        Node::Line { choices, .. } => 250.0 + 85.0 * choices.len() as f32,
         Node::Set { changes, .. } => 160.0 + 40.0 * changes.len() as f32,
         _ => 170.0,
     }
@@ -2595,24 +2595,29 @@ mod tests {
     /// «zapomnit»).
     #[test]
     fn demo_dialog_cards_do_not_overlap() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../games/demo/story");
-        let (s, problems) = Story::load_dir(&dir);
-        assert!(problems.is_empty(), "{problems:?}");
-        assert!(!s.dialogs.is_empty());
-        for d in s.dialogs.values() {
-            let rect = |n: &Node| {
-                let (x, y) = node_at(n);
-                Rect::from_min_size(egui::pos2(x, y), egui::vec2(LINE_W, card_height(n)))
-            };
-            for (i, a) in d.nodes.iter().enumerate() {
-                for b in &d.nodes[i + 1..] {
-                    assert!(
-                        !rect(a).intersects(rect(b)),
-                        "{}: «{}» и «{}» лежат друг на друге",
-                        d.id,
-                        a.id(),
-                        b.id()
-                    );
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        for dir in [
+            root.join("../../games/demo/story"),
+            root.join("tests/syuzhet-proba/story"),
+        ] {
+            let (s, problems) = Story::load_dir(&dir);
+            assert!(problems.is_empty(), "{problems:?}");
+            assert!(!s.dialogs.is_empty());
+            for d in s.dialogs.values() {
+                let rect = |n: &Node| {
+                    let (x, y) = node_at(n);
+                    Rect::from_min_size(egui::pos2(x, y), egui::vec2(LINE_W, card_height(n)))
+                };
+                for (i, a) in d.nodes.iter().enumerate() {
+                    for b in &d.nodes[i + 1..] {
+                        assert!(
+                            !rect(a).intersects(rect(b)),
+                            "{}: «{}» и «{}» лежат друг на друге",
+                            d.id,
+                            a.id(),
+                            b.id()
+                        );
+                    }
                 }
             }
         }

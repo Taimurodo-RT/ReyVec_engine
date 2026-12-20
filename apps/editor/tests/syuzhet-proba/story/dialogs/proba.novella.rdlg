@@ -1,0 +1,15 @@
+// Проверка: кадр новеллы, пауза до нажатия, реплика модели с запасным текстом, концовка.
+(
+    format: "reyvec-dialog",
+    version: 1,
+    id: "proba.novella",
+    title: "Проба: вечер у костра",
+    with: ["lesnik", "geroy"],
+    nodes: [
+        Scene(id: "kadr", at: (0, -85), shot: (left: (who: "geroy"), right: (who: "lesnik"), fade: 0.5), next: "tishina"),
+        Wait(id: "tishina", at: (390, -85), seconds: None, next: "skazka"),
+        Generate(id: "skazka", at: (780, -85), who: "lesnik", task: "Короткая байка лесника про огни на болоте", fallback: "Говорят, на болоте по ночам огни бродят.", words: 30, next: "otvet"),
+        Line(id: "otvet", at: (1170, -125), who: "geroy", text: "Пора спать.", next: "konec"),
+        End(id: "konec", at: (1560, -85), ending: "u_kostra"),
+    ],
+)

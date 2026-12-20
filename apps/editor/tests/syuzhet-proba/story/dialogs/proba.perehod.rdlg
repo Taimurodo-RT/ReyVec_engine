@@ -1,0 +1,13 @@
+// Проверка: вызов функции скрипта, которой нет, и переход в середину другого диалога.
+(
+    format: "reyvec-dialog",
+    version: 1,
+    id: "proba.perehod",
+    title: "Проба: переход к леснику",
+    with: ["geroy"],
+    nodes: [
+        Line(id: "start", at: (0, -125), who: "geroy", text: "Схожу-ка к леснику.", next: "skript"),
+        Run(id: "skript", at: (390, -85), func: "proba.netu_takoy", args: [1], next: "tuda"),
+        Jump(id: "tuda", at: (780, -85), dialog: "lesnik.vstrecha", node: "privet"),
+    ],
+)
