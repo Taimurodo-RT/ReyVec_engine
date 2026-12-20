@@ -52,6 +52,11 @@ fn system_candidates() -> Vec<(&'static str, PathBuf, u32)> {
     out
 }
 
+/// На сколько (в долях размера букв) опустить Yu Gothic: у него в высоту строки входит
+/// большой промежуток, egui ставит строку по середине, и японские буквы висели выше
+/// соседних. Число — разница базовых линий Inter и Yu Gothic по их файлам.
+const YU_GOTHIC_DOWN: f32 = 0.285;
+
 /// Найденные системные шрифты: прочитаны один раз за запуск.
 fn system_fonts() -> &'static [(&'static str, FontData)] {
     static FONTS: OnceLock<Vec<(&'static str, FontData)>> = OnceLock::new();
@@ -63,7 +68,11 @@ fn system_fonts() -> &'static [(&'static str, FontData)] {
             }
             if let Ok(bytes) = std::fs::read(&path) {
                 tracing::info!("запасной шрифт из системы: {}", path.display());
-                out.push((name, FontData::from_blob(Arc::new(bytes), index)));
+                let mut data = FontData::from_blob(Arc::new(bytes), index);
+                if name == "system-jp" {
+                    data.tweak.y_offset_factor = YU_GOTHIC_DOWN;
+                }
+                out.push((name, data));
             }
         }
         out
@@ -116,6 +125,28 @@ pub fn fonts() -> FontDefinitions {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Японские буквы стоят на одной строке с остальными, а не выше (есть только там, где
+    /// в системе нашёлся шрифт).
+    #[test]
+    fn japanese_letters_stand_on_the_same_line() {
+        if system_fonts().is_empty() {
+            return;
+        }
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts());
+        let mut out = ctx.run_ui(Default::default(), |_| {});
+        out.textures_delta.clear();
+        let id = egui::FontId::proportional(14.0);
+        let g = ctx.fonts_mut(|f| f.layout_no_wrap("H設".into(), id, egui::Color32::WHITE));
+        let bottom: Vec<f32> = g.rows[0]
+            .glyphs
+            .iter()
+            .map(|g| g.pos.y + g.uv_rect.offset.y + g.uv_rect.size.y)
+            .collect();
+        let down = bottom[1] - bottom[0];
+        assert!((-0.5..3.5).contains(&down), "низ «設» ниже «H» на {down}");
+    }
 
     /// Знаки, которые раньше рисовались пустым квадратиком, теперь есть в запасных
     /// шрифтах; заголовок раскладывается полужирным Inter.

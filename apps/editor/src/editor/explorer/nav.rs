@@ -213,6 +213,7 @@ impl Explorer {
                                 .id(egui::Id::unique("explorer-search"))
                                 .hint_text(hint)
                                 .frame(egui::Frame::NONE)
+                                .align(egui::Align2::LEFT_CENTER)
                                 .desired_width(f32::INFINITY),
                         );
                         if edit.changed() {
