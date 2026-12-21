@@ -219,6 +219,7 @@ impl SceneWorld {
             scripts,
             until_check: SCRIPT_CHECK_STEPS,
             step_ms: 0.0,
+            node_log: Default::default(),
         });
         let mut spawner = Spawner {
             world: &mut world,

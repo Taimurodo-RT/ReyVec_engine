@@ -296,6 +296,8 @@ pub(super) struct ScriptRes {
     pub(super) until_check: u32,
     /// Время скриптов за шаг, мс (сглаженное, 9.20).
     pub(super) step_ms: f64,
+    /// Последние сработавшие узлы `.rlogic` с шагом логики (Ил.3), пока включён след.
+    pub(super) node_log: std::collections::VecDeque<(u64, reyvec_script::NodeHit)>,
 }
 
 /// Как часто проверять файлы скриптов на правку: раз в столько шагов логики (0,25 с).

@@ -49,10 +49,12 @@ pub use screen::{
     lock as lock_screen,
 };
 mod story;
+mod trace;
 pub use story::{
     Answer, Heard, KEEP, LiveTalk, NPC_FUNCS, QUEST_FUNCS, STORY_FUNCS, Screen, SharedStory,
     StoryHost, lock as lock_story, talk_waits, talking,
 };
+pub use trace::NodeHit;
 
 /// Сколько раз один вызов скрипта может пройти проверку Luau (она стоит на каждом обороте
 /// цикла и вызове функции), прежде чем его оборвут. Счёт, а не часы: раньше предел был
@@ -333,6 +335,10 @@ pub struct Scripts {
     screen: SharedScreen,
     /// Что скрипт экрана записал в `screen` (для чтения); общая для правок файла.
     screen_shadow: Option<Table>,
+    /// След узлов включён (Ил.3): файлы `.rlogic` собраны с вызовами `__h`.
+    trace: bool,
+    /// Срабатывания узлов, пока их не забрал редактор (Ил.3).
+    hits: trace::Hits,
 }
 
 /// Имена полей, которые движок пишет и читает каждый шаг у каждого предмета. Строка
@@ -467,6 +473,10 @@ impl Scripts {
         let keys = Keys::new(&lua)
             .map_err(|e| tracing::warn!("ключи полей скриптов: {e}"))
             .ok();
+        let hits = trace::Hits::default();
+        if let Err(e) = trace::install(&lua, &hits) {
+            tracing::warn!("след узлов: {e}");
+        }
         Self {
             lua,
             files: Vec::new(),
@@ -487,6 +497,8 @@ impl Scripts {
             level_errors: Vec::new(),
             screen: SharedScreen::default(),
             screen_shadow: None,
+            trace: false,
+            hits,
         }
     }
 
@@ -771,6 +783,11 @@ impl Scripts {
         });
         match built {
             Ok((map, text)) => {
+                let text = if self.trace {
+                    trace::traced(&name, &map.lines, &text)
+                } else {
+                    text
+                };
                 self.files[i].nodes = Some(Arc::new(map));
                 self.compile_source(i, &text);
             }

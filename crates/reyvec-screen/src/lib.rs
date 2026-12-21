@@ -90,6 +90,20 @@ impl ScreenLogic {
         &self.logic.path
     }
 
+    /// Со следом узлов (Ил.3): скрипт из узлов `.rlogic` сообщает, какие узлы сработали
+    /// ([`Self::take_node_hits`]). Для «Симуляции» редактора: в игре следа нет.
+    pub fn with_node_trace(mut self) -> Self {
+        self.logic.scripts.set_node_trace(true);
+        // Файл пересобран: актёр — заново, на новой сборке.
+        self.logic.actor = self.logic.scripts.actor(self.logic.id);
+        self
+    }
+
+    /// Узлы, сработавшие с прошлого раза (при включённом следе), от старых к новым.
+    pub fn take_node_hits(&self) -> Vec<reyvec_script::NodeHit> {
+        self.logic.scripts.take_node_hits()
+    }
+
     /// Ошибки скрипта (по одной на файл): файл, экран или блок, текст.
     pub fn errors(&self) -> Vec<String> {
         self.logic.scripts.errors()
