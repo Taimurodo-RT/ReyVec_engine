@@ -2272,7 +2272,17 @@ impl SnarlViewer<LNode> for Viewer<'_> {
         let base = snarl[node].base();
         if base.has_header() {
             let n = &snarl[node];
-            if node_canvas::header_closable(ui, icon(&n.kind), &title(n), color(n)) {
+            let closed = ui
+                .vertical(|ui| {
+                    let closed =
+                        node_canvas::header_closable(ui, icon(&n.kind), &title(n), color(n));
+                    if let Some(sub) = subtitle(n) {
+                        node_canvas::header_subtitle(ui, &sub);
+                    }
+                    closed
+                })
+                .inner;
+            if closed {
                 self.gone.push(node);
             }
             return;
@@ -2649,6 +2659,55 @@ impl SnarlViewer<LNode> for Viewer<'_> {
 
 /// Настройка узла: имя поля, сравнение, значение.
 #[allow(clippy::too_many_arguments)]
+/// Подпись настройки `key` узла вида `kind`: «поле», «экран», «формула»…
+fn setting_label<'a>(kind: &str, key: &'a str) -> &'a str {
+    match (kind, key) {
+        (
+            "set.me" | "clear.me" | "value.me" | "value.hero" | "value.field" | "set.field",
+            "name",
+        ) => "поле",
+        ("ui.on_open" | "ui.on_close", "name") => "экран",
+        ("fn.start", "name") => "имя узла",
+        ("fn.do" | "fn.get", "name") => "свой узел",
+        ("value.param", "name") => "настройка",
+        ("ui.on_key", "name") => "клавиша",
+        (k, "name") if k.starts_with("ui.on_") => "блок",
+        ("value.screen" | "set.screen", "name") => "данные",
+        ("screen.write", "rows") => "строки",
+        ("ui.on_pick", "list") => "список",
+        ("flow.switch", "cases") => "варианты",
+        ("screen.buttons", "items") => "кнопки",
+        (_, "op") => "как",
+        (_, "name") => "имя",
+        (_, "expr") => "формула",
+        (_, "text") => "шаблон",
+        (_, "value") => "значение",
+        _ => key,
+    }
+}
+
+/// Длина подписи под названием узла, дальше — многоточие.
+const SUBTITLE: usize = 30;
+
+/// Подпись под названием узла: первая заполненная настройка, «экран «Main»». Видна,
+/// даже когда настройки свёрнуты, и говорит, чем этот узел отличается от соседних
+/// того же вида. `None` — настроек нет или все пустые.
+fn subtitle(n: &LNode) -> Option<String> {
+    n.spec.settings.iter().find_map(|&key| {
+        let v = n.args.get(key).map(shown)?;
+        let v = v.split_whitespace().collect::<Vec<_>>().join(" ");
+        if v.is_empty() {
+            return None;
+        }
+        let short: String = if v.chars().count() > SUBTITLE {
+            v.chars().take(SUBTITLE - 1).chain(['…']).collect()
+        } else {
+            v
+        };
+        Some(format!("{} «{short}»", setting_label(&n.kind, key)))
+    })
+}
+
 fn setting(
     ui: &mut Ui,
     n: &mut LNode,
@@ -2878,23 +2937,7 @@ fn setting(
         _ => {
             let mut text = now.clone();
             let kind = n.kind.as_str();
-            let label = match (kind, key) {
-                (
-                    "set.me" | "clear.me" | "value.me" | "value.hero" | "value.field" | "set.field",
-                    "name",
-                ) => "поле",
-                ("ui.on_open" | "ui.on_close", "name") => "экран",
-                ("fn.start", "name") => "имя узла",
-                ("ui.on_key", "name") => "клавиша",
-                (k, "name") if k.starts_with("ui.on_") => "блок",
-                ("value.screen" | "set.screen", "name") => "данные",
-                ("screen.write", "rows") => "строки",
-                ("ui.on_pick", "list") => "список",
-                (_, "name") => "имя",
-                (_, "expr") => "формула",
-                (_, "text") => "шаблон",
-                _ => key,
-            };
+            let label = setting_label(kind, key);
             // Формула и шаблон видны целиком, пока не длиннее строки в 40 букв.
             let long = (now.chars().count() as f32 * 7.5 + 20.0).clamp(160.0, 320.0);
             let (width, hint) = match key {
@@ -3352,6 +3395,28 @@ mod tests {
             vec!["в игре: attempt to compare nil < number".to_owned()]
         );
         assert!(g.errors_of(4).is_empty());
+    }
+
+    /// Под названием узла — его главная настройка; длинная обрезается многоточием,
+    /// пустая не показывается.
+    #[test]
+    fn subtitle_shows_the_main_setting() {
+        let mut open = LNode::new(0, "ui.on_open").unwrap();
+        assert_eq!(subtitle(&open), None);
+        open.args
+            .insert("name".into(), ArgValue::Text("Калькулятор".into()));
+        assert_eq!(subtitle(&open).as_deref(), Some("экран «Калькулятор»"));
+        let mut f = LNode::new(1, "value.formula").unwrap();
+        f.args.insert(
+            "expr".into(),
+            ArgValue::Text("pick(done, true, a,\n join(shown, a)) + 1000000".into()),
+        );
+        let sub = subtitle(&f).unwrap();
+        assert!(
+            sub.starts_with("формула «pick(done, true, a, join("),
+            "{sub}"
+        );
+        assert!(sub.ends_with("…»"), "{sub}");
     }
 
     #[test]
