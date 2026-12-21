@@ -4,8 +4,9 @@
 //! коснулся → Показать «шипы» → Потом через 0,6 с → Спрятать «шипы»». Правила читаются из
 //! графа `.rlogic` и пишут в него же: каждое действие — узел, «Потом» — узел «Ждать»,
 //! порядок — провода выполнения. Поэтому правила, узлы и код — один файл и один Luau.
-//! Что правилами не сказать (ветки «Если», провода значений), показывается карточкой
-//! «Собрано узлами» с кнопкой открыть холст.
+//! «Если» с одной веткой — тоже шаг правила (Ил.6б2): «Если не [занят] → Делай …».
+//! Что правилами не сказать (обе ветки «Если», провода значений), показывается
+//! карточкой «Собрано узлами» с кнопкой открыть холст.
 
 use egui::{Align, Color32, FontId, Frame, Layout, Margin, RichText, Sense, Ui, vec2};
 use reyvec_script::graph::{self, Graph, PinKind as GPin};
@@ -19,6 +20,9 @@ use super::theme::*;
 /// Вид узла «Ждать»: в правилах он — «Потом через N с».
 pub(crate) const WAIT: &str = "wait";
 
+/// Вид узла «Если»: в правилах он — условие «Если …» или «Если не …».
+pub(crate) const IF: &str = "flow.if";
+
 /// Правило: событие и действия по порядку. `plain == false` — за событием ветки или
 /// провода значений, правилами это не показать.
 #[derive(Clone, Debug, PartialEq)]
@@ -26,6 +30,8 @@ pub(crate) struct Rule {
     pub(crate) event: u32,
     pub(crate) steps: Vec<u32>,
     pub(crate) plain: bool,
+    /// Шаги «Если», за которыми правило идёт по «нет»: «Если не …».
+    pub(crate) negated: Vec<u32>,
 }
 
 /// Точка выполнения узла вида `kind`: вход и выходы.
@@ -99,6 +105,7 @@ pub(crate) fn rules_of(g: &Graph) -> (Vec<Rule>, usize) {
         seen.insert(n.id);
         let mut plain = !value_wired(n.id);
         let mut steps = Vec::new();
+        let mut negated = Vec::new();
         let outs = flow_pins(&n.kind).map(|(_, o)| o).unwrap_or_default();
         let mut next: Vec<u32> = outs.iter().flat_map(|o| wires_from(n.id, o)).collect();
         if outs.len() != 1 {
@@ -111,6 +118,20 @@ pub(crate) fn rules_of(g: &Graph) -> (Vec<Rule>, usize) {
             }
             let Some(kind) = kind_of(id) else { break };
             steps.push(id);
+            if kind == IF {
+                // «Если» с одной веткой — условие правила; с двумя — уже ветки.
+                let yes = wires_from(id, "then");
+                let no = wires_from(id, "else");
+                if value_wired(id) || flow_in(id) > 1 || (!yes.is_empty() && !no.is_empty()) {
+                    plain = false;
+                    break;
+                }
+                if !no.is_empty() {
+                    negated.push(id);
+                }
+                next = if no.is_empty() { yes } else { no };
+                continue;
+            }
             if !is_action(kind) || value_wired(id) || flow_in(id) > 1 {
                 plain = false;
             }
@@ -126,6 +147,7 @@ pub(crate) fn rules_of(g: &Graph) -> (Vec<Rule>, usize) {
             event: n.id,
             steps,
             plain,
+            negated,
         });
     }
     let outside = g.nodes.iter().filter(|n| !seen.contains(&n.id)).count();
@@ -220,8 +242,8 @@ fn rule_card(ui: &mut Ui, g: &mut NodeGraph, r: &Rule, act: &mut Option<Act>, ou
                 ui.horizontal_wrapped(|ui| {
                     ui.label(
                         RichText::new(
-                            "За этим событием ветки «Если» или провода значений — правилами \
-                             их не показать.",
+                            "За этим событием «Если» с двумя ветками или провода значений — \
+                             правилами их не показать.",
                         )
                         .small()
                         .color(MUTED),
@@ -235,9 +257,18 @@ fn rule_card(ui: &mut Ui, g: &mut NodeGraph, r: &Rule, act: &mut Option<Act>, ou
             for &id in &r.steps {
                 ui.add_space(GAP_XS);
                 let wait = g.node(id).is_some_and(|n| n.kind == WAIT);
+                let cond = g.node(id).is_some_and(|n| n.kind == IF);
                 ui.horizontal_wrapped(|ui| {
                     ui.add_space(GAP_L);
-                    if wait {
+                    if cond {
+                        let not = r.negated.contains(&id);
+                        chip(
+                            ui,
+                            if not { "Если не" } else { "Если" },
+                            node_canvas::group_color(2),
+                        );
+                        out.changed |= g.fields_inline(ui, id);
+                    } else if wait {
                         chip(ui, "Потом", node_canvas::group_color(1));
                         out.changed |= wait_row(ui, g, id);
                     } else {
@@ -265,6 +296,16 @@ fn rule_card(ui: &mut Ui, g: &mut NodeGraph, r: &Rule, act: &mut Option<Act>, ou
                     *act = Some(Act::Add {
                         after: last,
                         kind: WAIT.to_owned(),
+                    });
+                }
+                if ui
+                    .button("+ Если…")
+                    .on_hover_text("Дальше — только когда условие верно")
+                    .clicked()
+                {
+                    *act = Some(Act::Add {
+                        after: last,
+                        kind: IF.to_owned(),
                     });
                 }
             });
@@ -387,7 +428,8 @@ mod tests {
             [Rule {
                 event: 1,
                 steps: vec![2, 3, 4],
-                plain: true
+                plain: true,
+                negated: vec![]
             }]
         );
         assert_eq!(outside, 0);
@@ -398,14 +440,38 @@ mod tests {
         let g = graph_of(
             r#"(id: 1, kind: "handlers.on_touch"),
                (id: 2, kind: "flow.if"),
-               (id: 3, kind: "scene.show", args: {"предмет": "шипы"})"#,
+               (id: 3, kind: "scene.show", args: {"предмет": "шипы"}),
+               (id: 4, kind: "scene.hide", args: {"предмет": "шипы"})"#,
             r#"(from: (1, "next"), to: (2, "in")),
-               (from: (2, "then"), to: (3, "in"))"#,
+               (from: (2, "then"), to: (3, "in")),
+               (from: (2, "else"), to: (4, "in"))"#,
         );
         let (rules, _) = rules_of(&g);
         assert_eq!(rules.len(), 1);
-        assert!(!rules[0].plain);
+        assert!(!rules[0].plain, "обе ветки — уже не правило");
         assert_eq!(rules[0].steps, [2]);
+    }
+
+    /// «Если» с одной веткой — шаг правила (Ил.6б2); ловушка узлами читается правилом.
+    #[test]
+    fn an_if_with_one_branch_is_a_rule_condition() {
+        let g = graph_of(
+            r#"(id: 1, kind: "handlers.on_touch"),
+               (id: 2, kind: "flow.if", args: {"condition": true}),
+               (id: 3, kind: "scene.show", args: {"предмет": "шипы"})"#,
+            r#"(from: (1, "next"), to: (2, "in")),
+               (from: (2, "else"), to: (3, "in"))"#,
+        );
+        let (rules, _) = rules_of(&g);
+        assert!(rules[0].plain);
+        assert_eq!(rules[0].steps, [2, 3]);
+        assert_eq!(rules[0].negated, [2]);
+        let trap =
+            NodeGraph::parse(include_str!("../../../../scenes/scripts/trap-nodes.rlogic")).unwrap();
+        let (rules, _) = rules_of(&trap.visible_graph());
+        assert!(rules[0].plain, "{rules:?}");
+        assert_eq!(rules[0].negated.len(), 1);
+        assert!(rules[0].steps.len() >= 6, "{rules:?}");
     }
 
     #[test]
@@ -432,6 +498,15 @@ mod tests {
         ));
         let mut g = NodeGraph::parse(&text).unwrap();
         let wait = g.append_after(2, WAIT).unwrap();
+        g.touch();
+        // «+ Если…» в конце: следующее действие встаёт за «да».
+        let cond = g.append_after(3, IF).unwrap();
+        let more = g.append_after(cond, "scene.show").unwrap();
+        g.touch();
+        let (rules, _) = rules_of(&g.visible_graph());
+        assert_eq!(rules[0].steps, [2, wait, 3, cond, more]);
+        assert!(g.remove_step(cond));
+        assert!(g.remove_step(more));
         g.touch();
         let (rules, _) = rules_of(&g.visible_graph());
         assert_eq!(rules[0].steps, [2, wait, 3]);

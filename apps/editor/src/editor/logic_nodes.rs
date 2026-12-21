@@ -865,11 +865,7 @@ impl NodeGraph {
     /// выполнения `after` → новый → тот, что был за `after`. Номер нового узла.
     pub(crate) fn append_after(&mut self, after: u32, kind: &str) -> Option<u32> {
         let prev = self.card_exact(after)?;
-        let out = self.snarl[prev]
-            .spec
-            .outs
-            .iter()
-            .position(|p| p.kind == GPin::Flow)?;
+        let out = self.flow_out_used(prev)?;
         let old_next: Vec<InPinId> = self
             .snarl
             .out_pin(OutPinId {
@@ -914,6 +910,30 @@ impl NodeGraph {
 
     /// Убрать узел `id` из цепочки (правила, Ил.6): тот, что был до него, соединяется с
     /// тем, что был после.
+    /// Выход выполнения, по которому идёт цепочка: занятый проводом (у «Если» с веткой
+    /// «нет» — он), иначе первый.
+    fn flow_out_used(&self, at: NodeId) -> Option<usize> {
+        let flows: Vec<usize> = self.snarl[at]
+            .spec
+            .outs
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.kind == GPin::Flow)
+            .map(|(i, _)| i)
+            .collect();
+        flows
+            .iter()
+            .copied()
+            .find(|&output| {
+                !self
+                    .snarl
+                    .out_pin(OutPinId { node: at, output })
+                    .remotes
+                    .is_empty()
+            })
+            .or(flows.first().copied())
+    }
+
     pub(crate) fn remove_step(&mut self, id: u32) -> bool {
         let Some(at) = self.card_exact(id) else {
             return false;
@@ -923,11 +943,7 @@ impl NodeGraph {
             .ins
             .iter()
             .position(|p| p.kind == GPin::Flow);
-        let flow_out = self.snarl[at]
-            .spec
-            .outs
-            .iter()
-            .position(|p| p.kind == GPin::Flow);
+        let flow_out = self.flow_out_used(at);
         let before: Vec<OutPinId> = flow_in
             .map(|input| self.snarl.in_pin(InPinId { node: at, input }).remotes)
             .unwrap_or_default();
