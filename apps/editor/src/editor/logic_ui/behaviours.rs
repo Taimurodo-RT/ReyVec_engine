@@ -340,6 +340,33 @@ fn add_menu(
                     });
                 ui.separator();
             }
+            // Самое простое — правилами «Когда → Делай» (Ил.6б): без кода и проводов.
+            let rules_rel = super::scripts::new_file_name(dir, &node.name, "rlogic");
+            if ui
+                .button(RichText::new("Правилами: Когда → Делай").color(ACCENT))
+                .on_hover_text(format!(
+                    "Новое поведение списком правил: «Когда коснулся» и что делать → {rules_rel}"
+                ))
+                .clicked()
+            {
+                if !ui.ctx().will_discard() {
+                    let made = super::scripts::create_file(
+                        dir,
+                        &rules_rel,
+                        crate::editor::logic_nodes::STARTER,
+                    );
+                    match made {
+                        Ok(p) => {
+                            super::scripts::forget(ui);
+                            *next = Some((with(rules_rel.clone()), true));
+                            actions.push(Action::OpenScriptRules(p));
+                        }
+                        Err(e) => actions.push(Action::Log(e)),
+                    }
+                }
+                ui.close();
+            }
+            ui.separator();
             let rel = new_script_name(dir, &node.name);
             ui.label(
                 RichText::new(format!("Новое из образца → {rel}"))
