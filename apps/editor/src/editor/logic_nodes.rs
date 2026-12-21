@@ -806,6 +806,156 @@ impl NodeGraph {
     }
 
     /// Ошибки скриптов из идущей игры; про файл `file` — на свои узлы.
+    /// Узел с номером `id` (сам, не свёрнутый в поле).
+    pub(crate) fn node(&self, id: u32) -> Option<&LNode> {
+        self.snarl.nodes().find(|n| n.id == id)
+    }
+
+    fn card_exact(&self, id: u32) -> Option<NodeId> {
+        self.snarl
+            .node_ids()
+            .find(|(_, n)| n.id == id)
+            .map(|(i, _)| i)
+    }
+
+    /// Поля узла `id` в строку (правила, Ил.6): входы значений без провода и настройки;
+    /// свёрнутое в поле значение — подписью. `true` — значение поменяли.
+    pub(crate) fn fields_inline(&mut self, ui: &mut Ui, id: u32) -> bool {
+        let Some(at) = self.card_exact(id) else {
+            return false;
+        };
+        let things = self.things.clone();
+        let params = self.params.clone();
+        let node = &mut self.snarl[at];
+        let mut changed = false;
+        let ins: Vec<graph::Pin> = node.spec.ins.clone();
+        for p in ins.iter().filter(|p| p.kind != GPin::Flow) {
+            let GPin::Value(ty) = p.kind else { continue };
+            let label = graph::pin_title(&node.kind, &p.name);
+            if let Some(f) = node.folded.get(&p.name) {
+                ui.label(RichText::new(folded_label(f, &params)).color(folded_color(&f.kind)));
+                continue;
+            }
+            if ins.iter().filter(|p| p.kind != GPin::Flow).count() > 1 {
+                ui.label(RichText::new(label).small().color(TEXT_DIM));
+            }
+            changed |= Viewer::arg_field_with(ui, node, &p.name, ty, &things, "…");
+        }
+        for key in node.spec.settings.clone() {
+            ui.label(
+                RichText::new(setting_label(&node.kind, key))
+                    .small()
+                    .color(TEXT_DIM),
+            );
+            changed |= Viewer::arg_field(ui, node, key, Ty::Text);
+        }
+        changed
+    }
+
+    /// Добавить узел `kind` в цепочку сразу за узлом `after` (правила, Ил.6): провод
+    /// выполнения `after` → новый → тот, что был за `after`. Номер нового узла.
+    pub(crate) fn append_after(&mut self, after: u32, kind: &str) -> Option<u32> {
+        let prev = self.card_exact(after)?;
+        let out = self.snarl[prev]
+            .spec
+            .outs
+            .iter()
+            .position(|p| p.kind == GPin::Flow)?;
+        let old_next: Vec<InPinId> = self
+            .snarl
+            .out_pin(OutPinId {
+                node: prev,
+                output: out,
+            })
+            .remotes
+            .clone();
+        let at = self.snarl.get_node_info(prev)?.pos + egui::vec2(260.0, 0.0);
+        let place = self.free_place(kind, at);
+        let new = self.add(kind, place)?;
+        let input = self.snarl[new]
+            .spec
+            .ins
+            .iter()
+            .position(|p| p.kind == GPin::Flow)?;
+        self.connect(
+            OutPinId {
+                node: prev,
+                output: out,
+            },
+            InPinId { node: new, input },
+        );
+        if let (Some(&next), Some(o)) = (
+            old_next.first(),
+            self.snarl[new]
+                .spec
+                .outs
+                .iter()
+                .position(|p| p.kind == GPin::Flow),
+        ) {
+            self.connect(
+                OutPinId {
+                    node: new,
+                    output: o,
+                },
+                next,
+            );
+        }
+        Some(self.snarl[new].id)
+    }
+
+    /// Убрать узел `id` из цепочки (правила, Ил.6): тот, что был до него, соединяется с
+    /// тем, что был после.
+    pub(crate) fn remove_step(&mut self, id: u32) -> bool {
+        let Some(at) = self.card_exact(id) else {
+            return false;
+        };
+        let flow_in = self.snarl[at]
+            .spec
+            .ins
+            .iter()
+            .position(|p| p.kind == GPin::Flow);
+        let flow_out = self.snarl[at]
+            .spec
+            .outs
+            .iter()
+            .position(|p| p.kind == GPin::Flow);
+        let before: Vec<OutPinId> = flow_in
+            .map(|input| self.snarl.in_pin(InPinId { node: at, input }).remotes)
+            .unwrap_or_default();
+        let after: Vec<InPinId> = flow_out
+            .map(|output| self.snarl.out_pin(OutPinId { node: at, output }).remotes)
+            .unwrap_or_default();
+        // Свёрнутые в поля значения уходят вместе с узлом: они его часть.
+        self.remove_nodes(&[at]);
+        if let (Some(&b), Some(&a)) = (before.first(), after.first()) {
+            self.connect(b, a);
+        }
+        true
+    }
+
+    /// Новое правило (Ил.6): событие `kind` под всеми узлами холста.
+    pub(crate) fn add_event(&mut self, kind: &str) -> Option<u32> {
+        let (left, bottom) = self
+            .snarl
+            .nodes_pos_ids()
+            .fold((f32::INFINITY, f32::NEG_INFINITY), |(l, b), (_, p, _)| {
+                (l.min(p.x), b.max(p.y))
+            });
+        let at = if left.is_finite() {
+            egui::pos2(left, bottom + 220.0)
+        } else {
+            egui::pos2(40.0, 60.0)
+        };
+        let new = self.add(kind, at)?;
+        Some(self.snarl[new].id)
+    }
+
+    /// Граф поменяли не на холсте (правила): пересобрать Luau и точки.
+    pub(crate) fn touch(&mut self) {
+        self.respec_nodes();
+        self.retranslate();
+    }
+
     /// Узлы сработали (Ил.3), по порядку: вспыхивают друг за другом, сигнал «бежит».
     pub(crate) fn light(&mut self, nodes: &[u32], now: f64) {
         for (k, n) in nodes.iter().enumerate() {

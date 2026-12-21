@@ -180,6 +180,8 @@ pub(crate) struct CodeEditor {
     stand: Option<code_stand::Stand>,
     /// Вид «Кратко» вместо кода (ЛК.6).
     pub(crate) brief: bool,
+    /// Поведение узлами показано правилами «Когда → Делай» (Ил.6).
+    pub(crate) rules: bool,
     /// Блоки «Кратко» и текст, по которому они собраны.
     brief_cache: Option<(String, Vec<luau_brief::Block>)>,
     out: Vec<CodeOut>,
@@ -242,6 +244,7 @@ impl CodeEditor {
             book_find: String::new(),
             book_insert: None,
             brief: false,
+            rules: false,
             brief_cache: None,
             console_open: false,
             console_tab: ConsoleTab::Problems,
@@ -641,12 +644,27 @@ impl CodeEditor {
         };
         for (brief, text, hint) in modes.into_iter().rev() {
             if ui
-                .add(egui::Button::selectable(self.brief == brief, text))
+                .add(egui::Button::selectable(
+                    self.brief == brief && !self.rules,
+                    text,
+                ))
                 .on_hover_text(hint)
                 .clicked()
             {
                 self.brief = brief;
+                self.rules = false;
             }
+        }
+        if nodes
+            && ui
+                .add(egui::Button::selectable(self.rules, "Правила"))
+                .on_hover_text(
+                    "То же поведение списком «Когда → Делай»: событие и действия по порядку",
+                )
+                .clicked()
+        {
+            self.rules = true;
+            self.brief = false;
         }
     }
 
@@ -1114,6 +1132,18 @@ impl CodeEditor {
                 .and_then(|p| super::logic_nodes::ScreenSight::find(p, &self.path));
             g.set_sight(found.clone());
             self.sight = Some(found);
+        }
+        if self.rules {
+            let out = super::logic_rules::view(ui, g);
+            if out.changed {
+                self.text = g.text();
+                self.edited_at = ui.input(|i| i.time);
+                self.checked = None;
+            }
+            if out.open_nodes {
+                self.rules = false;
+            }
+            return;
         }
         if !self.brief {
             if g.draw(ui) {
