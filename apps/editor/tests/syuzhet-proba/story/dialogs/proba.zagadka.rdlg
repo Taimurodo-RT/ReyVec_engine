@@ -1,0 +1,21 @@
+// Проверка: наугад одна из трёх загадок, неверный ответ — переход в начало этого же диалога.
+(
+    format: "reyvec-dialog",
+    version: 1,
+    id: "proba.zagadka",
+    title: "Проба: загадки мастера",
+    with: ["master", "geroy"],
+    nodes: [
+        Check(id: "uzhe", at: (0, -85), when: "zagadka.reshena", yes: "molodec", no: "vybor"),
+        Random(id: "vybor", at: (390, -85), next: ["z1", "z2", "z3"]),
+        Line(id: "z1", at: (780, -210), who: "master", text: "Зимой и летом одним цветом?", choices: [(text: "Ёлка.", next: "verno"), (text: "Снег.", next: "neverno")]),
+        Line(id: "z2", at: (780, 250), who: "master", text: "Без рук, без ног, а ворота отворяет?", choices: [(text: "Ветер.", next: "verno"), (text: "Кот.", next: "neverno")]),
+        Line(id: "z3", at: (780, 710), who: "master", text: "Висит груша, нельзя скушать?", choices: [(text: "Лампочка.", next: "verno"), (text: "Яблоко.", next: "neverno")]),
+        Set(id: "verno", at: (1170, 360), changes: [(var: "zagadka.reshena", to: true)], next: "molodec"),
+        Line(id: "molodec", at: (1560, 105), who: "master", text: "Молодец, голова варит.", next: "konec"),
+        Line(id: "neverno", at: (1170, 600), who: "master", text: "Не угадал. Ещё раз.", next: "snova"),
+        Wait(id: "snova", at: (1560, 640), seconds: Some(1.0), next: "nazad"),
+        Jump(id: "nazad", at: (1950, 640), dialog: "proba.zagadka", node: "vybor"),
+        End(id: "konec", at: (1950, 145)),
+    ],
+)

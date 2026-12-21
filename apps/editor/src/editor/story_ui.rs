@@ -309,6 +309,8 @@ pub(crate) struct StoryUi {
     script: bool,
     /// Скрипты проекта (Сю.8): где имена сюжета используются в коде.
     scripts: Vec<Script>,
+    /// Сцены проекта (`.rscene`): какие предметы уровней запускают разговоры.
+    scenes: Vec<Script>,
     /// Когда скрипты перечитаны.
     scripts_at: f64,
     /// Открытое окно переименования.
@@ -437,6 +439,7 @@ impl Default for StoryUi {
             player: Player::default(),
             script: false,
             scripts: Vec::new(),
+            scenes: Vec::new(),
             scripts_at: f64::NEG_INFINITY,
             data: reyvec_data::Data::default(),
             data_at: f64::NEG_INFINITY,
@@ -753,6 +756,7 @@ impl StoryUi {
             }
         }
         out.extend(markup_problems(&self.story));
+        out.extend(run_problems(&self.story, &self.scripts));
         if let Some(dir) = &self.dir {
             out.extend(mood_problems(&self.story, dir));
             let root = dir.parent().unwrap_or(dir);
@@ -766,11 +770,14 @@ impl StoryUi {
     }
 
     fn reload_scripts(&mut self, now: f64) {
-        self.scripts = self
+        let files = self
             .loaded_for
             .as_deref()
             .map(story_refs::project_scripts)
             .unwrap_or_default();
+        (self.scripts, self.scenes) = files
+            .into_iter()
+            .partition(|(path, _)| story_refs::is_luau(path));
         self.scripts_at = now;
         if self.side == Side::Schema || self.schema_big || (self.wide != Wide::Off) {
             self.refresh_levels();
@@ -2125,6 +2132,45 @@ fn role_problems(s: &Story, roles: &std::collections::BTreeSet<String>) -> Vec<P
 /// но не эта. У персонажа совсем без картинок портрет рисуется буквами — это не ошибка.
 /// Разметка в репликах и вариантах (ТК.6): незнакомый или неверный тег — ошибка с
 /// карточкой, как в «Отладчике экрана». `{переменная}` сюжета — не тег.
+/// Карточки «Выполнить», чьей функции нет в скриптах проекта (игра ищет её среди
+/// функций без `local` всех скриптов).
+fn run_problems(s: &Story, scripts: &[story_refs::Script]) -> Vec<Problem> {
+    let defines = |text: &str, func: &str| {
+        text.lines().any(|line| {
+            let line = line.trim_start();
+            let named = |rest: Option<&str>| {
+                rest.and_then(|r| r.trim_start().strip_prefix(func))
+                    .is_some_and(|r| r.trim_start().starts_with('('))
+            };
+            let assigned = line
+                .strip_prefix(func)
+                .map(|r| r.trim_start())
+                .and_then(|r| r.strip_prefix('='))
+                .is_some_and(|r| r.trim_start().starts_with("function"));
+            named(line.strip_prefix("function ")) || assigned
+        })
+    };
+    let mut out = Vec::new();
+    for d in s.dialogs.values() {
+        let file = file_of(s, &Item::Dialog(d.id.clone()));
+        for n in &d.nodes {
+            if let Node::Run { id, func, .. } = n
+                && !func.trim().is_empty()
+                && !scripts.iter().any(|(_, text)| defines(text, func.trim()))
+            {
+                out.push(Problem::warning(
+                    &file,
+                    id,
+                    format!(
+                        "«Выполнить» зовёт {func}(), а в скриптах проекта нет такой функции (без local)"
+                    ),
+                ));
+            }
+        }
+    }
+    out
+}
+
 fn markup_problems(s: &Story) -> Vec<Problem> {
     let mut out = Vec::new();
     for d in s.dialogs.values() {
@@ -3286,6 +3332,57 @@ mod tests {
             .map(|p| (p.file.as_str(), p.place.as_str()))
             .collect();
         assert!(smart.is_empty(), "{:#?}", ui.problems);
+    }
+
+    /// Проверочные диалоги «Сюжета» (`tests/syuzhet-proba`): по диалогу на набор карточек —
+    /// лавка (варианты с условием, числа, «Процент», петля), загадки («Наугад», «Пауза»,
+    /// переход в себя), костёр (кадр, пауза до нажатия, живая реплика, концовка), переход
+    /// («Выполнить» без функции, переход в середину другого диалога). Ошибок нет, а
+    /// предупреждение одно: функции из «Выполнить» в проекте нет.
+    #[test]
+    fn test_dialogs_pass_the_check_but_the_missing_function() {
+        let mut ui = StoryUi::default();
+        ui.sync(Some(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/syuzhet-proba"),
+        ));
+        assert_eq!(ui.story.dialogs.len(), 5, "{:#?}", ui.problems);
+        let p: Vec<_> = ui
+            .problems
+            .iter()
+            .map(|p| (p.file.as_str(), p.place.as_str(), p.warning))
+            .collect();
+        assert_eq!(
+            p,
+            [("dialogs/proba.perehod.rdlg", "skript", true)],
+            "{:#?}",
+            ui.problems
+        );
+    }
+
+    /// Карточка «Выполнить» зовёт функцию, которой нет ни в одном скрипте проекта: игра
+    /// скажет об этом только в разговоре, проверка — сразу. Локальная функция не в счёт:
+    /// игра видит лишь те, что объявлены без `local`.
+    #[test]
+    fn run_card_with_a_missing_script_function_is_warned() {
+        let (mut s, _) = Story::from_texts(reyvec_story::EXAMPLE);
+        let d = s.dialogs.get_mut("kuznec.privet").unwrap();
+        d.nodes.push(Node::Run {
+            id: "zov".into(),
+            at: Default::default(),
+            func: "nagrada".into(),
+            args: Vec::new(),
+            next: String::new(),
+        });
+        let scripts = |text: &str| vec![(PathBuf::from("scripts/a.luau"), text.to_string())];
+        let warned = |text: &str| {
+            run_problems(&s, &scripts(text))
+                .iter()
+                .any(|p| p.warning && p.place == "zov" && p.text.contains("nagrada"))
+        };
+        assert!(warned("function drugaya() end"));
+        assert!(warned("local function nagrada(n) end"));
+        assert!(!warned("function nagrada(n)\n  story.set('x', n)\nend"));
+        assert!(!warned("nagrada = function(n) end"));
     }
 
     /// МС.5: свой экран реплики, которого не объявил ни один экран `.rui`, —

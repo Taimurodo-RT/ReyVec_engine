@@ -13,14 +13,15 @@ use reyvec_story::{Node, Story};
 use super::story_ui::Item;
 use super::theme::*;
 
-/// Скрипт проекта: путь и текст.
+/// Скрипт или сцена проекта: путь и текст.
 pub(super) type Script = (PathBuf, String);
 
 /// Папки, где скриптов проекта не бывает (сборка, сам сюжет). Папки с точкой в начале
 /// (`.git`, `.backups` с резервными копиями) пропускаются все: копия скрипта — не скрипт.
 const SKIP: [&str; 3] = ["target", "story", "node_modules"];
 
-/// Все `.luau` проекта (не глубже 6 папок).
+/// Все `.luau` и `.rscene` проекта (не глубже 6 папок): в скриптах ищутся вызовы, в
+/// сценах — разговоры предметов.
 pub(super) fn project_scripts(project: &Path) -> Vec<Script> {
     fn walk(dir: &Path, depth: usize, out: &mut Vec<Script>) {
         let Ok(entries) = std::fs::read_dir(dir) else {
@@ -36,7 +37,7 @@ pub(super) fn project_scripts(project: &Path) -> Vec<Script> {
                 {
                     walk(&p, depth + 1, out);
                 }
-            } else if p.extension().is_some_and(|e| e == "luau")
+            } else if p.extension().is_some_and(|e| e == "luau" || e == "rscene")
                 && let Ok(text) = std::fs::read_to_string(&p)
             {
                 out.push((p, text));
@@ -71,6 +72,7 @@ pub(super) struct ScriptUse {
 pub(super) fn script_uses(scripts: &[Script], kind: Kind, id: &str) -> Vec<ScriptUse> {
     scripts
         .iter()
+        .filter(|(path, _)| is_luau(path))
         .flat_map(|(path, text)| {
             luau_lines(text, kind, id)
                 .into_iter()
@@ -81,6 +83,30 @@ pub(super) fn script_uses(scripts: &[Script], kind: Kind, id: &str) -> Vec<Scrip
                 })
         })
         .collect()
+}
+
+/// Где уровни проекта запускают разговор `id`: строки `talk: "id"` в сценах.
+pub(super) fn scene_uses(scripts: &[Script], id: &str) -> Vec<ScriptUse> {
+    let wanted = format!("talk: \"{id}\"");
+    scripts
+        .iter()
+        .filter(|(path, _)| path.extension().is_some_and(|e| e == "rscene"))
+        .flat_map(|(path, text)| {
+            text.lines()
+                .enumerate()
+                .filter(|(_, l)| l.contains(&wanted))
+                .map(|(i, l)| ScriptUse {
+                    path: path.clone(),
+                    line: i + 1,
+                    text: l.trim().to_owned(),
+                })
+        })
+        .collect()
+}
+
+/// Файл — скрипт Luau (а не сцена).
+pub(super) fn is_luau(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e == "luau")
 }
 
 /// Открытое окно переименования.
@@ -336,6 +362,29 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp);
         assert_eq!(scripts.len(), 1, "{scripts:?}");
         assert!(scripts[0].0.ends_with("scenes/scripts/kuznec.luau"));
+    }
+
+    /// Разговор, который запускает предмет уровня (`talk:` в сцене), используется:
+    /// раньше справа было «Нигде не используется» у лесника демо.
+    #[test]
+    fn dialogs_started_by_level_objects_are_found() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../games/demo");
+        let files = project_scripts(&root);
+        let uses = scene_uses(&files, "lesnik.vstrecha");
+        assert_eq!(uses.len(), 1, "{uses:?}");
+        assert!(uses[0].path.ends_with("les-1.rscene"), "{uses:?}");
+        assert_eq!(uses[0].text, "talk: \"lesnik.vstrecha\",");
+        assert!(
+            scene_uses(&files, "lesnik").is_empty(),
+            "только имя целиком"
+        );
+        // Сцены не попадают в скрипты: там ищутся вызовы Luau.
+        assert!(files.iter().filter(|f| is_luau(&f.0)).count() < files.len());
+        assert!(
+            script_uses(&files, Kind::Dialog, "lesnik.vstrecha")
+                .iter()
+                .all(|u| is_luau(&u.path))
+        );
     }
 
     #[test]
