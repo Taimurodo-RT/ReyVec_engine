@@ -1,0 +1,27 @@
+// Проверка: варианты с условием, переменные-числа, случай, петля назад к началу.
+(
+    format: "reyvec-dialog",
+    version: 1,
+    id: "proba.lavka",
+    title: "Проба: лавка лесника",
+    with: ["lesnik", "geroy"],
+    nodes: [
+        Line(id: "privet", at: (0, -253), who: "lesnik", text: "Чего желаешь, путник?", choices: [
+            (text: "Что продаёшь?", next: "tovar"),
+            (text: "Куплю ещё одну.", when: "lavka.kupil", next: "esche"),
+            (text: "Ничего, спасибо.", next: "poka"),
+        ]),
+        Line(id: "tovar", at: (390, -210), who: "lesnik", text: "Флягу с водой. Три монеты.", choices: [
+            (text: "Беру.", when: "lavka.monety >= 3", next: "skidka"),
+            (text: "Дорого.", next: "privet"),
+        ]),
+        Chance(id: "skidka", at: (780, -85), percent: 50, yes: "deshevle", no: "platit"),
+        Line(id: "deshevle", at: (1170, -125), who: "lesnik", text: "Ладно, отдам за две.", next: "minus2"),
+        Set(id: "minus2", at: (1560, -120), changes: [(var: "lavka.monety", add: -2), (var: "lavka.kupil", to: true)], next: "spasibo"),
+        Set(id: "platit", at: (1170, 165), changes: [(var: "lavka.monety", add: -3), (var: "lavka.kupil", to: true)], next: "spasibo"),
+        Event(id: "spasibo", at: (1950, 58), name: "lavka.kupil", args: ["flyaga"], next: "privet"),
+        Line(id: "esche", at: (390, 250), who: "lesnik", text: "Больше нет, всё раскупили.", next: "privet"),
+        Line(id: "poka", at: (390, 540), who: "geroy", text: "Пойду дальше.", next: "konec"),
+        End(id: "konec", at: (780, 580)),
+    ],
+)
