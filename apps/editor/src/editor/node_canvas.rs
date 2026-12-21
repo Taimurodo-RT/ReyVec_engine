@@ -254,6 +254,134 @@ pub(crate) fn lit_at(now: f64, k: usize) -> f64 {
     now + LIT_STEP * k.min(LIT_STEPS_MAX) as f64
 }
 
+/// Где бегущая точка (Ил.3в) на проводе из узла, вспыхнувшего в `from`, в узел,
+/// вспыхнувший в `to`: доля пути 0..1, или `None`, если сигнал по нему сейчас не идёт.
+pub(crate) fn dot_along(from: f64, to: f64, now: f64) -> Option<f32> {
+    if to <= from || now < from || now > to {
+        return None;
+    }
+    Some(((now - from) / (to - from)) as f32)
+}
+
+/// Точки кривой провода от выхода `from` ко входу `to` (координаты холста). Как
+/// `wire_bezier_5` в `egui-snarl` 0.13, `src/ui/wire.rs` (MIT OR Apache-2.0), с размером
+/// рамки по нашему стилю: точка 11 × 3, рамка ужимается по длине провода.
+pub(crate) fn wire_curve(from: Pos2, to: Pos2) -> [Pos2; 6] {
+    let frame = (11.0_f32 * 3.0).min((from - to).length() / 6.0);
+    let from_2 = egui::pos2(from.x + frame, from.y);
+    let to_2 = egui::pos2(to.x - frame, to.y);
+    let between = (from_2 - to_2).length();
+    let mid = |m1: Pos2, m2: Pos2| [from, from_2, m1, m2, to_2, to];
+    if from_2.x <= to_2.x && between >= frame * 2.0 {
+        return mid(
+            from_2 + (to_2 - from_2).normalized() * frame,
+            to_2 + (from_2 - to_2).normalized() * frame,
+        );
+    }
+    if from_2.x <= to_2.x {
+        let dy = (to_2.y - from_2.y).abs();
+        let t = (between - dy) / frame.mul_add(2.0, -dy);
+        let m1 = from_2 + (to_2 - from_2).normalized() * frame;
+        let m2 = to_2 + (from_2 - to_2).normalized() * frame;
+        let (a, b) = if from_2.y >= to_2.y + frame {
+            let u = (from_2.y - to_2.y - frame) / frame;
+            (
+                egui::pos2(
+                    (1.0 - u).mul_add(frame, from_2.x),
+                    frame.mul_add(-u, from_2.y),
+                ),
+                egui::pos2(to_2.x, to_2.y + frame),
+            )
+        } else if from_2.y >= to_2.y {
+            let u = (from_2.y - to_2.y) / frame;
+            (
+                egui::pos2(u.mul_add(frame, from_2.x), frame.mul_add(1.0 - u, from_2.y)),
+                egui::pos2(to_2.x, to_2.y + frame),
+            )
+        } else if to_2.y >= from_2.y + frame {
+            let u = (to_2.y - from_2.y - frame) / frame;
+            (
+                egui::pos2(from_2.x, from_2.y + frame),
+                egui::pos2((1.0 - u).mul_add(-frame, to_2.x), frame.mul_add(-u, to_2.y)),
+            )
+        } else {
+            let u = (to_2.y - from_2.y) / frame;
+            (
+                egui::pos2(from_2.x, from_2.y + frame),
+                egui::pos2(u.mul_add(-frame, to_2.x), frame.mul_add(1.0 - u, to_2.y)),
+            )
+        };
+        return mid(a.lerp(m1, t), b.lerp(m2, t));
+    }
+    if from_2.y >= frame.mul_add(2.0, to_2.y) {
+        mid(
+            egui::pos2(from_2.x, from_2.y - frame),
+            egui::pos2(to_2.x, to_2.y + frame),
+        )
+    } else if from_2.y >= to_2.y + frame {
+        let t = (from_2.y - to_2.y - frame) / frame;
+        mid(
+            egui::pos2(
+                (1.0 - t).mul_add(frame, from_2.x),
+                frame.mul_add(-t, from_2.y),
+            ),
+            egui::pos2(to_2.x, to_2.y + frame),
+        )
+    } else if from_2.y >= to_2.y {
+        let t = (from_2.y - to_2.y) / frame;
+        mid(
+            egui::pos2(t.mul_add(frame, from_2.x), frame.mul_add(1.0 - t, from_2.y)),
+            egui::pos2(to_2.x, to_2.y + frame),
+        )
+    } else if to_2.y >= frame.mul_add(2.0, from_2.y) {
+        mid(
+            egui::pos2(from_2.x, from_2.y + frame),
+            egui::pos2(to_2.x, to_2.y - frame),
+        )
+    } else if to_2.y >= from_2.y + frame {
+        let t = (to_2.y - from_2.y - frame) / frame;
+        mid(
+            egui::pos2(from_2.x, from_2.y + frame),
+            egui::pos2((1.0 - t).mul_add(-frame, to_2.x), frame.mul_add(-t, to_2.y)),
+        )
+    } else {
+        let t = (to_2.y - from_2.y) / frame;
+        mid(
+            egui::pos2(from_2.x, from_2.y + frame),
+            egui::pos2(t.mul_add(-frame, to_2.x), frame.mul_add(1.0 - t, to_2.y)),
+        )
+    }
+}
+
+/// Точка на кривой Безье с опорами `points` при доле `t` (алгоритм де Кастельжо).
+pub(crate) fn curve_at(points: &[Pos2; 6], t: f32) -> Pos2 {
+    let mut p = *points;
+    for n in (1..p.len()).rev() {
+        for i in 0..n {
+            p[i] = p[i].lerp(p[i + 1], t);
+        }
+    }
+    p[0]
+}
+
+/// Бегущая точка сигнала с коротким хвостом (Ил.3в): `at(доля)` — место на экране.
+pub(crate) fn signal_dot(painter: &egui::Painter, at: impl Fn(f32) -> Pos2, t: f32, scale: f32) {
+    let r = (6.0 * scale).clamp(3.0, 8.0);
+    for k in (1..=4).rev() {
+        let back = t - 0.06 * k as f32;
+        if back >= 0.0 {
+            let fade = 1.0 - k as f32 / 5.0;
+            painter.circle_filled(
+                at(back),
+                r * (0.4 + 0.5 * fade),
+                SIGNAL.gamma_multiply(0.5 * fade),
+            );
+        }
+    }
+    painter.circle_filled(at(t), r * 1.8, SIGNAL.gamma_multiply(0.25));
+    painter.circle_filled(at(t), r, SIGNAL);
+}
+
 /// Насколько светится узел, вспыхнувший в `at`, сейчас (`now`): 1 — только что, 0 — давно
 /// или ещё не вспыхнул.
 pub(crate) fn lit_amount(at: Option<f64>, now: f64) -> f32 {
@@ -916,6 +1044,34 @@ impl View {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Точка бежит по проводу, пока следующий узел не вспыхнул, и лежит на кривой.
+    #[test]
+    fn the_signal_dot_runs_along_the_wire() {
+        assert_eq!(dot_along(1.0, 1.2, 0.9), None);
+        assert_eq!(dot_along(1.0, 1.2, 1.3), None);
+        assert_eq!(dot_along(1.0, 1.0, 1.0), None);
+        assert!((dot_along(1.0, 1.2, 1.1).unwrap() - 0.5).abs() < 1e-4);
+        for (a, b) in [
+            (egui::pos2(0.0, 0.0), egui::pos2(300.0, 40.0)),
+            (egui::pos2(0.0, 0.0), egui::pos2(-200.0, 120.0)),
+            (egui::pos2(0.0, 100.0), egui::pos2(-50.0, 0.0)),
+            (egui::pos2(0.0, 0.0), egui::pos2(20.0, 10.0)),
+        ] {
+            let c = wire_curve(a, b);
+            assert!(curve_at(&c, 0.0).distance(a) < 1e-3);
+            assert!(curve_at(&c, 1.0).distance(b) < 1e-3);
+            // Соседние доли — соседние места: точка не прыгает.
+            for i in 0..100 {
+                let (p, q) = (
+                    curve_at(&c, i as f32 / 100.0),
+                    curve_at(&c, (i + 1) as f32 / 100.0),
+                );
+                assert!(p.distance(q) < 40.0, "{a:?} → {b:?}: {p:?} {q:?}");
+                assert!(p.x.is_finite() && p.y.is_finite());
+            }
+        }
+    }
     use egui_snarl::ui::{SnarlPin, SnarlViewer, SnarlWidget};
     use egui_snarl::{InPin, InPinId, NodeId, OutPin, OutPinId, Snarl};
 
