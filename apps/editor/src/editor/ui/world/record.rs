@@ -106,7 +106,10 @@ mod tests {
         let want = [(0.0, 0.0), (1.0, 0.0), (1.0, 0.5)];
         assert_eq!(p.points.len(), want.len(), "{p:?}");
         for (a, b) in p.points.iter().zip(want) {
-            assert!((a.0 - b.0).abs() < 0.01 && (a.1 - b.1).abs() < 0.01, "{p:?}");
+            assert!(
+                (a.0 - b.0).abs() < 0.01 && (a.1 - b.1).abs() < 0.01,
+                "{p:?}"
+            );
         }
         assert!((p.speed - 1.0).abs() < 0.02, "{}", p.speed);
         assert!(p.run && !p.looped);
