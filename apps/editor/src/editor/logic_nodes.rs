@@ -2204,6 +2204,24 @@ impl Viewer<'_> {
     ) -> bool {
         let id = ui.scope_id().with(("arg", node.id, name));
         let now = node.args.get(name).map(shown).unwrap_or_default();
+        // «Да/нет» — переключатель (Ил.2б): щелчок вместо набора слова. У входа любого
+        // значения — тоже, когда в нём уже «да» или «нет»; правый щелчок стирает, и
+        // вход снова ждёт число или текст.
+        let flag = matches!(node.args.get(name), Some(ArgValue::Flag(_)));
+        if ty == Ty::Bool || (ty == Ty::Value && flag) {
+            let on = matches!(node.args.get(name), Some(ArgValue::Flag(true)));
+            let set = node.args.contains_key(name);
+            let r = node_canvas::switch(ui, on, set, name)
+                .on_hover_text("Щелчок — да или нет. Правый щелчок — стереть");
+            if r.clicked() {
+                node.args.insert(name.to_owned(), ArgValue::Flag(!on));
+                return true;
+            }
+            if r.secondary_clicked() {
+                return node.args.remove(name).is_some();
+            }
+            return false;
+        }
         if ty == Ty::Thing && !things.is_empty() {
             let mut pick = now.clone();
             crate::editor::widgets::combo(("thing", node.id, name))
