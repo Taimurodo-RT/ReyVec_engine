@@ -1014,6 +1014,15 @@ impl EditorUi {
                     },
                 );
             }
+            // Пара рядом (Ил.12): пунктир и «Соединить?».
+            if editing
+                && info.debug.is_none()
+                && let Some(sel) = self.world.selected.clone()
+                && let Some(o) =
+                    crate::editor::logic_ui::pairs::offer(file, &all, &sel, &self.world.pair_skip)
+            {
+                self.pair_offer(ui, &painter, view, &all, o);
+            }
             if self.world.ov.show.stats {
                 let on_screen = all
                     .iter()
@@ -1074,7 +1083,8 @@ impl EditorUi {
                 self.world.selected.as_ref().and_then(|path| {
                     Some((geom::find(&all, path)?, outline::node_at(file, path)?))
                 });
-            if let Some((p, node)) = sel {
+            let recording = editing && self.world.recording.is_some();
+            if let Some((p, node)) = sel.filter(|_| !recording) {
                 self.world.vp.selection(&painter, &view, p);
                 viewport::label(&painter, &view, p, file);
                 let locked = covered(&p.path, &self.world.locked) || covered(&p.path, info.hidden);
@@ -1129,6 +1139,11 @@ impl EditorUi {
                     Some(arrange::BarPick::Group) => self.actions.push(Action::Group(chosen)),
                     None => {}
                 }
+            }
+            // Запись пути мышью (Ил.8).
+            if recording {
+                busy = true;
+                self.record_view(ui, &painter, &response, view, rect, &all, file);
             }
             // Линейка: тянут мышью — длина и угол; остаётся, пока выбрана линейка.
             if self.world.vp.tool == viewport::Tool::Measure {
@@ -1532,5 +1547,164 @@ pub(in crate::editor::ui) fn node_inspector(
                 ui.label(RichText::new(m).color(TEXT_DIM));
             }
         });
+    }
+}
+
+impl EditorUi {
+    /// «Соединить?» между предметами пары (Ил.12): пунктир, кнопки «Соединить» и «Не надо».
+    fn pair_offer(
+        &mut self,
+        ui: &mut Ui,
+        painter: &egui::Painter,
+        view: View,
+        all: &[geom::Placed],
+        o: crate::editor::logic_ui::pairs::Offer,
+    ) {
+        let at = |p: &[usize]| {
+            all.iter()
+                .find(|x| x.path == p)
+                .map(|x| view.to_ui(x.own.center()))
+        };
+        let (Some(a), Some(b)) = (at(&o.from), at(&o.to)) else {
+            return;
+        };
+        let col = WARN;
+        painter.add(egui::Shape::dashed_line(
+            &[a, b],
+            Stroke::new(2.0, col),
+            6.0,
+            5.0,
+        ));
+        painter.circle_stroke(a, 5.0, Stroke::new(2.0, col));
+        painter.circle_stroke(b, 5.0, Stroke::new(2.0, col));
+        let mid = a + (b - a) * 0.5 - vec2(0.0, 34.0);
+        let area = egui::Area::new(ui.scope_id().with(("pair-offer", &o.from, &o.to)))
+            .fixed_pos(mid)
+            .pivot(egui::Align2::CENTER_BOTTOM)
+            .order(egui::Order::Foreground);
+        area.show(ui.ctx(), |ui| {
+            Frame::popup(ui.style()).show(ui, |ui| {
+                ui.label(RichText::new("Соединить?").strong().color(col));
+                ui.label(RichText::new(&o.text).small().color(TEXT_DIM));
+                ui.horizontal(|ui| {
+                    if ui
+                        .button(RichText::new("Соединить").strong())
+                        .on_hover_text("Записать провода: их видно в карточке «Провода»")
+                        .clicked()
+                    {
+                        self.actions.push(Action::Edit {
+                            edit: Edit {
+                                path: o.from.clone(),
+                                change: Change::Field {
+                                    field: "wires",
+                                    value: crate::editor::logic_ui::wires::wires_text(&o.wires),
+                                },
+                            },
+                            commit: true,
+                        });
+                    }
+                    if ui.button("Не надо").clicked() {
+                        self.world.pair_skip.push((o.from.clone(), o.to.clone()));
+                    }
+                });
+            });
+        });
+    }
+}
+
+impl EditorUi {
+    /// Запись пути мышью (Ил.8): подсказка сверху, след мыши; отпустили — путь готов.
+    #[allow(clippy::too_many_arguments)]
+    fn record_view(
+        &mut self,
+        ui: &mut Ui,
+        painter: &egui::Painter,
+        response: &egui::Response,
+        view: View,
+        rect: Rect,
+        all: &[geom::Placed],
+        file: &SceneFile,
+    ) {
+        let Some(rec) = self.world.recording.as_mut() else {
+            return;
+        };
+        let Some(me) = geom::find(all, &rec.path) else {
+            self.world.recording = None;
+            return;
+        };
+        let now = ui.input(|i| i.time);
+        if response.drag_started_by(egui::PointerButton::Primary) {
+            rec.to_parent = me.parent.inverse().unwrap_or(geom::Xform::IDENTITY);
+            rec.samples.clear();
+            // Запись начинается с места предмета: путь — сдвиги от него.
+            let start = outline::node_at(file, &rec.path).map(|n| [n.at.0, n.at.1]);
+            if let Some(at) = start {
+                rec.samples.push((at, now));
+            }
+        }
+        if response.dragged_by(egui::PointerButton::Primary)
+            && let Some(m) = response.interact_pointer_pos()
+            && let Some(&(first, _)) = rec.samples.first()
+        {
+            let local = rec.to_parent.apply(view.to_scene(m));
+            // Первая точка — сам предмет; дальше мышь ведёт его со сдвигом от касания.
+            if rec.samples.len() == 1 {
+                rec.samples.push((first, now));
+                rec.samples[0].0 = [first[0] - local[0], first[1] - local[1]];
+            }
+            let grab = rec.samples[0].0;
+            rec.samples
+                .push(([local[0] + grab[0], local[1] + grab[1]], now));
+        }
+        // След: точки в сцене.
+        let parent = me.parent;
+        let trail: Vec<egui::Pos2> = rec
+            .samples
+            .iter()
+            .skip(1)
+            .map(|(p, _)| view.to_ui(parent.apply(*p)))
+            .collect();
+        if trail.len() > 1 {
+            painter.add(egui::Shape::line(trail, Stroke::new(2.0, WARN)));
+        }
+        let hint = "Запись пути: ведите предмет мышью с зажатой кнопкой. Отпустите — путь \
+                    готов. Esc — отмена";
+        egui::Area::new(ui.scope_id().with("record-hint"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(egui::pos2(rect.center().x, rect.top() + GAP_M))
+            .pivot(Align2::CENTER_TOP)
+            .show(ui.ctx(), |ui| {
+                Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.label(RichText::new(hint).color(WARN));
+                });
+            });
+        ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
+        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.world.recording = None;
+            return;
+        }
+        if response.drag_stopped_by(egui::PointerButton::Primary) {
+            let rec = self.world.recording.take().expect("запись идёт");
+            let was = outline::node_at(file, &rec.path).and_then(|n| n.path.clone());
+            let samples: Vec<([f64; 2], f64)> = rec.samples.into_iter().skip(1).collect();
+            match super::record::path_of(&samples, was.as_ref()) {
+                Some(p) => self.actions.push(Action::Edit {
+                    edit: Edit {
+                        path: rec.path,
+                        change: Change::Field {
+                            field: "path",
+                            value: Some(crate::editor::logic_ui::pieces::path_text(&p)),
+                        },
+                    },
+                    commit: true,
+                }),
+                None => {
+                    self.world.recording = Some(world::record::Rec {
+                        samples: Vec::new(),
+                        ..rec
+                    });
+                }
+            }
+        }
     }
 }

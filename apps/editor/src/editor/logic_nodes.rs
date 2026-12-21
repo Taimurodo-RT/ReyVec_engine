@@ -226,6 +226,7 @@ fn color(n: &LNode) -> Color32 {
 fn icon(kind: &str) -> &'static str {
     match kind {
         "flow.if" => "git-branch",
+        "flow.page" => "book-open",
         "set.me" => "save",
         "clear.me" => "eraser",
         "value.compare" => "equal",
@@ -285,6 +286,10 @@ pub(crate) fn kind_look(kind: &str) -> Option<(String, &'static str, Color32)> {
 pub(crate) fn about(kind: &str) -> String {
     let own = match kind {
         "flow.if" => "Если условие верно — дальше по «да», иначе по «нет»",
+        "flow.page" => {
+            "Перейти на страницу правил: со следующего события у предмета работают \
+                        правила этой страницы (как состояния: «спит», «гонится»)"
+        }
         "set.me" => "Запомнить значение в своём поле предмета (например «занят»)",
         "clear.me" => "Стереть своё поле (nil): например «идти к x» — враг остановится",
         "value.me" => "Прочитать своё поле предмета: место, скорость, что запомнили",
@@ -586,6 +591,8 @@ pub(crate) struct NodeGraph {
     own_note: Option<String>,
     /// Бегущий сигнал (Ил.3): номер узла → когда вспыхнуть (время `egui`, секунды).
     lit: BTreeMap<u32, f64>,
+    /// Последние значения по проводам (Ил.3б): (узел, вход) → значение и когда пришло.
+    wire_vals: BTreeMap<(u32, String), (String, f64)>,
     /// Узлы, у которых открыты и лишние точки (Ил.2б): «+ ещё» в подвале.
     more_open: BTreeSet<u32>,
     /// Входы с проводом (номер узла, номер входа) — считаются перед кадром холста.
@@ -706,6 +713,7 @@ impl NodeGraph {
             own_note: None,
             lit: BTreeMap::new(),
             more_open: BTreeSet::new(),
+            wire_vals: BTreeMap::new(),
             wired_in: BTreeSet::new(),
             now: 0.0,
         };
@@ -862,11 +870,7 @@ impl NodeGraph {
     /// выполнения `after` → новый → тот, что был за `after`. Номер нового узла.
     pub(crate) fn append_after(&mut self, after: u32, kind: &str) -> Option<u32> {
         let prev = self.card_exact(after)?;
-        let out = self.snarl[prev]
-            .spec
-            .outs
-            .iter()
-            .position(|p| p.kind == GPin::Flow)?;
+        let out = self.flow_out_used(prev)?;
         let old_next: Vec<InPinId> = self
             .snarl
             .out_pin(OutPinId {
@@ -911,6 +915,30 @@ impl NodeGraph {
 
     /// Убрать узел `id` из цепочки (правила, Ил.6): тот, что был до него, соединяется с
     /// тем, что был после.
+    /// Выход выполнения, по которому идёт цепочка: занятый проводом (у «Если» с веткой
+    /// «нет» — он), иначе первый.
+    fn flow_out_used(&self, at: NodeId) -> Option<usize> {
+        let flows: Vec<usize> = self.snarl[at]
+            .spec
+            .outs
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.kind == GPin::Flow)
+            .map(|(i, _)| i)
+            .collect();
+        flows
+            .iter()
+            .copied()
+            .find(|&output| {
+                !self
+                    .snarl
+                    .out_pin(OutPinId { node: at, output })
+                    .remotes
+                    .is_empty()
+            })
+            .or(flows.first().copied())
+    }
+
     pub(crate) fn remove_step(&mut self, id: u32) -> bool {
         let Some(at) = self.card_exact(id) else {
             return false;
@@ -920,11 +948,7 @@ impl NodeGraph {
             .ins
             .iter()
             .position(|p| p.kind == GPin::Flow);
-        let flow_out = self.snarl[at]
-            .spec
-            .outs
-            .iter()
-            .position(|p| p.kind == GPin::Flow);
+        let flow_out = self.flow_out_used(at);
         let before: Vec<OutPinId> = flow_in
             .map(|input| self.snarl.in_pin(InPinId { node: at, input }).remotes)
             .unwrap_or_default();
@@ -956,6 +980,31 @@ impl NodeGraph {
         Some(self.snarl[new].id)
     }
 
+    /// Страница события `id` (Ил.7): `None` — события всех страниц.
+    pub(crate) fn page_of(&self, id: u32) -> Option<u32> {
+        match self.node(id)?.args.get("page") {
+            Some(ArgValue::Number(p)) if *p >= 1.0 => Some(*p as u32),
+            _ => None,
+        }
+    }
+
+    /// Поставить событию `id` страницу (`None` — всех страниц).
+    pub(crate) fn set_page(&mut self, id: u32, page: Option<u32>) -> bool {
+        let Some(at) = self.card_exact(id) else {
+            return false;
+        };
+        let args = &mut self.snarl[at].args;
+        match page {
+            Some(p) => {
+                args.insert("page".into(), ArgValue::Number(f64::from(p)));
+            }
+            None => {
+                args.remove("page");
+            }
+        }
+        true
+    }
+
     /// Граф поменяли не на холсте (правила): пересобрать Luau и точки.
     pub(crate) fn touch(&mut self) {
         self.respec_nodes();
@@ -967,6 +1016,22 @@ impl NodeGraph {
         for (k, n) in nodes.iter().enumerate() {
             self.lit.insert(*n, node_canvas::lit_at(now, k));
         }
+    }
+
+    /// Значение пришло по проводу во вход `pin` узла `node` (Ил.3б): плашка у входа.
+    pub(crate) fn wire_value(&mut self, node: u32, pin: &str, value: &str, now: f64) {
+        self.wire_vals
+            .insert((node, pin.to_owned()), (value.to_owned(), now));
+    }
+
+    /// Значение у входа и насколько оно свежее (1 — только что, к 0 — давно).
+    fn wire_shown(&self, node: u32, pin: &str) -> Option<(&str, f32)> {
+        let (v, at) = self.wire_vals.get(&(node, pin.to_owned()))?;
+        let age = (self.now - at).max(0.0) as f32;
+        Some((
+            v.as_str(),
+            (1.0 - age / node_canvas::LIT_SECS as f32).clamp(0.0, 1.0),
+        ))
     }
 
     /// Насколько светится узел сейчас (Ил.3).
@@ -1412,7 +1477,11 @@ impl NodeGraph {
             .enumerate()
             .rev()
             .take_while(|(i, p)| {
+                // Буквы формулы и шаблона видны всегда: их требует сам текст.
+                let letter = reyvec_script::graph_more::has_letters(&n.kind)
+                    && reyvec_script::graph_more::LETTERS.contains(&p.name.as_str());
                 p.optional
+                    && !letter
                     && matches!(p.kind, GPin::Value(_))
                     && !n.args.contains_key(&p.name)
                     && !n.folded.contains_key(&p.name)
@@ -2600,7 +2669,16 @@ impl SnarlViewer<LNode> for Viewer<'_> {
             std::mem::swap(&mut self.g.snarl, snarl);
             self.dirty = true;
         }
-        let lit = self.g.lit_amount(snarl[pin.id.node].id);
+        let node = &snarl[pin.id.node];
+        let wired = !pin.remotes.is_empty() || node.folded.contains_key(&p.name);
+        if wired && let Some((value, fresh)) = self.g.wire_shown(node.id, &p.name) {
+            // Плашка значения у провода, слева от входа (Ил.3б): что пришло последним.
+            let row = ui.max_rect();
+            let at = egui::pos2(row.left() - 16.0, row.center().y - 11.0);
+            let painter = ui.ctx().layer_painter(ui.layer_id());
+            node_canvas::value_plate(&painter, at, value, fresh);
+        }
+        let lit = self.g.lit_amount(node.id);
         node_canvas::pin(pin_kind(p.kind)).lit(lit)
     }
 
@@ -2950,6 +3028,12 @@ const SUBTITLE: usize = 30;
 /// даже когда настройки свёрнуты, и говорит, чем этот узел отличается от соседних
 /// того же вида. `None` — настроек нет или все пустые.
 fn subtitle(n: &LNode) -> Option<String> {
+    // Страница события (Ил.7б): видно и на холсте, на какой странице правило.
+    if n.kind.starts_with("handlers.")
+        && let Some(ArgValue::Number(p)) = n.args.get("page")
+    {
+        return Some(format!("на странице {p}"));
+    }
     n.spec.settings.iter().find_map(|&key| {
         let v = n.args.get(key).map(shown)?;
         let v = v.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -3210,22 +3294,25 @@ fn setting(
             }
             set_text(n, key, &text, &now)
         }
-        // Формула с выбором или условием — плашками (Ил.4); щелчок — править текстом.
+        // Формула с выбором или условием — плашками (Ил.4): щелчок по плашке — меню
+        // правки (Ил.4б), «✎» — править текстом.
         ("value.formula", "expr") if !formula_editing(ui, n.id) && plates_of(&now).is_some() => {
             let f = plates_of(&now).expect("проверено выше");
-            let mut open = false;
+            let mut picked = None;
+            let id = ui.scope_id().with(("plates", n.id));
             row(ui, setting_label(&n.kind, key), &mut |ui| {
-                let r = super::formula_plates::show(ui, &f).on_hover_text(format!(
-                    "{}\n{now}\nЩелчок — править текстом",
-                    super::formula_plates::words(&f)
-                ));
-                open |= r.clicked();
-                r
+                ui.scope(|ui| picked = super::formula_plates::show(ui, id, &f))
+                    .response
+                    .on_hover_text(super::formula_plates::words(&f))
             });
-            if open {
-                ui.data_mut(|d| d.insert_temp(formula_edit_id(n.id), true));
+            match picked {
+                Some(super::formula_plates::Picked::Edit) => {
+                    ui.data_mut(|d| d.insert_temp(formula_edit_id(n.id), true));
+                    false
+                }
+                Some(super::formula_plates::Picked::Text(t)) => set_text(n, key, &t, &now),
+                None => false,
             }
-            false
         }
         (_, "value") => {
             let mut changed = false;
@@ -3762,6 +3849,15 @@ mod tests {
         g.wired_in.clear();
         n.args.insert("урон".into(), ArgValue::Number(2.0));
         assert_eq!(g.extra_inputs(&n), 0, "со значением — не лишний");
+        // Страница события — подписью под названием (Ил.7б).
+        let mut ev = LNode::new(79, "handlers.on_touch").unwrap();
+        ev.args.insert("page".into(), ArgValue::Number(2.0));
+        assert_eq!(subtitle(&ev).as_deref(), Some("на странице 2"));
+        // Вход b, который просит формула, не прячется.
+        let mut f = LNode::new(78, "value.formula").unwrap();
+        f.args.insert("expr".into(), ArgValue::Text("a + b".into()));
+        f.respec([false; 4], &|_| false);
+        assert_eq!(g.extra_inputs(&f), 0, "{:?}", f.spec.ins);
     }
 
     #[test]

@@ -767,7 +767,12 @@ impl Scripts {
         let name = self.files[i].name.clone();
         let built = graph::parse(source).map_err(|e| vec![e]).and_then(|g| {
             let mut map = NodeMap::of(&g);
-            match graph::to_luau(&g) {
+            let luau = if self.trace {
+                graph::to_luau_traced(&g)
+            } else {
+                graph::to_luau(&g)
+            };
+            match luau {
                 Ok(luau) => {
                     map.lines = luau.lines;
                     Ok((map, luau.text))

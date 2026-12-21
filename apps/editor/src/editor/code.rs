@@ -266,11 +266,16 @@ impl CodeEditor {
         if let Some(g) = self.nodes.as_mut() {
             let mine: Vec<u32> = hits
                 .iter()
-                .filter(|h| h.file == name)
+                .filter(|h| h.file == name && h.wire.is_none())
                 .map(|h| h.node)
                 .collect();
             if !mine.is_empty() {
                 g.light(&mine, now);
+            }
+            for h in hits.iter().filter(|h| h.file == name) {
+                if let Some((pin, value)) = &h.wire {
+                    g.wire_value(h.node, pin, value, now);
+                }
             }
         }
     }
@@ -557,6 +562,8 @@ impl CodeEditor {
             .show(ui, |ui| {
                 if self.nodes.is_some() {
                     self.nodes_view(ui);
+                } else if self.rules {
+                    self.code_rules(ui);
                 } else if self.brief {
                     self.brief_view(ui);
                 } else {
@@ -655,13 +662,10 @@ impl CodeEditor {
                 self.rules = false;
             }
         }
-        if nodes
-            && ui
-                .add(egui::Button::selectable(self.rules, "Правила"))
-                .on_hover_text(
-                    "То же поведение списком «Когда → Делай»: событие и действия по порядку",
-                )
-                .clicked()
+        if ui
+            .add(egui::Button::selectable(self.rules, "Правила"))
+            .on_hover_text("То же поведение списком «Когда → Делай»: событие и действия по порядку")
+            .clicked()
         {
             self.rules = true;
             self.brief = false;
@@ -1186,6 +1190,87 @@ impl CodeEditor {
 
     /// «Кратко» (ЛК.6): настройки, сигналы и обработчики карточками, шаги словами.
     /// Щелчок по шагу или заголовку — к строке в коде.
+    /// «Правила» у поведения на коде (Ил.6б3): правилами его не показать, зато видно, на
+    /// что оно отвечает, и есть дорога к коду.
+    fn code_rules(&mut self, ui: &mut Ui) {
+        let blocks = luau_brief::brief(&self.text);
+        let mut go: Option<Option<usize>> = None;
+        Frame::NONE
+            .inner_margin(Margin::symmetric(GAP_XL as i8, GAP_L as i8))
+            .show(ui, |ui| {
+                ui.set_max_width(720.0);
+                Frame::NONE
+                    .fill(CARD)
+                    .corner_radius(RADIUS_M)
+                    .inner_margin(Margin::same(GAP_M as i8))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(
+                            RichText::new("Собрано кодом")
+                                .strong()
+                                .color(Color32::WHITE),
+                        );
+                        ui.label(
+                            RichText::new(
+                                "Это поведение написано на Luau: правилами «Когда → Делай» его \
+                                 не показать. Вот на что оно отвечает:",
+                            )
+                            .color(TEXT_DIM),
+                        );
+                        ui.add_space(GAP_S);
+                        let engine: Vec<&luau_brief::Block> =
+                            blocks.iter().filter(|b| b.engine).collect();
+                        if engine.is_empty() {
+                            ui.label(
+                                RichText::new("Обработчиков движка нет: только свои функции.")
+                                    .small()
+                                    .color(MUTED),
+                            );
+                        }
+                        for b in engine {
+                            let r = ui
+                                .add(
+                                    egui::Label::new(
+                                        RichText::new(format!(
+                                            "{} · шагов: {}",
+                                            b.title,
+                                            b.steps.len()
+                                        ))
+                                        .color(ACCENT),
+                                    )
+                                    .sense(Sense::click()),
+                                )
+                                .on_hover_text(format!("{}\nЩелчок — к строке {}", b.code, b.line));
+                            if r.clicked() {
+                                go = Some(Some(b.line));
+                            }
+                        }
+                        ui.add_space(GAP_S);
+                        ui.horizontal(|ui| {
+                            if ui.button(RichText::new("Открыть код").strong()).clicked()
+                            {
+                                go = Some(None);
+                            }
+                            if ui
+                                .button("Кратко")
+                                .on_hover_text("Обработчики блоками, шаги словами")
+                                .clicked()
+                            {
+                                self.rules = false;
+                                self.brief = true;
+                            }
+                        });
+                    });
+            });
+        if let Some(line) = go {
+            self.rules = false;
+            self.brief = false;
+            if let Some(line) = line {
+                self.go_line(line);
+            }
+        }
+    }
+
     fn brief_view(&mut self, ui: &mut Ui) {
         if self
             .brief_cache
@@ -2417,6 +2502,25 @@ mod tests {
         }
         assert!(c.console_open);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// «Правила» у скрипта на коде (Ил.6б3): карточка «Собрано кодом» с обработчиками,
+    /// «Открыть код» возвращает к тексту.
+    #[test]
+    fn rules_of_a_code_script_lead_to_the_code() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let ctx = ctx();
+        let mut ed = CodeEditor::open(&root.join("scenes/scripts/trap.luau"), None).unwrap();
+        ed.rules = true;
+        let mut t = 0.0;
+        frame(&ctx, &mut ed, &mut t, vec![]);
+        let titles: Vec<String> = luau_brief::brief(&ed.text)
+            .into_iter()
+            .filter(|b| b.engine)
+            .map(|b| b.title)
+            .collect();
+        assert!(titles.iter().any(|t| t.contains("коснул")), "{titles:?}");
+        assert!(ed.rules, "карточка видна, пока не нажали");
     }
 
     #[test]

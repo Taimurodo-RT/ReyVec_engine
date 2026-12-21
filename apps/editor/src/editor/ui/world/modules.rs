@@ -103,6 +103,20 @@ pub(crate) const MODULES: &[Module] = &[
     },
     Module {
         group: "Механизмы",
+        title: "Рычаг",
+        icon: "toggle-left",
+        about: "Один рычаг: поставьте рядом с дверью или лампой — редактор предложит соединить",
+        text: r##"(name: "рычаг", depth: 2.2, button: (size: (0.12, 0.24), mode: Switch), shapes: [Rect(at: (0.03, 0.02), size: (0.02, 0.2), angle: -25.0, corner: 0.01, color: "#9aa0ac"), Circle(at: (0.07, 0.1), r: 0.025, color: "#d9534f"), Rect(at: (0.0, -0.1), size: (0.12, 0.04), corner: 0.01, color: "#4a505c")])"##,
+    },
+    Module {
+        group: "Механизмы",
+        title: "Дверь",
+        icon: "door-closed",
+        about: "Одна дверь: откроется от рычага, плиты или зоны рядом",
+        text: r##"(name: "дверь", depth: 2, door: (by: (0.0, 0.66), time: 0.6), shapes: [Rect(at: (0.0, 0.0), size: (0.12, 0.62), color: "#6a7080", solid: true), Rect(at: (0.0, 0.0), size: (0.04, 0.5), color: "#8a90a0")])"##,
+    },
+    Module {
+        group: "Механизмы",
         title: "Плита и дверь",
         icon: "square-arrow-down",
         about: "Пока на плите стоит герой или ящик — дверь открыта",
