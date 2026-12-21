@@ -22,8 +22,8 @@
 
 use egui::emath::TSTransform;
 use egui::{
-    Color32, CornerRadius, FontId, Frame, Margin, Pos2, Rect, RichText, Shadow, Stroke, Ui, Vec2,
-    vec2,
+    Color32, CornerRadius, FontId, Frame, Margin, Pos2, Rect, RichText, Shadow, Stroke, StrokeKind,
+    Ui, Vec2, vec2,
 };
 use egui_snarl::ui::{
     BackgroundPattern, Grid, NodeLayout, NodeLayoutKind, PinInfo, PinPlacement, PinShape,
@@ -151,6 +151,51 @@ impl PinKind {
     }
 }
 
+/// Цвет бегущего сигнала (Ил.3): сработавший узел и провод, по которому прошёл сигнал.
+pub(crate) const SIGNAL: Color32 = Color32::from_rgb(255, 210, 80);
+/// Сколько секунд светится сработавший узел.
+pub(crate) const LIT_SECS: f64 = 1.2;
+/// Сдвиг вспышки соседних по порядку узлов: сигнал «бежит», а не вспыхивает весь сразу.
+pub(crate) const LIT_STEP: f64 = 0.12;
+/// Самый большой сдвиг вспышки: длинная цепочка не ждёт секундами.
+const LIT_STEPS_MAX: usize = 12;
+
+/// Когда вспыхнуть узлу `k`-му по порядку срабатывания, если сработали в `now`.
+pub(crate) fn lit_at(now: f64, k: usize) -> f64 {
+    now + LIT_STEP * k.min(LIT_STEPS_MAX) as f64
+}
+
+/// Насколько светится узел, вспыхнувший в `at`, сейчас (`now`): 1 — только что, 0 — давно
+/// или ещё не вспыхнул.
+pub(crate) fn lit_amount(at: Option<f64>, now: f64) -> f32 {
+    let Some(at) = at else { return 0.0 };
+    let age = now - at;
+    if !(0.0..LIT_SECS).contains(&age) {
+        return 0.0;
+    }
+    (1.0 - age / LIT_SECS) as f32
+}
+
+/// Свечение сработавшего узла: рамка цвета сигнала, гаснет с `amount`.
+pub(crate) fn lit_glow(painter: &egui::Painter, rect: Rect, amount: f32) {
+    if amount <= 0.0 {
+        return;
+    }
+    let c = SIGNAL.gamma_multiply(amount);
+    painter.rect_stroke(
+        rect.expand(2.0),
+        10.0,
+        Stroke::new(3.0, c),
+        StrokeKind::Outside,
+    );
+    painter.rect_stroke(
+        rect.expand(6.0),
+        13.0,
+        Stroke::new(4.0, c.gamma_multiply(0.35)),
+        StrokeKind::Outside,
+    );
+}
+
 /// Точка подключения нужного вида; провод от неё того же цвета.
 pub(crate) fn pin(kind: PinKind) -> Pin {
     let c = kind.color();
@@ -183,6 +228,16 @@ impl Pin {
     pub(crate) fn with_wire_color(mut self, color: Color32) -> Self {
         self.info = self.info.with_wire_color(color);
         self
+    }
+
+    /// Точка сработавшего узла (Ил.3): провод тянется к цвету сигнала. Провод смешивает
+    /// цвета обоих концов, так что ярким он становится, когда сработали оба узла.
+    pub(crate) fn lit(self, amount: f32) -> Self {
+        if amount <= 0.0 {
+            return self;
+        }
+        let base = self.info.wire_color.unwrap_or(TEXT);
+        self.with_wire_color(base.lerp_to_gamma(SIGNAL, amount))
     }
 }
 
@@ -1261,5 +1316,18 @@ mod tests {
             255
         );
         assert_eq!(style().header_drag_space, Some(Vec2::ZERO));
+    }
+
+    #[test]
+    fn a_lit_node_fades_and_waits_its_turn() {
+        assert_eq!(lit_amount(None, 5.0), 0.0);
+        assert_eq!(lit_amount(Some(5.0), 5.0), 1.0);
+        assert!(lit_amount(Some(5.0), 5.6) < 0.6);
+        assert_eq!(lit_amount(Some(5.0), 5.0 + LIT_SECS), 0.0);
+        // Третий по порядку ещё не вспыхнул, пока до него не «дошёл» сигнал.
+        let third = lit_at(5.0, 2);
+        assert_eq!(lit_amount(Some(third), 5.1), 0.0);
+        assert!(lit_amount(Some(third), 5.3) > 0.9);
+        assert!(lit_at(0.0, 1000) <= LIT_STEP * 12.0 + 1e-9);
     }
 }
