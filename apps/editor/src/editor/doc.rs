@@ -605,6 +605,17 @@ impl SceneDoc {
 
     /// Файл поменяли на диске (в блокноте). Свой же текст после сохранения — не новость.
     /// Возвращает `true`, если текст в редакторе сменился.
+    /// На диске поменялась деталь сцены (`parts/…`), а сам файл сцены тот же, что
+    /// последний сохранённый (`text`): прочитать детали заново, правки не трогая.
+    /// `false` — файл сцены на диске другой.
+    pub(crate) fn parts_changed(&mut self, text: &str) -> bool {
+        if text != self.saved {
+            return false;
+        }
+        self.reparse();
+        true
+    }
+
     pub(crate) fn file_changed(&mut self, text: String) -> bool {
         if text == self.text {
             self.saved = text;

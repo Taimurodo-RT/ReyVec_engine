@@ -122,6 +122,7 @@ mod monkey;
 mod mouse_build;
 mod outline;
 mod overlay;
+mod part_fold;
 mod parts;
 pub(crate) mod project;
 mod project_files;
@@ -1226,6 +1227,8 @@ impl Editor {
                 | Action::Copy { .. }
                 | Action::Paste { .. }
                 | Action::Duplicate(_)
+                | Action::FoldPart(_)
+                | Action::UnfoldPart(_)
                 | Action::Delete(_)
                 | Action::Move { .. }
                 | Action::DropAsset { .. }
@@ -1509,6 +1512,8 @@ impl Editor {
             | Action::Copy { .. }
             | Action::Paste { .. }
             | Action::Duplicate(_)
+            | Action::FoldPart(_)
+            | Action::UnfoldPart(_)
             | Action::Delete(_)
             | Action::Move { .. }
             | Action::DropAsset { .. }
@@ -1814,6 +1819,12 @@ impl Editor {
         let Some(doc) = self.doc.as_mut() else {
             return;
         };
+        if doc.dirty() && text != doc.text() && doc.parts_changed(&text) {
+            // Сцена на диске та же, поменялась её деталь (например, «Свернуть в деталь»).
+            tracing::info!("Деталь сцены поменялась на диске, читаю заново");
+            self.doc_changed(false);
+            return;
+        }
         if doc.dirty() && text != doc.text() {
             // Свои правки не теряем и чужие молча не затираем: плашка над сценой (К.1б).
             tracing::warn!(
@@ -2036,6 +2047,7 @@ impl Editor {
             gpu_ms: self.gpu_ms,
             adapter: &self.adapter,
             scene: doc.and_then(SceneDoc::file),
+            scene_text: doc.map(SceneDoc::text),
             scene_name: &scene_name,
             error: error.as_deref(),
             view,
@@ -2730,6 +2742,70 @@ pub(crate) fn apply_to_doc(
             if !structural(doc.duplicate(&path), &mut select) {
                 return None;
             }
+            true
+        }
+        Action::FoldPart(path) => {
+            use crate::editor::part_fold as fold;
+            let Some(dir) = doc.dir().map(std::path::Path::to_path_buf) else {
+                tracing::warn!("Деталь не свернуть: сцена ещё не сохранена в папку");
+                return None;
+            };
+            let name = doc
+                .file()
+                .and_then(|f| outline::node_at(f, &path))
+                .map(|n| n.name.clone())
+                .unwrap_or_default();
+            let parts = dir.join(fold::PARTS);
+            let base = fold::stem_of(&name);
+            let stem = (1..)
+                .map(|k| {
+                    if k == 1 {
+                        base.clone()
+                    } else {
+                        format!("{base}-{k}")
+                    }
+                })
+                .find(|s| !parts.join(format!("{s}.rpart")).exists())
+                .unwrap_or(base);
+            let made = fold::fold(doc.text(), &path, &stem);
+            let (scene, part) = match made {
+                Ok(m) => m,
+                Err(e) => {
+                    tracing::warn!("Деталь не свернуть: {e}");
+                    return None;
+                }
+            };
+            let file = parts.join(format!("{stem}.rpart"));
+            if let Err(e) = std::fs::create_dir_all(&parts).and_then(|()| disk::write(&file, part))
+            {
+                tracing::warn!("Деталь не записать в {}: {e}", file.display());
+                return None;
+            }
+            let label = format!("свернуть в деталь{}", doc.quoted_name(&path));
+            if let Err(e) = doc.change(label, |_| Ok(scene)) {
+                tracing::warn!("Деталь не свернуть: {e}");
+                return None;
+            }
+            select = Some(path);
+            true
+        }
+        Action::UnfoldPart(path) => {
+            use crate::editor::part_fold as fold;
+            let part = fold::part_of(doc.text(), &path)?;
+            let file = reyvec_files::path_of(doc.dir(), &part);
+            let text = match std::fs::read_to_string(&file) {
+                Ok(t) => t,
+                Err(e) => {
+                    tracing::warn!("Деталь «{part}» не прочитать: {e}");
+                    return None;
+                }
+            };
+            let label = format!("разобрать деталь{}", doc.quoted_name(&path));
+            if let Err(e) = doc.change(label, |t| fold::unfold(t, &path, &text)) {
+                tracing::warn!("Деталь не разобрать: {e}");
+                return None;
+            }
+            select = Some(path);
             true
         }
         Action::Delete(path) => {

@@ -39,9 +39,11 @@ pub(crate) fn fits(file: &SceneFile) -> Vec<(&'static Module, String)> {
             );
         }
     }
+    // Поведения могут показать спрятанное сами (`scene.show`): тогда не подсказывать.
+    let scripted = all.iter().any(|(_, n)| n.has_script());
     for (p, n) in &all {
         let hidden = matches!(n.props.get("hidden"), Some(Prop::Flag(true)));
-        if hidden && !wired_in(p) && !n.has_script() {
+        if hidden && !wired_in(p) && !scripted {
             add(
                 "Рычаг",
                 format!("«{}» спрятан, и его никто не показывает", n.name),

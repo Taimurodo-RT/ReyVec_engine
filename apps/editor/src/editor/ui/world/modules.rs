@@ -214,6 +214,8 @@ impl EditorUi {
         };
         let at = at.map(|c| (c * 1000.0).round() / 1000.0);
         let need = missing(file);
+        let own = own_parts(info.scene_path.and_then(std::path::Path::parent));
+        let mut put_own: Option<OwnPart> = None;
         let mut open = true;
         let mut put: Option<&'static Module> = None;
         let mut play = false;
@@ -290,6 +292,16 @@ impl EditorUi {
                     .id_salt("modules-list")
                     .max_height(ui.available_height() - 44.0)
                     .show(ui, |ui| {
+                        if !own.is_empty() {
+                            ui.label(RichText::new("Свои детали").small().color(MUTED));
+                            for p in &own {
+                                let about = format!("{} — деталь проекта", p.file);
+                                if row(ui, &p.name, &about, "puzzle", p.node.as_ref()) {
+                                    put_own = Some(p.clone());
+                                }
+                            }
+                            ui.add_space(GAP_S);
+                        }
                         for g in GROUPS {
                             ui.label(RichText::new(g).small().color(MUTED));
                             for m in MODULES.iter().filter(|m| m.group == g) {
@@ -327,6 +339,17 @@ impl EditorUi {
                 text: Some(parts::catalog_item(m.text, at)),
             });
         }
+        if let Some(p) = put_own {
+            self.actions.push(Action::Paste {
+                after: super::level::top_of(self.world.selected.as_deref()),
+                text: Some(format!(
+                    "(part: {}, name: {}, at: {})",
+                    crate::editor::ron_edit::string(&p.file),
+                    crate::editor::ron_edit::string(&p.name),
+                    crate::editor::ron_edit::pair(at)
+                )),
+            });
+        }
         if play {
             self.actions.push(Action::Play);
             open = false;
@@ -335,36 +358,95 @@ impl EditorUi {
     }
 }
 
+/// Деталь проекта (`parts/*.rpart` рядом со сценой, Ил.10): ставится строкой `part`.
+#[derive(Clone, Debug)]
+struct OwnPart {
+    /// Путь от папки сцены: `parts/рычаг.rpart`.
+    file: String,
+    name: String,
+    node: Option<NodeDesc>,
+}
+
+/// Детали из папки `parts` рядом со сценой `dir`, по имени файла. Читаются не чаще
+/// раза в секунду (окно открыто — список живой).
+fn own_parts(dir: Option<&std::path::Path>) -> Vec<OwnPart> {
+    type Cache = (std::path::PathBuf, std::time::Instant, Vec<OwnPart>);
+    static CACHE: std::sync::Mutex<Option<Cache>> = std::sync::Mutex::new(None);
+    let Some(dir) = dir else { return Vec::new() };
+    let mut cache = CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((d, at, list)) = cache.as_ref()
+        && d == dir
+        && at.elapsed() < std::time::Duration::from_secs(1)
+    {
+        return list.clone();
+    }
+    let folder = dir.join(crate::editor::part_fold::PARTS);
+    let mut list: Vec<OwnPart> = std::fs::read_dir(&folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "rpart"))
+        .map(|p| {
+            let stem = p
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let node = std::fs::read_to_string(&p).ok().and_then(|t| {
+                let t = format!("(format: \"reyvec-scene\", version: 1, nodes: [\n{t}\n])");
+                SceneFile::parse(&t).ok()?.nodes.into_iter().next()
+            });
+            let name = node
+                .as_ref()
+                .map(|n| n.name.trim().to_owned())
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| stem.clone());
+            OwnPart {
+                file: format!("{}/{stem}.rpart", crate::editor::part_fold::PARTS),
+                name,
+                node,
+            }
+        })
+        .collect();
+    list.sort_by(|a, b| a.file.cmp(&b.file));
+    *cache = Some((dir.to_path_buf(), std::time::Instant::now(), list.clone()));
+    list
+}
+
 /// Строка модуля: значок, название, что делает, «Поставить». `true` — нажали.
 fn module_row(ui: &mut Ui, m: &Module, why: Option<&str>) -> bool {
+    let node = super::module_look::node_of(m);
+    row(ui, m.title, why.unwrap_or(m.about), m.icon, node.as_ref())
+}
+
+/// Строка: превью предмета `node` (или значок), название, что делает, «Поставить».
+fn row(ui: &mut Ui, title: &str, about: &str, icon: &str, node: Option<&NodeDesc>) -> bool {
     let mut put = false;
     // Под мышью превью оживает (Ил.11б): время с начала наведения.
-    let hover_id = ui.scope_id().with(("module-hover", m.title));
+    let hover_id = ui.scope_id().with(("module-hover", title));
     let since: Option<f64> = ui.data(|d| d.get_temp(hover_id));
     let now = ui.input(|i| i.time);
     let row = ui.horizontal(|ui| {
         let (rect, _) = ui.allocate_exact_size(vec2(64.0, 40.0), Sense::hover());
         ui.painter().rect_filled(rect, RADIUS_S, HOVER);
-        match super::module_look::node_of(m) {
+        match node {
             Some(n) => {
                 let t = since.map_or(0.0, |s| (now - s).max(0.01));
-                super::module_look::preview(ui.painter(), rect, &n, t);
+                super::module_look::preview(ui.painter(), rect, n, t);
             }
-            None => crate::editor::icons::paint(ui.painter(), rect.center(), m.icon, ACCENT),
+            None => crate::editor::icons::paint(ui.painter(), rect.center(), icon, ACCENT),
         }
         crate::editor::icons::paint(
             ui.painter(),
             rect.left_top() + vec2(9.0, 9.0),
-            m.icon,
+            icon,
             ACCENT.gamma_multiply(0.8),
         );
         ui.vertical(|ui| {
-            ui.label(RichText::new(m.title).strong().color(Color32::WHITE));
-            ui.label(
-                RichText::new(why.unwrap_or(m.about))
-                    .small()
-                    .color(TEXT_DIM),
-            );
+            ui.label(RichText::new(title).strong().color(Color32::WHITE));
+            ui.label(RichText::new(about).small().color(TEXT_DIM));
         });
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             put = ui.button("Поставить").clicked();
@@ -416,6 +498,26 @@ mod tests {
                 m.title
             );
         }
+    }
+
+    /// Детали проекта из `parts` рядом со сценой видны в окне с именем и превью.
+    #[test]
+    fn own_parts_come_from_the_parts_folder() {
+        let dir = std::env::temp_dir().join(format!("reyvec-own-parts-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("parts")).unwrap();
+        std::fs::write(
+            dir.join("parts").join("лифт.rpart"),
+            "// своя\n(name: \"лифт\", shapes: [Rect(at: (0.0, 0.0), size: (0.4, 0.06), color: \"#888888\")])\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("parts").join("заметка.txt"), "не деталь").unwrap();
+        let list = own_parts(Some(&dir));
+        assert_eq!(list.len(), 1, "{list:?}");
+        assert_eq!(list[0].file, "parts/лифт.rpart");
+        assert_eq!(list[0].name, "лифт");
+        assert!(list[0].node.as_ref().is_some_and(|n| n.shapes.len() == 1));
+        assert!(own_parts(None).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

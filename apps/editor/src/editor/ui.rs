@@ -155,6 +155,10 @@ pub(crate) enum Action {
     },
     /// Копия рядом (Ctrl+D).
     Duplicate(Vec<usize>),
+    /// Свернуть предмет в деталь `parts/<имя>.rpart` (Ил.9): в сцене — одна строка детали.
+    FoldPart(Vec<usize>),
+    /// Разобрать экземпляр детали обратно на поля и вложенные (Ил.9).
+    UnfoldPart(Vec<usize>),
     /// Убрать вместе с вложенными (Delete).
     Delete(Vec<usize>),
     /// Перенести в список `parent` на место `index` (перетаскивание в иерархии).
@@ -391,6 +395,8 @@ pub(crate) struct Info<'a> {
     pub adapter: &'a str,
     /// Прочитанный файл сцены (для иерархии и инспектора).
     pub scene: Option<&'a SceneFile>,
+    /// Текст файла сцены как он записан (детали ещё не подставлены).
+    pub scene_text: Option<&'a str>,
     /// Имя файла сцены.
     pub scene_name: &'a str,
     /// Ошибка в файле сцены или шейдере.
@@ -3521,6 +3527,7 @@ mod tests {
             adapter: "Тестовая видеокарта",
             level_conflict: None,
             scene,
+            scene_text: None,
             scene_name: "first-room.rscene",
             error: None,
             view: Some(View {

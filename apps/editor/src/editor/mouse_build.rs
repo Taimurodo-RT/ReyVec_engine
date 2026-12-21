@@ -82,6 +82,7 @@ impl Bot {
     /// Один кадр редактора с событиями `events`; действия интерфейса применяются к сцене.
     pub fn frame(&mut self, events: Vec<Event>) {
         let file = self.doc.file().cloned();
+        let scene_text = self.doc.text().to_owned();
         let conflict = self.conflict.clone();
         let info = Info {
             level_conflict: conflict.as_deref(),
@@ -94,6 +95,7 @@ impl Bot {
             gpu_ms: None,
             adapter: "",
             scene: file.as_ref(),
+            scene_text: Some(&scene_text),
             scene_name: "puzzle.ron",
             error: self.doc.error(),
             view: Some(self.view),

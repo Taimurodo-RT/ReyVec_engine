@@ -774,6 +774,9 @@ impl EditorUi {
                 ui,
                 path,
                 node,
+                info.scene_text
+                    .and_then(|t| crate::editor::part_fold::part_of(t, path))
+                    .as_deref(),
                 editing,
                 (WORKSPACES[self.workspace].name == LOGIC_WORKSPACE).then_some(file),
                 &mut self.world.name_edit,
@@ -1396,10 +1399,13 @@ pub(in crate::editor::ui) fn drop_place(to: &[usize], d: Drop) -> Option<(Vec<us
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(in crate::editor::ui) fn node_inspector(
     ui: &mut Ui,
     path: &[usize],
     node: &NodeDesc,
+    // Собран из детали (`part` в файле сцены, Ил.9).
+    part: Option<&str>,
     editing: bool,
     // Вкладка «Логика»: вся сцена нужна проводам (Л.3).
     logic: Option<&SceneFile>,
@@ -1469,6 +1475,38 @@ pub(in crate::editor::ui) fn node_inspector(
                 // Имя поменяли не здесь (отмена, файл): показать новое.
                 buf.clone_from(&node.name);
             }
+        });
+        // Деталь (Ил.9): свернуть предмет в свой файл или разобрать обратно.
+        ui.horizontal_wrapped(|ui| match part {
+            Some(file) => {
+                ui.label(
+                    RichText::new(format!("Деталь из {file}"))
+                        .small()
+                        .color(TEXT_DIM),
+                );
+                if ui
+                    .add_enabled(editing, crate::editor::widgets::mini("Разобрать на части"))
+                    .on_hover_text(
+                        "В сцене снова весь предмет: его можно править по частям. Файл детали \
+                         остаётся",
+                    )
+                    .clicked()
+                {
+                    actions.push(Action::UnfoldPart(path.to_vec()));
+                }
+            }
+            None if (!node.children.is_empty() || !node.wires.is_empty())
+                && ui
+                    .add_enabled(editing, crate::editor::widgets::mini("Свернуть в деталь"))
+                    .on_hover_text(
+                        "Предмет с вложенными и проводами — в свой файл в папке parts: \
+                         его можно поставить ещё раз, у каждой копии свои провода",
+                    )
+                    .clicked() =>
+            {
+                actions.push(Action::FoldPart(path.to_vec()));
+            }
+            None => {}
         });
     });
     if let Some(file) = logic {
