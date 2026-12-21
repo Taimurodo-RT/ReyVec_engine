@@ -3028,6 +3028,12 @@ const SUBTITLE: usize = 30;
 /// даже когда настройки свёрнуты, и говорит, чем этот узел отличается от соседних
 /// того же вида. `None` — настроек нет или все пустые.
 fn subtitle(n: &LNode) -> Option<String> {
+    // Страница события (Ил.7б): видно и на холсте, на какой странице правило.
+    if n.kind.starts_with("handlers.")
+        && let Some(ArgValue::Number(p)) = n.args.get("page")
+    {
+        return Some(format!("на странице {p}"));
+    }
     n.spec.settings.iter().find_map(|&key| {
         let v = n.args.get(key).map(shown)?;
         let v = v.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -3843,6 +3849,10 @@ mod tests {
         g.wired_in.clear();
         n.args.insert("урон".into(), ArgValue::Number(2.0));
         assert_eq!(g.extra_inputs(&n), 0, "со значением — не лишний");
+        // Страница события — подписью под названием (Ил.7б).
+        let mut ev = LNode::new(79, "handlers.on_touch").unwrap();
+        ev.args.insert("page".into(), ArgValue::Number(2.0));
+        assert_eq!(subtitle(&ev).as_deref(), Some("на странице 2"));
         // Вход b, который просит формула, не прячется.
         let mut f = LNode::new(78, "value.formula").unwrap();
         f.args.insert("expr".into(), ArgValue::Text("a + b".into()));
