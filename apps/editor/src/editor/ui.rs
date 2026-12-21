@@ -379,6 +379,8 @@ pub(crate) struct Info<'a> {
     /// Окно без рамки системы: свои кнопки и края.
     pub frameless: bool,
     pub fps: f64,
+    /// Покой: ничего не меняется, кадры рисуются только по делу.
+    pub idle: bool,
     pub frame_ms: f64,
     /// Время видеокарты на кадр, мс (если она умеет замерять).
     pub gpu_ms: Option<f64>,
@@ -3108,7 +3110,11 @@ fn status_bar(ui: &mut Ui, info: &Info, on: &[bool; STATUS_ITEMS.len()]) {
                 );
             }
             if on[ST_FPS] {
-                let text = format!("{:.0} к/с", info.fps);
+                let text = if info.idle {
+                    "покой".to_string()
+                } else {
+                    format!("{:.0} к/с", info.fps)
+                };
                 ui.label(
                     RichText::new(text)
                         .monospace()
@@ -3445,6 +3451,7 @@ mod tests {
             maximized: false,
             frameless: true,
             fps: 144.0,
+            idle: false,
             frame_ms: 6.9,
             gpu_ms: Some(1.2),
             adapter: "Тестовая видеокарта",

@@ -1,0 +1,11 @@
+// Переменные проверочных диалогов «Сюжета»: каждый диалог проверяет свои карточки.
+(
+    format: "reyvec-story-vars",
+    version: 1,
+    vars: {
+        "lesnik.vstrecha": false,
+        "lavka.monety": 5,
+        "lavka.kupil": false,
+        "zagadka.reshena": false,
+    },
+)

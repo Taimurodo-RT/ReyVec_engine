@@ -51,9 +51,7 @@ impl StoryUi {
                 Side::Links => {
                     let links = backlinks(&self.story, &item);
                     caption(ui, "Ссылки сюда");
-                    if links.is_empty() {
-                        muted(ui, "Нигде не используется");
-                    }
+                    let linked = !links.is_empty();
                     for (it, why) in links {
                         let r = ui.add(
                             egui::Button::new(
@@ -66,7 +64,9 @@ impl StoryUi {
                             self.open(it, false);
                         }
                     }
-                    self.script_links(ui, &item);
+                    if !self.script_links(ui, &item) && !linked {
+                        muted(ui, "Нигде не используется");
+                    }
                     let out = outlinks(&self.story, &item);
                     if !out.is_empty() {
                         ui.add_space(GAP_L);
@@ -130,7 +130,8 @@ impl StoryUi {
 
     /// «В скриптах»: строки скриптов проекта, где стоит имя заметки (у «Мира» — имена
     /// переменных). Щелчок открывает скрипт на этой строке.
-    pub(super) fn script_links(&mut self, ui: &mut Ui, item: &Item) {
+    /// Где заметку используют скрипты и уровни проекта; `false` — нигде.
+    pub(super) fn script_links(&mut self, ui: &mut Ui, item: &Item) -> bool {
         let mut uses = Vec::new();
         match story_refs::name_of(item) {
             Some((kind, id)) => {
@@ -147,33 +148,49 @@ impl StoryUi {
             }
             None => {}
         }
-        if uses.is_empty() {
-            return;
-        }
-        ui.add_space(GAP_L);
-        caption(ui, "В скриптах");
-        for (what, u) in uses {
-            let file = self
-                .loaded_for
-                .as_deref()
-                .and_then(|p| u.path.strip_prefix(p).ok())
-                .unwrap_or(&u.path)
-                .display()
-                .to_string();
-            let r = ui.add(
-                egui::Button::new(RichText::new(format!("{what}{file}:{}", u.line)).color(TEXT))
-                    .frame(false),
-            );
-            ui.label(
-                RichText::new(&u.text)
-                    .monospace()
-                    .color(MUTED)
-                    .size(FONT_SMALL),
-            );
-            if r.clicked() {
-                self.out
-                    .push(StoryOut::Go(Link::line(u.path.clone(), u.line)));
+        let in_scenes = match item {
+            Item::Dialog(id) => story_refs::scene_uses(&self.scenes, id),
+            _ => Vec::new(),
+        };
+        if !in_scenes.is_empty() {
+            ui.add_space(GAP_L);
+            caption(ui, "Запускают предметы уровней");
+            for u in &in_scenes {
+                self.use_link(ui, "", u);
             }
+        }
+        if !uses.is_empty() {
+            ui.add_space(GAP_L);
+            caption(ui, "В скриптах");
+            for (what, u) in &uses {
+                self.use_link(ui, what, u);
+            }
+        }
+        !(uses.is_empty() && in_scenes.is_empty())
+    }
+
+    /// Строка «файл:строка» и сама строка; щелчок открывает файл на ней.
+    fn use_link(&mut self, ui: &mut Ui, what: &str, u: &story_refs::ScriptUse) {
+        let file = self
+            .loaded_for
+            .as_deref()
+            .and_then(|p| u.path.strip_prefix(p).ok())
+            .unwrap_or(&u.path)
+            .display()
+            .to_string();
+        let r = ui.add(
+            egui::Button::new(RichText::new(format!("{what}{file}:{}", u.line)).color(TEXT))
+                .frame(false),
+        );
+        ui.label(
+            RichText::new(&u.text)
+                .monospace()
+                .color(MUTED)
+                .size(FONT_SMALL),
+        );
+        if r.clicked() {
+            self.out
+                .push(StoryOut::Go(Link::line(u.path.clone(), u.line)));
         }
     }
 }

@@ -89,6 +89,7 @@ impl Bot {
             maximized: false,
             frameless: true,
             fps: 60.0,
+            idle: false,
             frame_ms: 16.0,
             gpu_ms: None,
             adapter: "",
@@ -1368,6 +1369,53 @@ mod tests {
     }
 
     /// СВ.3: тексты со вставками данных игры и «виден, когда…» правятся мышью.
+    /// Разделы справа открываются по имени: два раздела с одним именем открывались вместе.
+    #[test]
+    fn style_sections_have_different_names() {
+        let dir = std::env::temp_dir().join(format!("reyvec-mouse-names-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        std::fs::write(
+            dir.join("ui/hud.rui"),
+            "screen Main {\n    Column {\n        Bar(0.5)\n        Icon(\"sword\")\n        \
+             Slider($settings.audio.volume)\n        Toggle($settings.audio.music)\n        \
+             Grid(columns: 2) { Text(\"раз\") }\n        Button(\"Играть\") { log(\"1\") }\n    }\n}\n",
+        )
+        .unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.settle();
+        for row in ["Bar", "Icon", "Slider", "Toggle", "Grid", "Button «Играть»"] {
+            bot.select_ui(row);
+            bot.settle();
+            // Заголовок раздела — кнопка во всю ширину панели высотой 22.
+            let mut names: Vec<String> = bot
+                .widgets
+                .iter()
+                .filter(|w| {
+                    w.role == Role::Button
+                        && w.rect.width() > 200.0
+                        && (w.rect.height() - 22.0).abs() < 0.5
+                })
+                .map(|w| w.label.clone())
+                .collect();
+            assert!(names.len() > 3, "{row}: {names:?}");
+            names.sort();
+            let all = names.len();
+            names.dedup();
+            assert_eq!(
+                all,
+                names.len(),
+                "{row}: имя раздела повторяется, {names:?}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn text_inserts_and_visibility_are_set_with_the_mouse() {
         let dir = std::env::temp_dir().join(format!("reyvec-mouse-inserts-{}", std::process::id()));
@@ -1387,7 +1435,7 @@ mod tests {
         bot.click("+ Данные игры");
         bot.click("game.hero.coins");
         assert!(
-            read().contains("Text(\"Текст\\(game.hero.coins)\")"),
+            read().contains("Text(\"Текст \\(game.hero.coins)\")"),
             "{}",
             read()
         );
@@ -1399,7 +1447,7 @@ mod tests {
                 .clone()
         };
         let w = field(&bot, "Текст со вставками");
-        assert_eq!(w.value, "Текст\\(game.hero.coins)");
+        assert_eq!(w.value, "Текст \\(game.hero.coins)");
         bot.click_at(w.rect.center());
         bot.type_text("Монет: \\(game.hero.coins)");
         assert!(

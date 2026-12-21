@@ -301,7 +301,16 @@ impl UiScreens {
                 (edits, "значку")
             }
             // У кнопки размер и цвет общие с надписью: только значок.
-            "Button" => (vec![Edit::Arg("icon", Some(quoted))], "кнопке"),
+            "Button" => (
+                vec![Edit::Arg("icon", Some(quoted))],
+                match look {
+                    Some(l) if *l != Default::default() => {
+                        "кнопке. Размер, толщина и цвет из библиотеки не перешли: у кнопки они \
+                         общие с надписью"
+                    }
+                    _ => "кнопке",
+                },
+            ),
             other => {
                 return Err(format!(
                     "Выбран блок {other}: значок ставится только значку (Icon) или кнопке"
