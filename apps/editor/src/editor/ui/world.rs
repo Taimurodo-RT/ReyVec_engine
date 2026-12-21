@@ -7,6 +7,7 @@
 //! `selection`, `scene_changed`, `structure_changed`). Этим же пользуется «Логика».
 
 pub(crate) mod level;
+pub(crate) mod modules;
 pub(crate) mod notes;
 pub(crate) mod shape;
 
@@ -28,6 +29,8 @@ pub(crate) struct World {
     pub(in crate::editor::ui) search: String,
     /// «Логика»: в иерархии только предметы с логикой (ЛК.3).
     pub(in crate::editor::ui) only_logic: bool,
+    /// Открыто окно модулей «Что добавим в уровень?» (Ил.11а).
+    pub(in crate::editor::ui) modules_open: bool,
     /// Переименование в строке иерархии (F2): путь и текст.
     pub(in crate::editor::ui) renaming: Option<(Vec<usize>, String)>,
     /// Предмет, который тянут в иерархии.
@@ -82,6 +85,7 @@ impl World {
             locked: HashSet::new(),
             search: String::new(),
             only_logic: false,
+            modules_open: false,
             renaming: None,
             dragging: None,
             drop_target: None,
