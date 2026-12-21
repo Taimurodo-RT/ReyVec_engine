@@ -11,6 +11,7 @@ mod behaviours;
 pub(crate) mod controls;
 pub(crate) mod journal;
 pub(crate) mod pages;
+pub(crate) mod pairs;
 mod pieces;
 pub(crate) mod problems;
 pub(crate) mod scripts;

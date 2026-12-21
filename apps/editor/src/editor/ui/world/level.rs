@@ -1014,6 +1014,15 @@ impl EditorUi {
                     },
                 );
             }
+            // Пара рядом (Ил.12): пунктир и «Соединить?».
+            if editing
+                && info.debug.is_none()
+                && let Some(sel) = self.world.selected.clone()
+                && let Some(o) =
+                    crate::editor::logic_ui::pairs::offer(file, &all, &sel, &self.world.pair_skip)
+            {
+                self.pair_offer(ui, &painter, view, &all, o);
+            }
             if self.world.ov.show.stats {
                 let on_screen = all
                     .iter()
@@ -1531,6 +1540,68 @@ pub(in crate::editor::ui) fn node_inspector(
             for m in motion {
                 ui.label(RichText::new(m).color(TEXT_DIM));
             }
+        });
+    }
+}
+
+impl EditorUi {
+    /// «Соединить?» между предметами пары (Ил.12): пунктир, кнопки «Соединить» и «Не надо».
+    fn pair_offer(
+        &mut self,
+        ui: &mut Ui,
+        painter: &egui::Painter,
+        view: View,
+        all: &[geom::Placed],
+        o: crate::editor::logic_ui::pairs::Offer,
+    ) {
+        let at = |p: &[usize]| {
+            all.iter()
+                .find(|x| x.path == p)
+                .map(|x| view.to_ui(x.own.center()))
+        };
+        let (Some(a), Some(b)) = (at(&o.from), at(&o.to)) else {
+            return;
+        };
+        let col = WARN;
+        painter.add(egui::Shape::dashed_line(
+            &[a, b],
+            Stroke::new(2.0, col),
+            6.0,
+            5.0,
+        ));
+        painter.circle_stroke(a, 5.0, Stroke::new(2.0, col));
+        painter.circle_stroke(b, 5.0, Stroke::new(2.0, col));
+        let mid = a + (b - a) * 0.5 - vec2(0.0, 34.0);
+        let area = egui::Area::new(ui.scope_id().with(("pair-offer", &o.from, &o.to)))
+            .fixed_pos(mid)
+            .pivot(egui::Align2::CENTER_BOTTOM)
+            .order(egui::Order::Foreground);
+        area.show(ui.ctx(), |ui| {
+            Frame::popup(ui.style()).show(ui, |ui| {
+                ui.label(RichText::new("Соединить?").strong().color(col));
+                ui.label(RichText::new(&o.text).small().color(TEXT_DIM));
+                ui.horizontal(|ui| {
+                    if ui
+                        .button(RichText::new("Соединить").strong())
+                        .on_hover_text("Записать провода: их видно в карточке «Провода»")
+                        .clicked()
+                    {
+                        self.actions.push(Action::Edit {
+                            edit: Edit {
+                                path: o.from.clone(),
+                                change: Change::Field {
+                                    field: "wires",
+                                    value: crate::editor::logic_ui::wires::wires_text(&o.wires),
+                                },
+                            },
+                            commit: true,
+                        });
+                    }
+                    if ui.button("Не надо").clicked() {
+                        self.world.pair_skip.push((o.from.clone(), o.to.clone()));
+                    }
+                });
+            });
         });
     }
 }
