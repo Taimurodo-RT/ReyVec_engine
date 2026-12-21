@@ -7,6 +7,7 @@
 //! `selection`, `scene_changed`, `structure_changed`). Этим же пользуется «Логика».
 
 pub(crate) mod level;
+pub(crate) mod module_look;
 pub(crate) mod modules;
 pub(crate) mod notes;
 pub(crate) mod record;

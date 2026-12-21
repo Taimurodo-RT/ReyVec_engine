@@ -70,7 +70,13 @@ pub(crate) fn missing(file: &SceneFile) -> Vec<Missing> {
 }
 
 /// Разделы окна по порядку.
-const GROUPS: [&str; 4] = ["Начало и цель", "Механизмы", "Препятствия и опоры", "Свет"];
+const GROUPS: [&str; 5] = [
+    "Начало и цель",
+    "Механизмы",
+    "Препятствия и опоры",
+    "Свет",
+    "Кусочки уровня",
+];
 
 pub(crate) const MODULES: &[Module] = &[
     Module {
@@ -157,6 +163,27 @@ pub(crate) const MODULES: &[Module] = &[
         about: "Тёплый свет с тенями",
         text: r##"(name: "лампа", lights: [Point(at: (0.0, 0.0), color: "#ffd9a0", power: 1.2, reach: 0.8, size: 0.02)])"##,
     },
+    Module {
+        group: "Кусочки уровня",
+        title: "Ловушка с шипами",
+        icon: "triangle-exclamation-point",
+        about: "Герой вошёл — через миг выскакивают шипы, потом прячутся",
+        text: r##"(name: "ловушка", zone: (size: (0.6, 0.4)), wires: [(on: Entered, to: "./шипы", do: Show, after: 0.4), (on: Entered, to: "./шипы", do: Hide, after: 1.4)], shapes: [Rect(at: (0.0, -0.19), size: (0.6, 0.02), color: "#6a7080")], children: [(name: "шипы", at: (0.0, -0.15), depth: 2, props: { "damage": 1, "hidden": true }, shapes: [Rect(at: (0.0, 0.0), size: (0.5, 0.06), color: "#c0c4cc")])])"##,
+    },
+    Module {
+        group: "Кусочки уровня",
+        title: "Подъём на платформах",
+        icon: "chevrons-up",
+        about: "Три доски вверх, средняя ездит туда-сюда",
+        text: r##"(name: "подъём", children: [(name: "ступень 1", shapes: [Rect(at: (0.0, 0.0), size: (0.3, 0.025), color: "#6b4a2a", oneway: true)]), (name: "ступень 2", at: (0.4, 0.3), path: (points: [(0.0, 0.0), (0.4, 0.0)], speed: 0.4, wait: 0.5), shapes: [Rect(at: (0.0, 0.0), size: (0.3, 0.025), color: "#8a5a32", oneway: true)]), (name: "ступень 3", at: (0.0, 0.6), shapes: [Rect(at: (0.0, 0.0), size: (0.3, 0.025), color: "#6b4a2a", oneway: true)])])"##,
+    },
+    Module {
+        group: "Кусочки уровня",
+        title: "Тайник за дверью",
+        icon: "vault",
+        about: "Ударить рычаг — дверь открывается и за ней загорается свет",
+        text: r##"(name: "тайник", depth: 2.2, button: (size: (0.12, 0.24), mode: Switch), wires: [(on: Pressed, to: "./дверь", do: Open), (on: Pressed, to: "./свет", do: Show), (on: Released, to: "./дверь", do: Close)], shapes: [Rect(at: (0.03, 0.02), size: (0.02, 0.2), angle: -25.0, corner: 0.01, color: "#9aa0ac"), Circle(at: (0.07, 0.1), r: 0.025, color: "#d9534f"), Rect(at: (0.0, -0.1), size: (0.12, 0.04), corner: 0.01, color: "#4a505c")], children: [(name: "дверь", at: (0.5, 0.19), depth: 2, door: (by: (0.0, 0.66), time: 0.6), shapes: [Rect(at: (0.0, 0.0), size: (0.12, 0.62), color: "#6a7080", solid: true), Rect(at: (0.0, 0.0), size: (0.04, 0.5), color: "#8a90a0")]), (name: "свет", at: (0.85, 0.1), depth: 2.5, props: { "hidden": true }, lights: [Point(at: (0.0, 0.0), color: "#ffd060", power: 1.4, reach: 0.7, size: 0.02)], shapes: [Circle(at: (0.0, 0.0), r: 0.05, color: "#ffd060")])])"##,
+    },
 ];
 
 impl EditorUi {
@@ -193,8 +220,8 @@ impl EditorUi {
         egui::Window::new("Модули")
             .open(&mut open)
             .collapsible(false)
-            .default_size([640.0, 560.0])
-            .default_pos(ctx.content_rect().center() - vec2(320.0, 280.0))
+            .default_size([640.0, 760.0])
+            .default_pos(ctx.content_rect().center() - vec2(320.0, 380.0))
             .show(ctx, |ui| {
                 ui.label(
                     RichText::new("Что добавим в уровень?")
@@ -230,6 +257,29 @@ impl EditorUi {
                                 ui.set_width(ui.available_width());
                                 if module_row(ui, m.module(), Some(m.why())) {
                                     put = Some(m.module());
+                                }
+                            });
+                        ui.add_space(GAP_XS);
+                    }
+                }
+                let fit = super::module_look::fits(file);
+                if !fit.is_empty() {
+                    ui.add_space(GAP_S);
+                    ui.label(
+                        RichText::new("Подходит к твоей сцене")
+                            .strong()
+                            .color(ACCENT),
+                    );
+                    for (m, why) in &fit {
+                        Frame::NONE
+                            .fill(CARD)
+                            .corner_radius(RADIUS_M)
+                            .stroke(Stroke::new(1.0, ACCENT.gamma_multiply(0.4)))
+                            .inner_margin(Margin::same(GAP_S as i8))
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                if module_row(ui, m, Some(why)) {
+                                    put = Some(m);
                                 }
                             });
                         ui.add_space(GAP_XS);
@@ -288,10 +338,26 @@ impl EditorUi {
 /// Строка модуля: значок, название, что делает, «Поставить». `true` — нажали.
 fn module_row(ui: &mut Ui, m: &Module, why: Option<&str>) -> bool {
     let mut put = false;
-    ui.horizontal(|ui| {
-        let (rect, _) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
+    // Под мышью превью оживает (Ил.11б): время с начала наведения.
+    let hover_id = ui.scope_id().with(("module-hover", m.title));
+    let since: Option<f64> = ui.data(|d| d.get_temp(hover_id));
+    let now = ui.input(|i| i.time);
+    let row = ui.horizontal(|ui| {
+        let (rect, _) = ui.allocate_exact_size(vec2(64.0, 40.0), Sense::hover());
         ui.painter().rect_filled(rect, RADIUS_S, HOVER);
-        crate::editor::icons::paint(ui.painter(), rect.center(), m.icon, ACCENT);
+        match super::module_look::node_of(m) {
+            Some(n) => {
+                let t = since.map_or(0.0, |s| (now - s).max(0.01));
+                super::module_look::preview(ui.painter(), rect, &n, t);
+            }
+            None => crate::editor::icons::paint(ui.painter(), rect.center(), m.icon, ACCENT),
+        }
+        crate::editor::icons::paint(
+            ui.painter(),
+            rect.left_top() + vec2(9.0, 9.0),
+            m.icon,
+            ACCENT.gamma_multiply(0.8),
+        );
         ui.vertical(|ui| {
             ui.label(RichText::new(m.title).strong().color(Color32::WHITE));
             ui.label(
@@ -304,6 +370,17 @@ fn module_row(ui: &mut Ui, m: &Module, why: Option<&str>) -> bool {
             put = ui.button("Поставить").clicked();
         });
     });
+    let hovered = row.response.contains_pointer();
+    match (hovered, since) {
+        (true, None) => {
+            ui.data_mut(|d| d.insert_temp(hover_id, now));
+        }
+        (false, Some(_)) => ui.data_mut(|d| d.remove::<f64>(hover_id)),
+        _ => {}
+    }
+    if hovered {
+        ui.ctx().request_repaint();
+    }
     put
 }
 
