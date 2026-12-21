@@ -2468,6 +2468,12 @@ impl App {
                     }
                     continue;
                 }
+                Act::Key(Input::Key(KeyCode::F6), down) => {
+                    if down {
+                        self.toggle_debug_view(None);
+                    }
+                    continue;
+                }
                 Act::Key(Input::Key(code @ (KeyCode::F5 | KeyCode::F9)), down) => {
                     if down {
                         self.save_or_load(code == KeyCode::F5);

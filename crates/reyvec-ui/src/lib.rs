@@ -4001,6 +4001,11 @@ impl UiScreen {
                 if (is_button || el.type_name == "Text")
                     && let Some(text) = s.text_inside(path)
                 {
+                    // Реплика по буквам: ненапечатанное за `{typed}` ещё не видно.
+                    let text = match text.split_once("{typed}") {
+                        Some((shown, _)) => shown.to_owned(),
+                        None => text,
+                    };
                     out.push(UiLabel {
                         button: is_button,
                         text,
@@ -5873,10 +5878,16 @@ fn first_text(el: &Element) -> Option<String> {
 /// Текст ошибки чтения. Для пути с полки движка (`engine:/…`) называет и место на диске:
 /// по самому пути не видно, где движок искал файл.
 fn read_error(written: &str, on_disk: &Path, e: &std::io::Error) -> String {
-    if reyvec_files::is_engine(written) {
-        format!("{e} (искал в {})", on_disk.display())
+    // Самое частое — словами: Windows ответила бы по-английски.
+    let why = if e.kind() == std::io::ErrorKind::NotFound {
+        "такого файла нет".to_owned()
     } else {
         e.to_string()
+    };
+    if reyvec_files::is_engine(written) {
+        format!("{why} (искал в {})", on_disk.display())
+    } else {
+        why
     }
 }
 
@@ -6697,6 +6708,16 @@ mod tests {
 
     /// `.scale` (АН.1): блок и всё внутри больше вокруг середины, мышь ловит по
     /// увеличенному; `.enter(zoom)` вырастает из меньшего; в кадрах и состояниях тоже.
+    #[test]
+    fn labels_show_only_the_typed_part_of_a_line() {
+        // Реплика печатается по буквам: ненапечатанное за `{typed}` не видно и сценарию.
+        let src = r#"screen S { Text("Заплутал{typed}, путник?") }"#;
+        let mut ui = UiScreen::parse(src).unwrap();
+        ui.draw([1280.0, 720.0]);
+        let texts: Vec<String> = ui.labels().into_iter().map(|l| l.text).collect();
+        assert_eq!(texts, ["Заплутал"]);
+    }
+
     #[test]
     fn scale_grows_the_block_and_everything_inside() {
         let src = r#"screen S {
@@ -7702,6 +7723,21 @@ mod tests {
         ui.pointer_down();
         assert_eq!(ui.draw(view).quads.len(), base, "нажали");
         assert!(UiScreen::parse("screen A { Text(\"x\").tip(1) }").is_err());
+    }
+
+    /// Нет файла темы: ошибка по-русски, а не словами Windows.
+    #[test]
+    fn missing_theme_is_told_in_russian() {
+        let dir = std::env::temp_dir().join(format!("reyvec-no-theme-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = "head { theme(\"themes/les\") }\nscreen A { Text(\"а\") }";
+        let e = UiScreen::load_text(&dir, "a.rui", src)
+            .err()
+            .expect("темы нет")
+            .to_string();
+        assert!(e.contains("такого файла нет"), "{e}");
+        assert!(!e.contains("os error"), "{e}");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// Вз.3: `.hotkey(действие)` — клавиша действия нажимает верхний видимый блок;

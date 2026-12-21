@@ -151,10 +151,9 @@ impl Card<'_> {
         found: &Found,
     ) {
         let title = match kind {
-            "Slider" | "Toggle" | "TextField" => "Связь с данными",
+            "Slider" | "Toggle" | "TextField" | "Bar" => "Связь с данными",
             "Grid" => "Сетка",
             "Icon" => "Значок",
-            "Bar" => "Полоска",
             _ => return,
         };
         Card::section(ui, title, |ui| match kind {
