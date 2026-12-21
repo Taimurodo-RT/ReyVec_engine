@@ -151,6 +151,83 @@ impl PinKind {
     }
 }
 
+/// Бирка слова в поле узла (Ил.2б): слово и «×»; щелчок по бирке убирает её.
+pub(crate) fn tag(ui: &mut Ui, word: &str) -> egui::Response {
+    let font = FontId::proportional(12.0);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(word.to_owned(), font.clone(), TEXT);
+    let cross = ui.painter().layout_no_wrap("×".to_owned(), font, TEXT_DIM);
+    let size = vec2(galley.size().x + cross.size().x + 14.0, 18.0);
+    let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
+    let r = r.on_hover_text(format!("Убрать «{word}»"));
+    let p = ui.painter();
+    let fill = if r.hovered() {
+        CARD.lerp_to_gamma(BAD, 0.35)
+    } else {
+        CARD.lerp_to_gamma(TEXT_DIM, 0.25)
+    };
+    p.rect_filled(rect, 9.0, fill);
+    let y = rect.center().y - galley.size().y / 2.0;
+    let cx = rect.left() + 6.0 + galley.size().x + 3.0;
+    p.galley(egui::pos2(rect.left() + 6.0, y), galley, TEXT);
+    p.galley(
+        egui::pos2(cx, rect.center().y - cross.size().y / 2.0),
+        cross,
+        TEXT_DIM,
+    );
+    r
+}
+
+/// Переключатель «да/нет» поля узла (Ил.2б): пилюля с кружком и словом рядом. `set ==
+/// false` — значения ещё нет: пилюля бледная, слово «—».
+pub(crate) fn switch(ui: &mut Ui, on: bool, set: bool, label: &str) -> egui::Response {
+    let word = match (set, on) {
+        (false, _) => "—",
+        (true, true) => "да",
+        (true, false) => "нет",
+    };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(word.to_owned(), FontId::proportional(13.0), TEXT);
+    let pill = vec2(28.0, 16.0);
+    let size = vec2(pill.x + 6.0 + galley.size().x, pill.y.max(galley.size().y));
+    let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
+    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, label));
+    let p = ui.painter();
+    let body = Rect::from_min_size(
+        egui::pos2(rect.left(), rect.center().y - pill.y / 2.0),
+        pill,
+    );
+    let fill = match (set, on) {
+        (true, true) => GOOD,
+        (true, false) => CARD.lerp_to_gamma(TEXT_DIM, 0.35),
+        (false, _) => CARD.lerp_to_gamma(TEXT_DIM, 0.15),
+    };
+    let fill = if r.hovered() {
+        fill.lerp_to_gamma(Color32::WHITE, 0.12)
+    } else {
+        fill
+    };
+    p.rect_filled(body, pill.y / 2.0, fill);
+    let knob_x = if on {
+        body.right() - pill.y / 2.0
+    } else {
+        body.left() + pill.y / 2.0
+    };
+    p.circle_filled(
+        egui::pos2(knob_x, body.center().y),
+        pill.y / 2.0 - 2.5,
+        Color32::WHITE,
+    );
+    p.galley(
+        egui::pos2(body.right() + 6.0, rect.center().y - galley.size().y / 2.0),
+        galley,
+        TEXT,
+    );
+    r
+}
+
 /// Цвет бегущего сигнала (Ил.3): сработавший узел и провод, по которому прошёл сигнал.
 pub(crate) const SIGNAL: Color32 = Color32::from_rgb(255, 210, 80);
 /// Сколько секунд светится сработавший узел.
