@@ -1920,6 +1920,7 @@ impl Editor {
             .flatten();
         if let Some(v) = &shown {
             self.ui.feed_game_log(&v.signals, &v.labels);
+            self.ui.feed_scene_nodes(&v.nodes);
         }
         let debug = shown
             .filter(|_| want_logic || want_physics)

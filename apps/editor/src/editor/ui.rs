@@ -507,6 +507,10 @@ pub(crate) struct EditorUi {
     speech: super::speech_ui::SpeechUi,
     /// Пространство «Интерфейс»: экраны игры из папки ui/ (И.5а).
     screens: super::ui_screens::UiScreens,
+    /// Сработавшие узлы из идущей игры, ещё не отданные холсту (Ил.3).
+    node_pending: Vec<reyvec_script::NodeHit>,
+    /// Шаг логики последнего отданного срабатывания: показ несёт и старые.
+    node_step: Option<u64>,
     /// Библиотека значков (Зн.3): окно поверх любой вкладки.
     icon_library: super::icon_library::IconLibrary,
     /// «Мир»: выбор, ручки, камера окна сцены, дерево, модель (К.2д2, `world.rs`).
@@ -579,6 +583,8 @@ impl EditorUi {
             build: super::build_ui::BuildUi::default(),
             speech: super::speech_ui::SpeechUi::default(),
             screens: super::ui_screens::UiScreens::default(),
+            node_pending: Vec::new(),
+            node_step: None,
             icon_library: Default::default(),
             failed: None,
             last_crash: None,
@@ -994,6 +1000,38 @@ impl EditorUi {
         }
     }
 
+    /// Сработавшие узлы скрипта экрана из «Симуляции» (Ил.3) — открытым поведениям
+    /// узлами, чтобы те вспыхнули.
+    pub(crate) fn feed_node_hits(&mut self, now: f64) {
+        let mut hits = std::mem::take(&mut self.node_pending);
+        hits.extend(self.screens.take_node_hits());
+        if hits.is_empty() {
+            return;
+        }
+        for c in self.code.iter_mut().chain(self.code_tabs.iter_mut()) {
+            c.light_nodes(&hits, now);
+        }
+    }
+
+    /// Сработавшие узлы из показа идущей игры (Ил.3): новые, после последнего
+    /// отданного шага, ждут кадра холста.
+    pub(crate) fn feed_scene_nodes(&mut self, nodes: &[(u64, reyvec_script::NodeHit)]) {
+        let last = nodes.last().map(|(s, _)| *s);
+        // Игру запустили заново — шаги пошли с нуля.
+        if last < self.node_step {
+            self.node_step = None;
+        }
+        self.node_pending.extend(
+            nodes
+                .iter()
+                .filter(|(s, _)| self.node_step.is_none_or(|l| *s > l))
+                .map(|(_, h)| h.clone()),
+        );
+        if last.is_some() {
+            self.node_step = last;
+        }
+    }
+
     pub(crate) fn debug_wanted(&self) -> (bool, bool) {
         let logic =
             WORKSPACES[self.workspace].name == LOGIC_WORKSPACE && self.world.ov.show.play_logic;
@@ -1175,6 +1213,8 @@ impl EditorUi {
     /// Раскладывает и рисует весь интерфейс.
     pub(crate) fn draw(&mut self, ui: &mut Ui, info: &Info) {
         let ctx = ui.ctx().clone();
+        // Узлы, сработавшие в «Симуляции» прошлого кадра, вспыхивают на холсте (Ил.3).
+        self.feed_node_hits(ctx.input(|i| i.time));
         if let Some(back) = self.script_step.take()
             && let Some(code) = &self.code
         {

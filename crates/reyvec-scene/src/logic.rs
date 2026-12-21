@@ -494,6 +494,8 @@ fn run(
         let scale = f64::from_bits(shared.time_scale.load(Ordering::Relaxed));
         let interval = STEP.div_f64(scale);
         let now = Instant::now();
+        // След узлов (Ил.3) — пока нужен отладочный показ: он несёт сработавшие узлы.
+        world.set_node_trace(shared.debug_on.load(Ordering::Relaxed));
         // Команды выполняются сразу, даже на паузе и между шагами.
         let mut changed = false;
         while let Ok(command) = commands.try_recv() {
