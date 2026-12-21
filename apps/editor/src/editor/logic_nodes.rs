@@ -1431,7 +1431,11 @@ impl NodeGraph {
             .enumerate()
             .rev()
             .take_while(|(i, p)| {
+                // Буквы формулы и шаблона видны всегда: их требует сам текст.
+                let letter = reyvec_script::graph_more::has_letters(&n.kind)
+                    && reyvec_script::graph_more::LETTERS.contains(&p.name.as_str());
                 p.optional
+                    && !letter
                     && matches!(p.kind, GPin::Value(_))
                     && !n.args.contains_key(&p.name)
                     && !n.folded.contains_key(&p.name)
@@ -3238,22 +3242,25 @@ fn setting(
             }
             set_text(n, key, &text, &now)
         }
-        // Формула с выбором или условием — плашками (Ил.4); щелчок — править текстом.
+        // Формула с выбором или условием — плашками (Ил.4): щелчок по плашке — меню
+        // правки (Ил.4б), «✎» — править текстом.
         ("value.formula", "expr") if !formula_editing(ui, n.id) && plates_of(&now).is_some() => {
             let f = plates_of(&now).expect("проверено выше");
-            let mut open = false;
+            let mut picked = None;
+            let id = ui.scope_id().with(("plates", n.id));
             row(ui, setting_label(&n.kind, key), &mut |ui| {
-                let r = super::formula_plates::show(ui, &f).on_hover_text(format!(
-                    "{}\n{now}\nЩелчок — править текстом",
-                    super::formula_plates::words(&f)
-                ));
-                open |= r.clicked();
-                r
+                ui.scope(|ui| picked = super::formula_plates::show(ui, id, &f))
+                    .response
+                    .on_hover_text(super::formula_plates::words(&f))
             });
-            if open {
-                ui.data_mut(|d| d.insert_temp(formula_edit_id(n.id), true));
+            match picked {
+                Some(super::formula_plates::Picked::Edit) => {
+                    ui.data_mut(|d| d.insert_temp(formula_edit_id(n.id), true));
+                    false
+                }
+                Some(super::formula_plates::Picked::Text(t)) => set_text(n, key, &t, &now),
+                None => false,
             }
-            false
         }
         (_, "value") => {
             let mut changed = false;
@@ -3790,6 +3797,11 @@ mod tests {
         g.wired_in.clear();
         n.args.insert("урон".into(), ArgValue::Number(2.0));
         assert_eq!(g.extra_inputs(&n), 0, "со значением — не лишний");
+        // Вход b, который просит формула, не прячется.
+        let mut f = LNode::new(78, "value.formula").unwrap();
+        f.args.insert("expr".into(), ArgValue::Text("a + b".into()));
+        f.respec([false; 4], &|_| false);
+        assert_eq!(g.extra_inputs(&f), 0, "{:?}", f.spec.ins);
     }
 
     #[test]
