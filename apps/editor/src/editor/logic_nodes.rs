@@ -3066,12 +3066,35 @@ fn setting(
         ("screen.write", "rows") => {
             let mut text = now.clone();
             let have = reyvec_script::graph_more::rows_of(&now);
+            // Строки — бирки (Ил.2б): «×» убирает, в поле рядом — новая, Enter или пробел.
+            let mut gone: Option<usize> = None;
+            let add_id = ui.scope_id().with(("rows-add", n.id));
+            let mut adding: String = ui.data(|d| d.get_temp(add_id)).unwrap_or_default();
             row(ui, "строки", &mut |ui| {
                 ui.horizontal(|ui| {
-                    ui.add_sized(
-                        [140.0, 20.0],
-                        crate::editor::widgets::line(&mut text).hint_text("shown acc fresh"),
-                    );
+                    ui.spacing_mut().item_spacing.x = 3.0;
+                    for (i, w) in have.iter().enumerate() {
+                        if node_canvas::tag(ui, w).clicked() {
+                            gone = Some(i);
+                        }
+                    }
+                    let r =
+                        ui.add_sized(
+                            [64.0, 20.0],
+                            crate::editor::widgets::line(&mut adding)
+                                .hint_text(if have.is_empty() { "shown" } else { "+" }),
+                        );
+                    let done = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    if adding.ends_with(' ') || done {
+                        let w = adding.trim().to_owned();
+                        if !w.is_empty() && !have.contains(&w) {
+                            if !text.trim().is_empty() {
+                                text.push(' ');
+                            }
+                            text.push_str(&w);
+                        }
+                        adding.clear();
+                    }
                     if let Some(sight) = sight {
                         let left: Vec<&String> =
                             sight.reads.iter().filter(|r| !have.contains(r)).collect();
@@ -3095,6 +3118,12 @@ fn setting(
                 })
                 .response
             });
+            ui.data_mut(|d| d.insert_temp(add_id, adding));
+            if let Some(i) = gone {
+                let mut left = have.clone();
+                left.remove(i);
+                text = left.join(" ");
+            }
             set_text(n, key, &text, &now)
         }
         ("ui.on_pick", "list") if sight.is_some_and(|s| !s.lists.is_empty()) => {

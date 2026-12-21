@@ -151,6 +151,34 @@ impl PinKind {
     }
 }
 
+/// Бирка слова в поле узла (Ил.2б): слово и «×»; щелчок по бирке убирает её.
+pub(crate) fn tag(ui: &mut Ui, word: &str) -> egui::Response {
+    let font = FontId::proportional(12.0);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(word.to_owned(), font.clone(), TEXT);
+    let cross = ui.painter().layout_no_wrap("×".to_owned(), font, TEXT_DIM);
+    let size = vec2(galley.size().x + cross.size().x + 14.0, 18.0);
+    let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
+    let r = r.on_hover_text(format!("Убрать «{word}»"));
+    let p = ui.painter();
+    let fill = if r.hovered() {
+        CARD.lerp_to_gamma(BAD, 0.35)
+    } else {
+        CARD.lerp_to_gamma(TEXT_DIM, 0.25)
+    };
+    p.rect_filled(rect, 9.0, fill);
+    let y = rect.center().y - galley.size().y / 2.0;
+    let cx = rect.left() + 6.0 + galley.size().x + 3.0;
+    p.galley(egui::pos2(rect.left() + 6.0, y), galley, TEXT);
+    p.galley(
+        egui::pos2(cx, rect.center().y - cross.size().y / 2.0),
+        cross,
+        TEXT_DIM,
+    );
+    r
+}
+
 /// Переключатель «да/нет» поля узла (Ил.2б): пилюля с кружком и словом рядом. `set ==
 /// false` — значения ещё нет: пилюля бледная, слово «—».
 pub(crate) fn switch(ui: &mut Ui, on: bool, set: bool, label: &str) -> egui::Response {
