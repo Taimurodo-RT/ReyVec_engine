@@ -43,6 +43,66 @@ pub(crate) const PURPLE: Color32 = Color32::from_rgb(155, 89, 208);
 pub(crate) const ORANGE: Color32 = ACCENT;
 pub(crate) const GRAY: Color32 = Color32::from_rgb(90, 97, 112);
 
+/// Цвета групп библиотеки узлов, по номеру группы в `logic_library::GROUPS`: события,
+/// ход, проверки и числа, память, предметы, уровни и земля, звук и эффекты, ввод, сюжет,
+/// экраны, списки и циклы, свои узлы, общее. Один цвет у строки библиотеки, у шапки
+/// узла и у плитки, когда холст отдалён: группа узнаётся издалека.
+const GROUP_COLORS: [Color32; 13] = [
+    Color32::from_rgb(155, 89, 208),  // события — фиолетовый
+    Color32::from_rgb(214, 178, 62),  // ход — жёлтый
+    Color32::from_rgb(63, 166, 107),  // проверки и числа — зелёный
+    Color32::from_rgb(52, 160, 170),  // память — бирюзовый
+    Color32::from_rgb(76, 123, 217),  // предметы уровня — синий
+    Color32::from_rgb(150, 120, 80),  // уровни и земля — коричневый
+    Color32::from_rgb(214, 96, 160),  // звук и эффекты — розовый
+    Color32::from_rgb(120, 140, 200), // ввод — сиреневый
+    Color32::from_rgb(201, 74, 74),   // сюжет и задания — красный
+    ACCENT,                           // экраны — оранжевый
+    Color32::from_rgb(110, 170, 70),  // списки и циклы — травяной
+    Color32::from_rgb(170, 110, 220), // свои узлы — светло-фиолетовый
+    Color32::from_rgb(90, 97, 112),   // общее — серый
+];
+
+/// Цвет группы библиотеки номер `group` (за краем — серый «общее»).
+pub(crate) fn group_color(group: usize) -> Color32 {
+    GROUP_COLORS[group.min(GROUP_COLORS.len() - 1)]
+}
+
+/// Масштаб холста, меньше которого карточки рисуются плитками: мелкие поля и подписи
+/// уже не читаются, а цвет группы и название крупно — читаются.
+pub(crate) const FAR: f32 = 0.6;
+/// Самый мелкий и самый крупный масштаб холста.
+const ZOOM_MIN: f32 = 0.25;
+const ZOOM_MAX: f32 = 1.6;
+
+/// Плитка поверх карточки `node` на отдалённом холсте: залита цветом группы, название
+/// посередине того размера на экране, что читается, при любом масштабе `scale`.
+pub(crate) fn far_tile(
+    painter: &egui::Painter,
+    node: Rect,
+    color: Color32,
+    title: &str,
+    scale: f32,
+) {
+    painter.rect_filled(
+        node,
+        CornerRadius::same(ROUND),
+        CARD.lerp_to_gamma(color, 0.85),
+    );
+    let size = (15.0 / scale.max(0.05)).min(node.height() * 0.45);
+    let mut job = egui::text::LayoutJob::simple(
+        title.to_owned(),
+        FontId::proportional(size),
+        Color32::WHITE,
+        node.width() * 0.92,
+    );
+    job.halign = egui::Align::Center;
+    let galley = painter.layout_job(job);
+    // При выравнивании по середине строки отсчитываются от середины.
+    let at = egui::pos2(node.center().x, node.center().y - galley.size().y * 0.5);
+    painter.galley(at, galley, Color32::WHITE);
+}
+
 /// Скругление карточки.
 const ROUND: u8 = 10;
 /// Сторона квадратика со значком в шапке.
@@ -182,8 +242,8 @@ pub(crate) fn style() -> SnarlStyle {
     s.header_drag_space = Some(Vec2::ZERO);
     // Приближение как у прежней схемы диалогов; без «чётких букв при увеличении»: тогда
     // масштаб 1 холста — это ровно точки экрана, и `View` считает сдвиг без поправок.
-    s.min_scale = Some(0.25);
-    s.max_scale = Some(1.6);
+    s.min_scale = Some(ZOOM_MIN);
+    s.max_scale = Some(ZOOM_MAX);
     s.crisp_magnified_text = Some(false);
     s.node_layout = Some(NodeLayout {
         kind: NodeLayoutKind::Coil,
@@ -598,6 +658,8 @@ pub(crate) struct View {
     /// Держать вид как есть, даже если холст сам сдвинулся: левая кнопка тянет рамку
     /// выделения, а не холст.
     pub(crate) hold: bool,
+    /// Во сколько раз приблизить при следующем показе (клавиши «-» и «=»), к середине.
+    zoom: Option<f32>,
 }
 
 impl View {
@@ -605,6 +667,11 @@ impl View {
     /// середину видимой части при следующем показе.
     pub(crate) fn focus(&mut self, at: Pos2) {
         self.focus = Some(at);
+    }
+
+    /// Приблизить в `k` раз (меньше 1 — отдалить) при следующем показе.
+    pub(crate) fn zoom(&mut self, k: f32) {
+        self.zoom = Some(self.zoom.unwrap_or(1.0) * k);
     }
 
     /// Показать `all` целиком; не влезает и мелко — начало, в масштабе, который читается.
@@ -633,12 +700,21 @@ impl View {
         if still {
             now.translation += nudge;
         }
+        if let Some(k) = self.zoom.take() {
+            // Середина видимой части остаётся на месте.
+            let mid = viewport.center().to_vec2();
+            let scale = (now.scaling * k).clamp(ZOOM_MIN, ZOOM_MAX);
+            let k = scale / now.scaling;
+            now.translation = mid + (now.translation - mid) * k;
+            now.scaling = scale;
+        }
         if let Some(at) = self.focus.take() {
             // Масштаб тот же; точка `at` — в середину видимой части.
             now.translation = viewport.center().to_vec2() - at.to_vec2() * now.scaling;
         }
         if let Some(all) = self.fit.take() {
-            const SMALLEST: f32 = 0.5;
+            // Не мельче границы плиток: «показать всё» оставляет обычные карточки.
+            const SMALLEST: f32 = FAR;
             let room = viewport.shrink(30.0);
             let scale = (room.width() / all.width())
                 .min(room.height() / all.height())
@@ -989,6 +1065,45 @@ mod tests {
         v.view.pan(vec2(-40.0, 0.0));
         let moved = v.view.to_screen(egui::pos2(620.0, 260.0)).unwrap();
         assert!((moved.x - 460.0).abs() < 1.0);
+    }
+
+    /// «-» и «=»: масштаб меняется, середина видимой части стоит на месте, края не
+    /// перешагнуть.
+    #[test]
+    fn zoom_keeps_the_middle() {
+        let mut s = sample();
+        let mut v = Viewer::default();
+        frames(&mut s, &mut v, 2);
+        let mid = v.view.to_canvas(egui::pos2(500.0, 300.0)).unwrap();
+        v.view.zoom(0.8);
+        v.view.zoom(0.8);
+        v.view.zoom(0.8);
+        frames(&mut s, &mut v, 2);
+        let t = v.view.transform.unwrap();
+        assert!((t.scaling - 0.512).abs() < 1e-4, "{t:?}");
+        assert!(t.scaling < FAR);
+        let back = v.view.to_screen(mid).unwrap();
+        assert!((back - egui::pos2(500.0, 300.0)).length() < 1.0, "{back:?}");
+        for _ in 0..20 {
+            v.view.zoom(0.5);
+        }
+        frames(&mut s, &mut v, 2);
+        assert!((v.view.transform.unwrap().scaling - ZOOM_MIN).abs() < 1e-6);
+    }
+
+    /// У каждой группы библиотеки свой цвет, и цвета не повторяются.
+    #[test]
+    fn every_group_has_its_own_colour() {
+        assert_eq!(
+            GROUP_COLORS.len(),
+            crate::editor::logic_library::GROUPS.len()
+        );
+        for (i, a) in GROUP_COLORS.iter().enumerate() {
+            for b in &GROUP_COLORS[i + 1..] {
+                assert_ne!(a, b);
+            }
+        }
+        assert_eq!(group_color(99), GROUP_COLORS[12]);
     }
 
     /// Точки по типу: формы различаются, провод того же цвета, что точка.
