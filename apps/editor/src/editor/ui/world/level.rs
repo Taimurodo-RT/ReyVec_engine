@@ -300,6 +300,9 @@ impl EditorUi {
                 );
             });
         });
+        if editing && WORKSPACES[self.workspace].name != LOGIC_WORKSPACE {
+            self.modules_button(ui);
+        }
         if WORKSPACES[self.workspace].name == LOGIC_WORKSPACE {
             ui.checkbox(&mut self.world.only_logic, "Только с логикой")
                 .on_hover_text("Предметы с деталями, скриптами и проводами — и те, в ком они");

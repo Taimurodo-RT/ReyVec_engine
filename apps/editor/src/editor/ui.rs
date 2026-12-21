@@ -1215,6 +1215,8 @@ impl EditorUi {
         let ctx = ui.ctx().clone();
         // Узлы, сработавшие в «Симуляции» прошлого кадра, вспыхивают на холсте (Ил.3).
         self.feed_node_hits(ctx.input(|i| i.time));
+        // Окно модулей «Что добавим в уровень?» (Ил.11а) поверх всего.
+        self.modules_window(&ctx, info);
         if let Some(back) = self.script_step.take()
             && let Some(code) = &self.code
         {
