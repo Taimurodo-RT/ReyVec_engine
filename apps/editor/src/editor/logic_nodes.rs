@@ -217,14 +217,9 @@ impl LNode {
     }
 }
 
-/// Цвет группы узла.
-fn color(base: Base) -> Color32 {
-    match base {
-        Base::Event => node_canvas::PURPLE,
-        Base::Branch => node_canvas::GREEN,
-        Base::Value => node_canvas::BLUE,
-        _ => node_canvas::ORANGE,
-    }
+/// Цвет узла — цвет его группы в библиотеке: тот же у строки библиотеки и в коде.
+fn color(n: &LNode) -> Color32 {
+    node_canvas::group_color(super::logic_library::group_of(&n.kind))
 }
 
 /// Значок Lucide вида узла.
@@ -283,7 +278,7 @@ fn title(n: &LNode) -> String {
 /// вида нет.
 pub(crate) fn kind_look(kind: &str) -> Option<(String, &'static str, Color32)> {
     let n = LNode::new(0, kind)?;
-    Some((title(&n), icon(kind), color(n.base())))
+    Some((title(&n), icon(kind), color(&n)))
 }
 
 /// Пояснение к виду узла: из каталога или своё у узлов графа.
@@ -1252,6 +1247,7 @@ impl NodeGraph {
         let real = ui.input(|i| i.modifiers);
         let empty_click = self.mouse_press(ui, viewport, real);
         let mut snarl = std::mem::take(&mut self.snarl);
+        self.zoom_keys(ui);
         let mut v = Viewer {
             g: self,
             viewport,
@@ -1755,6 +1751,25 @@ impl NodeGraph {
         moved
     }
 
+    /// «-» отдалить холст, «=» (он же «+») приблизить — если не пишут в поле.
+    fn zoom_keys(&mut self, ui: &Ui) {
+        if ui.ctx().egui_wants_keyboard_input() {
+            return;
+        }
+        let (out, inn) = ui.input(|i| {
+            (
+                i.key_pressed(egui::Key::Minus),
+                i.key_pressed(egui::Key::Equals) || i.key_pressed(egui::Key::Plus),
+            )
+        });
+        if out {
+            self.view.zoom(0.8);
+        }
+        if inn {
+            self.view.zoom(1.25);
+        }
+    }
+
     /// Delete — убрать выделенные узлы (если не пишут в поле). `true` — убрали.
     fn delete_key(&mut self, ui: &Ui) -> bool {
         let pressed = ui.input(|i| i.key_pressed(egui::Key::Delete));
@@ -1827,7 +1842,7 @@ impl NodeGraph {
         for (_, n) in self.snarl.node_ids() {
             if let Some(r) = self.rects.get(&n.id) {
                 let r = Rect::from_min_max(to_map(r.min), to_map(r.max));
-                p.rect_filled(r, 2, color(n.base()).gamma_multiply(0.85));
+                p.rect_filled(r, 2, color(n).gamma_multiply(0.85));
             }
         }
         let v = Rect::from_min_max(to_map(shown.min), to_map(shown.max)).intersect(inner);
@@ -2228,7 +2243,7 @@ impl SnarlViewer<LNode> for Viewer<'_> {
         snarl: &Snarl<LNode>,
     ) -> Frame {
         let base = snarl[node].base();
-        let frame = self.g.look.header_frame(f, base, color(base));
+        let frame = self.g.look.header_frame(f, base, color(&snarl[node]));
         if one_line(&snarl[node]) {
             return frame.inner_margin(0).outer_margin(0);
         }
@@ -2257,7 +2272,7 @@ impl SnarlViewer<LNode> for Viewer<'_> {
         let base = snarl[node].base();
         if base.has_header() {
             let n = &snarl[node];
-            if node_canvas::header_closable(ui, icon(&n.kind), &title(n), color(base)) {
+            if node_canvas::header_closable(ui, icon(&n.kind), &title(n), color(n)) {
                 self.gone.push(node);
             }
             return;
@@ -2440,7 +2455,13 @@ impl SnarlViewer<LNode> for Viewer<'_> {
         self.g.rects.insert(snarl[node].id, rect);
         self.g
             .look
-            .paint_over(ui.painter(), base, rect, color(base));
+            .paint_over(ui.painter(), base, rect, color(&snarl[node]));
+        // Холст отдалили: вместо мелких полей — плитка цвета группы с названием крупно.
+        let scale = self.g.view.transform.map_or(1.0, |t| t.scaling);
+        if scale < node_canvas::FAR {
+            let n = &snarl[node];
+            node_canvas::far_tile(ui.painter(), rect, color(n), &title(n), scale);
+        }
         if self.g.chosen.contains(&node) {
             ui.painter().rect_stroke(
                 rect.expand(3.0),
