@@ -50,6 +50,7 @@ mod link;
 mod logic_arrange;
 mod logic_library;
 mod logic_nodes;
+mod logic_rules;
 mod logic_samples;
 mod logic_ui;
 mod luau_brief;
