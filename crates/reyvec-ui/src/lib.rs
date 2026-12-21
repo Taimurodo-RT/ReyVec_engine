@@ -4001,6 +4001,11 @@ impl UiScreen {
                 if (is_button || el.type_name == "Text")
                     && let Some(text) = s.text_inside(path)
                 {
+                    // Реплика по буквам: ненапечатанное за `{typed}` ещё не видно.
+                    let text = match text.split_once("{typed}") {
+                        Some((shown, _)) => shown.to_owned(),
+                        None => text,
+                    };
                     out.push(UiLabel {
                         button: is_button,
                         text,
@@ -6703,6 +6708,16 @@ mod tests {
 
     /// `.scale` (АН.1): блок и всё внутри больше вокруг середины, мышь ловит по
     /// увеличенному; `.enter(zoom)` вырастает из меньшего; в кадрах и состояниях тоже.
+    #[test]
+    fn labels_show_only_the_typed_part_of_a_line() {
+        // Реплика печатается по буквам: ненапечатанное за `{typed}` не видно и сценарию.
+        let src = r#"screen S { Text("Заплутал{typed}, путник?") }"#;
+        let mut ui = UiScreen::parse(src).unwrap();
+        ui.draw([1280.0, 720.0]);
+        let texts: Vec<String> = ui.labels().into_iter().map(|l| l.text).collect();
+        assert_eq!(texts, ["Заплутал"]);
+    }
+
     #[test]
     fn scale_grows_the_block_and_everything_inside() {
         let src = r#"screen S {
