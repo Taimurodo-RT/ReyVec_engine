@@ -1560,6 +1560,7 @@ impl NodeGraph {
         dirty |= self.respec_nodes();
         dirty |= self.mouse_after(ui, real, &places);
         dirty |= self.delete_key(ui);
+        self.signal_dots(ui, viewport);
         self.minimap(ui, viewport);
         self.area = viewport;
         dirty |= self.take_drop(ui);
@@ -1574,6 +1575,48 @@ impl NodeGraph {
 }
 
 impl NodeGraph {
+    /// Точки, бегущие по проводам «дальше» (Ил.3в): от узла, который сработал, к
+    /// следующему, пока тот не вспыхнет. Рисуются поверх холста по прошлым местам узлов.
+    fn signal_dots(&self, ui: &Ui, viewport: Rect) {
+        let Some(t) = self.view.transform else { return };
+        let painter = ui.painter().with_clip_rect(viewport);
+        let mut running = false;
+        for (out, inp) in self.snarl.wires() {
+            let (a, b) = (&self.snarl[out.node], &self.snarl[inp.node]);
+            if !matches!(
+                a.spec.outs.get(out.output).map(|p| &p.kind),
+                Some(GPin::Flow)
+            ) {
+                continue;
+            }
+            let (Some(la), Some(lb)) = (self.lit.get(&a.id), self.lit.get(&b.id)) else {
+                continue;
+            };
+            let Some(k) = node_canvas::dot_along(*la, *lb, self.now) else {
+                continue;
+            };
+            let (Some(ra), Some(rb)) = (self.rects.get(&a.id), self.rects.get(&b.id)) else {
+                continue;
+            };
+            let ya = self.rows.get(&(a.id, true, out.output)).copied();
+            let yb = self.rows.get(&(b.id, false, inp.input)).copied();
+            let (Some(ya), Some(yb)) = (ya, yb) else {
+                continue;
+            };
+            let curve = node_canvas::wire_curve(pos2(ra.right(), ya), pos2(rb.left(), yb));
+            node_canvas::signal_dot(
+                &painter,
+                |s| t * node_canvas::curve_at(&curve, s),
+                k,
+                t.scaling,
+            );
+            running = true;
+        }
+        if running {
+            ui.ctx().request_repaint();
+        }
+    }
+
     /// Узлы, у которых точки зависят от настроек (Вт.11), получают новые точки; провода
     /// переподключаются по именам точек, пропавшие точки теряют свои провода.
     fn respec_nodes(&mut self) -> bool {

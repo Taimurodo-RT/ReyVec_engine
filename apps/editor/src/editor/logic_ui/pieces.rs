@@ -154,6 +154,7 @@ impl Piece {
                 wait: 0.5,
                 looped: false,
                 run: true,
+                stops: vec![],
             }),
             Self::Checkpoint => checkpoint_text(&CheckpointDesc::default()),
             Self::Start => "true".into(),
@@ -193,8 +194,19 @@ pub(crate) fn timer_text(t: &TimerDesc) -> String {
 
 pub(crate) fn path_text(p: &PathDesc) -> String {
     let pts: Vec<String> = p.points.iter().map(|q| pair([q.0, q.1])).collect();
+    // Паузы — только для оставшихся точек и без нулей в хвосте (точки могли убрать).
+    let mut stops: Vec<f64> = p.stops.iter().take(p.points.len()).copied().collect();
+    while stops.last() == Some(&0.0) {
+        stops.pop();
+    }
+    let stops = if stops.is_empty() {
+        String::new()
+    } else {
+        let s: Vec<String> = stops.iter().map(|v| num(*v)).collect();
+        format!(", stops: [{}]", s.join(", "))
+    };
     format!(
-        "(points: [{}], speed: {}, wait: {}, looped: {}, run: {})",
+        "(points: [{}], speed: {}, wait: {}, looped: {}, run: {}{stops})",
         pts.join(", "),
         num(p.speed),
         num(p.wait),
@@ -517,6 +529,33 @@ fn piece_fields(ui: &mut Ui, piece: Piece, node: &NodeDesc, f: &mut Form) {
                 f.set(path_text(&PathDesc { wait, ..p.clone() }), c);
             }
             ui.end_row();
+            let paused: Vec<String> = p
+                .stops
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| **s > 0.0)
+                .map(|(i, s)| format!("на точке {} — {} с", i + 1, num(*s)))
+                .collect();
+            if !paused.is_empty() {
+                prop(ui, "Паузы");
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(paused.join(", ")).color(TEXT_DIM));
+                    if ui
+                        .add_enabled(f.editing, crate::editor::widgets::mini("Убрать"))
+                        .on_hover_text("Не стоять на отдельных точках, только «Стоит» на каждой")
+                        .clicked()
+                    {
+                        f.set(
+                            path_text(&PathDesc {
+                                stops: vec![],
+                                ..p.clone()
+                            }),
+                            true,
+                        );
+                    }
+                });
+                ui.end_row();
+            }
             prop(ui, "");
             ui.horizontal(|ui| {
                 if let Some(looped) = f.flag(
