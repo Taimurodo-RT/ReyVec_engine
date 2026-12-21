@@ -80,6 +80,7 @@ pub struct Mover {
     pub(super) points: Vec<[f64; 2]>,
     pub(super) speed: f64,
     pub(super) wait: f64,
+    pub(super) stops: Vec<f64>,
     pub(super) looped: bool,
     pub run: bool,
     pub(super) next: usize,
@@ -101,6 +102,7 @@ impl Mover {
             points,
             speed: d.speed,
             wait: d.wait,
+            stops: d.stops.clone(),
             looped: d.looped,
             run: d.run,
             next: 1,
@@ -128,7 +130,7 @@ impl Mover {
             return false;
         }
         self.pos = goal;
-        self.pause = self.wait;
+        self.pause = self.wait + self.stops.get(self.next).copied().unwrap_or(0.0);
         let last = self.points.len() - 1;
         self.next = if self.looped {
             (self.next + 1) % self.points.len()

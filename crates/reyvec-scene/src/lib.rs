@@ -560,6 +560,8 @@ impl Default for SensorDesc {
 /// Платформа по пути: точки — сдвиги от места предмета (первая обычно `(0, 0)`),
 /// `speed` — метров в секунду, `wait` — секунд стоять на каждой точке, `looped` — после
 /// последней ехать к первой (иначе обратно по тем же точкам), `run` — едет ли с начала.
+/// `stops` — сколько ещё стоять на каждой точке по порядку, сверх `wait` (Ил.8б: запись
+/// мышью ставит паузы там, где мышь стояла); короче списка точек — остальным 0.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PathDesc {
@@ -572,6 +574,8 @@ pub struct PathDesc {
     pub looped: bool,
     #[serde(default = "yes")]
     pub run: bool,
+    #[serde(default)]
+    pub stops: Vec<f64>,
 }
 
 fn yes() -> bool {
@@ -1561,6 +1565,21 @@ impl NodeDesc {
             }
             if !(p.wait.is_finite() && (0.0..=600.0).contains(&p.wait)) {
                 return Err(format!("path: wait {} — нужно от 0 до 600 секунд", p.wait));
+            }
+            if p.stops.len() > p.points.len() {
+                return Err(format!(
+                    "path: stops — {} пауз на {} точек, нужно не больше, чем точек",
+                    p.stops.len(),
+                    p.points.len()
+                ));
+            }
+            for (i, s) in p.stops.iter().enumerate() {
+                if !(s.is_finite() && (0.0..=600.0).contains(s)) {
+                    return Err(format!(
+                        "path: stops, точка {}: {s} — нужно от 0 до 600 секунд",
+                        i + 1
+                    ));
+                }
             }
         }
         if let Some(c) = self.checkpoint {

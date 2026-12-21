@@ -751,6 +751,37 @@ fn path_platform_rides_waits_and_comes_back() {
     let _ = t;
 }
 
+/// Пауза на одной точке (Ил.8б): стоит там, где при записи стояла мышь, на прочих — нет.
+#[test]
+fn path_platform_stops_where_it_was_told() {
+    let mut w = scene(
+        r##"(name: "лифт", at: (0.0, -0.6),
+            path: (points: [(0.0, 0.0), (1.0, 0.0), (2.0, 0.0)], speed: 2.0, stops: [0.0, 0.5]),
+            shapes: [Rect(at: (0.0, 0.0), size: (0.4, 0.06), color: "#888888", solid: true)])"##,
+    )
+    .unwrap();
+    // Доехал до второй точки за 0,5 с и стоит ещё 0,5 с.
+    let mut t = run(&mut w, 0.0, 0.8);
+    let at = place(&mut w, "лифт").at;
+    assert!(
+        (at[0] - 1.0).abs() < 1e-9,
+        "не стоит на второй точке: {at:?}"
+    );
+    // Потом едет дальше, на третьей не стоит, сразу обратно.
+    t = run(&mut w, t, 0.7);
+    let at = place(&mut w, "лифт").at;
+    assert!(at[0] > 1.0 && at[0] < 2.0, "{at:?}");
+    t = run(&mut w, t, 0.4);
+    assert!(place(&mut w, "лифт").at[0] < 1.95, "постоял на третьей");
+    let _ = t;
+    assert!(
+        crate::SceneFile::parse(
+            r#"(format: "reyvec-scene", version: 1, nodes: [(name: "a", path: (points: [(0.0, 0.0), (1.0, 0.0)], stops: [0.0, 0.0, 1.0]))])"#
+        )
+        .is_err()
+    );
+}
+
 #[test]
 fn path_platform_runs_while_its_button_is_pressed() {
     let mut w = scene(
