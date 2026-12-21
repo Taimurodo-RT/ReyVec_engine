@@ -1401,6 +1401,7 @@ impl Editor {
             Action::OpenFile(path) => open_in_system(&path, false),
             Action::OpenScript(path) => self.ui.show_script(&path),
             Action::OpenScriptHere(path) => self.ui.show_script_here(&path),
+            Action::OpenScriptRules(path) => self.ui.show_script_rules(&path),
             Action::ScriptMoved { from, to, note } => {
                 self.ui.script_moved(&from, to.as_deref(), note);
             }
