@@ -713,7 +713,8 @@ impl View {
             now.translation = viewport.center().to_vec2() - at.to_vec2() * now.scaling;
         }
         if let Some(all) = self.fit.take() {
-            const SMALLEST: f32 = 0.5;
+            // Не мельче границы плиток: «показать всё» оставляет обычные карточки.
+            const SMALLEST: f32 = FAR;
             let room = viewport.shrink(30.0);
             let scale = (room.width() / all.width())
                 .min(room.height() / all.height())
