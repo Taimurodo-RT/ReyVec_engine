@@ -443,6 +443,15 @@ pub(crate) fn header_closable(ui: &mut Ui, icon: &str, title: &str, color: Color
     header_parts(ui, icon, title, color, true)
 }
 
+/// Подпись под названием в шапке: главная настройка узла. Отступ — под название, мимо
+/// квадратика со значком.
+pub(crate) fn header_subtitle(ui: &mut Ui, text: &str) {
+    ui.horizontal(|ui| {
+        ui.add_space(BADGE + 7.0);
+        ui.label(RichText::new(text).size(12.0).color(TEXT_DIM));
+    });
+}
+
 /// Сторона крестика в шапке.
 const CLOSE: f32 = 18.0;
 
