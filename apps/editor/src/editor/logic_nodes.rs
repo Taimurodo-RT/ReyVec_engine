@@ -226,6 +226,7 @@ fn color(n: &LNode) -> Color32 {
 fn icon(kind: &str) -> &'static str {
     match kind {
         "flow.if" => "git-branch",
+        "flow.page" => "book-open",
         "set.me" => "save",
         "clear.me" => "eraser",
         "value.compare" => "equal",
@@ -285,6 +286,10 @@ pub(crate) fn kind_look(kind: &str) -> Option<(String, &'static str, Color32)> {
 pub(crate) fn about(kind: &str) -> String {
     let own = match kind {
         "flow.if" => "Если условие верно — дальше по «да», иначе по «нет»",
+        "flow.page" => {
+            "Перейти на страницу правил: со следующего события у предмета работают \
+                        правила этой страницы (как состояния: «спит», «гонится»)"
+        }
         "set.me" => "Запомнить значение в своём поле предмета (например «занят»)",
         "clear.me" => "Стереть своё поле (nil): например «идти к x» — враг остановится",
         "value.me" => "Прочитать своё поле предмета: место, скорость, что запомнили",
@@ -973,6 +978,31 @@ impl NodeGraph {
         };
         let new = self.add(kind, at)?;
         Some(self.snarl[new].id)
+    }
+
+    /// Страница события `id` (Ил.7): `None` — события всех страниц.
+    pub(crate) fn page_of(&self, id: u32) -> Option<u32> {
+        match self.node(id)?.args.get("page") {
+            Some(ArgValue::Number(p)) if *p >= 1.0 => Some(*p as u32),
+            _ => None,
+        }
+    }
+
+    /// Поставить событию `id` страницу (`None` — всех страниц).
+    pub(crate) fn set_page(&mut self, id: u32, page: Option<u32>) -> bool {
+        let Some(at) = self.card_exact(id) else {
+            return false;
+        };
+        let args = &mut self.snarl[at].args;
+        match page {
+            Some(p) => {
+                args.insert("page".into(), ArgValue::Number(f64::from(p)));
+            }
+            None => {
+                args.remove("page");
+            }
+        }
+        true
     }
 
     /// Граф поменяли не на холсте (правила): пересобрать Luau и точки.

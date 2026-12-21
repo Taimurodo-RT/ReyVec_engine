@@ -165,9 +165,22 @@ pub(crate) struct RulesOut {
 
 /// Что выбрали в карточках за кадр: менять граф — после показа.
 enum Act {
-    Add { after: u32, kind: String },
+    Add {
+        after: u32,
+        kind: String,
+    },
     Remove(u32),
     Event(String),
+    /// Новая страница (Ил.7): правилам без страницы — первая.
+    NewPage,
+}
+
+/// Страницы правил графа (Ил.7) по порядку; пусто — страниц нет, правила общие.
+pub(crate) fn pages(g: &NodeGraph, rules: &[Rule]) -> Vec<u32> {
+    let mut out: Vec<u32> = rules.iter().filter_map(|r| g.page_of(r.event)).collect();
+    out.sort_unstable();
+    out.dedup();
+    out
 }
 
 /// Страница «Правила»: карточки правил и кнопки «+ Делай», «+ Когда».
@@ -175,6 +188,23 @@ pub(crate) fn view(ui: &mut Ui, g: &mut NodeGraph) -> RulesOut {
     let mut out = RulesOut::default();
     let (rules, outside) = rules_of(&g.visible_graph());
     let mut act = None;
+    let list = pages(g, &rules);
+    let page_id = egui::Id::unique("logic-rules-page");
+    let mut page: u32 = ui.data(|d| d.get_temp(page_id)).unwrap_or(1);
+    // Новая пустая страница — следующая за последней: её правил ещё нет.
+    let fresh = list.last().map(|l| l + 1);
+    if !list.is_empty() && !list.contains(&page) && Some(page) != fresh {
+        page = list[0];
+    }
+    let mut tabs = list.clone();
+    if fresh == Some(page) {
+        tabs.push(page);
+    }
+    // Правило без страницы видно на всех; со страницей — только на своей.
+    let shown: Vec<&Rule> = rules
+        .iter()
+        .filter(|r| list.is_empty() || g.page_of(r.event).is_none_or(|p| p == page))
+        .collect();
     egui::ScrollArea::vertical()
         .id_salt("logic-rules")
         .auto_shrink(false)
@@ -191,10 +221,11 @@ pub(crate) fn view(ui: &mut Ui, g: &mut NodeGraph) -> RulesOut {
                         .color(TEXT_DIM),
                     );
                     ui.add_space(GAP_M);
-                    if rules.is_empty() {
+                    page_tabs(ui, &tabs, &mut page, &mut act);
+                    if shown.is_empty() {
                         ui.label(RichText::new("Правил пока нет.").color(MUTED));
                     }
-                    for r in &rules {
+                    for r in shown.iter().copied() {
                         rule_card(ui, g, r, &mut act, &mut out);
                         ui.add_space(GAP_M);
                     }
@@ -216,13 +247,60 @@ pub(crate) fn view(ui: &mut Ui, g: &mut NodeGraph) -> RulesOut {
         out.changed |= match a {
             Act::Add { after, kind } => g.append_after(after, &kind).is_some(),
             Act::Remove(id) => g.remove_step(id),
-            Act::Event(kind) => g.add_event(&kind).is_some(),
+            Act::Event(kind) => match g.add_event(&kind) {
+                Some(id) => {
+                    if !list.is_empty() {
+                        g.set_page(id, Some(page));
+                    }
+                    true
+                }
+                None => false,
+            },
+            Act::NewPage => {
+                if list.is_empty() {
+                    for r in &rules {
+                        g.set_page(r.event, Some(1));
+                    }
+                }
+                page = tabs.last().copied().unwrap_or(1) + 1;
+                true
+            }
         };
     }
     if out.changed {
         g.touch();
     }
+    ui.data_mut(|d| d.insert_temp(page_id, page));
     out
+}
+
+/// Вкладки страниц (Ил.7): «Страница 1», «Страница 2», «+ Страница».
+fn page_tabs(ui: &mut Ui, list: &[u32], page: &mut u32, act: &mut Option<Act>) {
+    ui.horizontal(|ui| {
+        for &p in list {
+            if ui
+                .add(egui::Button::selectable(
+                    *page == p,
+                    format!("Страница {p}"),
+                ))
+                .on_hover_text("Правила этой страницы работают, пока предмет на ней")
+                .clicked()
+            {
+                *page = p;
+            }
+        }
+        if ui
+            .button("+ Страница")
+            .on_hover_text(
+                "Ещё набор правил — как состояние: «спит», «гонится». Переходят действием \
+                 «На страницу»; сначала предмет на первой",
+            )
+            .clicked()
+        {
+            *act = Some(Act::NewPage);
+        }
+    });
+    ui.add_space(GAP_S);
 }
 
 /// Карточка правила: «Когда …», действия, «+ Делай».
@@ -483,6 +561,26 @@ mod tests {
         assert!(!is_action("flow.if"));
         assert!(!is_action("value.math"));
         assert!(!is_action("handlers.on_touch"));
+    }
+
+    /// Страницы (Ил.7): правило со страницей видно только на ней, «На страницу» — обычное
+    /// действие правила.
+    #[test]
+    fn rules_live_on_pages() {
+        let text = graph::to_text(&graph_of(
+            r#"(id: 1, kind: "handlers.on_touch", args: {"page": 1.0}),
+               (id: 2, kind: "flow.page", args: {"page": 2.0}),
+               (id: 3, kind: "handlers.on_touch", args: {"page": 2.0}),
+               (id: 4, kind: "handlers.update")"#,
+            r#"(from: (1, "next"), to: (2, "in"))"#,
+        ));
+        let g = NodeGraph::parse(&text).unwrap();
+        let (rules, _) = rules_of(&g.visible_graph());
+        assert_eq!(rules.len(), 3);
+        assert!(rules.iter().all(|r| r.plain));
+        assert_eq!(pages(&g, &rules), [1, 2]);
+        assert!(is_action("flow.page"));
+        assert!(g.luau.is_ok(), "{:?}", g.luau.err());
     }
 
     /// Правка правилами — это правка графа: добавить действие в середину, убрать,
