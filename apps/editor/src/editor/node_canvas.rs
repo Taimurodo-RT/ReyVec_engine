@@ -151,6 +151,18 @@ impl PinKind {
     }
 }
 
+/// Плашка значения у входа (Ил.3б): правый край — у точки `right`, свежее значение —
+/// цвета сигнала, старое тускнеет до серого, но остаётся видно.
+pub(crate) fn value_plate(p: &egui::Painter, right: egui::Pos2, value: &str, fresh: f32) {
+    let color = TEXT_DIM.lerp_to_gamma(Color32::from_rgb(40, 30, 0), fresh);
+    let galley = p.layout_no_wrap(value.to_owned(), FontId::proportional(11.0), color);
+    let size = galley.size() + vec2(10.0, 4.0);
+    let rect = Rect::from_min_size(egui::pos2(right.x - size.x, right.y), size);
+    let fill = CARD.lerp_to_gamma(SIGNAL, 0.25 + 0.75 * fresh);
+    p.rect_filled(rect, 5.0, fill);
+    p.galley(rect.min + vec2(5.0, 2.0), galley, color);
+}
+
 /// Бирка слова в поле узла (Ил.2б): слово и «×»; щелчок по бирке убирает её.
 pub(crate) fn tag(ui: &mut Ui, word: &str) -> egui::Response {
     let font = FontId::proportional(12.0);

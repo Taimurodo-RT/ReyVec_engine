@@ -586,6 +586,8 @@ pub(crate) struct NodeGraph {
     own_note: Option<String>,
     /// Бегущий сигнал (Ил.3): номер узла → когда вспыхнуть (время `egui`, секунды).
     lit: BTreeMap<u32, f64>,
+    /// Последние значения по проводам (Ил.3б): (узел, вход) → значение и когда пришло.
+    wire_vals: BTreeMap<(u32, String), (String, f64)>,
     /// Узлы, у которых открыты и лишние точки (Ил.2б): «+ ещё» в подвале.
     more_open: BTreeSet<u32>,
     /// Входы с проводом (номер узла, номер входа) — считаются перед кадром холста.
@@ -706,6 +708,7 @@ impl NodeGraph {
             own_note: None,
             lit: BTreeMap::new(),
             more_open: BTreeSet::new(),
+            wire_vals: BTreeMap::new(),
             wired_in: BTreeSet::new(),
             now: 0.0,
         };
@@ -967,6 +970,22 @@ impl NodeGraph {
         for (k, n) in nodes.iter().enumerate() {
             self.lit.insert(*n, node_canvas::lit_at(now, k));
         }
+    }
+
+    /// Значение пришло по проводу во вход `pin` узла `node` (Ил.3б): плашка у входа.
+    pub(crate) fn wire_value(&mut self, node: u32, pin: &str, value: &str, now: f64) {
+        self.wire_vals
+            .insert((node, pin.to_owned()), (value.to_owned(), now));
+    }
+
+    /// Значение у входа и насколько оно свежее (1 — только что, к 0 — давно).
+    fn wire_shown(&self, node: u32, pin: &str) -> Option<(&str, f32)> {
+        let (v, at) = self.wire_vals.get(&(node, pin.to_owned()))?;
+        let age = (self.now - at).max(0.0) as f32;
+        Some((
+            v.as_str(),
+            (1.0 - age / node_canvas::LIT_SECS as f32).clamp(0.0, 1.0),
+        ))
     }
 
     /// Насколько светится узел сейчас (Ил.3).
@@ -2600,7 +2619,16 @@ impl SnarlViewer<LNode> for Viewer<'_> {
             std::mem::swap(&mut self.g.snarl, snarl);
             self.dirty = true;
         }
-        let lit = self.g.lit_amount(snarl[pin.id.node].id);
+        let node = &snarl[pin.id.node];
+        let wired = !pin.remotes.is_empty() || node.folded.contains_key(&p.name);
+        if wired && let Some((value, fresh)) = self.g.wire_shown(node.id, &p.name) {
+            // Плашка значения у провода, слева от входа (Ил.3б): что пришло последним.
+            let row = ui.max_rect();
+            let at = egui::pos2(row.left() - 16.0, row.center().y - 11.0);
+            let painter = ui.ctx().layer_painter(ui.layer_id());
+            node_canvas::value_plate(&painter, at, value, fresh);
+        }
+        let lit = self.g.lit_amount(node.id);
         node_canvas::pin(pin_kind(p.kind)).lit(lit)
     }
 

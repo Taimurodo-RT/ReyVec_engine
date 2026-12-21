@@ -266,11 +266,16 @@ impl CodeEditor {
         if let Some(g) = self.nodes.as_mut() {
             let mine: Vec<u32> = hits
                 .iter()
-                .filter(|h| h.file == name)
+                .filter(|h| h.file == name && h.wire.is_none())
                 .map(|h| h.node)
                 .collect();
             if !mine.is_empty() {
                 g.light(&mine, now);
+            }
+            for h in hits.iter().filter(|h| h.file == name) {
+                if let Some((pin, value)) = &h.wire {
+                    g.wire_value(h.node, pin, value, now);
+                }
             }
         }
     }
