@@ -235,6 +235,29 @@ impl EditorUi {
                         ui.add_space(GAP_XS);
                     }
                 }
+                let fit = super::module_look::fits(file);
+                if !fit.is_empty() {
+                    ui.add_space(GAP_S);
+                    ui.label(
+                        RichText::new("Подходит к твоей сцене")
+                            .strong()
+                            .color(ACCENT),
+                    );
+                    for (m, why) in &fit {
+                        Frame::NONE
+                            .fill(CARD)
+                            .corner_radius(RADIUS_M)
+                            .stroke(Stroke::new(1.0, ACCENT.gamma_multiply(0.4)))
+                            .inner_margin(Margin::same(GAP_S as i8))
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                if module_row(ui, m, Some(why)) {
+                                    put = Some(m);
+                                }
+                            });
+                        ui.add_space(GAP_XS);
+                    }
+                }
                 ui.add_space(GAP_M);
                 egui::ScrollArea::vertical()
                     .id_salt("modules-list")
@@ -288,10 +311,26 @@ impl EditorUi {
 /// Строка модуля: значок, название, что делает, «Поставить». `true` — нажали.
 fn module_row(ui: &mut Ui, m: &Module, why: Option<&str>) -> bool {
     let mut put = false;
-    ui.horizontal(|ui| {
-        let (rect, _) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
+    // Под мышью превью оживает (Ил.11б): время с начала наведения.
+    let hover_id = ui.scope_id().with(("module-hover", m.title));
+    let since: Option<f64> = ui.data(|d| d.get_temp(hover_id));
+    let now = ui.input(|i| i.time);
+    let row = ui.horizontal(|ui| {
+        let (rect, _) = ui.allocate_exact_size(vec2(64.0, 40.0), Sense::hover());
         ui.painter().rect_filled(rect, RADIUS_S, HOVER);
-        crate::editor::icons::paint(ui.painter(), rect.center(), m.icon, ACCENT);
+        match super::module_look::node_of(m) {
+            Some(n) => {
+                let t = since.map_or(0.0, |s| (now - s).max(0.01));
+                super::module_look::preview(ui.painter(), rect, &n, t);
+            }
+            None => crate::editor::icons::paint(ui.painter(), rect.center(), m.icon, ACCENT),
+        }
+        crate::editor::icons::paint(
+            ui.painter(),
+            rect.left_top() + vec2(9.0, 9.0),
+            m.icon,
+            ACCENT.gamma_multiply(0.8),
+        );
         ui.vertical(|ui| {
             ui.label(RichText::new(m.title).strong().color(Color32::WHITE));
             ui.label(
@@ -304,6 +343,17 @@ fn module_row(ui: &mut Ui, m: &Module, why: Option<&str>) -> bool {
             put = ui.button("Поставить").clicked();
         });
     });
+    let hovered = row.response.contains_pointer();
+    match (hovered, since) {
+        (true, None) => {
+            ui.data_mut(|d| d.insert_temp(hover_id, now));
+        }
+        (false, Some(_)) => ui.data_mut(|d| d.remove::<f64>(hover_id)),
+        _ => {}
+    }
+    if hovered {
+        ui.ctx().request_repaint();
+    }
     put
 }
 
