@@ -180,6 +180,7 @@ fn function_cap(kind: &str) -> Option<&'static Cap> {
 pub fn kinds() -> Vec<String> {
     let mut out: Vec<String> = [
         "flow.if",
+        "flow.page",
         "set.me",
         "clear.me",
         "value.me",
@@ -253,6 +254,17 @@ pub fn spec(kind: &str) -> Option<NodeSpec> {
                 "Если",
                 vec![flow("in"), value("condition", Ty::Bool, false)],
                 vec![flow("then"), flow("else")],
+                false,
+                vec![],
+            ));
+        }
+        // Страницы-состояния (Ил.7): «Перейти на страницу N» — дальше у предмета
+        // работают правила страницы N (события с `page`).
+        "flow.page" => {
+            return Some(simple(
+                "На страницу",
+                vec![flow("in"), value("page", Ty::Number, false)],
+                vec![flow("next")],
                 false,
                 vec![],
             ));
@@ -385,6 +397,7 @@ pub fn pin_title<'a>(kind: &str, name: &'a str) -> &'a str {
     }
     match name {
         "condition" => "условие",
+        "page" => "страница",
         "value" => "значение",
         "a" => "что",
         "b" => "с чем",
@@ -930,6 +943,12 @@ impl Ctx<'_> {
                     out.line(depth, "end", Some(cur));
                     return;
                 }
+                "flow.page" => {
+                    let v = self
+                        .input(cur, &spec.ins[1], &mut seen)
+                        .unwrap_or_else(|| "1".to_owned());
+                    out.line(depth, &format!("me.page = {v}"), Some(cur));
+                }
                 "set.me" => {
                     let name = self.setting(cur, "name").unwrap_or_default();
                     if !name.is_empty() && !is_ident(&name) {
@@ -1089,6 +1108,15 @@ pub fn to_luau_traced(g: &Graph) -> Result<Luau, Vec<GraphError>> {
     luau_of(g, true)
 }
 
+/// Страница события (Ил.7): `page` в `args` — целое от 1; нет — событие всех страниц.
+fn page_of(ctx: &Ctx, id: u32) -> Result<Option<u32>, String> {
+    match ctx.nodes.get(&id).and_then(|(n, _)| n.args.get("page")) {
+        None => Ok(None),
+        Some(ArgValue::Number(p)) if *p >= 1.0 && p.fract() == 0.0 => Ok(Some(*p as u32)),
+        Some(_) => Err("страница — целое число от 1".to_owned()),
+    }
+}
+
 fn luau_of(g: &Graph, wires: bool) -> Result<Luau, Vec<GraphError>> {
     let mut ctx = Ctx {
         nodes: BTreeMap::new(),
@@ -1116,7 +1144,10 @@ fn luau_of(g: &Graph, wires: bool) -> Result<Luau, Vec<GraphError>> {
     for n in &g.nodes {
         let Some(s) = node_spec(n) else { continue };
         for key in n.args.keys() {
-            let known = s.settings.contains(&key.as_str())
+            // Страница события (Ил.7): у событий предмета.
+            let page = key == "page" && n.kind.starts_with("handlers.");
+            let known = page
+                || s.settings.contains(&key.as_str())
                 || s.ins
                     .iter()
                     .any(|p| p.name == *key && p.kind != PinKind::Flow);
@@ -1256,6 +1287,15 @@ fn luau_of(g: &Graph, wires: bool) -> Result<Luau, Vec<GraphError>> {
                 .get(id)
                 .and_then(|(n, _)| n.args.get("name").cloned());
             format!("{kind}:{}", name.map(|n| literal(&n)).unwrap_or_default())
+        } else if kind.starts_with("handlers.") {
+            // Одно событие на страницу (Ил.7): без страницы — одно на граф.
+            match page_of(&ctx, *id) {
+                Ok(p) => format!("{kind}:{}", p.map(|p| p.to_string()).unwrap_or_default()),
+                Err(e) => {
+                    ctx.err(Some(*id), e);
+                    kind.clone()
+                }
+            }
         } else {
             kind.clone()
         };
@@ -1277,11 +1317,12 @@ fn luau_of(g: &Graph, wires: bool) -> Result<Luau, Vec<GraphError>> {
     }
     // Движок требует update у поведения: без узла «Каждый шаг» — пустой. У скрипта
     // экрана его нет.
-    if !screen && !names.contains("handlers.update") {
+    if !screen && !events.iter().any(|(_, k)| k == "handlers.update") {
         out.line(0, "function update(me, hero, dt)", None);
         out.line(0, "end", None);
     }
-    for (id, kind) in events {
+    let mut done = BTreeSet::new();
+    for (id, kind) in events.clone() {
         if kind == "fn.start" {
             let name = ctx.setting(id, "name").unwrap_or_default();
             let f = ctx.functions.get(&name).cloned().unwrap_or_default();
@@ -1358,20 +1399,50 @@ fn luau_of(g: &Graph, wires: bool) -> Result<Luau, Vec<GraphError>> {
             out.line(0, "end)", Some(id));
             continue;
         }
+        if !done.insert(kind.clone()) {
+            continue;
+        }
         let name = kind.trim_start_matches("handlers.");
         let args = catalog::HANDLERS
             .iter()
             .find(|c| c.name == name)
             .map_or("(me)", |c| c.args);
+        // Все события этого вида: без страницы — первыми, дальше по страницам (Ил.7).
+        let mut same: Vec<(Option<u32>, u32)> = events
+            .iter()
+            .filter(|(_, k)| *k == kind)
+            .map(|(i, _)| (page_of(&ctx, *i).ok().flatten(), *i))
+            .collect();
+        same.sort();
         out.line(0, "", None);
         out.line(0, &format!("function {name}{args}"), Some(id));
-        ctx.handler = Some(id);
-        ctx.handler_hero = args
+        let me = args
             .trim_matches(['(', ')'])
             .split(',')
-            .any(|a| a.trim() == "hero");
-        let first = ctx.next.get(&(id, "next")).copied();
-        ctx.chain(first, 1, &mut out, &mut BTreeSet::new());
+            .next()
+            .map_or("me", str::trim)
+            .to_owned();
+        // Страница — как была в начале события: «На страницу» внутри не запускает
+        // сразу правила новой страницы.
+        if same.iter().any(|(p, _)| p.is_some()) {
+            out.line(1, &format!("local __page = {me}.page or 1"), Some(id));
+        }
+        for (page, id) in same {
+            ctx.handler = Some(id);
+            ctx.handler_hero = args
+                .trim_matches(['(', ')'])
+                .split(',')
+                .any(|a| a.trim() == "hero");
+            let first = ctx.next.get(&(id, "next")).copied();
+            match page {
+                None => ctx.chain(first, 1, &mut out, &mut BTreeSet::new()),
+                Some(p) => {
+                    out.line(1, &format!("if __page == {p} then"), Some(id));
+                    ctx.chain(first, 2, &mut out, &mut BTreeSet::new());
+                    out.line(1, "end", Some(id));
+                }
+            }
+        }
         ctx.handler = None;
         out.line(0, "end", Some(id));
     }
@@ -1516,6 +1587,71 @@ end
         // Показались через 0.5 с, спрятались ещё через 1 с.
         assert!((29..=31).contains(&shown[0].0), "{shown:?}");
         assert!((89..=91).contains(&shown[1].0), "{shown:?}");
+    }
+
+    /// Страницы-состояния (Ил.7): на первой странице касание показывает лампу и
+    /// переводит на вторую, на второй — прячет и возвращает на первую.
+    const PAGES: &str = r#"(
+    format: "reyvec-logic",
+    version: 1,
+    nodes: [
+        (id: 1, kind: "handlers.on_touch", args: {"page": 1.0}),
+        (id: 2, kind: "scene.show", args: {"предмет": "лампа"}),
+        (id: 3, kind: "flow.page", args: {"page": 2.0}),
+        (id: 4, kind: "handlers.on_touch", args: {"page": 2.0}),
+        (id: 5, kind: "scene.hide", args: {"предмет": "лампа"}),
+        (id: 6, kind: "flow.page", args: {"page": 1.0}),
+    ],
+    wires: [
+        (from: (1, "next"), to: (2, "in")),
+        (from: (2, "next"), to: (3, "in")),
+        (from: (4, "next"), to: (5, "in")),
+        (from: (5, "next"), to: (6, "in")),
+    ],
+)"#;
+
+    #[test]
+    fn pages_take_turns() {
+        use crate::{ActorIn, HeroIn, SceneCommand, ScriptEvent, Scripts, ViewItem, scene};
+        let l = to_luau(&parse(PAGES).unwrap()).unwrap();
+        assert_eq!(l.text.matches("function on_touch").count(), 1, "{}", l.text);
+        assert!(l.text.contains("if __page == 2 then"), "{}", l.text);
+        let mut s = Scripts::new();
+        scene::lock(s.view()).set_items(vec![ViewItem {
+            id: 7,
+            name: "лампа".into(),
+            ..ViewItem::default()
+        }]);
+        let id = s.load_text("pages.rlogic", &l.text);
+        let a = s.actor(id).unwrap();
+        let input = ActorIn {
+            alive: true,
+            ..ActorIn::default()
+        };
+        let hero = HeroIn::default();
+        s.run(&a, &input, &hero, 0.0);
+        let mut shown = Vec::new();
+        for _ in 0..3 {
+            s.event(&a, &ScriptEvent::Touch, &hero, 0.0);
+            s.run(&a, &input, &hero, 1.0 / 60.0);
+            for c in scene::lock(s.view()).take_commands() {
+                if let SceneCommand::Show { id: 7, shown: v } = c {
+                    shown.push(v);
+                }
+            }
+        }
+        assert!(s.errors().is_empty(), "{:?}", s.errors());
+        assert_eq!(shown, [true, false, true]);
+        // Одно событие на страницу; страница — целое от 1.
+        let twice = PAGES.replace(
+            r#"(id: 4, kind: "handlers.on_touch", args: {"page": 2.0})"#,
+            r#"(id: 4, kind: "handlers.on_touch", args: {"page": 1.0})"#,
+        );
+        let e = to_luau(&parse(&twice).unwrap()).unwrap_err();
+        assert!(e.iter().any(|e| e.text.contains("уже есть")), "{e:?}");
+        let bad = PAGES.replace(r#"{"page": 2.0})"#, r#"{"page": 0.5})"#);
+        let e = to_luau(&parse(&bad).unwrap()).unwrap_err();
+        assert!(e.iter().any(|e| e.text.contains("целое")), "{e:?}");
     }
 
     /// Враг ходит туда-сюда: у стены разворачивается (`value.math`), бежит с
