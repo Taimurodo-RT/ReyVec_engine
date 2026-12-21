@@ -179,6 +179,8 @@ pub(crate) enum Action {
     OpenScript(PathBuf),
     /// Открыть скрипт на месте текущей вкладки, если в ней нет правок (щелчок в дереве).
     OpenScriptHere(PathBuf),
+    /// Открыть поведение узлами сразу «Правилами» (Ил.6б): «Когда → Делай».
+    OpenScriptRules(PathBuf),
     /// Скрипт переименовали (`to`) или удалили (`None`) из дерева «Поведений»: вкладку
     /// открыть заново или закрыть, `note` — в консоль.
     ScriptMoved {
@@ -1379,6 +1381,15 @@ impl EditorUi {
 
     /// Щелчок в дереве «Поведений»: файл встаёт на место текущей вкладки, если в ней нет
     /// правок (как предпросмотр); иначе — новой вкладкой.
+    /// Открыть поведение узлами списком правил (Ил.6б).
+    pub(crate) fn show_script_rules(&mut self, path: &Path) {
+        self.show_script(path);
+        if let Some(c) = self.code.as_mut().filter(|c| c.path == path) {
+            c.rules = true;
+            c.brief = false;
+        }
+    }
+
     pub(crate) fn show_script_here(&mut self, path: &Path) {
         let open = self
             .code
