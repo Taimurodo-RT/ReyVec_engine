@@ -9,6 +9,7 @@
 pub(crate) mod level;
 pub(crate) mod modules;
 pub(crate) mod notes;
+pub(crate) mod record;
 pub(crate) mod shape;
 
 use super::*;
@@ -30,6 +31,8 @@ pub(crate) struct World {
     /// «Логика»: в иерархии только предметы с логикой (ЛК.3).
     pub(in crate::editor::ui) only_logic: bool,
     /// Открыто окно модулей «Что добавим в уровень?» (Ил.11а).
+    /// Идёт запись пути мышью (Ил.8).
+    pub(in crate::editor::ui) recording: Option<record::Rec>,
     /// Пары «Соединить?», от которых отказались (Ил.12): откуда, куда.
     pub(in crate::editor::ui) pair_skip: Vec<(Vec<usize>, Vec<usize>)>,
     pub(in crate::editor::ui) modules_open: bool,
@@ -87,6 +90,7 @@ impl World {
             locked: HashSet::new(),
             search: String::new(),
             only_logic: false,
+            recording: None,
             pair_skip: Vec::new(),
             modules_open: false,
             renaming: None,

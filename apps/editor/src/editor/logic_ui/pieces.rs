@@ -247,6 +247,8 @@ struct Form<'a> {
     /// Уровни проекта и предметы уровня, куда ведёт выход (для «Выхода»).
     levels: &'a Levels,
     actions: &'a mut Vec<Action>,
+    /// Путь предмета в сцене (для «Записать мышью»).
+    node_path: Option<Vec<usize>>,
     /// Новый текст поля и готова ли правка.
     out: Option<(String, bool)>,
 }
@@ -324,6 +326,7 @@ pub(crate) fn pieces_cards(
             dialogs,
             levels,
             actions: &mut *actions,
+            node_path: Some(path.to_vec()),
             out: None,
         };
         let mut remove = false;
@@ -481,16 +484,28 @@ fn piece_fields(ui: &mut Ui, piece: Piece, node: &NodeDesc, f: &mut Form) {
                 ui.end_row();
             }
             prop(ui, "");
-            if ui
-                .add_enabled(f.editing, crate::editor::widgets::mini("+ точка"))
-                .on_hover_text("Ещё точка на метр правее последней")
-                .clicked()
-            {
-                let mut n = p.clone();
-                let last = n.points.last().copied().unwrap_or_default();
-                n.points.push((last.0 + 1.0, last.1));
-                f.set(path_text(&n), true);
-            }
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(f.editing, crate::editor::widgets::mini("+ точка"))
+                    .on_hover_text("Ещё точка на метр правее последней")
+                    .clicked()
+                {
+                    let mut n = p.clone();
+                    let last = n.points.last().copied().unwrap_or_default();
+                    n.points.push((last.0 + 1.0, last.1));
+                    f.set(path_text(&n), true);
+                }
+                if ui
+                    .add_enabled(f.editing, crate::editor::widgets::mini("Записать мышью"))
+                    .on_hover_text(
+                        "Провести предмет мышью в сцене: точки и скорость возьмутся из записи",
+                    )
+                    .clicked()
+                    && let Some(at) = f.node_path.clone()
+                {
+                    f.actions.push(Action::RecordPath(at));
+                }
+            });
             ui.end_row();
             prop(ui, "Скорость");
             if let Some((speed, c)) = f.number(ui, p.speed, 0.01, 0.01, " м/с") {

@@ -1403,6 +1403,7 @@ impl Editor {
             Action::OpenScript(path) => self.ui.show_script(&path),
             Action::OpenScriptHere(path) => self.ui.show_script_here(&path),
             Action::OpenScriptRules(path) => self.ui.show_script_rules(&path),
+            Action::RecordPath(path) => self.ui.start_record(path),
             Action::ScriptMoved { from, to, note } => {
                 self.ui.script_moved(&from, to.as_deref(), note);
             }

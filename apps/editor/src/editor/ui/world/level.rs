@@ -1083,7 +1083,8 @@ impl EditorUi {
                 self.world.selected.as_ref().and_then(|path| {
                     Some((geom::find(&all, path)?, outline::node_at(file, path)?))
                 });
-            if let Some((p, node)) = sel {
+            let recording = editing && self.world.recording.is_some();
+            if let Some((p, node)) = sel.filter(|_| !recording) {
                 self.world.vp.selection(&painter, &view, p);
                 viewport::label(&painter, &view, p, file);
                 let locked = covered(&p.path, &self.world.locked) || covered(&p.path, info.hidden);
@@ -1138,6 +1139,11 @@ impl EditorUi {
                     Some(arrange::BarPick::Group) => self.actions.push(Action::Group(chosen)),
                     None => {}
                 }
+            }
+            // Запись пути мышью (Ил.8).
+            if recording {
+                busy = true;
+                self.record_view(ui, &painter, &response, view, rect, &all, file);
             }
             // Линейка: тянут мышью — длина и угол; остаётся, пока выбрана линейка.
             if self.world.vp.tool == viewport::Tool::Measure {
@@ -1603,5 +1609,102 @@ impl EditorUi {
                 });
             });
         });
+    }
+}
+
+impl EditorUi {
+    /// Запись пути мышью (Ил.8): подсказка сверху, след мыши; отпустили — путь готов.
+    #[allow(clippy::too_many_arguments)]
+    fn record_view(
+        &mut self,
+        ui: &mut Ui,
+        painter: &egui::Painter,
+        response: &egui::Response,
+        view: View,
+        rect: Rect,
+        all: &[geom::Placed],
+        file: &SceneFile,
+    ) {
+        let Some(rec) = self.world.recording.as_mut() else {
+            return;
+        };
+        let Some(me) = geom::find(all, &rec.path) else {
+            self.world.recording = None;
+            return;
+        };
+        let now = ui.input(|i| i.time);
+        if response.drag_started_by(egui::PointerButton::Primary) {
+            rec.to_parent = me.parent.inverse().unwrap_or(geom::Xform::IDENTITY);
+            rec.samples.clear();
+            // Запись начинается с места предмета: путь — сдвиги от него.
+            let start = outline::node_at(file, &rec.path).map(|n| [n.at.0, n.at.1]);
+            if let Some(at) = start {
+                rec.samples.push((at, now));
+            }
+        }
+        if response.dragged_by(egui::PointerButton::Primary)
+            && let Some(m) = response.interact_pointer_pos()
+            && let Some(&(first, _)) = rec.samples.first()
+        {
+            let local = rec.to_parent.apply(view.to_scene(m));
+            // Первая точка — сам предмет; дальше мышь ведёт его со сдвигом от касания.
+            if rec.samples.len() == 1 {
+                rec.samples.push((first, now));
+                rec.samples[0].0 = [first[0] - local[0], first[1] - local[1]];
+            }
+            let grab = rec.samples[0].0;
+            rec.samples
+                .push(([local[0] + grab[0], local[1] + grab[1]], now));
+        }
+        // След: точки в сцене.
+        let parent = me.parent;
+        let trail: Vec<egui::Pos2> = rec
+            .samples
+            .iter()
+            .skip(1)
+            .map(|(p, _)| view.to_ui(parent.apply(*p)))
+            .collect();
+        if trail.len() > 1 {
+            painter.add(egui::Shape::line(trail, Stroke::new(2.0, WARN)));
+        }
+        let hint = "Запись пути: ведите предмет мышью с зажатой кнопкой. Отпустите — путь \
+                    готов. Esc — отмена";
+        egui::Area::new(ui.scope_id().with("record-hint"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(egui::pos2(rect.center().x, rect.top() + GAP_M))
+            .pivot(Align2::CENTER_TOP)
+            .show(ui.ctx(), |ui| {
+                Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.label(RichText::new(hint).color(WARN));
+                });
+            });
+        ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
+        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.world.recording = None;
+            return;
+        }
+        if response.drag_stopped_by(egui::PointerButton::Primary) {
+            let rec = self.world.recording.take().expect("запись идёт");
+            let was = outline::node_at(file, &rec.path).and_then(|n| n.path.clone());
+            let samples: Vec<([f64; 2], f64)> = rec.samples.into_iter().skip(1).collect();
+            match super::record::path_of(&samples, was.as_ref()) {
+                Some(p) => self.actions.push(Action::Edit {
+                    edit: Edit {
+                        path: rec.path,
+                        change: Change::Field {
+                            field: "path",
+                            value: Some(crate::editor::logic_ui::pieces::path_text(&p)),
+                        },
+                    },
+                    commit: true,
+                }),
+                None => {
+                    self.world.recording = Some(world::record::Rec {
+                        samples: Vec::new(),
+                        ..rec
+                    });
+                }
+            }
+        }
     }
 }
