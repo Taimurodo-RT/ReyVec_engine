@@ -584,6 +584,10 @@ pub(crate) struct NodeGraph {
     own_names: BTreeMap<u32, String>,
     /// Почему не вышло «Сделать узлом»: строка в полосе над холстом.
     own_note: Option<String>,
+    /// Бегущий сигнал (Ил.3): номер узла → когда вспыхнуть (время `egui`, секунды).
+    lit: BTreeMap<u32, f64>,
+    /// Время текущего кадра `egui`, секунды: от него гаснут вспышки.
+    now: f64,
 }
 
 /// Узел и текст из ошибки движка `…имя_файла, узел N «Название»: текст`.
@@ -696,6 +700,8 @@ impl NodeGraph {
             sight: None,
             own_names: BTreeMap::new(),
             own_note: None,
+            lit: BTreeMap::new(),
+            now: 0.0,
         };
         me.own_names = me.own_starts();
         me.respec_nodes();
@@ -800,6 +806,18 @@ impl NodeGraph {
     }
 
     /// Ошибки скриптов из идущей игры; про файл `file` — на свои узлы.
+    /// Узлы сработали (Ил.3), по порядку: вспыхивают друг за другом, сигнал «бежит».
+    pub(crate) fn light(&mut self, nodes: &[u32], now: f64) {
+        for (k, n) in nodes.iter().enumerate() {
+            self.lit.insert(*n, node_canvas::lit_at(now, k));
+        }
+    }
+
+    /// Насколько светится узел сейчас (Ил.3).
+    fn lit_amount(&self, node: u32) -> f32 {
+        node_canvas::lit_amount(self.lit.get(&node).copied(), self.now)
+    }
+
     pub(crate) fn set_game_errors(&mut self, file: &str, errors: &[String]) {
         self.game = errors
             .iter()
@@ -1248,6 +1266,12 @@ impl NodeGraph {
         let empty_click = self.mouse_press(ui, viewport, real);
         let mut snarl = std::mem::take(&mut self.snarl);
         self.zoom_keys(ui);
+        self.now = ui.input(|i| i.time);
+        let now = self.now;
+        self.lit.retain(|_, at| *at > now - node_canvas::LIT_SECS);
+        if !self.lit.is_empty() {
+            ui.ctx().request_repaint();
+        }
         let mut v = Viewer {
             g: self,
             viewport,
@@ -2370,7 +2394,8 @@ impl SnarlViewer<LNode> for Viewer<'_> {
             std::mem::swap(&mut self.g.snarl, snarl);
             self.dirty = true;
         }
-        node_canvas::pin(pin_kind(p.kind))
+        let lit = self.g.lit_amount(snarl[pin.id.node].id);
+        node_canvas::pin(pin_kind(p.kind)).lit(lit)
     }
 
     fn show_output(
@@ -2419,7 +2444,8 @@ impl SnarlViewer<LNode> for Viewer<'_> {
         } else if !label.is_empty() {
             node_canvas::pin_label(ui, label);
         }
-        node_canvas::pin(pin_kind(p.kind))
+        let lit = self.g.lit_amount(node.id);
+        node_canvas::pin(pin_kind(p.kind)).lit(lit)
     }
 
     fn has_footer(&mut self, n: &LNode) -> bool {
@@ -2472,6 +2498,7 @@ impl SnarlViewer<LNode> for Viewer<'_> {
             let n = &snarl[node];
             node_canvas::far_tile(ui.painter(), rect, color(n), &title(n), scale);
         }
+        node_canvas::lit_glow(ui.painter(), rect, self.g.lit_amount(snarl[node].id));
         if self.g.chosen.contains(&node) {
             ui.painter().rect_stroke(
                 rect.expand(3.0),
@@ -3399,6 +3426,22 @@ mod tests {
 
     /// Под названием узла — его главная настройка; длинная обрезается многоточием,
     /// пустая не показывается.
+    #[test]
+    fn fired_nodes_light_one_after_another() {
+        let mut g = NodeGraph::parse(TRAP).unwrap();
+        g.now = 10.0;
+        g.light(&[1, 2], 10.0);
+        assert_eq!(g.lit_amount(1), 1.0);
+        // Второй вспыхнет чуть позже: сигнал бежит от первого к нему.
+        assert_eq!(g.lit_amount(2), 0.0);
+        g.now = 10.0 + node_canvas::LIT_STEP;
+        assert_eq!(g.lit_amount(2), 1.0);
+        assert!(g.lit_amount(1) < 1.0);
+        assert_eq!(g.lit_amount(3), 0.0);
+        g.now = 10.0 + node_canvas::LIT_SECS + 1.0;
+        assert_eq!(g.lit_amount(1), 0.0);
+    }
+
     #[test]
     fn subtitle_shows_the_main_setting() {
         let mut open = LNode::new(0, "ui.on_open").unwrap();

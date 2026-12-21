@@ -390,6 +390,11 @@ pub(super) fn react(
 }
 
 impl UiScreens {
+    /// Сработавшие узлы скрипта экрана с прошлого раза (Ил.3).
+    pub(crate) fn take_node_hits(&mut self) -> Vec<reyvec_script::NodeHit> {
+        std::mem::take(&mut self.node_hits)
+    }
+
     /// Идёт «Симуляция» экрана (И.11к).
     pub(crate) fn live(&self) -> bool {
         self.live.is_some()
@@ -436,6 +441,8 @@ impl UiScreens {
                 .as_deref()
                 .and_then(|root| reyvec_screen::ScreenLogic::new(screen, root))
                 .map(|l| {
+                    // След узлов: поведение узлами покажет, какие узлы сработали (Ил.3).
+                    let l = l.with_node_trace();
                     self.said
                         .push((TEXT_DIM, format!("скрипт экрана: {}", l.path())));
                     (l, Vec::new())
@@ -624,6 +631,7 @@ impl UiScreens {
             let dt = f64::from(ui.input(|i| i.stable_dt));
             let commands = logic.step(screen, dt);
             self.said.extend(host_said(screen, commands));
+            self.node_hits.extend(logic.take_node_hits());
             for e in logic.errors() {
                 if !said_errors.contains(&e) {
                     self.said.push((BAD, format!("скрипт экрана: {e}")));

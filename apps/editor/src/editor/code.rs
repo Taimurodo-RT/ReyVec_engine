@@ -257,6 +257,21 @@ impl CodeEditor {
         egui::Id::unique(("code-text", self.path.clone()))
     }
 
+    /// Сработавшие узлы (Ил.3): у поведения узлами те, что из этого файла, вспыхивают.
+    pub(crate) fn light_nodes(&mut self, hits: &[reyvec_script::NodeHit], now: f64) {
+        let name = pf::file_name(&self.path);
+        if let Some(g) = self.nodes.as_mut() {
+            let mine: Vec<u32> = hits
+                .iter()
+                .filter(|h| h.file == name)
+                .map(|h| h.node)
+                .collect();
+            if !mine.is_empty() {
+                g.light(&mine, now);
+            }
+        }
+    }
+
     /// Ошибки скриптов из идущей игры: у поведения узлами те, что про этот файл, встают
     /// на свои узлы.
     pub(crate) fn set_game_errors(&mut self, errors: &[String]) {
