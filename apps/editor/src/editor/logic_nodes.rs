@@ -8,7 +8,7 @@
 //! тогда в списке только узлы, к которым этот провод подходит, и провод сразу
 //! подключается. Значение точки без провода пишется прямо в карточке.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use egui::emath::TSTransform;
 use egui::{Color32, Frame, Pos2, Rect, RichText, Ui, pos2};
@@ -586,6 +586,10 @@ pub(crate) struct NodeGraph {
     own_note: Option<String>,
     /// Бегущий сигнал (Ил.3): номер узла → когда вспыхнуть (время `egui`, секунды).
     lit: BTreeMap<u32, f64>,
+    /// Узлы, у которых открыты и лишние точки (Ил.2б): «+ ещё» в подвале.
+    more_open: BTreeSet<u32>,
+    /// Входы с проводом (номер узла, номер входа) — считаются перед кадром холста.
+    wired_in: BTreeSet<(u32, usize)>,
     /// Время текущего кадра `egui`, секунды: от него гаснут вспышки.
     now: f64,
 }
@@ -701,6 +705,8 @@ impl NodeGraph {
             own_names: BTreeMap::new(),
             own_note: None,
             lit: BTreeMap::new(),
+            more_open: BTreeSet::new(),
+            wired_in: BTreeSet::new(),
             now: 0.0,
         };
         me.own_names = me.own_starts();
@@ -1397,6 +1403,33 @@ impl NodeGraph {
     }
 
     /// Нарисовать холст. `true` — граф поменяли (текст файла другой).
+    /// Сколько последних входов узла лишние (Ил.2б): необязательные, без провода, без
+    /// значения. Они идут в конце, поэтому прячутся с хвоста — номера входов не сдвигаются.
+    fn extra_inputs(&self, n: &LNode) -> usize {
+        n.spec
+            .ins
+            .iter()
+            .enumerate()
+            .rev()
+            .take_while(|(i, p)| {
+                p.optional
+                    && matches!(p.kind, GPin::Value(_))
+                    && !n.args.contains_key(&p.name)
+                    && !n.folded.contains_key(&p.name)
+                    && !self.wired_in.contains(&(n.id, *i))
+            })
+            .count()
+    }
+
+    /// Сколько входов спрятано сейчас: лишние, если «+ ещё» не открыт.
+    fn hidden_inputs(&self, n: &LNode) -> usize {
+        if self.more_open.contains(&n.id) {
+            0
+        } else {
+            self.extra_inputs(n)
+        }
+    }
+
     pub(crate) fn draw(&mut self, ui: &mut Ui) -> bool {
         let before = self.text();
         let picked = self.picked(ui.ctx());
@@ -1414,6 +1447,11 @@ impl NodeGraph {
         // средняя — двигать холст (это холст snarl умеет сам).
         let real = ui.input(|i| i.modifiers);
         let empty_click = self.mouse_press(ui, viewport, real);
+        self.wired_in = self
+            .snarl
+            .wires()
+            .map(|(_, i)| (self.snarl[i.node].id, i.input))
+            .collect();
         let mut snarl = std::mem::take(&mut self.snarl);
         self.zoom_keys(ui);
         self.now = ui.input(|i| i.time);
@@ -2486,7 +2524,7 @@ impl SnarlViewer<LNode> for Viewer<'_> {
     }
 
     fn inputs(&mut self, n: &LNode) -> usize {
-        n.spec.ins.len()
+        n.spec.ins.len() - self.g.hidden_inputs(n)
     }
 
     fn outputs(&mut self, n: &LNode) -> usize {
@@ -2618,7 +2656,7 @@ impl SnarlViewer<LNode> for Viewer<'_> {
 
     fn has_footer(&mut self, n: &LNode) -> bool {
         let settings = n.base().has_header() && !n.spec.settings.is_empty();
-        settings || !self.g.errors_of_node(n).is_empty()
+        settings || !self.g.errors_of_node(n).is_empty() || self.g.extra_inputs(n) > 0
     }
 
     fn show_footer(
@@ -2633,9 +2671,30 @@ impl SnarlViewer<LNode> for Viewer<'_> {
         let own = self.g.own_names();
         let sight = self.g.sight.clone();
         let errors = self.g.errors_of_node(&snarl[node]);
+        let hidden = self.g.hidden_inputs(&snarl[node]);
+        let extra = self.g.extra_inputs(&snarl[node]);
         let n = &mut snarl[node];
         let mut dirty = false;
+        let mut flip = false;
         ui.vertical(|ui| {
+            if extra > 0 {
+                let names: Vec<String> = n.spec.ins[n.spec.ins.len() - hidden..]
+                    .iter()
+                    .map(|p| graph::pin_title(&n.kind, &p.name).to_owned())
+                    .collect();
+                let text = if hidden > 0 {
+                    format!("+ ещё: {}", names.join(", "))
+                } else {
+                    "− спрятать лишнее".to_owned()
+                };
+                flip = ui
+                    .add(
+                        egui::Label::new(RichText::new(text).size(12.0).color(TEXT_DIM))
+                            .sense(egui::Sense::click()),
+                    )
+                    .on_hover_text("Необязательные точки: можно оставить пустыми")
+                    .clicked();
+            }
             let settings = if n.base().has_header() {
                 n.spec.settings.clone()
             } else {
@@ -2651,6 +2710,9 @@ impl SnarlViewer<LNode> for Viewer<'_> {
                 ui.label(RichText::new(e).size(12.0).color(BAD));
             }
         });
+        if flip && !self.g.more_open.remove(&n.id) {
+            self.g.more_open.insert(n.id);
+        }
         self.dirty |= dirty;
     }
 
@@ -3608,6 +3670,24 @@ mod tests {
         assert_eq!(g.lit_amount(3), 0.0);
         g.now = 10.0 + node_canvas::LIT_SECS + 1.0;
         assert_eq!(g.lit_amount(1), 0.0);
+    }
+
+    /// Необязательный «урон» выстрела прячется в «+ ещё», пока он пуст и без провода.
+    #[test]
+    fn empty_optional_inputs_hide_until_asked() {
+        let mut g = NodeGraph::parse(TRAP).unwrap();
+        let mut n = LNode::new(77, "scene.shoot").expect("узел «Выстрелить»");
+        let all = n.spec.ins.len();
+        assert_eq!(g.extra_inputs(&n), 1);
+        assert_eq!(g.hidden_inputs(&n), 1);
+        g.more_open.insert(77);
+        assert_eq!(g.hidden_inputs(&n), 0, "«+ ещё» открыт — видно всё");
+        g.more_open.clear();
+        g.wired_in.insert((77, all - 1));
+        assert_eq!(g.extra_inputs(&n), 0, "с проводом — не лишний");
+        g.wired_in.clear();
+        n.args.insert("урон".into(), ArgValue::Number(2.0));
+        assert_eq!(g.extra_inputs(&n), 0, "со значением — не лишний");
     }
 
     #[test]
