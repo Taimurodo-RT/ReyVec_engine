@@ -5878,10 +5878,16 @@ fn first_text(el: &Element) -> Option<String> {
 /// Текст ошибки чтения. Для пути с полки движка (`engine:/…`) называет и место на диске:
 /// по самому пути не видно, где движок искал файл.
 fn read_error(written: &str, on_disk: &Path, e: &std::io::Error) -> String {
-    if reyvec_files::is_engine(written) {
-        format!("{e} (искал в {})", on_disk.display())
+    // Самое частое — словами: Windows ответила бы по-английски.
+    let why = if e.kind() == std::io::ErrorKind::NotFound {
+        "такого файла нет".to_owned()
     } else {
         e.to_string()
+    };
+    if reyvec_files::is_engine(written) {
+        format!("{why} (искал в {})", on_disk.display())
+    } else {
+        why
     }
 }
 
@@ -7717,6 +7723,21 @@ mod tests {
         ui.pointer_down();
         assert_eq!(ui.draw(view).quads.len(), base, "нажали");
         assert!(UiScreen::parse("screen A { Text(\"x\").tip(1) }").is_err());
+    }
+
+    /// Нет файла темы: ошибка по-русски, а не словами Windows.
+    #[test]
+    fn missing_theme_is_told_in_russian() {
+        let dir = std::env::temp_dir().join(format!("reyvec-no-theme-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = "head { theme(\"themes/les\") }\nscreen A { Text(\"а\") }";
+        let e = UiScreen::load_text(&dir, "a.rui", src)
+            .err()
+            .expect("темы нет")
+            .to_string();
+        assert!(e.contains("такого файла нет"), "{e}");
+        assert!(!e.contains("os error"), "{e}");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// Вз.3: `.hotkey(действие)` — клавиша действия нажимает верхний видимый блок;

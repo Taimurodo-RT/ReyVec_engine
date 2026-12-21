@@ -182,6 +182,8 @@ impl UiScreens {
         crate::editor::widgets::combo("ui-create-source")
             .width(width)
             .selected_text(shown)
+            // Все готовые экраны сразу: под сгибом списка последние не видны.
+            .height(400.0)
             .show_ui(ui, |ui| {
                 if ui
                     .selectable_label(chosen.is_none(), "Новый")
@@ -323,9 +325,9 @@ mod tests {
     fn layers_screen_opens_its_bag_window() {
         let src = include_str!("templates/layers.rui");
         let mut s = reyvec_ui::UiScreen::parse(src).unwrap();
-        // Данные игры, как в примере редактора: без них полоска здоровья не считается.
-        s.set_number("game.hero.hp", 3.0);
-        s.set_number("game.hero.hp_max", 5.0);
+        // Данные игры — пример редактора: с ним экран живёт и в «Симуляции».
+        let found = super::super::sample::find(src);
+        super::super::sample::Sample::default().apply(&found, &mut s, true);
         let view = [1920.0, 1080.0];
         let center = |s: &mut reyvec_ui::UiScreen, name: &str| {
             let t = s
