@@ -544,6 +544,8 @@ struct Ctx<'a> {
     functions: BTreeMap<String, String>,
     /// Граф — скрипт экрана: формула и шаблон читают данные экрана по имени (Вт.11).
     screen: bool,
+    /// След значений (Ил.3б): значение по проводу идёт через `__w(узел, вход, значение)`.
+    wires: bool,
 }
 
 /// Путь данных экрана: слова латиницей через точку (`shown`, `player.hp`).
@@ -598,7 +600,14 @@ impl Ctx<'_> {
     /// Выражение Luau для входа `pin` узла `id`: провод или значение в `args`.
     fn input(&mut self, id: u32, pin: &Pin, seen: &mut BTreeSet<u32>) -> Option<String> {
         if let Some(&(from, out)) = self.into.get(&(id, pin.name.as_str())) {
-            return self.expr(from, out, seen);
+            let e = self.expr(from, out, seen)?;
+            if self.wires {
+                return Some(format!(
+                    "__w({id}, {}, {e})",
+                    literal(&ArgValue::Text(pin.name.clone()))
+                ));
+            }
+            return Some(e);
         }
         let given = self
             .nodes
@@ -1071,6 +1080,16 @@ fn param_line(p: &GraphParam) -> String {
 
 /// Перевести граф в Luau. Ошибки — все сразу списком.
 pub fn to_luau(g: &Graph) -> Result<Luau, Vec<GraphError>> {
+    luau_of(g, false)
+}
+
+/// Как [`to_luau`], но значения по проводам идут через `__w(узел, вход, значение)` —
+/// для следа значений (Ил.3б). Помощника `__w` ставит [`crate::trace`].
+pub fn to_luau_traced(g: &Graph) -> Result<Luau, Vec<GraphError>> {
+    luau_of(g, true)
+}
+
+fn luau_of(g: &Graph, wires: bool) -> Result<Luau, Vec<GraphError>> {
     let mut ctx = Ctx {
         nodes: BTreeMap::new(),
         into: BTreeMap::new(),
@@ -1082,6 +1101,7 @@ pub fn to_luau(g: &Graph) -> Result<Luau, Vec<GraphError>> {
         helpers: BTreeSet::new(),
         functions: BTreeMap::new(),
         screen: false,
+        wires,
     };
     for n in &g.nodes {
         match node_spec(n) {

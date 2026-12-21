@@ -11,11 +11,38 @@ use super::*;
 /// Сколько срабатываний держать до того, как их заберут: дальше старые выбрасываются.
 const KEEP: usize = 512;
 
-/// Узел, который сработал: файл (имя, как в ошибках) и номер узла в нём.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Узел, который сработал: файл (имя, как в ошибках) и номер узла в нём. С `wire` —
+/// значение, пришедшее по проводу во вход узла (Ил.3б): имя входа и значение словами.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NodeHit {
     pub file: String,
     pub node: u32,
+    pub wire: Option<(String, String)>,
+}
+
+/// Значение Luau словами для плашки на проводе: коротко, как его поймёт человек.
+fn shown(v: &mlua::Value) -> String {
+    let text = match v {
+        mlua::Value::Nil => "пусто".to_owned(),
+        mlua::Value::Boolean(b) => if *b { "да" } else { "нет" }.to_owned(),
+        mlua::Value::Integer(i) => i.to_string(),
+        mlua::Value::Number(n) => {
+            let r = (n * 1000.0).round() / 1000.0;
+            if r == r.trunc() && r.abs() < 1e15 {
+                format!("{}", r as i64)
+            } else {
+                format!("{r}")
+            }
+        }
+        mlua::Value::String(s) => format!("«{}»", s.to_string_lossy()),
+        mlua::Value::Table(t) => format!("список ({})", t.raw_len()),
+        other => other.type_name().to_owned(),
+    };
+    if text.chars().count() > 24 {
+        format!("{}…", text.chars().take(23).collect::<String>())
+    } else {
+        text
+    }
 }
 
 /// Общий список срабатываний: его пополняет `__node_hit`, забирает редактор.
@@ -24,14 +51,17 @@ pub(crate) type Hits = Arc<std::sync::Mutex<std::collections::VecDeque<NodeHit>>
 /// Ставит `__node_hit(файл, узел)` в глобальные имена Luau.
 pub(crate) fn install(lua: &Lua, hits: &Hits) -> mlua::Result<()> {
     let hits = Arc::clone(hits);
-    let f = lua.create_function(move |_, (file, node): (String, u32)| {
-        let mut h = hits.lock().unwrap_or_else(|e| e.into_inner());
-        if h.len() >= KEEP {
-            h.pop_front();
-        }
-        h.push_back(NodeHit { file, node });
-        Ok(())
-    })?;
+    let f = lua.create_function(
+        move |_, (file, node, pin, value): (String, u32, Option<String>, mlua::Value)| {
+            let mut h = hits.lock().unwrap_or_else(|e| e.into_inner());
+            if h.len() >= KEEP {
+                h.pop_front();
+            }
+            let wire = pin.map(|p| (p, shown(&value)));
+            h.push_back(NodeHit { file, node, wire });
+            Ok(())
+        },
+    )?;
     lua.globals().raw_set("__node_hit", f)
 }
 
@@ -45,9 +75,10 @@ pub(crate) fn traced(file: &str, lines: &[Option<u32>], text: &str) -> String {
     for (i, line) in text.lines().enumerate() {
         if i == 0 {
             // Помощник — на первой строке, чтобы номера строк не сдвинулись.
+            let f = lua_string(file);
             out.push_str(&format!(
-                "local function __h(n) __node_hit({}, n) end ",
-                lua_string(file)
+                "local function __h(n) __node_hit({f}, n) end \
+                 local function __w(n, p, v) __node_hit({f}, n, p, v) return v end "
             ));
         }
         let node = lines.get(i).copied().flatten();
@@ -143,8 +174,10 @@ mod tests {
         let got: Vec<&str> = t.lines().collect();
         assert_eq!(got.len(), 8, "{t}");
         assert!(
-            got[0].starts_with("local function __h(n) __node_hit(\"calc.rlogic\", n) end -- шапка")
+            got[0].starts_with("local function __h(n) __node_hit(\"calc.rlogic\", n) end "),
+            "{t}"
         );
+        assert!(got[0].ends_with(" return v end -- шапка"), "{t}");
         assert_eq!(got[1], "ui.on_click(\"key\", function(row) __h(10)");
         assert_eq!(got[2], "    __h(16); if a then");
         assert_eq!(got[3], "        __h(17); b = 1");
@@ -180,14 +213,33 @@ mod tests {
             row,
             value: None,
         };
+        let nodes = |h: &[NodeHit]| -> Vec<u32> {
+            h.iter()
+                .filter(|h| h.wire.is_none())
+                .map(|h| h.node)
+                .collect()
+        };
         s.screen_event(&a, &call("open", "Main", None), 0.0);
-        let opened: Vec<u32> = s.take_node_hits().iter().map(|h| h.node).collect();
-        assert_eq!(opened, [1, 2, 4, 5, 6, 7], "{opened:?}");
+        let opened = s.take_node_hits();
+        assert_eq!(nodes(&opened), [1, 2, 4, 5, 6, 7], "{opened:?}");
+        // Значения по проводам (Ил.3б): список клавиш пришёл в «Записать в экран».
+        let wires: Vec<(u32, String, String)> = opened
+            .iter()
+            .filter_map(|h| h.wire.clone().map(|(p, v)| (h.node, p, v)))
+            .collect();
+        assert!(
+            wires.iter().any(|(_, _, v)| v == "список (16)"),
+            "{wires:?}"
+        );
         s.screen_event(&a, &call("click", "key", Some(1)), 0.0);
         let hits = s.take_node_hits();
         assert!(hits.iter().all(|h| h.file == "calculator.rlogic"));
-        let nodes: Vec<u32> = hits.iter().map(|h| h.node).collect();
-        assert_eq!(nodes, [10, 16, 17, 22], "{nodes:?}");
+        assert_eq!(nodes(&hits), [10, 16, 17, 22], "{hits:?}");
+        assert!(
+            hits.iter()
+                .any(|h| h.wire.as_ref().is_some_and(|(_, v)| v == "«8»")),
+            "строка 1 — вторая клавиша, «8»: {hits:?}"
+        );
         // След выключен: узлы больше не сообщают о себе.
         s.set_node_trace(false);
         s.screen_event(&a, &call("click", "key", Some(1)), 0.0);
