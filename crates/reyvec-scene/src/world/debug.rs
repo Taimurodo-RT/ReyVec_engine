@@ -14,6 +14,9 @@ use reyvec_game::debug_view::{DebugKind, DebugLines, Line2};
 /// Длина стрелки касания, единиц сцены (герой ростом около 0,28).
 const CONTACT_LEN: f32 = 0.06;
 
+/// Сколько последних срабатываний узлов держит показ (Ил.3).
+const NODE_LOG: usize = 256;
+
 /// Провод светится столько шагов логики после сигнала (секунда).
 const WIRE_FLASH_STEPS: u64 = 60;
 
@@ -27,6 +30,9 @@ pub struct SceneDebug {
     pub step: u64,
     /// Журнал игры (ЛК.7): последние сигналы, от старых к новым (не больше 64).
     pub signals: Vec<SignalNote>,
+    /// Бегущий сигнал (Ил.3): последние сработавшие узлы поведений `.rlogic` с шагом
+    /// логики, от старых к новым. Пока показ включён, скрипты узлов собраны со следом.
+    pub nodes: Vec<(u64, reyvec_script::NodeHit)>,
 }
 
 /// Строка журнала игры: кто, на каком шаге и какой сигнал подал, и какие провода этот
@@ -203,12 +209,34 @@ impl SceneWorld {
             }
         }
         let signals = self.signal_notes();
+        let nodes = self.node_notes(step);
         SceneDebug {
             lines,
             labels,
             step,
             signals,
+            nodes,
         }
+    }
+
+    /// След узлов (Ил.3): скрипты узлов сообщают, какие узлы сработали. Включается
+    /// вместе с отладочным показом; переключение пересобирает файлы `.rlogic`.
+    pub fn set_node_trace(&mut self, on: bool) {
+        let mut res = self.world.resource_mut::<ScriptRes>();
+        if res.scripts.node_trace() != on {
+            res.scripts.set_node_trace(on);
+            res.node_log.clear();
+        }
+    }
+
+    /// Свежие срабатывания узлов — в общий список с шагом `step`; весь список.
+    fn node_notes(&mut self, step: u64) -> Vec<(u64, reyvec_script::NodeHit)> {
+        let mut res = self.world.resource_mut::<ScriptRes>();
+        let fresh = res.scripts.take_node_hits();
+        res.node_log.extend(fresh.into_iter().map(|h| (step, h)));
+        let extra = res.node_log.len().saturating_sub(NODE_LOG);
+        res.node_log.drain(..extra);
+        res.node_log.iter().cloned().collect()
     }
 
     /// Журнал игры (ЛК.7): последние сигналы с проводами, которые их слушают.

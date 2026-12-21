@@ -435,6 +435,37 @@ fn trap_made_of_nodes_springs_and_hides_too() {
     assert_eq!(w.is_hidden("шипы ловушки"), Some(true), "не спрятались");
 }
 
+/// Ил.3: пока включён след, отладочный показ несёт сработавшие узлы ловушки из узлов —
+/// редактор подсвечивает их на холсте. Без следа список пуст.
+#[test]
+fn trap_made_of_nodes_reports_fired_nodes() {
+    let mut w = room();
+    let mut t = run(&mut w, 0.0, 0.2);
+    assert!(w.debug_view().nodes.is_empty());
+    w.set_node_trace(true);
+    stand(&mut w, 0.6, 1.0);
+    t = run(&mut w, t, 0.5);
+    let nodes = w.debug_view().nodes;
+    assert!(
+        nodes.iter().any(|(_, h)| h.file == "trap-nodes.rlogic"),
+        "{nodes:?}"
+    );
+    assert!(
+        nodes.windows(2).all(|p| p[0].0 <= p[1].0),
+        "шаги по порядку"
+    );
+    assert_eq!(
+        w.is_hidden("шипы ловушки"),
+        Some(false),
+        "со следом ловушка та же"
+    );
+    w.set_node_trace(false);
+    run(&mut w, t, 0.2);
+    assert!(w.debug_view().nodes.is_empty());
+    let errors = w.snapshot().scripts.errors;
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
 fn scene_in(dir: &std::path::Path, nodes: &str, scripts: &[(&str, &str)]) -> SceneWorld {
     std::fs::create_dir_all(dir).unwrap();
     for (name, text) in scripts {
