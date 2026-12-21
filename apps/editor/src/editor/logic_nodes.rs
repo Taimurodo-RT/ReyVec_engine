@@ -3210,6 +3210,23 @@ fn setting(
             }
             set_text(n, key, &text, &now)
         }
+        // Формула с выбором или условием — плашками (Ил.4); щелчок — править текстом.
+        ("value.formula", "expr") if !formula_editing(ui, n.id) && plates_of(&now).is_some() => {
+            let f = plates_of(&now).expect("проверено выше");
+            let mut open = false;
+            row(ui, setting_label(&n.kind, key), &mut |ui| {
+                let r = super::formula_plates::show(ui, &f).on_hover_text(format!(
+                    "{}\n{now}\nЩелчок — править текстом",
+                    super::formula_plates::words(&f)
+                ));
+                open |= r.clicked();
+                r
+            });
+            if open {
+                ui.data_mut(|d| d.insert_temp(formula_edit_id(n.id), true));
+            }
+            false
+        }
         (_, "value") => {
             let mut changed = false;
             row(ui, "значение", &mut |ui| {
@@ -3233,15 +3250,43 @@ fn setting(
                 "text" => (long, "{a} из {b}"),
                 _ => (90.0, "имя"),
             };
-            row(ui, label, &mut |ui| {
+            let editing = key == "expr" && formula_editing(ui, n.id);
+            let r = row(ui, label, &mut |ui| {
                 ui.add_sized(
                     [width, 20.0],
                     crate::editor::widgets::line(&mut text).hint_text(hint),
                 )
             });
+            if editing {
+                // Открыли щелчком по плашкам: сразу печатать; ушли из поля — снова плашки.
+                if !r.has_focus()
+                    && !r.lost_focus()
+                    && ui.data(|d| d.get_temp::<bool>(formula_edit_id(n.id))) == Some(true)
+                {
+                    r.request_focus();
+                    ui.data_mut(|d| d.insert_temp(formula_edit_id(n.id), false));
+                } else if r.lost_focus() || !r.has_focus() {
+                    ui.data_mut(|d| d.remove::<bool>(formula_edit_id(n.id)));
+                }
+            }
             set_text(n, key, &text, &now)
         }
     }
+}
+
+/// Формула плашками, если в ней есть что показывать (выбор, функция, условие).
+fn plates_of(text: &str) -> Option<super::formula_plates::F> {
+    super::formula_plates::parse(text).filter(super::formula_plates::worth)
+}
+
+fn formula_edit_id(node: u32) -> egui::Id {
+    egui::Id::unique(("formula-edit", node))
+}
+
+/// Формулу узла сейчас правят текстом (щёлкнули по плашкам).
+fn formula_editing(ui: &Ui, node: u32) -> bool {
+    ui.data(|d| d.get_temp::<bool>(formula_edit_id(node)))
+        .is_some()
 }
 
 fn set_text(n: &mut LNode, key: &str, new: &str, old: &str) -> bool {
