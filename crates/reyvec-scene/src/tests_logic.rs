@@ -2095,6 +2095,38 @@ fn part_knobs_set_behaviour_params_per_copy() {
     assert_eq!(got("простой"), Some(5.0), "ручки и у обычного предмета");
 }
 
+/// Ил.10б: `brain: false` у копии снимает поведения детали, у другой копии они работают.
+#[test]
+fn a_copy_without_brain_only_looks() {
+    let dir = std::env::temp_dir().join(format!("reyvec-brain-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("parts")).unwrap();
+    std::fs::write(
+        dir.join("parts/tick.rpart"),
+        r##"(name: "тик", behaviours: [(file: "tick.luau")])"##,
+    )
+    .unwrap();
+    let scripts = [(
+        "tick.luau",
+        r#"function update(me, hero, dt)
+            me.n = (me.n or 0) + 1
+        end"#,
+    )];
+    let nodes = r##"(part: "parts/tick.rpart", name: "живой", at: (0.0, -0.6)),
+        (part: "parts/tick.rpart", name: "без мозга", at: (1.0, -0.6), brain: false)"##;
+    let mut w = scene_in(&dir, nodes, &scripts);
+    run(&mut w, 0.0, 0.1);
+    let state = w.save();
+    let script = |name: &str| {
+        state
+            .items
+            .iter()
+            .find(|i| i.name == name)
+            .and_then(|i| i.script.clone())
+    };
+    assert!(script("живой").is_some_and(|s| s.contains_key("n")));
+    assert!(script("без мозга").is_none(), "поведение снято");
+}
+
 #[test]
 fn behaviours_run_together_with_params_and_save_apart() {
     let dir = std::env::temp_dir().join(format!("reyvec-la2-{}", std::process::id()));
