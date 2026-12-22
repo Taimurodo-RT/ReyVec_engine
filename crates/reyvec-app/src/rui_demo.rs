@@ -4158,6 +4158,60 @@ mod tests {
     /// Разговор демо (Дм.5): свой экран у проекта, с портретом говорящего; ответы
     /// щёлкаются мышью и уходят сюжету.
     #[test]
+    fn engine_story_screen_draws_the_novel_shot() {
+        let mut demo = RuiDemo::new();
+        assert!(demo.story_ready(), "{:?}", demo.story.problem);
+        let demo_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../games/demo/ui/portrets");
+        let file = |n: &str| demo_dir.join(n).to_string_lossy().into_owned();
+        let shot = |on: bool| {
+            let mut t = talk(&[]);
+            for (path, slot) in &mut t {
+                *slot = match path.as_str() {
+                    "story.scene.on" => Slot::Flag(on),
+                    "story.scene.picture" if on => Slot::Text(file("kto.png")),
+                    "story.scene.left.picture" if on => Slot::Text(file("lesnik.png")),
+                    "story.scene.right.picture" if on => Slot::Text(file("geroy.png")),
+                    _ => continue,
+                };
+            }
+            t
+        };
+        let pictures = |demo: &mut RuiDemo| {
+            let s = demo.story.host.as_mut().map(ScreenHost::ui_mut).unwrap();
+            let mut out = Vec::new();
+            for _ in 0..3 {
+                s.advance(1.0);
+                let d = s.draw([1920.0, 1080.0]);
+                out = d
+                    .quads
+                    .iter()
+                    .filter(|q| {
+                        matches!(q.kind, reyvec_ui::QuadKind::Image { image, .. }
+                            if d.images[image as usize].size[0] >= 64)
+                    })
+                    .map(|q| q.rect)
+                    .collect::<Vec<_>>();
+            }
+            assert!(s.problem().is_none(), "{:?}", s.problem());
+            out
+        };
+        demo.set_story(Some(shot(false)));
+        demo.frame([1920.0, 1080.0], None, sound(), None);
+        assert!(
+            pictures(&mut demo).is_empty(),
+            "карточки «Сцена» не было: кадра нет"
+        );
+        demo.set_story(Some(shot(true)));
+        demo.frame([1920.0, 1080.0], None, sound(), None);
+        let got = pictures(&mut demo);
+        assert_eq!(got.len(), 3, "фон и двое: {got:?}");
+        // Фон — на весь экран, персонажи стоят на нижнем краю: слева и справа.
+        assert_eq!(got[0], [0.0, 0.0, 1920.0, 1080.0]);
+        assert!(got[1][3] >= 1079.0 && got[1][0] < 200.0, "{:?}", got[1]);
+        assert!(got[2][3] >= 1079.0 && got[2][2] > 1720.0, "{:?}", got[2]);
+    }
+
+    #[test]
     fn demo_story_is_its_own() {
         let mut demo = RuiDemo::new();
         demo.set_project(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../games/demo"));
@@ -4422,6 +4476,12 @@ mod tests {
             text("story.history.0.name", "Кузнец"),
             text("story.history.0.text", "Что тебе нужно?"),
             ("story.history.0.chosen".to_owned(), Slot::Flag(false)),
+            // Кадра новеллы нет (карточки «Сцена» не было).
+            ("story.scene.on".to_owned(), Slot::Flag(false)),
+            text("story.scene.picture", ""),
+            text("story.scene.left.picture", ""),
+            text("story.scene.center.picture", ""),
+            text("story.scene.right.picture", ""),
         ];
         for (i, c) in choices.iter().enumerate() {
             out.push(text(&format!("story.choices.{i}.text"), c));

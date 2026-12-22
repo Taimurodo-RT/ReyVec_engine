@@ -249,6 +249,15 @@ impl GameUi {
         self.talk.voice()
     }
 
+    /// Музыка сцены новеллы (Нв.1), пока идёт разговор с кадром; пусто — нет своей.
+    pub(crate) fn story_music(&self) -> &str {
+        if self.host.is_some() {
+            self.talk.music()
+        } else {
+            ""
+        }
+    }
+
     /// Кнопка экрана разговора: «дальше», выбор, пропуск, авто, журнал.
     /// Своя реплика игрока в живом разговоре (Рч.2).
     pub(crate) fn story_say(&mut self, text: &str) {

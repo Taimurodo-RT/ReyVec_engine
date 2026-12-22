@@ -1566,12 +1566,16 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
                 let help = if f == "video" {
                     "video(\"videos/intro.webm\", loop: true): путь к ролику от папки ui/"
                 } else if f == "image" {
-                    "image(\"images/icon.png\"): путь к картинке PNG от папки ui/"
+                    "image(\"images/icon.png\", fit: cover): путь к картинке PNG от папки ui/; fit — как лечь в блок: stretch, cover, contain, stand"
                 } else if f == "shape" {
                     "shape(\"images/shield.svg\"): путь к рисунку SVG от папки ui/"
                 } else {
                     "frame(\"images/plate.png\", slice: 12): картинка и ширина края в её пикселях"
                 };
+                // Путь строкой или вставкой из данных (Нв.1): `image("\(story.scene.background)")`
+                // — к этому месту вставки уже посчитаны (`run`), остаётся склеить.
+                let joined;
+                let dynamic = matches!(args.first(), Some(Arg { value: Value::Call(t, _), .. }) if t == "text");
                 let (path, rest) = match &args[..] {
                     [
                         Arg {
@@ -1581,8 +1585,56 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
                         },
                         rest @ ..,
                     ] => (p, rest),
+                    [
+                        Arg {
+                            value: Value::Call(t, parts),
+                            name: None,
+                            ..
+                        },
+                        rest @ ..,
+                    ] if t == "text" && f != "video" => {
+                        joined = parts
+                            .iter()
+                            .map(|p| crate::data::show(&p.value))
+                            .collect::<String>();
+                        (&joined, rest)
+                    }
                     _ => return Err(meaning(a.pos, help)),
                 };
+                // Путь из данных, где картинки нет (пусто, игра ещё ничего не дала, не тот
+                // файл), — блок без картинки, а не ошибка экрана: данные меняются по ходу.
+                // Такой блок прозрачный: цвет из стиля под пустой картинкой не нужен.
+                if dynamic
+                    && !path.to_ascii_lowercase().ends_with(if f == "shape" {
+                        ".svg"
+                    } else {
+                        ".png"
+                    })
+                {
+                    el.look.image = None;
+                    el.look.background = None;
+                    el.look.gradient = None;
+                    return Ok(());
+                }
+                // `fit:` — как картинка ложится в блок (Нв.1).
+                let mut fit = crate::image::Fit::Stretch;
+                let rest: Vec<Arg> = rest
+                    .iter()
+                    .filter(|r| {
+                        if f != "image" || r.name.as_deref() != Some("fit") {
+                            return true;
+                        }
+                        if let Value::Name(w) | Value::Text(w) = &r.value
+                            && let Some(got) = crate::image::Fit::of_word(w)
+                        {
+                            fit = got;
+                            return false;
+                        }
+                        true
+                    })
+                    .cloned()
+                    .collect();
+                let rest = &rest[..];
                 let slice = match (f.as_str(), rest) {
                     ("image" | "shape", []) => 0.0,
                     ("video", [])
@@ -1630,6 +1682,7 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
                     slice,
                     vector,
                     video,
+                    fit,
                 });
                 el.look.background = None;
                 el.look.gradient = None;

@@ -98,6 +98,12 @@ impl StoryScreen {
         (self.voice.0, &self.voice.1)
     }
 
+    /// Музыка кадра новеллы (Нв.1): файл от папки проекта; пусто — играет своя музыка
+    /// уровня.
+    pub(crate) fn music(&self) -> &str {
+        self.stage.shot().map_or("", |s| s.music.as_str())
+    }
+
     /// Экран разговора игры: реплики печатаются по буквам со скоростью [`TYPE_SPEED`].
     pub(crate) fn typing() -> Self {
         let mut talk = Self::default();
@@ -137,6 +143,14 @@ impl StoryScreen {
         };
         self.problem = h.problems.last().cloned().unwrap_or_default();
         self.live = h.live();
+        // Кадр визуальной новеллы (Нв.1): что задала последняя карточка «Сцена», и папка
+        // проекта, от которой считаются картинки фона и портретов.
+        self.stage
+            .set_project(h.story.dir.as_deref().and_then(std::path::Path::parent));
+        let shot = h.talk.as_ref().and_then(|t| t.shot.as_ref());
+        if self.stage.shot() != shot {
+            self.stage.set_shot(shot);
+        }
         if !h.busy() {
             if self.stage.talking() || self.pause {
                 self.stage.end();

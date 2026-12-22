@@ -1076,6 +1076,23 @@ impl App {
         let music = (renderer.scene() == DemoScene::File)
             .then(|| self.game.flat.scene().music.clone())
             .flatten();
+        // Музыка кадра новеллы (Нв.1) звучит вместо музыки уровня, пока кадр на экране.
+        let scene_music = self.game_ui.story_music();
+        let music = if scene_music.is_empty() {
+            music
+        } else {
+            let current = self
+                .scene_watcher
+                .as_ref()
+                .map(|w| w.path().to_path_buf())
+                .or_else(|| self.config.scene_file.clone());
+            let root = project_root(current.as_deref());
+            Some(std::sync::Arc::from(
+                reyvec_files::path_of(root.as_deref(), scene_music)
+                    .to_string_lossy()
+                    .as_ref(),
+            ))
+        };
         if let Some(file) = music.as_deref().map(std::path::Path::new) {
             self.sound_notes.tell(&mut self.audio, file);
         }

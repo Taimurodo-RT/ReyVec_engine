@@ -121,11 +121,19 @@ story.history[].text: текст  // Что сказал или что выбр�
 story.history[].chosen: да/нет  // Это выбор игрока, а не реплика
 story.scene.on: да/нет  // Идёт сцена визуальной новеллы (была карточка «Сцена»)
 story.scene.background: текст  // Картинка фона сцены
+story.scene.picture: текст  // Полный путь картинки фона: для image("\(story.scene.picture)")
+story.say.picture: текст  // Полный путь портрета говорящего с настроением реплики
 story.scene.music: текст  // Музыка сцены
 story.scene.fade: число  // Переход затемнением, секунды
 story.scene.left.who: текст  // Кто стоит слева
 story.scene.left.mood: текст  // Его настроение (портрет)
+story.scene.left.picture: текст  // Полный путь портрета того, кто слева
+story.scene.left.speaking: да/нет  // Тот, кто слева, сейчас говорит
 story.scene.center.who: текст  // Кто стоит в центре
 story.scene.center.mood: текст  // Его настроение (портрет)
+story.scene.center.picture: текст  // Полный путь портрета того, кто в центре
+story.scene.center.speaking: да/нет  // Тот, кто в центре, сейчас говорит
 story.scene.right.who: текст  // Кто стоит справа
 story.scene.right.mood: текст  // Его настроение (портрет)
+story.scene.right.picture: текст  // Полный путь портрета того, кто справа
+story.scene.right.speaking: да/нет  // Тот, кто справа, сейчас говорит
