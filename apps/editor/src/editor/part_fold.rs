@@ -39,6 +39,25 @@ pub(crate) fn part_of(text: &str, path: &[usize]) -> Option<String> {
     ron::from_str::<String>(v).ok()
 }
 
+/// Копия детали в сцене, как записана (Ил.9б): из какого файла и свои ручки.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct PartCopy {
+    pub(crate) file: String,
+    /// Ручки, заданные у самой копии (`knobs` в её строке), без ручек детали.
+    pub(crate) knobs: std::collections::BTreeMap<String, reyvec_scene::Prop>,
+}
+
+/// Копия детали `path` в тексте сцены; не деталь — `None`.
+pub(crate) fn copy_of(text: &str, path: &[usize]) -> Option<PartCopy> {
+    let file = part_of(text, path)?;
+    let node = ron_edit::node_text(text, path).ok()?;
+    let fields = ron_edit::fields(node.as_bytes(), 0)?;
+    let knobs = field_text(&node, &fields, "knobs")
+        .and_then(|v| ron::from_str(v).ok())
+        .unwrap_or_default();
+    Some(PartCopy { file, knobs })
+}
+
 /// Имя файла детали по имени предмета: буквы и цифры, остальное — «-».
 pub(crate) fn stem_of(name: &str) -> String {
     let s: String = name
@@ -264,6 +283,18 @@ mod tests {
 
     /// Экземпляр со своими полями поверх детали разбирается так же, как его собирает
     /// движок: имя и место — свои, свойства и вложенные дописаны.
+    #[test]
+    fn a_copy_knows_its_part_and_own_knobs() {
+        let text = r#"(format: "reyvec-scene", version: 1, nodes: [
+            (name: "простой"),
+            (part: "parts/лифт.rpart", name: "лифт", knobs: {"speed": 0.8}),
+        ])"#;
+        assert_eq!(copy_of(text, &[0]), None);
+        let c = copy_of(text, &[1]).unwrap();
+        assert_eq!(c.file, "parts/лифт.rpart");
+        assert_eq!(c.knobs.get("speed"), Some(&reyvec_scene::Prop::Number(0.8)));
+    }
+
     #[test]
     fn unfolding_keeps_what_the_copy_changed() {
         let dir = std::env::temp_dir().join(format!("reyvec-unfold-{}", std::process::id()));

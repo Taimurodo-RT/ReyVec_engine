@@ -775,8 +775,8 @@ impl EditorUi {
                 path,
                 node,
                 info.scene_text
-                    .and_then(|t| crate::editor::part_fold::part_of(t, path))
-                    .as_deref(),
+                    .and_then(|t| crate::editor::part_fold::copy_of(t, path))
+                    .as_ref(),
                 editing,
                 (WORKSPACES[self.workspace].name == LOGIC_WORKSPACE).then_some(file),
                 &mut self.world.name_edit,
@@ -1405,7 +1405,7 @@ pub(in crate::editor::ui) fn node_inspector(
     path: &[usize],
     node: &NodeDesc,
     // Собран из детали (`part` в файле сцены, Ил.9).
-    part: Option<&str>,
+    part: Option<&crate::editor::part_fold::PartCopy>,
     editing: bool,
     // Вкладка «Логика»: вся сцена нужна проводам (Л.3).
     logic: Option<&SceneFile>,
@@ -1478,9 +1478,9 @@ pub(in crate::editor::ui) fn node_inspector(
         });
         // Деталь (Ил.9): свернуть предмет в свой файл или разобрать обратно.
         ui.horizontal_wrapped(|ui| match part {
-            Some(file) => {
+            Some(copy) => {
                 ui.label(
-                    RichText::new(format!("Деталь из {file}"))
+                    RichText::new(format!("Деталь из {}", copy.file))
                         .small()
                         .color(TEXT_DIM),
                 );
@@ -1511,7 +1511,8 @@ pub(in crate::editor::ui) fn node_inspector(
     });
     if let Some(file) = logic {
         // «Логика» (Л.1–Л.3): поведение предмета выше его вида.
-        crate::editor::logic_ui::logic_cards(ui, path, node, file, editing, actions);
+        let knobs = part.map(|c| &c.knobs);
+        crate::editor::logic_ui::logic_cards(ui, path, node, file, knobs, editing, actions);
     }
     card(ui, "Положение", |ui| {
         egui::Grid::new("node-place")

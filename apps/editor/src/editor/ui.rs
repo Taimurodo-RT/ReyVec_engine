@@ -185,6 +185,8 @@ pub(crate) enum Action {
     OpenScriptHere(PathBuf),
     /// Открыть поведение узлами сразу «Правилами» (Ил.6б): «Когда → Делай».
     OpenScriptRules(PathBuf),
+    /// Открыть поведение узлами видом «Как код» (Ил.9б): тот же граф текстом Luau.
+    OpenScriptCode(PathBuf),
     /// Записать путь предмета мышью (Ил.8): дальше ведут мышью в сцене.
     RecordPath(Vec<usize>),
     /// Скрипт переименовали (`to`) или удалили (`None`) из дерева «Поведений»: вкладку
@@ -1399,6 +1401,14 @@ impl EditorUi {
             to_parent: crate::editor::geom::Xform::IDENTITY,
             samples: Vec::new(),
         });
+    }
+
+    pub(crate) fn show_script_code(&mut self, path: &Path) {
+        self.show_script(path);
+        if let Some(c) = self.code.as_mut().filter(|c| c.path == path) {
+            c.rules = false;
+            c.brief = true;
+        }
     }
 
     pub(crate) fn show_script_rules(&mut self, path: &Path) {

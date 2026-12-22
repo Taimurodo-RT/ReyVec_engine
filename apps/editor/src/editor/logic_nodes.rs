@@ -2335,6 +2335,76 @@ enum FieldPick {
     Clear,
     /// Показать свёрнутое значение отдельным узлом с проводом.
     Unfold,
+    /// «Сделать ручкой» (Ил.9б): новая настройка поведения с нынешним значением поля,
+    /// свёрнутая в это поле; у предмета и детали её видно в инспекторе.
+    Knob(&'static str),
+}
+
+/// Имя для Luau из русского: «секунды» — `sekundy` (в Luau имена только латиницей).
+fn latin(s: &str) -> String {
+    const RU: &str = "абвгдеёжзийклмнопрстуфхцчшщъыьэюя";
+    const EN: [&str; 33] = [
+        "a", "b", "v", "g", "d", "e", "e", "zh", "z", "i", "y", "k", "l", "m", "n", "o", "p", "r",
+        "s", "t", "u", "f", "h", "ts", "ch", "sh", "sch", "", "y", "", "e", "yu", "ya",
+    ];
+    let mut out = String::new();
+    for c in s.to_lowercase().chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c);
+        } else if let Some(i) = RU.chars().position(|r| r == c) {
+            out.push_str(EN[i]);
+        } else if !out.ends_with('_') {
+            out.push('_');
+        }
+    }
+    out.trim_matches('_').to_owned()
+}
+
+/// Вид настройки поведения для поля этого типа; `None` — ручкой не сделать.
+fn knob_kind(ty: Ty) -> Option<&'static str> {
+    match ty {
+        Ty::Seconds => Some("seconds"),
+        Ty::Number => Some("number"),
+        Ty::Bool => Some("flag"),
+        Ty::Text => Some("text"),
+        Ty::Thing => Some("thing"),
+        _ => None,
+    }
+}
+
+impl NodeGraph {
+    /// Новая настройка поведения из поля `pin` узла `at` (Ил.9б): имя по полю, без
+    /// повторов, значение по умолчанию — что сейчас в поле; поле берёт её.
+    fn make_knob(&mut self, at: NodeId, pin: &str, kind: &'static str) {
+        let node = &self.snarl[at];
+        let base = latin(pin);
+        let base = if base.is_empty() || base.starts_with(|c: char| c.is_ascii_digit()) {
+            format!("knob_{base}")
+        } else {
+            base
+        };
+        let mut name = base.clone();
+        let mut n = 2;
+        while self.params.iter().any(|p| p.name == name) {
+            name = format!("{base}{n}");
+            n += 1;
+        }
+        let default = node.args.get(pin).cloned().unwrap_or(match kind {
+            "seconds" | "number" => ArgValue::Number(0.0),
+            "flag" => ArgValue::Flag(false),
+            _ => ArgValue::Text(String::new()),
+        });
+        let title = graph::pin_title(&node.kind, pin).to_owned();
+        self.params.push(GraphParam {
+            name: name.clone(),
+            kind: kind.to_owned(),
+            default,
+            title,
+        });
+        self.snarl[at].args.remove(pin);
+        let args = BTreeMap::from([("name".to_owned(), ArgValue::Text(name))]);
+        self.fold_new(at, pin, "value.param", args);
+    }
 }
 
 impl Viewer<'_> {
@@ -2487,7 +2557,7 @@ impl Viewer<'_> {
     }
 
     /// Меню «▾» у пустого поля: взять настройку поведения, своё поле или поле героя.
-    fn source_menu(&self, ui: &mut Ui, node: u32, pin: &str) -> Option<FieldPick> {
+    fn source_menu(&self, ui: &mut Ui, node: u32, pin: &str, ty: Ty) -> Option<FieldPick> {
         let mut pick = None;
         ui.spacing_mut().button_padding.x = 3.0;
         let r = ui
@@ -2506,6 +2576,17 @@ impl Viewer<'_> {
                             }
                         }
                         return;
+                    }
+                    if let Some(kind) = knob_kind(ty)
+                        && ui
+                            .button("Сделать ручкой")
+                            .on_hover_text(
+                                "Новая настройка поведения с этим значением: её меняют у \
+                                 предмета в инспекторе, у каждой копии детали своя",
+                            )
+                            .clicked()
+                    {
+                        pick = Some(FieldPick::Knob(kind));
                     }
                     ui.menu_button("Настройка поведения", |ui| {
                         if self.g.params.is_empty() {
@@ -2689,7 +2770,7 @@ impl SnarlViewer<LNode> for Viewer<'_> {
                         if Self::arg_field_with(ui, node, &p.name, ty, &self.g.things, empty) {
                             self.dirty = true;
                         }
-                        pick = self.source_menu(ui, node.id, &p.name);
+                        pick = self.source_menu(ui, node.id, &p.name, ty);
                     }
                 });
             }
@@ -2707,6 +2788,9 @@ impl SnarlViewer<LNode> for Viewer<'_> {
                 }
                 FieldPick::Unfold => {
                     self.g.unfold(at, &p.name);
+                }
+                FieldPick::Knob(kind) => {
+                    self.g.make_knob(at, &p.name, kind);
                 }
             }
             std::mem::swap(&mut self.g.snarl, snarl);
@@ -3753,6 +3837,28 @@ mod tests {
             BTreeMap::from([("name".to_owned(), ArgValue::Text("delay".into()))]),
         );
         assert!(g.text().contains("value.param"));
+    }
+
+    #[test]
+    fn a_field_becomes_a_knob() {
+        let mut g = NodeGraph::parse(STARTER).unwrap();
+        let wait = g.add("wait", pos2(300.0, 40.0)).unwrap();
+        g.snarl[wait]
+            .args
+            .insert("секунды".into(), ArgValue::Number(0.7));
+        g.make_knob(wait, "секунды", "seconds");
+        g.make_knob(wait, "секунды", "seconds");
+        let names: Vec<&str> = g.params.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["sekundy", "sekundy2"]);
+        assert_eq!(g.params[0].default, ArgValue::Number(0.7));
+        assert_eq!(g.params[0].kind, "seconds");
+        assert!(g.snarl[wait].folded.contains_key("секунды"));
+        let text = g.text();
+        assert!(
+            text.contains("value.param") && text.contains("sekundy"),
+            "{text}"
+        );
+        assert_eq!(latin("Скорость лифта!"), "skorost_lifta");
     }
 
     #[test]
