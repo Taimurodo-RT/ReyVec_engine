@@ -775,8 +775,12 @@ impl EditorUi {
                 path,
                 node,
                 info.scene_text
-                    .and_then(|t| crate::editor::part_fold::part_of(t, path))
-                    .as_deref(),
+                    .and_then(|t| crate::editor::part_fold::copy_of(t, path))
+                    .map(|mut c| {
+                        c.moved = info.parts_moved.contains(&c.file);
+                        c
+                    })
+                    .as_ref(),
                 editing,
                 (WORKSPACES[self.workspace].name == LOGIC_WORKSPACE).then_some(file),
                 &mut self.world.name_edit,
@@ -1405,7 +1409,7 @@ pub(in crate::editor::ui) fn node_inspector(
     path: &[usize],
     node: &NodeDesc,
     // Собран из детали (`part` в файле сцены, Ил.9).
-    part: Option<&str>,
+    part: Option<&crate::editor::part_fold::PartCopy>,
     editing: bool,
     // Вкладка «Логика»: вся сцена нужна проводам (Л.3).
     logic: Option<&SceneFile>,
@@ -1476,11 +1480,51 @@ pub(in crate::editor::ui) fn node_inspector(
                 buf.clone_from(&node.name);
             }
         });
+        // Деталь поменялась на диске (Ил.10б): копии уже новые; оставить им старую?
+        if let Some(copy) = part.filter(|c| c.moved) {
+            egui::Frame::NONE
+                .fill(WARN.gamma_multiply(0.12))
+                .stroke(Stroke::new(1.0, WARN.gamma_multiply(0.5)))
+                .corner_radius(RADIUS_S)
+                .inner_margin(egui::Margin::same(GAP_S as i8))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(
+                        RichText::new(format!(
+                            "Деталь {} поменялась, копии в сцене уже новые.",
+                            copy.file
+                        ))
+                        .small()
+                        .color(WARN),
+                    );
+                    ui.horizontal_wrapped(|ui| {
+                        if ui
+                            .add_enabled(editing, crate::editor::widgets::mini("Хорошо"))
+                            .clicked()
+                        {
+                            actions.push(Action::AcceptPart(copy.file.clone()));
+                        }
+                        if ui
+                            .add_enabled(
+                                editing,
+                                crate::editor::widgets::mini("Оставить копиям старую"),
+                            )
+                            .on_hover_text(
+                                "Старая деталь ляжет рядом своим файлом (.v2), копии этой \
+                                 сцены будут смотреть на неё",
+                            )
+                            .clicked()
+                        {
+                            actions.push(Action::KeepOldPart(copy.file.clone()));
+                        }
+                    });
+                });
+        }
         // Деталь (Ил.9): свернуть предмет в свой файл или разобрать обратно.
         ui.horizontal_wrapped(|ui| match part {
-            Some(file) => {
+            Some(copy) => {
                 ui.label(
-                    RichText::new(format!("Деталь из {file}"))
+                    RichText::new(format!("Деталь из {}", copy.file))
                         .small()
                         .color(TEXT_DIM),
                 );
@@ -1511,7 +1555,8 @@ pub(in crate::editor::ui) fn node_inspector(
     });
     if let Some(file) = logic {
         // «Логика» (Л.1–Л.3): поведение предмета выше его вида.
-        crate::editor::logic_ui::logic_cards(ui, path, node, file, editing, actions);
+        let knobs = part.map(|c| &c.knobs);
+        crate::editor::logic_ui::logic_cards(ui, path, node, file, knobs, editing, actions);
     }
     card(ui, "Положение", |ui| {
         egui::Grid::new("node-place")

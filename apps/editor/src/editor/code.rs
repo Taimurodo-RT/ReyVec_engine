@@ -61,6 +61,11 @@ pub(crate) enum CodeOut {
     Log(Color32, String),
     /// Открыть уровень на странице «Уровень» (из «Где используется», ЛК.5).
     OpenScene(PathBuf),
+    /// «Записать» в узле «Поехать» (Ил.8в): путь предмета `name` сцены `scene` — мышью.
+    Record {
+        scene: PathBuf,
+        name: String,
+    },
 }
 
 /// Предметы уровня `scene` для полей «предмет» узлов: имена по порядку, потом «#метки».
@@ -75,6 +80,74 @@ fn things_of(scene: &Path) -> Vec<String> {
     tags.dedup();
     out.extend(tags);
     out
+}
+
+impl CodeEditor {
+    /// Открытая в редакторе сцена (путь и разбор с несохранёнными правками): если узлы
+    /// смотрят на неё, пути платформ берутся отсюда, а не с диска.
+    pub(crate) fn set_open_scene(&mut self, open: Option<(&Path, &reyvec_scene::SceneFile)>) {
+        let key = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        self.open_rides = match (open, &self.level) {
+            (Some((path, file)), Some(level)) if key(path) == key(level) => {
+                Some(rides_in(&file.nodes))
+            }
+            _ => None,
+        };
+    }
+}
+
+/// Платформы среди предметов `nodes` (и вложенных) по имени.
+fn rides_in(
+    nodes: &[reyvec_scene::NodeDesc],
+) -> std::collections::BTreeMap<String, super::logic_nodes::Ride> {
+    fn walk(
+        nodes: &[reyvec_scene::NodeDesc],
+        out: &mut std::collections::BTreeMap<String, super::logic_nodes::Ride>,
+    ) {
+        for n in nodes {
+            if let Some(p) = &n.path
+                && !n.name.is_empty()
+            {
+                out.insert(
+                    n.name.clone(),
+                    super::logic_nodes::Ride {
+                        points: p.points.clone(),
+                        stops: p.stops.clone(),
+                    },
+                );
+            }
+            walk(&n.children, out);
+        }
+    }
+    let mut out = std::collections::BTreeMap::new();
+    walk(nodes, &mut out);
+    out
+}
+
+/// Платформы сцены `scene` по имени (Ил.8в): точки и паузы пути, читаются раз в 2 с.
+fn rides_of(scene: &Path) -> std::collections::BTreeMap<String, super::logic_nodes::Ride> {
+    type Cache = (
+        PathBuf,
+        std::time::Instant,
+        std::collections::BTreeMap<String, super::logic_nodes::Ride>,
+    );
+    static CACHE: std::sync::Mutex<Option<Cache>> = std::sync::Mutex::new(None);
+    let mut cache = CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((p, at, map)) = cache.as_ref()
+        && p == scene
+        && at.elapsed() < std::time::Duration::from_secs(2)
+    {
+        return map.clone();
+    }
+    let map = std::fs::read_to_string(scene)
+        .ok()
+        .and_then(|text| reyvec_scene::SceneFile::parse_in(&text, scene.parent()).ok())
+        .map(|file| rides_in(&file.nodes))
+        .unwrap_or_default();
+    *cache = Some((scene.to_path_buf(), std::time::Instant::now(), map.clone()));
+    map
 }
 
 /// Имена предметов сцены `scene`, у которых скрипт `script` стоит поведением.
@@ -161,6 +234,10 @@ pub(crate) struct CodeEditor {
     holders: Vec<(PathBuf, Vec<String>)>,
     /// Предметы уровня, где поведение стоит (имена и «#метки»): выбор в полях узлов.
     things: Vec<String>,
+    /// Сцена, предметы которой видны в узлах (первая, где стоит поведение).
+    level: Option<PathBuf>,
+    /// Платформы открытой сцены с несохранёнными правками, если это `level` (Ил.8в).
+    open_rides: Option<std::collections::BTreeMap<String, super::logic_nodes::Ride>>,
     /// Экран, к которому привязан граф узлов (Вт.11): ищется один раз при показе.
     sight: Option<Option<super::logic_nodes::ScreenSight>>,
     /// Где курсор: строка и столбец (с 1).
@@ -239,6 +316,8 @@ impl CodeEditor {
             used: None,
             holders: Vec::new(),
             things: Vec::new(),
+            level: None,
+            open_rides: None,
             sight: None,
             at: (1, 1),
             book_find: String::new(),
@@ -856,7 +935,8 @@ impl CodeEditor {
                 .first()
                 .map(|(scene, _)| scene.clone())
                 .or_else(|| used.first().map(|(scene, _)| scene.clone()));
-            self.things = level.map(|l| things_of(&l)).unwrap_or_default();
+            self.things = level.as_deref().map(things_of).unwrap_or_default();
+            self.level = level;
             self.used = Some(used);
         }
         let used = self.used.clone().unwrap_or_default();
@@ -1129,6 +1209,11 @@ impl CodeEditor {
             return;
         };
         g.set_things(self.things.clone());
+        if let Some(rides) = self.open_rides.take() {
+            g.set_rides(rides);
+        } else if let Some(l) = &self.level {
+            g.set_rides(rides_of(l));
+        }
         if self.sight.is_none() {
             let found = self
                 .project
@@ -1154,6 +1239,9 @@ impl CodeEditor {
                 self.text = g.text();
                 self.edited_at = ui.input(|i| i.time);
                 self.checked = None;
+            }
+            if let (Some(name), Some(scene)) = (g.record.take(), self.level.clone()) {
+                self.out.push(CodeOut::Record { scene, name });
             }
             return;
         }

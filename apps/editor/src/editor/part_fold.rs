@@ -39,6 +39,99 @@ pub(crate) fn part_of(text: &str, path: &[usize]) -> Option<String> {
     ron::from_str::<String>(v).ok()
 }
 
+/// Копия детали в сцене, как записана (Ил.9б): из какого файла и свои ручки.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct PartCopy {
+    pub(crate) file: String,
+    /// Ручки, заданные у самой копии (`knobs` в её строке), без ручек детали.
+    pub(crate) knobs: std::collections::BTreeMap<String, reyvec_scene::Prop>,
+    /// Файл детали поменялся на диске, пока сцена открыта (Ил.10б).
+    pub(crate) moved: bool,
+}
+
+/// Копия детали `path` в тексте сцены; не деталь — `None`.
+pub(crate) fn copy_of(text: &str, path: &[usize]) -> Option<PartCopy> {
+    let file = part_of(text, path)?;
+    let node = ron_edit::node_text(text, path).ok()?;
+    let fields = ron_edit::fields(node.as_bytes(), 0)?;
+    let knobs = field_text(&node, &fields, "knobs")
+        .and_then(|v| ron::from_str(v).ok())
+        .unwrap_or_default();
+    Some(PartCopy {
+        file,
+        knobs,
+        moved: false,
+    })
+}
+
+/// Все детали, на которые сцена ссылается прямо (`part: "…"`), без повторов.
+pub(crate) fn part_refs(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let s = text.as_bytes();
+    let mut at = 0;
+    while let Some(i) = text[at..].find("part") {
+        let start = at + i;
+        at = start + 4;
+        // Слово целиком: `part`, не `parts` и не `depart`.
+        let before = start.checked_sub(1).map(|j| s[j]);
+        if before.is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_') {
+            continue;
+        }
+        let mut j = ron_edit::skip_ws(s, at);
+        if s.get(j) != Some(&b':') {
+            continue;
+        }
+        j = ron_edit::skip_ws(s, j + 1);
+        if s.get(j) != Some(&b'"') {
+            continue;
+        }
+        let Some(end) = ron_edit::value_end(s, j) else {
+            continue;
+        };
+        if let Ok(p) = ron::from_str::<String>(&text[j..end])
+            && !out.contains(&p)
+        {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// Сцена, где копии детали `from` смотрят на `to` (Ил.10б: оставить старую деталь).
+pub(crate) fn repoint(text: &str, from: &str, to: &str) -> String {
+    let mut out = String::new();
+    let s = text.as_bytes();
+    let mut at = 0;
+    let mut copied = 0;
+    while let Some(i) = text[at..].find("part") {
+        let start = at + i;
+        at = start + 4;
+        let before = start.checked_sub(1).map(|j| s[j]);
+        if before.is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_') {
+            continue;
+        }
+        let mut j = ron_edit::skip_ws(s, at);
+        if s.get(j) != Some(&b':') {
+            continue;
+        }
+        j = ron_edit::skip_ws(s, j + 1);
+        let Some(end) = (s.get(j) == Some(&b'"'))
+            .then(|| ron_edit::value_end(s, j))
+            .flatten()
+        else {
+            continue;
+        };
+        if ron::from_str::<String>(&text[j..end]).is_ok_and(|p| p == from) {
+            out.push_str(&text[copied..j]);
+            out.push_str(&ron_edit::string(to));
+            copied = end;
+            at = end;
+        }
+    }
+    out.push_str(&text[copied..]);
+    out
+}
+
 /// Имя файла детали по имени предмета: буквы и цифры, остальное — «-».
 pub(crate) fn stem_of(name: &str) -> String {
     let s: String = name
@@ -264,6 +357,36 @@ mod tests {
 
     /// Экземпляр со своими полями поверх детали разбирается так же, как его собирает
     /// движок: имя и место — свои, свойства и вложенные дописаны.
+    #[test]
+    fn a_copy_knows_its_part_and_own_knobs() {
+        let text = r#"(format: "reyvec-scene", version: 1, nodes: [
+            (name: "простой"),
+            (part: "parts/лифт.rpart", name: "лифт", knobs: {"speed": 0.8}),
+        ])"#;
+        assert_eq!(copy_of(text, &[0]), None);
+        let c = copy_of(text, &[1]).unwrap();
+        assert_eq!(c.file, "parts/лифт.rpart");
+        assert_eq!(c.knobs.get("speed"), Some(&reyvec_scene::Prop::Number(0.8)));
+    }
+
+    #[test]
+    fn copies_can_look_at_an_old_part() {
+        let text = r#"(format: "reyvec-scene", version: 1, nodes: [
+            (part: "parts/лифт.rpart", name: "а"),
+            // part: "parts/лифт.rpart" в комментарии тоже найдётся — не страшно
+            (part :"parts/дверь.rpart", name: "б", children: [(part: "parts/лифт.rpart")]),
+            (name: "parts", props: {"depart": "x"}),
+        ])"#;
+        assert_eq!(part_refs(text), ["parts/лифт.rpart", "parts/дверь.rpart"]);
+        let moved = repoint(text, "parts/лифт.rpart", "parts/лифт.v2.rpart");
+        assert_eq!(moved.matches("parts/лифт.v2.rpart").count(), 3);
+        assert!(moved.contains(r#"(part :"parts/дверь.rpart""#));
+        assert_eq!(
+            part_refs(&moved),
+            ["parts/лифт.v2.rpart", "parts/дверь.rpart"]
+        );
+    }
+
     #[test]
     fn unfolding_keeps_what_the_copy_changed() {
         let dir = std::env::temp_dir().join(format!("reyvec-unfold-{}", std::process::id()));

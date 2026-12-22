@@ -11,7 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use egui::emath::TSTransform;
-use egui::{Color32, Frame, Pos2, Rect, RichText, Ui, pos2};
+use egui::{Color32, Frame, Pos2, Rect, RichText, Ui, pos2, vec2};
 use egui_snarl::ui::{AnyPins, NodeLayout, SnarlPin, SnarlViewer, SnarlWidget};
 use egui_snarl::{InPin, InPinId, NodeId, OutPin, OutPinId, Snarl};
 use reyvec_script::catalog::Ty;
@@ -572,6 +572,11 @@ pub(crate) struct NodeGraph {
     /// Предметы уровня для полей «предмет» (имена и «#метки»): с уровня, где поведение
     /// стоит. Пусто — поле пишется рукой.
     things: Vec<String>,
+    /// Платформы уровня по имени (Ил.8в): точки пути и паузы — картинка в узлах
+    /// «Поехать» и «Встать».
+    rides: BTreeMap<String, Ride>,
+    /// Нажали «Записать» в узле: путь какого предмета писать мышью.
+    pub(crate) record: Option<String>,
     /// Где на экране холст в прошлом кадре: середина — куда встаёт узел без выделения.
     area: Rect,
     /// Последний поставленный из библиотеки узел: следующий двойной щелчок ставит узел
@@ -704,6 +709,8 @@ impl NodeGraph {
             rows: BTreeMap::new(),
             game: BTreeMap::new(),
             things: Vec::new(),
+            rides: BTreeMap::new(),
+            record: None,
             area: Rect::NOTHING,
             last_added: None,
             press: None,
@@ -1128,6 +1135,23 @@ impl NodeGraph {
 
     pub(crate) fn set_things(&mut self, things: Vec<String>) {
         self.things = things;
+    }
+
+    pub(crate) fn set_rides(&mut self, rides: BTreeMap<String, Ride>) {
+        self.rides = rides;
+    }
+
+    /// Платформа, на которую смотрит узел «Поехать» или «Встать».
+    fn ride_of(&self, n: &LNode) -> Option<(String, Option<&Ride>)> {
+        if !matches!(n.kind.as_str(), "scene.go" | "scene.halt") {
+            return None;
+        }
+        let name = match n.args.get("платформа") {
+            Some(ArgValue::Text(t)) if !t.is_empty() => t.clone(),
+            _ => return Some((String::new(), None)),
+        };
+        let ride = self.rides.get(&name);
+        Some((name, ride))
     }
 
     /// Имена своих полей, которые граф уже пишет или читает, и поля из каталога.
@@ -1790,6 +1814,7 @@ impl NodeGraph {
         let mut fresh = NodeGraph::parse(&graph::to_text(&g))?;
         fresh.view = self.view;
         fresh.things = std::mem::take(&mut self.things);
+        fresh.rides = std::mem::take(&mut self.rides);
         fresh.game = std::mem::take(&mut self.game);
         fresh.area = self.area;
         *self = fresh;
@@ -2335,6 +2360,119 @@ enum FieldPick {
     Clear,
     /// Показать свёрнутое значение отдельным узлом с проводом.
     Unfold,
+    /// «Сделать ручкой» (Ил.9б): новая настройка поведения с нынешним значением поля,
+    /// свёрнутая в это поле; у предмета и детали её видно в инспекторе.
+    Knob(&'static str),
+}
+
+/// Путь платформы для картинки в узле (Ил.8в).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Ride {
+    pub(crate) points: Vec<(f64, f64)>,
+    pub(crate) stops: Vec<f64>,
+}
+
+/// Картинка пути в узле: линия по точкам, начало и конец, кольца пауз.
+fn ride_picture(ui: &mut Ui, ride: &Ride) {
+    let (rect, _) = ui.allocate_exact_size(vec2(200.0, 64.0), egui::Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(rect, 6.0, Color32::from_black_alpha(90));
+    if ride.points.len() < 2 {
+        return;
+    }
+    let (mut lo, mut hi) = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
+    for &(x, y) in &ride.points {
+        lo = (lo.0.min(x), lo.1.min(y));
+        hi = (hi.0.max(x), hi.1.max(y));
+    }
+    let inner = rect.shrink(10.0);
+    let span = (hi.0 - lo.0).max(hi.1 - lo.1).max(1e-6);
+    let k = f64::from(inner.width().min(inner.height() * 3.0)) / span;
+    let mid = ((lo.0 + hi.0) / 2.0, (lo.1 + hi.1) / 2.0);
+    let to = |(x, y): (f64, f64)| {
+        inner.center() + vec2(((x - mid.0) * k) as f32, (-(y - mid.1) * k) as f32)
+    };
+    let pts: Vec<Pos2> = ride.points.iter().map(|&q| to(q)).collect();
+    p.add(egui::Shape::line(
+        pts.clone(),
+        egui::Stroke::new(2.5, ACCENT),
+    ));
+    for (i, &at) in pts.iter().enumerate() {
+        let pause = ride.stops.get(i).copied().unwrap_or(0.0);
+        if pause > 0.0 {
+            p.circle_stroke(at, 6.0, egui::Stroke::new(2.0, GOOD));
+            p.circle_filled(at, 2.5, GOOD);
+        }
+    }
+    p.circle_filled(pts[0], 3.5, TEXT);
+    p.circle_filled(pts[pts.len() - 1], 3.5, TEXT);
+}
+
+/// Имя для Luau из русского: «секунды» — `sekundy` (в Luau имена только латиницей).
+fn latin(s: &str) -> String {
+    const RU: &str = "абвгдеёжзийклмнопрстуфхцчшщъыьэюя";
+    const EN: [&str; 33] = [
+        "a", "b", "v", "g", "d", "e", "e", "zh", "z", "i", "y", "k", "l", "m", "n", "o", "p", "r",
+        "s", "t", "u", "f", "h", "ts", "ch", "sh", "sch", "", "y", "", "e", "yu", "ya",
+    ];
+    let mut out = String::new();
+    for c in s.to_lowercase().chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c);
+        } else if let Some(i) = RU.chars().position(|r| r == c) {
+            out.push_str(EN[i]);
+        } else if !out.ends_with('_') {
+            out.push('_');
+        }
+    }
+    out.trim_matches('_').to_owned()
+}
+
+/// Вид настройки поведения для поля этого типа; `None` — ручкой не сделать.
+fn knob_kind(ty: Ty) -> Option<&'static str> {
+    match ty {
+        Ty::Seconds => Some("seconds"),
+        Ty::Number => Some("number"),
+        Ty::Bool => Some("flag"),
+        Ty::Text => Some("text"),
+        Ty::Thing => Some("thing"),
+        _ => None,
+    }
+}
+
+impl NodeGraph {
+    /// Новая настройка поведения из поля `pin` узла `at` (Ил.9б): имя по полю, без
+    /// повторов, значение по умолчанию — что сейчас в поле; поле берёт её.
+    fn make_knob(&mut self, at: NodeId, pin: &str, kind: &'static str) {
+        let node = &self.snarl[at];
+        let base = latin(pin);
+        let base = if base.is_empty() || base.starts_with(|c: char| c.is_ascii_digit()) {
+            format!("knob_{base}")
+        } else {
+            base
+        };
+        let mut name = base.clone();
+        let mut n = 2;
+        while self.params.iter().any(|p| p.name == name) {
+            name = format!("{base}{n}");
+            n += 1;
+        }
+        let default = node.args.get(pin).cloned().unwrap_or(match kind {
+            "seconds" | "number" => ArgValue::Number(0.0),
+            "flag" => ArgValue::Flag(false),
+            _ => ArgValue::Text(String::new()),
+        });
+        let title = graph::pin_title(&node.kind, pin).to_owned();
+        self.params.push(GraphParam {
+            name: name.clone(),
+            kind: kind.to_owned(),
+            default,
+            title,
+        });
+        self.snarl[at].args.remove(pin);
+        let args = BTreeMap::from([("name".to_owned(), ArgValue::Text(name))]);
+        self.fold_new(at, pin, "value.param", args);
+    }
 }
 
 impl Viewer<'_> {
@@ -2487,7 +2625,7 @@ impl Viewer<'_> {
     }
 
     /// Меню «▾» у пустого поля: взять настройку поведения, своё поле или поле героя.
-    fn source_menu(&self, ui: &mut Ui, node: u32, pin: &str) -> Option<FieldPick> {
+    fn source_menu(&self, ui: &mut Ui, node: u32, pin: &str, ty: Ty) -> Option<FieldPick> {
         let mut pick = None;
         ui.spacing_mut().button_padding.x = 3.0;
         let r = ui
@@ -2506,6 +2644,17 @@ impl Viewer<'_> {
                             }
                         }
                         return;
+                    }
+                    if let Some(kind) = knob_kind(ty)
+                        && ui
+                            .button("Сделать ручкой")
+                            .on_hover_text(
+                                "Новая настройка поведения с этим значением: её меняют у \
+                                 предмета в инспекторе, у каждой копии детали своя",
+                            )
+                            .clicked()
+                    {
+                        pick = Some(FieldPick::Knob(kind));
                     }
                     ui.menu_button("Настройка поведения", |ui| {
                         if self.g.params.is_empty() {
@@ -2689,7 +2838,7 @@ impl SnarlViewer<LNode> for Viewer<'_> {
                         if Self::arg_field_with(ui, node, &p.name, ty, &self.g.things, empty) {
                             self.dirty = true;
                         }
-                        pick = self.source_menu(ui, node.id, &p.name);
+                        pick = self.source_menu(ui, node.id, &p.name, ty);
                     }
                 });
             }
@@ -2707,6 +2856,9 @@ impl SnarlViewer<LNode> for Viewer<'_> {
                 }
                 FieldPick::Unfold => {
                     self.g.unfold(at, &p.name);
+                }
+                FieldPick::Knob(kind) => {
+                    self.g.make_knob(at, &p.name, kind);
                 }
             }
             std::mem::swap(&mut self.g.snarl, snarl);
@@ -2776,6 +2928,9 @@ impl SnarlViewer<LNode> for Viewer<'_> {
     }
 
     fn has_footer(&mut self, n: &LNode) -> bool {
+        if self.g.ride_of(n).is_some() {
+            return true;
+        }
         let settings = n.base().has_header() && !n.spec.settings.is_empty();
         settings || !self.g.errors_of_node(n).is_empty() || self.g.extra_inputs(n) > 0
     }
@@ -2794,10 +2949,53 @@ impl SnarlViewer<LNode> for Viewer<'_> {
         let errors = self.g.errors_of_node(&snarl[node]);
         let hidden = self.g.hidden_inputs(&snarl[node]);
         let extra = self.g.extra_inputs(&snarl[node]);
+        let ride = self
+            .g
+            .ride_of(&snarl[node])
+            .map(|(name, r)| (name, r.cloned()));
         let n = &mut snarl[node];
         let mut dirty = false;
         let mut flip = false;
+        let mut record = None;
         ui.vertical(|ui| {
+            // Путь платформы прямо в узле и запись мышью (Ил.8в).
+            if let Some((name, ride)) = &ride {
+                match ride {
+                    Some(r) => {
+                        ride_picture(ui, r);
+                        let pauses = r.stops.iter().filter(|s| **s > 0.0).count();
+                        ui.label(
+                            RichText::new(format!("точек {}, пауз {pauses}", r.points.len()))
+                                .size(12.0)
+                                .color(TEXT_DIM),
+                        );
+                    }
+                    None if name.is_empty() => {
+                        ui.label(
+                            RichText::new("выбери платформу — здесь будет её путь")
+                                .size(12.0)
+                                .color(TEXT_DIM),
+                        );
+                    }
+                    None => {
+                        ui.label(
+                            RichText::new(format!("у «{name}» пока нет пути"))
+                                .size(12.0)
+                                .color(TEXT_DIM),
+                        );
+                    }
+                }
+                if !name.is_empty()
+                    && ui
+                        .add(crate::editor::widgets::mini("● Записать"))
+                        .on_hover_text(
+                            "Открыть сцену и провести платформу мышью: где постоишь — там пауза",
+                        )
+                        .clicked()
+                {
+                    record = Some(name.clone());
+                }
+            }
             if extra > 0 {
                 let names: Vec<String> = n.spec.ins[n.spec.ins.len() - hidden..]
                     .iter()
@@ -2833,6 +3031,9 @@ impl SnarlViewer<LNode> for Viewer<'_> {
         });
         if flip && !self.g.more_open.remove(&n.id) {
             self.g.more_open.insert(n.id);
+        }
+        if record.is_some() {
+            self.g.record = record;
         }
         self.dirty |= dirty;
     }
@@ -3753,6 +3954,50 @@ mod tests {
             BTreeMap::from([("name".to_owned(), ArgValue::Text("delay".into()))]),
         );
         assert!(g.text().contains("value.param"));
+    }
+
+    #[test]
+    fn the_go_node_shows_its_platform_path() {
+        let mut g = NodeGraph::parse(STARTER).unwrap();
+        let go = g.add("scene.go", pos2(300.0, 40.0)).unwrap();
+        assert_eq!(g.ride_of(&g.snarl[go]), Some((String::new(), None)));
+        g.snarl[go]
+            .args
+            .insert("платформа".into(), ArgValue::Text("плот".into()));
+        let ride = Ride {
+            points: vec![(0.0, 0.0), (1.0, 0.0)],
+            stops: vec![0.0, 1.0],
+        };
+        g.set_rides(BTreeMap::from([("плот".to_owned(), ride.clone())]));
+        assert_eq!(
+            g.ride_of(&g.snarl[go]),
+            Some(("плот".to_owned(), Some(&ride)))
+        );
+        let wait = g.add("wait", pos2(300.0, 200.0)).unwrap();
+        assert_eq!(g.ride_of(&g.snarl[wait]), None, "у других узлов пути нет");
+        assert!(g.text().contains("scene.go"));
+    }
+
+    #[test]
+    fn a_field_becomes_a_knob() {
+        let mut g = NodeGraph::parse(STARTER).unwrap();
+        let wait = g.add("wait", pos2(300.0, 40.0)).unwrap();
+        g.snarl[wait]
+            .args
+            .insert("секунды".into(), ArgValue::Number(0.7));
+        g.make_knob(wait, "секунды", "seconds");
+        g.make_knob(wait, "секунды", "seconds");
+        let names: Vec<&str> = g.params.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["sekundy", "sekundy2"]);
+        assert_eq!(g.params[0].default, ArgValue::Number(0.7));
+        assert_eq!(g.params[0].kind, "seconds");
+        assert!(g.snarl[wait].folded.contains_key("секунды"));
+        let text = g.text();
+        assert!(
+            text.contains("value.param") && text.contains("sekundy"),
+            "{text}"
+        );
+        assert_eq!(latin("Скорость лифта!"), "skorost_lifta");
     }
 
     #[test]

@@ -382,6 +382,8 @@ pub(crate) fn logic_cards(
     path: &[usize],
     node: &NodeDesc,
     file: &reyvec_scene::SceneFile,
+    // Копия детали (Ил.9б): её свои ручки; настройки поведений пишутся в них.
+    knobs: Option<&BTreeMap<String, Prop>>,
     editing: bool,
     actions: &mut Vec<Action>,
 ) {
@@ -396,7 +398,7 @@ pub(crate) fn logic_cards(
     let levels = levels(ui, file, node);
     pieces::pieces_cards(ui, path, node, editing, &dialogs, &levels, actions);
     wires::wires_card(ui, path, node, file, editing, actions);
-    behaviours::behaviours_card(ui, path, node, file, editing, actions);
+    behaviours::behaviours_card(ui, path, node, file, knobs, editing, actions);
     let salt = Id::unique(("logic-props", path));
     card(ui, "Свойства", |ui| {
         // Новые свойства из этого кадра: одна правка на всё поле.

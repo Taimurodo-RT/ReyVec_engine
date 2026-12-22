@@ -1229,6 +1229,8 @@ impl Editor {
                 | Action::Duplicate(_)
                 | Action::FoldPart(_)
                 | Action::UnfoldPart(_)
+                | Action::KeepOldPart(_)
+                | Action::AcceptPart(_)
                 | Action::Delete(_)
                 | Action::Move { .. }
                 | Action::DropAsset { .. }
@@ -1406,7 +1408,9 @@ impl Editor {
             Action::OpenScript(path) => self.ui.show_script(&path),
             Action::OpenScriptHere(path) => self.ui.show_script_here(&path),
             Action::OpenScriptRules(path) => self.ui.show_script_rules(&path),
+            Action::OpenScriptCode(path) => self.ui.show_script_code(&path),
             Action::RecordPath(path) => self.ui.start_record(path),
+            Action::RecordPathOf { scene, name } => self.record_path_of(scene, &name),
             Action::ScriptMoved { from, to, note } => {
                 self.ui.script_moved(&from, to.as_deref(), note);
             }
@@ -1514,6 +1518,8 @@ impl Editor {
             | Action::Duplicate(_)
             | Action::FoldPart(_)
             | Action::UnfoldPart(_)
+            | Action::KeepOldPart(_)
+            | Action::AcceptPart(_)
             | Action::Delete(_)
             | Action::Move { .. }
             | Action::DropAsset { .. }
@@ -1814,6 +1820,45 @@ impl Editor {
         }
     }
 
+    /// «Записать» в узле «Поехать» (Ил.8в): сцена открыта — в «Мир» и писать путь предмета
+    /// `name` мышью; другая сцена — открыть её, а записать — второй щелчок.
+    fn record_path_of(&mut self, scene: PathBuf, name: &str) {
+        let key = |p: &std::path::Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.into());
+        let same = self
+            .config
+            .scene_file
+            .as_deref()
+            .is_some_and(|p| key(p) == key(&scene));
+        if !same {
+            tracing::info!("Открываю сцену с платформой: нажми «Записать» ещё раз");
+            self.open_level(scene, false);
+            return;
+        }
+        fn find(nodes: &[reyvec_scene::NodeDesc], name: &str, at: &mut Vec<usize>) -> bool {
+            for (i, n) in nodes.iter().enumerate() {
+                at.push(i);
+                if n.name == name || find(&n.children, name, at) {
+                    return true;
+                }
+                at.pop();
+            }
+            false
+        }
+        let mut path = Vec::new();
+        let found = self
+            .doc
+            .as_ref()
+            .and_then(SceneDoc::file)
+            .is_some_and(|f| find(&f.nodes, name, &mut path));
+        if !found {
+            tracing::warn!("В сцене нет предмета «{name}»: записывать нечего");
+            return;
+        }
+        self.ui.open_workspace("Мир");
+        self.ui.select(Some(path.clone()));
+        self.ui.start_record(path);
+    }
+
     /// Файл сцены поменялся на диске: сохранили в блокноте или это наше же сохранение.
     fn file_saved_outside(&mut self, text: String) {
         let Some(doc) = self.doc.as_mut() else {
@@ -1833,6 +1878,16 @@ impl Editor {
             );
             if let Some(p) = self.config.scene_file.clone() {
                 self.level_conflict = Some((p, text));
+            }
+            return;
+        }
+        if !doc.dirty() && text == doc.text() {
+            // Сцена та же: своё сохранение или поменялась деталь (Ил.10б — плашка у копий).
+            let before = doc.file().cloned();
+            doc.parts_changed(&text);
+            if doc.file() != before.as_ref() {
+                tracing::info!("Деталь сцены поменялась на диске, читаю заново");
+                self.doc_changed(false);
             }
             return;
         }
@@ -2048,6 +2103,7 @@ impl Editor {
             adapter: &self.adapter,
             scene: doc.and_then(SceneDoc::file),
             scene_text: doc.map(SceneDoc::text),
+            parts_moved: doc.map_or(&[], SceneDoc::parts_moved),
             scene_name: &scene_name,
             error: error.as_deref(),
             view,
@@ -2806,6 +2862,37 @@ pub(crate) fn apply_to_doc(
                 return None;
             }
             select = Some(path);
+            true
+        }
+        Action::AcceptPart(part) => {
+            doc.accept_part(&part);
+            false
+        }
+        Action::KeepOldPart(part) => {
+            use crate::editor::part_fold as fold;
+            let old = doc.part_seen(&part).map(str::to_owned)?;
+            // `parts/лифт.rpart` → `parts/лифт.v2.rpart`, первое свободное имя.
+            let stem = part.strip_suffix(".rpart").unwrap_or(&part).to_owned();
+            let mut n = 2;
+            let (name, file) = loop {
+                let name = format!("{stem}.v{n}.rpart");
+                let file = reyvec_files::path_of(doc.dir(), &name);
+                if !file.exists() {
+                    break (name, file);
+                }
+                n += 1;
+            };
+            if let Err(e) = disk::write(&file, &old) {
+                tracing::warn!("Старую деталь не записать в {}: {e}", file.display());
+                return None;
+            }
+            let label = format!("оставить копиям старую деталь «{part}»");
+            if let Err(e) = doc.change(label, |t| Ok(fold::repoint(t, &part, &name))) {
+                tracing::warn!("Копии не перевести на старую деталь: {e}");
+                return None;
+            }
+            doc.part_kept(&part, &name, old);
+            tracing::info!("Копии сцены смотрят на старую деталь {name}");
             true
         }
         Action::Delete(path) => {

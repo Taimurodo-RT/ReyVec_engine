@@ -782,6 +782,53 @@ fn path_platform_stops_where_it_was_told() {
     );
 }
 
+/// Ил.8в: скрипт (узел «Поехать») запускает платформу по пути, «Встать» — останавливает;
+/// не платформа — ошибка скрипта с именем.
+#[test]
+fn a_script_starts_and_stops_a_path_platform() {
+    let dir = std::env::temp_dir().join(format!("reyvec-ride-{}", std::process::id()));
+    let scripts = [(
+        "ride.luau",
+        r#"function update(me, hero, dt)
+            me.t = (me.t or 0) + dt
+            if me.t > 0.3 and not me.went then
+                me.went = true
+                scene.go("плот")
+            end
+            if me.t > 0.6 and not me.stopped then
+                me.stopped = true
+                scene.halt("плот")
+            end
+            if me.t > 0.7 and not me.bad then
+                me.bad = true
+                scene.go("пульт")
+            end
+        end"#,
+    )];
+    let nodes = r##"(name: "пульт", at: (1.5, -0.6), behaviours: [(file: "ride.luau")]),
+        (name: "плот", at: (-0.8, 0.2),
+            path: (points: [(0.0, 0.0), (3.0, 0.0)], speed: 1.0, run: false),
+            shapes: [Rect(at: (0.0, 0.0), size: (0.5, 0.06), color: "#888888", solid: true)])"##;
+    let mut w = scene_in(&dir, nodes, &scripts);
+    let mut t = run(&mut w, 0.0, 0.3);
+    assert_eq!(place(&mut w, "плот").at[0], -0.8, "до scene.go стоит");
+    t = run(&mut w, t, 0.3);
+    let moving = place(&mut w, "плот").at[0];
+    assert!(moving > -0.8, "поехал: {moving}");
+    t = run(&mut w, t, 0.1);
+    let stopped = place(&mut w, "плот").at[0];
+    run(&mut w, t, 0.3);
+    assert!(
+        (place(&mut w, "плот").at[0] - stopped).abs() < 0.03,
+        "после scene.halt стоит"
+    );
+    let errors = w.snapshot().scripts.errors;
+    assert!(
+        errors.iter().any(|e| e.contains("не ездит по пути")),
+        "{errors:?}"
+    );
+}
+
 #[test]
 fn path_platform_runs_while_its_button_is_pressed() {
     let mut w = scene(
@@ -2054,6 +2101,79 @@ fn debug_view_tells_counters_timers_paths_and_script_errors() {
 
 /// Поведения (ЛА.2): два скрипта на предмете, параметры из уровня, общие свойства, свои
 /// поля, сохранение по поведениям; старое `script` и оба сразу.
+/// Ил.9б: ручки детали ставят настройки её поведений, у копии свои поверх ручек детали;
+/// ручка, которую скрипт не объявил, не трогает поведение.
+#[test]
+fn part_knobs_set_behaviour_params_per_copy() {
+    let dir = std::env::temp_dir().join(format!("reyvec-knobs-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("parts")).unwrap();
+    std::fs::write(
+        dir.join("parts/lift.rpart"),
+        r##"(name: "лифт", knobs: {"step": 3, "нет": 1},
+            behaviours: [(file: "step.luau", params: {"step": 2})])"##,
+    )
+    .unwrap();
+    let scripts = [(
+        "step.luau",
+        r#"params { step = number(1, "Шаг") }
+        function update(me, hero, dt)
+            me.got = me.params.step
+        end"#,
+    )];
+    let nodes = r##"(part: "parts/lift.rpart", name: "первый", at: (0.0, -0.6)),
+        (part: "parts/lift.rpart", name: "второй", at: (1.0, -0.6), knobs: {"step": 7}),
+        (name: "простой", at: (-1.0, -0.6), knobs: {"step": 5},
+            behaviours: [(file: "step.luau")])"##;
+    let mut w = scene_in(&dir, nodes, &scripts);
+    run(&mut w, 0.0, 0.1);
+    let errors = w.snapshot().scripts.errors;
+    assert!(errors.is_empty(), "{errors:?}");
+    let state = w.save();
+    let got = |name: &str| {
+        let item = state.items.iter().find(|i| i.name == name).unwrap();
+        item.script
+            .as_ref()
+            .unwrap()
+            .get("got")
+            .and_then(Prop::number)
+    };
+    assert_eq!(got("первый"), Some(3.0), "ручка детали поверх params");
+    assert_eq!(got("второй"), Some(7.0), "у копии своя ручка");
+    assert_eq!(got("простой"), Some(5.0), "ручки и у обычного предмета");
+}
+
+/// Ил.10б: `brain: false` у копии снимает поведения детали, у другой копии они работают.
+#[test]
+fn a_copy_without_brain_only_looks() {
+    let dir = std::env::temp_dir().join(format!("reyvec-brain-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("parts")).unwrap();
+    std::fs::write(
+        dir.join("parts/tick.rpart"),
+        r##"(name: "тик", behaviours: [(file: "tick.luau")])"##,
+    )
+    .unwrap();
+    let scripts = [(
+        "tick.luau",
+        r#"function update(me, hero, dt)
+            me.n = (me.n or 0) + 1
+        end"#,
+    )];
+    let nodes = r##"(part: "parts/tick.rpart", name: "живой", at: (0.0, -0.6)),
+        (part: "parts/tick.rpart", name: "без мозга", at: (1.0, -0.6), brain: false)"##;
+    let mut w = scene_in(&dir, nodes, &scripts);
+    run(&mut w, 0.0, 0.1);
+    let state = w.save();
+    let script = |name: &str| {
+        state
+            .items
+            .iter()
+            .find(|i| i.name == name)
+            .and_then(|i| i.script.clone())
+    };
+    assert!(script("живой").is_some_and(|s| s.contains_key("n")));
+    assert!(script("без мозга").is_none(), "поведение снято");
+}
+
 #[test]
 fn behaviours_run_together_with_params_and_save_apart() {
     let dir = std::env::temp_dir().join(format!("reyvec-la2-{}", std::process::id()));

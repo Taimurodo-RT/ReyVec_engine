@@ -515,6 +515,17 @@ pub struct NodeDesc {
     /// больше — сигнал `Flooded`, стало меньше — `Drained`.
     #[serde(default)]
     pub sensor: Option<SensorDesc>,
+    /// Ручки (Ил.9б): значения настроек поведений по имени, `knobs: {"delay": 0.3}`.
+    /// Ручка ставится в каждое поведение предмета, которое объявило настройку с этим
+    /// именем в `params { }`, поверх `params` поведения. У детали — значения для всех её
+    /// копий, у копии — свои поверх них.
+    #[serde(default)]
+    pub knobs: BTreeMap<String, Prop>,
+    /// Мозг включён (Ил.10б): `brain: false` — поведения (`behaviours`, `script`)
+    /// остаются в файле, но не работают: предмет только выглядит. У копии детали так
+    /// снимают поведение детали, не трогая её файл.
+    #[serde(default = "yes")]
+    pub brain: bool,
 }
 
 /// Насос: откуда и куда (сдвиги от места предмета), сколько м² воды в секунду, работает
@@ -739,12 +750,15 @@ pub use reyvec_frame::{Behaviour, Signal, WireAction};
 impl NodeDesc {
     /// Поведения предмета (ЛА.2): из `behaviours` или старого `script`.
     pub fn behaviour_list(&self) -> Result<Vec<Behaviour>, String> {
+        if !self.brain {
+            return Ok(Vec::new());
+        }
         reyvec_frame::behaviours_of(self.script.as_ref(), &self.behaviours)
     }
 
-    /// Есть ли у предмета скрипт (старый `script` или поведения).
+    /// Есть ли у предмета скрипт (старый `script` или поведения), и мозг не снят.
     pub fn has_script(&self) -> bool {
-        self.script.is_some() || !self.behaviours.is_empty()
+        self.brain && (self.script.is_some() || !self.behaviours.is_empty())
     }
 
     /// Файл первого поведения (`script` или `behaviours[0]`).
@@ -1516,6 +1530,8 @@ impl NodeDesc {
             speak: None,
             pump: None,
             sensor: None,
+            knobs: Default::default(),
+            brain: true,
         }
     }
 

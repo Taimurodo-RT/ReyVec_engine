@@ -50,6 +50,18 @@ pub(crate) fn behaviours_text(list: &[Behaviour]) -> Option<String> {
     Some(format!("[{}]", items.join(", ")))
 }
 
+/// Поле `knobs` целиком (Ил.9б); пусто — поле убрать.
+pub(crate) fn knobs_text(all: &BTreeMap<String, Prop>) -> Option<String> {
+    if all.is_empty() {
+        return None;
+    }
+    let items: Vec<String> = all
+        .iter()
+        .map(|(k, v)| format!("{}: {}", string(k), prop_text(v)))
+        .collect();
+    Some(format!("{{{}}}", items.join(", ")))
+}
+
 /// Значение по умолчанию из текста `params { }`: `0.5`, `true`, `"дверь"`.
 pub(crate) fn default_of(p: &ParamSeen) -> Prop {
     let d = p.default.trim();
@@ -92,193 +104,322 @@ pub(crate) fn behaviours_card(
     path: &[usize],
     node: &NodeDesc,
     file: &SceneFile,
+    knobs: Option<&BTreeMap<String, Prop>>,
     editing: bool,
     actions: &mut Vec<Action>,
 ) {
     let Some(dir) = file.dir.as_deref() else {
         return;
     };
-    card(ui, "Поведения", |ui| {
-        if path.len() != 1 {
-            ui.label(
-                RichText::new("Поведения бывают только у предмета верхнего уровня.")
+    // Копия детали (Ил.9б): поведения — детали, настройки — ручки этой копии.
+    let copy = knobs.is_some();
+    let mut next_knobs: Option<(BTreeMap<String, Prop>, bool)> = None;
+    card(
+        ui,
+        if copy {
+            "Поведения и ручки"
+        } else {
+            "Поведения"
+        },
+        |ui| {
+            if copy && !node.behaviour_list().unwrap_or_default().is_empty() {
+                ui.label(
+                    RichText::new(
+                        "Поведения из детали. Их настройки — ручки: меняются только у этой копии, \
+                     оранжевые заданы здесь.",
+                    )
+                    .small()
+                    .color(TEXT_DIM),
+                );
+            }
+            if path.len() != 1 {
+                ui.label(
+                    RichText::new("Поведения бывают только у предмета верхнего уровня.")
+                        .small()
+                        .color(MUTED),
+                );
+                return;
+            }
+            // Мозг (Ил.10б): снять поведения, не стирая их; у копии детали — её поведения.
+            let brain = |value: Option<&str>| Action::Edit {
+                edit: Edit {
+                    path: path.to_vec(),
+                    change: Change::Field {
+                        field: "brain",
+                        value: value.map(str::to_owned),
+                    },
+                },
+                commit: true,
+            };
+            if !node.brain {
+                let n = node.behaviours.len() + usize::from(node.script.is_some());
+                ui.label(
+                    RichText::new(format!(
+                        "Мозг снят: предмет только выглядит. Поведений в файле: {n}, они не \
+                         работают."
+                    ))
+                    .small()
+                    .color(WARN),
+                );
+                if ui
+                    .add_enabled(editing, crate::editor::widgets::mini("Вернуть мозг"))
+                    .clicked()
+                {
+                    actions.push(brain(None));
+                }
+                return;
+            }
+            let list = node.behaviour_list().unwrap_or_default();
+            if !list.is_empty()
+                && ui
+                    .add_enabled(editing, crate::editor::widgets::mini("Снять мозг"))
+                    .on_hover_text(
+                        "Поведения перестают работать, но остаются: «Вернуть мозг» включит их",
+                    )
+                    .clicked()
+            {
+                actions.push(brain(Some("false")));
+            }
+            let mut next: Option<(Vec<Behaviour>, bool)> = None;
+            if list.is_empty() {
+                ui.label(
+                    RichText::new(
+                        "Нет поведений. Простое — проводом, хитрое — поведением: скрипт решает, \
+                     что делает предмет.",
+                    )
                     .small()
                     .color(MUTED),
-            );
-            return;
-        }
-        let list = node.behaviour_list().unwrap_or_default();
-        let mut next: Option<(Vec<Behaviour>, bool)> = None;
-        if list.is_empty() {
-            ui.label(
-                RichText::new(
-                    "Нет поведений. Простое — проводом, хитрое — поведением: скрипт решает, \
-                     что делает предмет.",
-                )
-                .small()
-                .color(MUTED),
-            );
-        }
-        let names: Vec<&str> = file
-            .nodes
-            .iter()
-            .map(|n| n.name.as_str())
-            .filter(|n| !n.is_empty())
-            .collect();
-        for (i, b) in list.iter().enumerate() {
-            let full = dir.join(&b.file);
-            egui::Frame::NONE
-                .fill(RAISED)
-                .corner_radius(RADIUS_S)
-                .inner_margin(egui::Margin::symmetric(8, 6))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        if ui
-                            .button(RichText::new(format!("{{}} {}", short(&b.file))).color(ACCENT))
-                            .on_hover_text(format!("{} — открыть на странице «Поведения»", b.file))
-                            .clicked()
-                        {
-                            actions.push(Action::OpenScript(full.clone()));
-                        }
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if crate::editor::widgets::cross(
-                                ui,
-                                editing,
-                                "Убрать поведение с предмета (файл остаётся)",
-                            )
-                            .clicked()
-                            {
-                                let mut all = list.clone();
-                                all.remove(i);
-                                next = Some((all, true));
-                            }
-                        });
-                    });
-                    let Some(declared) = declared_of(ui, &full) else {
-                        ui.label(
-                            RichText::new(format!("Файла {} нет рядом со сценой", b.file))
-                                .small()
-                                .color(BAD),
-                        );
-                        return;
-                    };
-                    // Ошибки скрипта (проверка типов) — прямо у предмета (ЛК.4).
-                    let remarks = super::problems::script_remarks(&full).unwrap_or_default();
-                    for (line, text) in remarks.iter().take(3) {
-                        if ui
-                            .add(
-                                egui::Label::new(
-                                    RichText::new(if *line > 0 {
-                                        format!("строка {line}: {text}")
-                                    } else {
-                                        text.clone()
-                                    })
-                                    .small()
-                                    .color(BAD),
+                );
+            }
+            let names: Vec<&str> = file
+                .nodes
+                .iter()
+                .map(|n| n.name.as_str())
+                .filter(|n| !n.is_empty())
+                .collect();
+            for (i, b) in list.iter().enumerate() {
+                let full = dir.join(&b.file);
+                egui::Frame::NONE
+                    .fill(RAISED)
+                    .corner_radius(RADIUS_S)
+                    .inner_margin(egui::Margin::symmetric(8, 6))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            if ui
+                                .button(
+                                    RichText::new(format!("{{}} {}", short(&b.file))).color(ACCENT),
                                 )
-                                .sense(egui::Sense::click()),
-                            )
-                            .on_hover_text("Открыть код")
-                            .clicked()
-                        {
-                            actions.push(Action::OpenScript(full.clone()));
-                        }
-                    }
-                    if remarks.len() > 3 {
-                        ui.label(
-                            RichText::new(format!(
-                                "и ещё {} — во вкладке «Проблемы»",
-                                remarks.len() - 3
-                            ))
-                            .small()
-                            .color(BAD),
-                        );
-                    }
-                    if declared.params.is_empty() && b.params.is_empty() {
-                        ui.label(
-                            RichText::new("Настроек нет: их объявляют в скрипте, params { }.")
-                                .small()
-                                .color(MUTED),
-                        );
-                    }
-                    let set = |key: &str, value: Option<Prop>| {
-                        let mut all = list.clone();
-                        match value {
-                            Some(v) => all[i].params.insert(key.to_owned(), v),
-                            None => all[i].params.remove(key),
-                        };
-                        all
-                    };
-                    egui::Grid::new(("behaviour-params", path, i))
-                        .num_columns(3)
-                        .spacing(egui::vec2(6.0, 4.0))
-                        .show(ui, |ui| {
-                            for p in &declared.params {
-                                let title = if p.title.is_empty() {
-                                    &p.name
-                                } else {
-                                    &p.title
-                                };
-                                ui.label(RichText::new(title).color(TEXT))
-                                    .on_hover_text(format!(
-                                        "{} ({}), в скрипте: me.params.{}",
-                                        title, p.kind, p.name
-                                    ));
-                                let value = b.params.get(&p.name).cloned();
-                                let shown = value.clone().unwrap_or_else(|| default_of(p));
-                                if let Some(edit) =
-                                    param_field(ui, (path, i, &p.name), p, &shown, &names, editing)
-                                {
-                                    match edit {
-                                        ParamEdit::Set(v, commit) => {
-                                            next = Some((set(&p.name, Some(v)), commit))
-                                        }
-                                        ParamEdit::End => actions.push(Action::EndEdit),
-                                    }
-                                }
-                                if value.is_some() {
-                                    if ui
-                                        .add_enabled(editing, crate::editor::widgets::mini("↺"))
-                                        .on_hover_text(format!("Как в скрипте: {}", p.default))
+                                .on_hover_text(format!(
+                                    "{} — открыть на странице «Поведения»",
+                                    b.file
+                                ))
+                                .clicked()
+                            {
+                                actions.push(Action::OpenScript(full.clone()));
+                            }
+                            // Поведение узлами (Ил.9б): то же текстом Luau.
+                            if b.file.ends_with(".rlogic")
+                                && ui
+                                    .add(crate::editor::widgets::mini("Как код"))
+                                    .on_hover_text(
+                                        "Тот же граф текстом Luau — так его исполняет движок",
+                                    )
+                                    .clicked()
+                            {
+                                actions.push(Action::OpenScriptCode(full.clone()));
+                            }
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if !copy
+                                        && crate::editor::widgets::cross(
+                                            ui,
+                                            editing,
+                                            "Убрать поведение с предмета (файл остаётся)",
+                                        )
                                         .clicked()
                                     {
-                                        next = Some((set(&p.name, None), true));
+                                        let mut all = list.clone();
+                                        all.remove(i);
+                                        next = Some((all, true));
                                     }
-                                } else {
-                                    ui.label("");
-                                }
-                                ui.end_row();
-                            }
+                                },
+                            );
                         });
-                    for key in b.params.keys() {
-                        if declared.params.iter().any(|p| &p.name == key) {
-                            continue;
-                        }
-                        ui.horizontal(|ui| {
+                        let Some(declared) = declared_of(ui, &full) else {
                             ui.label(
+                                RichText::new(format!("Файла {} нет рядом со сценой", b.file))
+                                    .small()
+                                    .color(BAD),
+                            );
+                            return;
+                        };
+                        // Ошибки скрипта (проверка типов) — прямо у предмета (ЛК.4).
+                        let remarks = super::problems::script_remarks(&full).unwrap_or_default();
+                        for (line, text) in remarks.iter().take(3) {
+                            if ui
+                                .add(
+                                    egui::Label::new(
+                                        RichText::new(if *line > 0 {
+                                            format!("строка {line}: {text}")
+                                        } else {
+                                            text.clone()
+                                        })
+                                        .small()
+                                        .color(BAD),
+                                    )
+                                    .sense(egui::Sense::click()),
+                                )
+                                .on_hover_text("Открыть код")
+                                .clicked()
+                            {
+                                actions.push(Action::OpenScript(full.clone()));
+                            }
+                        }
+                        if remarks.len() > 3 {
+                            ui.label(
+                                RichText::new(format!(
+                                    "и ещё {} — во вкладке «Проблемы»",
+                                    remarks.len() - 3
+                                ))
+                                .small()
+                                .color(BAD),
+                            );
+                        }
+                        if declared.params.is_empty() && b.params.is_empty() {
+                            ui.label(
+                                RichText::new("Настроек нет: их объявляют в скрипте, params { }.")
+                                    .small()
+                                    .color(MUTED),
+                            );
+                        }
+                        let set = |key: &str, value: Option<Prop>| {
+                            let mut all = list.clone();
+                            match value {
+                                Some(v) => all[i].params.insert(key.to_owned(), v),
+                                None => all[i].params.remove(key),
+                            };
+                            all
+                        };
+                        egui::Grid::new(("behaviour-params", path, i))
+                            .num_columns(3)
+                            .spacing(egui::vec2(6.0, 4.0))
+                            .show(ui, |ui| {
+                                for p in &declared.params {
+                                    let title = if p.title.is_empty() {
+                                        &p.name
+                                    } else {
+                                        &p.title
+                                    };
+                                    let own = knobs.and_then(|k| k.get(&p.name)).cloned();
+                                    let color = if own.is_some() { ACCENT } else { TEXT };
+                                    ui.label(RichText::new(title).color(color)).on_hover_text(
+                                        format!(
+                                            "{} ({}), в скрипте: me.params.{}",
+                                            title, p.kind, p.name
+                                        ),
+                                    );
+                                    let value = match knobs {
+                                        Some(_) => own.clone(),
+                                        None => b.params.get(&p.name).cloned(),
+                                    };
+                                    let shown = value
+                                        .clone()
+                                        .or_else(|| node.knobs.get(&p.name).cloned())
+                                        .or_else(|| b.params.get(&p.name).cloned())
+                                        .unwrap_or_else(|| default_of(p));
+                                    if let Some(edit) = param_field(
+                                        ui,
+                                        (path, i, &p.name),
+                                        p,
+                                        &shown,
+                                        &names,
+                                        editing,
+                                    ) {
+                                        match (edit, knobs) {
+                                            (ParamEdit::Set(v, commit), Some(k)) => {
+                                                let mut all = k.clone();
+                                                all.insert(p.name.clone(), v);
+                                                next_knobs = Some((all, commit));
+                                            }
+                                            (ParamEdit::Set(v, commit), None) => {
+                                                next = Some((set(&p.name, Some(v)), commit))
+                                            }
+                                            (ParamEdit::End, _) => actions.push(Action::EndEdit),
+                                        }
+                                    }
+                                    if let (Some(k), Some(_)) = (knobs, &own) {
+                                        if ui
+                                            .add_enabled(editing, crate::editor::widgets::mini("↺"))
+                                            .on_hover_text("Как у детали")
+                                            .clicked()
+                                        {
+                                            let mut all = k.clone();
+                                            all.remove(&p.name);
+                                            next_knobs = Some((all, true));
+                                        }
+                                    } else if knobs.is_some() {
+                                        ui.label("");
+                                    } else if value.is_some() {
+                                        if ui
+                                            .add_enabled(editing, crate::editor::widgets::mini("↺"))
+                                            .on_hover_text(format!("Как в скрипте: {}", p.default))
+                                            .clicked()
+                                        {
+                                            next = Some((set(&p.name, None), true));
+                                        }
+                                    } else {
+                                        ui.label("");
+                                    }
+                                    ui.end_row();
+                                }
+                            });
+                        for key in b.params.keys() {
+                            if declared.params.iter().any(|p| &p.name == key) {
+                                continue;
+                            }
+                            ui.horizontal(|ui| {
+                                ui.label(
                                 RichText::new(format!(
                                     "«{key}» — такой настройки в скрипте нет, движок её пропустит"
                                 ))
                                 .small()
                                 .color(WARN),
                             );
-                            if crate::editor::widgets::cross(ui, editing, "Убрать из уровня")
-                                .clicked()
-                            {
-                                next = Some((set(key, None), true));
-                            }
-                        });
-                    }
+                                if crate::editor::widgets::cross(ui, editing, "Убрать из уровня")
+                                    .clicked()
+                                {
+                                    next = Some((set(key, None), true));
+                                }
+                            });
+                        }
+                    });
+                ui.add_space(GAP_S);
+            }
+            if !copy {
+                add_menu(ui, dir, node, &list, editing, actions, &mut next);
+            }
+            if let Some((all, commit)) = next_knobs.take()
+                && !ui.ctx().will_discard()
+            {
+                actions.push(Action::Edit {
+                    edit: Edit {
+                        path: path.to_vec(),
+                        change: Change::Field {
+                            field: "knobs",
+                            value: knobs_text(&all),
+                        },
+                    },
+                    commit,
                 });
-            ui.add_space(GAP_S);
-        }
-        add_menu(ui, dir, node, &list, editing, actions, &mut next);
-        if let Some((all, commit)) = next
-            && !ui.ctx().will_discard()
-        {
-            write(path, node, &all, commit, actions);
-        }
-    });
+            }
+            if let Some((all, commit)) = next
+                && !ui.ctx().will_discard()
+            {
+                write(path, node, &all, commit, actions);
+            }
+        },
+    );
 }
 
 /// «+ Поведение»: скрипт из папки сцены или новый из образца.
@@ -517,6 +658,18 @@ mod tests {
         );
         let file = SceneFile::parse(&scene).unwrap();
         assert_eq!(file.nodes[0].behaviours, list, "{text}");
+    }
+
+    #[test]
+    fn knobs_text_writes_a_map() {
+        assert_eq!(knobs_text(&BTreeMap::new()), None);
+        let all = BTreeMap::from([
+            ("delay".to_owned(), Prop::Number(0.3)),
+            ("on".to_owned(), Prop::Flag(true)),
+        ]);
+        let text = knobs_text(&all).unwrap();
+        let back: BTreeMap<String, Prop> = ron::from_str(&text).unwrap();
+        assert_eq!(back, all);
     }
 
     #[test]

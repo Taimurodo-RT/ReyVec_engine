@@ -159,6 +159,10 @@ pub(crate) enum Action {
     FoldPart(Vec<usize>),
     /// Разобрать экземпляр детали обратно на поля и вложенные (Ил.9).
     UnfoldPart(Vec<usize>),
+    /// Деталь поменялась на диске (Ил.10б): копиям этой сцены — старую, отдельным файлом.
+    KeepOldPart(String),
+    /// Деталь поменялась на диске: копии остаются новыми, плашка уходит.
+    AcceptPart(String),
     /// Убрать вместе с вложенными (Delete).
     Delete(Vec<usize>),
     /// Перенести в список `parent` на место `index` (перетаскивание в иерархии).
@@ -185,8 +189,15 @@ pub(crate) enum Action {
     OpenScriptHere(PathBuf),
     /// Открыть поведение узлами сразу «Правилами» (Ил.6б): «Когда → Делай».
     OpenScriptRules(PathBuf),
+    /// Открыть поведение узлами видом «Как код» (Ил.9б): тот же граф текстом Luau.
+    OpenScriptCode(PathBuf),
     /// Записать путь предмета мышью (Ил.8): дальше ведут мышью в сцене.
     RecordPath(Vec<usize>),
+    /// «Записать» в узле «Поехать» (Ил.8в): предмет по имени в сцене `scene`.
+    RecordPathOf {
+        scene: PathBuf,
+        name: String,
+    },
     /// Скрипт переименовали (`to`) или удалили (`None`) из дерева «Поведений»: вкладку
     /// открыть заново или закрыть, `note` — в консоль.
     ScriptMoved {
@@ -397,6 +408,8 @@ pub(crate) struct Info<'a> {
     pub scene: Option<&'a SceneFile>,
     /// Текст файла сцены как он записан (детали ещё не подставлены).
     pub scene_text: Option<&'a str>,
+    /// Детали, поменявшиеся на диске, пока сцена открыта (Ил.10б).
+    pub parts_moved: &'a [String],
     /// Имя файла сцены.
     pub scene_name: &'a str,
     /// Ошибка в файле сцены или шейдере.
@@ -1311,7 +1324,7 @@ impl EditorUi {
             ctx.request_repaint();
             return;
         }
-        if self.in_logic() && self.logic_pages(ui, info.scene) {
+        if self.in_logic() && self.logic_pages(ui, info.scene, info.scene_path) {
             self.overlays(&ctx, info);
             return;
         }
@@ -1399,6 +1412,14 @@ impl EditorUi {
             to_parent: crate::editor::geom::Xform::IDENTITY,
             samples: Vec::new(),
         });
+    }
+
+    pub(crate) fn show_script_code(&mut self, path: &Path) {
+        self.show_script(path);
+        if let Some(c) = self.code.as_mut().filter(|c| c.path == path) {
+            c.rules = false;
+            c.brief = true;
+        }
     }
 
     pub(crate) fn show_script_rules(&mut self, path: &Path) {
@@ -1622,6 +1643,9 @@ impl EditorUi {
                     self.logic_page = Page::Level;
                     self.actions.push(Action::OpenScene(p));
                 }
+                CodeOut::Record { scene, name } => {
+                    self.actions.push(Action::RecordPathOf { scene, name });
+                }
             }
         }
         true
@@ -1823,7 +1847,12 @@ impl EditorUi {
 
     /// Полоса страниц «Логики» (ЛК.1) и страница не «Уровень» на всё место. Ответ — `true`,
     /// если нарисована такая страница (сцены и панелей нет).
-    fn logic_pages(&mut self, ui: &mut Ui, scene: Option<&SceneFile>) -> bool {
+    fn logic_pages(
+        &mut self,
+        ui: &mut Ui,
+        scene: Option<&SceneFile>,
+        scene_path: Option<&Path>,
+    ) -> bool {
         // «Играть» и «Симуляция» видны только на сцене: страница — «Уровень».
         if self
             .actions
@@ -1939,6 +1968,9 @@ impl EditorUi {
         egui::CentralPanel::default()
             .frame(Frame::NONE.fill(BG))
             .show(ui, |ui| {
+                if let Some(code) = self.code.as_mut() {
+                    code.set_open_scene(scene_path.zip(scene));
+                }
                 if !self.code_view(ui) {
                     ui.add_space(GAP_XL);
                     ui.horizontal(|ui| {
@@ -3528,6 +3560,7 @@ mod tests {
             level_conflict: None,
             scene,
             scene_text: None,
+            parts_moved: &[],
             scene_name: "first-room.rscene",
             error: None,
             view: Some(View {
