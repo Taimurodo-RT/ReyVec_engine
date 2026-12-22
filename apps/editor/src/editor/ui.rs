@@ -1324,7 +1324,7 @@ impl EditorUi {
             ctx.request_repaint();
             return;
         }
-        if self.in_logic() && self.logic_pages(ui, info.scene) {
+        if self.in_logic() && self.logic_pages(ui, info.scene, info.scene_path) {
             self.overlays(&ctx, info);
             return;
         }
@@ -1847,7 +1847,12 @@ impl EditorUi {
 
     /// Полоса страниц «Логики» (ЛК.1) и страница не «Уровень» на всё место. Ответ — `true`,
     /// если нарисована такая страница (сцены и панелей нет).
-    fn logic_pages(&mut self, ui: &mut Ui, scene: Option<&SceneFile>) -> bool {
+    fn logic_pages(
+        &mut self,
+        ui: &mut Ui,
+        scene: Option<&SceneFile>,
+        scene_path: Option<&Path>,
+    ) -> bool {
         // «Играть» и «Симуляция» видны только на сцене: страница — «Уровень».
         if self
             .actions
@@ -1963,6 +1968,9 @@ impl EditorUi {
         egui::CentralPanel::default()
             .frame(Frame::NONE.fill(BG))
             .show(ui, |ui| {
+                if let Some(code) = self.code.as_mut() {
+                    code.set_open_scene(scene_path.zip(scene));
+                }
                 if !self.code_view(ui) {
                     ui.add_space(GAP_XL);
                     ui.horizontal(|ui| {

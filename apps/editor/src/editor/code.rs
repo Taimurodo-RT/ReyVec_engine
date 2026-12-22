@@ -82,23 +82,24 @@ fn things_of(scene: &Path) -> Vec<String> {
     out
 }
 
-/// Платформы сцены `scene` по имени (Ил.8в): точки и паузы пути, читаются раз в 2 с.
-fn rides_of(scene: &Path) -> std::collections::BTreeMap<String, super::logic_nodes::Ride> {
-    type Cache = (
-        PathBuf,
-        std::time::Instant,
-        std::collections::BTreeMap<String, super::logic_nodes::Ride>,
-    );
-    static CACHE: std::sync::Mutex<Option<Cache>> = std::sync::Mutex::new(None);
-    let mut cache = CACHE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some((p, at, map)) = cache.as_ref()
-        && p == scene
-        && at.elapsed() < std::time::Duration::from_secs(2)
-    {
-        return map.clone();
+impl CodeEditor {
+    /// Открытая в редакторе сцена (путь и разбор с несохранёнными правками): если узлы
+    /// смотрят на неё, пути платформ берутся отсюда, а не с диска.
+    pub(crate) fn set_open_scene(&mut self, open: Option<(&Path, &reyvec_scene::SceneFile)>) {
+        let key = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        self.open_rides = match (open, &self.level) {
+            (Some((path, file)), Some(level)) if key(path) == key(level) => {
+                Some(rides_in(&file.nodes))
+            }
+            _ => None,
+        };
     }
+}
+
+/// Платформы среди предметов `nodes` (и вложенных) по имени.
+fn rides_in(
+    nodes: &[reyvec_scene::NodeDesc],
+) -> std::collections::BTreeMap<String, super::logic_nodes::Ride> {
     fn walk(
         nodes: &[reyvec_scene::NodeDesc],
         out: &mut std::collections::BTreeMap<String, super::logic_nodes::Ride>,
@@ -118,12 +119,33 @@ fn rides_of(scene: &Path) -> std::collections::BTreeMap<String, super::logic_nod
             walk(&n.children, out);
         }
     }
-    let mut map = std::collections::BTreeMap::new();
-    if let Ok(text) = std::fs::read_to_string(scene)
-        && let Ok(file) = reyvec_scene::SceneFile::parse_in(&text, scene.parent())
+    let mut out = std::collections::BTreeMap::new();
+    walk(nodes, &mut out);
+    out
+}
+
+/// Платформы сцены `scene` по имени (Ил.8в): точки и паузы пути, читаются раз в 2 с.
+fn rides_of(scene: &Path) -> std::collections::BTreeMap<String, super::logic_nodes::Ride> {
+    type Cache = (
+        PathBuf,
+        std::time::Instant,
+        std::collections::BTreeMap<String, super::logic_nodes::Ride>,
+    );
+    static CACHE: std::sync::Mutex<Option<Cache>> = std::sync::Mutex::new(None);
+    let mut cache = CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((p, at, map)) = cache.as_ref()
+        && p == scene
+        && at.elapsed() < std::time::Duration::from_secs(2)
     {
-        walk(&file.nodes, &mut map);
+        return map.clone();
     }
+    let map = std::fs::read_to_string(scene)
+        .ok()
+        .and_then(|text| reyvec_scene::SceneFile::parse_in(&text, scene.parent()).ok())
+        .map(|file| rides_in(&file.nodes))
+        .unwrap_or_default();
     *cache = Some((scene.to_path_buf(), std::time::Instant::now(), map.clone()));
     map
 }
@@ -214,6 +236,8 @@ pub(crate) struct CodeEditor {
     things: Vec<String>,
     /// Сцена, предметы которой видны в узлах (первая, где стоит поведение).
     level: Option<PathBuf>,
+    /// Платформы открытой сцены с несохранёнными правками, если это `level` (Ил.8в).
+    open_rides: Option<std::collections::BTreeMap<String, super::logic_nodes::Ride>>,
     /// Экран, к которому привязан граф узлов (Вт.11): ищется один раз при показе.
     sight: Option<Option<super::logic_nodes::ScreenSight>>,
     /// Где курсор: строка и столбец (с 1).
@@ -293,6 +317,7 @@ impl CodeEditor {
             holders: Vec::new(),
             things: Vec::new(),
             level: None,
+            open_rides: None,
             sight: None,
             at: (1, 1),
             book_find: String::new(),
@@ -1184,7 +1209,9 @@ impl CodeEditor {
             return;
         };
         g.set_things(self.things.clone());
-        if let Some(l) = &self.level {
+        if let Some(rides) = self.open_rides.take() {
+            g.set_rides(rides);
+        } else if let Some(l) = &self.level {
             g.set_rides(rides_of(l));
         }
         if self.sight.is_none() {
