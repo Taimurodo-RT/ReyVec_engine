@@ -193,6 +193,11 @@ pub(crate) enum Action {
     OpenScriptCode(PathBuf),
     /// Записать путь предмета мышью (Ил.8): дальше ведут мышью в сцене.
     RecordPath(Vec<usize>),
+    /// «Записать» в узле «Поехать» (Ил.8в): предмет по имени в сцене `scene`.
+    RecordPathOf {
+        scene: PathBuf,
+        name: String,
+    },
     /// Скрипт переименовали (`to`) или удалили (`None`) из дерева «Поведений»: вкладку
     /// открыть заново или закрыть, `note` — в консоль.
     ScriptMoved {
@@ -1637,6 +1642,9 @@ impl EditorUi {
                 CodeOut::OpenScene(p) => {
                     self.logic_page = Page::Level;
                     self.actions.push(Action::OpenScene(p));
+                }
+                CodeOut::Record { scene, name } => {
+                    self.actions.push(Action::RecordPathOf { scene, name });
                 }
             }
         }

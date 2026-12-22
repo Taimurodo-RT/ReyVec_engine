@@ -1410,6 +1410,7 @@ impl Editor {
             Action::OpenScriptRules(path) => self.ui.show_script_rules(&path),
             Action::OpenScriptCode(path) => self.ui.show_script_code(&path),
             Action::RecordPath(path) => self.ui.start_record(path),
+            Action::RecordPathOf { scene, name } => self.record_path_of(scene, &name),
             Action::ScriptMoved { from, to, note } => {
                 self.ui.script_moved(&from, to.as_deref(), note);
             }
@@ -1817,6 +1818,45 @@ impl Editor {
                 self.doc_changed(true);
             }
         }
+    }
+
+    /// «Записать» в узле «Поехать» (Ил.8в): сцена открыта — в «Мир» и писать путь предмета
+    /// `name` мышью; другая сцена — открыть её, а записать — второй щелчок.
+    fn record_path_of(&mut self, scene: PathBuf, name: &str) {
+        let key = |p: &std::path::Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.into());
+        let same = self
+            .config
+            .scene_file
+            .as_deref()
+            .is_some_and(|p| key(p) == key(&scene));
+        if !same {
+            tracing::info!("Открываю сцену с платформой: нажми «Записать» ещё раз");
+            self.open_level(scene, false);
+            return;
+        }
+        fn find(nodes: &[reyvec_scene::NodeDesc], name: &str, at: &mut Vec<usize>) -> bool {
+            for (i, n) in nodes.iter().enumerate() {
+                at.push(i);
+                if n.name == name || find(&n.children, name, at) {
+                    return true;
+                }
+                at.pop();
+            }
+            false
+        }
+        let mut path = Vec::new();
+        let found = self
+            .doc
+            .as_ref()
+            .and_then(SceneDoc::file)
+            .is_some_and(|f| find(&f.nodes, name, &mut path));
+        if !found {
+            tracing::warn!("В сцене нет предмета «{name}»: записывать нечего");
+            return;
+        }
+        self.ui.open_workspace("Мир");
+        self.ui.select(Some(path.clone()));
+        self.ui.start_record(path);
     }
 
     /// Файл сцены поменялся на диске: сохранили в блокноте или это наше же сохранение.
