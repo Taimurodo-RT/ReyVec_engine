@@ -195,6 +195,11 @@ pub struct Speaker {
 #[derive(Resource, Default)]
 pub struct TravelWish(pub Option<Arc<reyvec_frame::Travel>>);
 
+/// Сколько раз скрипты просили главное меню (`scene.menu`, Нв.2): хозяин открывает меню,
+/// когда число в снимке выросло.
+#[derive(Resource, Default)]
+pub struct MenuWish(pub u32);
+
 /// Счётчик-замок (`counter` в файле, 9.11).
 #[derive(Component, Clone, Copy, Debug)]
 pub struct Counter {

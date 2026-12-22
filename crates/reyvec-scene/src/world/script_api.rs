@@ -296,6 +296,10 @@ fn command(world: &mut World, c: SceneCommand) {
             let path = file.and_then(|f| super::music_path(dir.as_deref(), &f));
             world.resource_mut::<Music>().0 = path;
         }
+        SceneCommand::Menu => {
+            let mut wish = world.resource_mut::<signals::MenuWish>();
+            wish.0 = wish.0.wrapping_add(1);
+        }
         SceneCommand::Shake { power, time } => {
             let mut c = world.resource_mut::<Combat>();
             if time > 0.0 && power > 0.0 {

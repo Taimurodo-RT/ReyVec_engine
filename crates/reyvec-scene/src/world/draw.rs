@@ -60,7 +60,7 @@ type Sprites<'w, 's> = Query<'w, 's, (&'static super::HeroSprite, &'static Globa
 type GameRes<'w> = (
     Res<'w, Events>,
     Res<'w, SoundFiles>,
-    Res<'w, signals::TravelWish>,
+    (Res<'w, signals::TravelWish>, Res<'w, signals::MenuWish>),
     Res<'w, Music>,
     Res<'w, super::Images>,
     Res<'w, super::shots::Shots>,
@@ -80,7 +80,7 @@ pub(super) fn collect(
     solids: Res<Solids>,
     press: Res<LastPress>,
     combat: Res<Combat>,
-    (events, sounds, travel, music, images, shots): GameRes,
+    (events, sounds, (travel, menu), music, images, shots): GameRes,
     scripts: Res<ScriptRes>,
     scripted: Query<(), With<Scripted>>,
     (phys, water, earth): (Res<PhysicsRes>, Res<water::WaterRes>, Res<earth::EarthRes>),
@@ -306,6 +306,7 @@ pub(super) fn collect(
         images: images.0.clone(),
         music: music.0.clone(),
         travel: travel.0.clone(),
+        menu: menu.0,
     };
 }
 

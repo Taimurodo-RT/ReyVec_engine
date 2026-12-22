@@ -164,6 +164,7 @@ impl SceneWorld {
         ));
         world.init_resource::<Logic>();
         world.init_resource::<signals::TravelWish>();
+        world.init_resource::<signals::MenuWish>();
         world.init_resource::<signals::Mail>();
         world.insert_resource(LastStep(0.0));
         world.insert_resource(StoryClock(0.0));

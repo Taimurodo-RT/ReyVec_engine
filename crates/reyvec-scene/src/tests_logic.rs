@@ -541,6 +541,34 @@ fn script_drives_the_scene_through_scene_table() {
 }
 
 #[test]
+fn script_asks_for_the_main_menu_once() {
+    let dir = std::env::temp_dir().join(format!("reyvec-nv2-{}", std::process::id()));
+    let mut w = scene_in(
+        &dir,
+        r##"(name: "новелла", at: (0.0, 0.0), script: "novella.luau")"##,
+        &[(
+            "novella.luau",
+            r#"
+            function update(me, hero, dt)
+                if not me.asked then
+                    me.asked = true
+                    scene.menu()
+                end
+            end
+            "#,
+        )],
+    );
+    assert_eq!(w.snapshot().menu, 0);
+    let t = run(&mut w, 0.0, 0.2);
+    assert_eq!(w.snapshot().menu, 1, "скрипт попросил меню");
+    run(&mut w, t, 0.3);
+    assert_eq!(w.snapshot().menu, 1, "просьба одна, скрипт помнит своё");
+    let errors = w.snapshot().scripts.errors;
+    assert!(errors.is_empty(), "{errors:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn signal_wire_needs_a_script() {
     let e =
         scene(r##"(name: "кнопка", button: (), wires: [(on: Pressed, to: "пол", do: Signal)])"##)

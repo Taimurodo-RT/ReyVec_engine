@@ -209,6 +209,7 @@ pub fn run_with(
         own_actions: std::sync::Arc::default(),
         sound_events: reyvec_frame::EventCursor::default(),
         voice_seen: 0,
+        menu_seen: 0,
         sound_notes: crate::sound::SoundNotes::default(),
         speech: reyvec_audio::speech::Speech::new(),
         scene_watcher: None,
@@ -344,6 +345,8 @@ struct App {
     sound_events: reyvec_frame::EventCursor,
     /// Номер реплики, голос которой уже отправлен звуку (Зв.5).
     voice_seen: u64,
+    /// Просьбы главного меню из скриптов мира, которые уже исполнены (`scene.menu`, Нв.2).
+    menu_seen: u32,
     /// Настройки импорта звуков (Зв.6): записки `.rset` рядом с файлами.
     sound_notes: crate::sound::SoundNotes,
     /// Голос озвучки текста (ТК.10).
@@ -1076,6 +1079,12 @@ impl App {
         let music = (renderer.scene() == DemoScene::File)
             .then(|| self.game.flat.scene().music.clone())
             .flatten();
+        // Скрипт мира попросил главное меню (`scene.menu`, Нв.2): новый мир считает с нуля.
+        let menu = self.game.flat.scene().menu;
+        if menu > self.menu_seen {
+            self.rui_demo.open_main_menu();
+        }
+        self.menu_seen = menu;
         // Музыка кадра новеллы (Нв.1) звучит вместо музыки уровня, пока кадр на экране.
         let scene_music = self.game_ui.story_music();
         let music = if scene_music.is_empty() {
