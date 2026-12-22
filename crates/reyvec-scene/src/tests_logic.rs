@@ -782,6 +782,53 @@ fn path_platform_stops_where_it_was_told() {
     );
 }
 
+/// Ил.8в: скрипт (узел «Поехать») запускает платформу по пути, «Встать» — останавливает;
+/// не платформа — ошибка скрипта с именем.
+#[test]
+fn a_script_starts_and_stops_a_path_platform() {
+    let dir = std::env::temp_dir().join(format!("reyvec-ride-{}", std::process::id()));
+    let scripts = [(
+        "ride.luau",
+        r#"function update(me, hero, dt)
+            me.t = (me.t or 0) + dt
+            if me.t > 0.3 and not me.went then
+                me.went = true
+                scene.go("плот")
+            end
+            if me.t > 0.6 and not me.stopped then
+                me.stopped = true
+                scene.halt("плот")
+            end
+            if me.t > 0.7 and not me.bad then
+                me.bad = true
+                scene.go("пульт")
+            end
+        end"#,
+    )];
+    let nodes = r##"(name: "пульт", at: (1.5, -0.6), behaviours: [(file: "ride.luau")]),
+        (name: "плот", at: (-0.8, 0.2),
+            path: (points: [(0.0, 0.0), (3.0, 0.0)], speed: 1.0, run: false),
+            shapes: [Rect(at: (0.0, 0.0), size: (0.5, 0.06), color: "#888888", solid: true)])"##;
+    let mut w = scene_in(&dir, nodes, &scripts);
+    let mut t = run(&mut w, 0.0, 0.3);
+    assert_eq!(place(&mut w, "плот").at[0], -0.8, "до scene.go стоит");
+    t = run(&mut w, t, 0.3);
+    let moving = place(&mut w, "плот").at[0];
+    assert!(moving > -0.8, "поехал: {moving}");
+    t = run(&mut w, t, 0.1);
+    let stopped = place(&mut w, "плот").at[0];
+    run(&mut w, t, 0.3);
+    assert!(
+        (place(&mut w, "плот").at[0] - stopped).abs() < 0.03,
+        "после scene.halt стоит"
+    );
+    let errors = w.snapshot().scripts.errors;
+    assert!(
+        errors.iter().any(|e| e.contains("не ездит по пути")),
+        "{errors:?}"
+    );
+}
+
 #[test]
 fn path_platform_runs_while_its_button_is_pressed() {
     let mut w = scene(

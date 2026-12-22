@@ -381,6 +381,9 @@ impl SpacePhysics {
                             PartKind::Door { .. } | PartKind::Belt { .. } | PartKind::Motor { .. }
                         )
                     }),
+                    rides: part.is_some_and(|p| {
+                        matches!(p.kind, PartKind::Belt { .. } | PartKind::Motor { .. })
+                    }),
                     body: self.bodies.iter().any(|&(o, _)| o == i),
                     scripted: sys.actors.iter().any(|a| a.object == i),
                     props: sys.props[i]
@@ -476,6 +479,17 @@ impl SpacePhysics {
                         (_, reyvec_frame::WireAction::Open) => reyvec_frame::WireAction::Start,
                         (_, reyvec_frame::WireAction::Close) => reyvec_frame::WireAction::Stop,
                         (_, a) => a,
+                    };
+                    self.act(Target::Part(k), action, k, reyvec_frame::Signal::Pressed);
+                }
+                SceneCommand::Ride { id, run } => {
+                    let Some(k) = self.parts.iter().position(|p| p.object as u64 == id) else {
+                        continue;
+                    };
+                    let action = if run {
+                        reyvec_frame::WireAction::Start
+                    } else {
+                        reyvec_frame::WireAction::Stop
                     };
                     self.act(Target::Part(k), action, k, reyvec_frame::Signal::Pressed);
                 }

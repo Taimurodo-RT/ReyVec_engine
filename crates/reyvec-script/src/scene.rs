@@ -31,6 +31,8 @@ pub struct ViewItem {
     pub z: f64,
     /// Есть ли у предмета дверь (`door`), тело физики (`body`), скрипт.
     pub door: bool,
+    /// Ездит по пути (`path`, Ил.8в): `scene.go` и `scene.halt`. В объёме — лента и мотор.
+    pub rides: bool,
     pub body: bool,
     pub scripted: bool,
     pub hidden: bool,
@@ -48,6 +50,8 @@ pub enum SceneCommand {
     },
     /// Дверь: открыть (`Some(true)`), закрыть (`Some(false)`) или переключить (`None`).
     Door { id: u64, open: Option<bool> },
+    /// Платформа по пути (Ил.8в): поехать (`true`) или встать, где была (`false`).
+    Ride { id: u64, run: bool },
     /// Показать или спрятать.
     Show { id: u64, shown: bool },
     /// Толкнуть тело: добавить скорость (в 2D третья ось не действует).
@@ -369,6 +373,26 @@ pub(crate) fn install(lua: &Lua, view: &SharedView) -> mlua::Result<()> {
                     ));
                 }
                 view.commands.push(SceneCommand::Door { id, open });
+                Ok(())
+            })?,
+        )?;
+    }
+    for (func, run) in [("go", true), ("halt", false)] {
+        let v = Arc::clone(view);
+        scene.set(
+            func,
+            lua.create_function(move |lua, it: Lv| {
+                let mut view = lock(&v);
+                let id = target(lua, &view, func, &it)?;
+                let item = view.item(id);
+                if !item.is_some_and(|i| i.rides) {
+                    let name = item.map_or(String::new(), |i| i.name.clone());
+                    return Err(err(
+                        lua,
+                        format!("scene.{func}: «{name}» не ездит по пути (нет path)"),
+                    ));
+                }
+                view.commands.push(SceneCommand::Ride { id, run });
                 Ok(())
             })?,
         )?;

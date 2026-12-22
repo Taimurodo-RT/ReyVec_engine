@@ -55,6 +55,7 @@ type ViewQuery<'a> = (
     &'a GlobalPlacement,
     Option<&'a Props>,
     Has<Door>,
+    Has<Mover>,
     Has<PhysBody>,
     Has<Scripted>,
 );
@@ -74,7 +75,7 @@ pub(super) fn script_view(world: &mut World) {
         [c.x, c.y]
     };
     if built {
-        for (e, _, g, _, _, _, _) in q.iter(world) {
+        for (e, _, g, _, _, _, _, _) in q.iter(world) {
             if let Some(it) = view.item_mut(e.to_bits()) {
                 it.at = at(g);
                 it.hidden = g.hidden;
@@ -85,7 +86,7 @@ pub(super) fn script_view(world: &mut World) {
     }
     let mut items: Vec<(u32, ViewItem)> = q
         .iter(world)
-        .map(|(e, name, g, props, door, body, scripted)| {
+        .map(|(e, name, g, props, door, rides, body, scripted)| {
             let order = props.map_or(u32::MAX, |p| p.order);
             (
                 order,
@@ -103,6 +104,7 @@ pub(super) fn script_view(world: &mut World) {
                         .unwrap_or_default(),
                     at: at(g),
                     door,
+                    rides,
                     body,
                     scripted,
                     hidden: g.hidden,
@@ -170,6 +172,16 @@ fn command(world: &mut World, c: SceneCommand) {
                     Some(true) => WireAction::Open,
                     Some(false) => WireAction::Close,
                     None => WireAction::Toggle,
+                };
+                apply(world, e, a);
+            }
+        }
+        SceneCommand::Ride { id, run } => {
+            if let Some(e) = entity(world, id) {
+                let a = if run {
+                    WireAction::Start
+                } else {
+                    WireAction::Stop
                 };
                 apply(world, e, a);
             }
