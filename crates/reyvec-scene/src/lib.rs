@@ -515,6 +515,12 @@ pub struct NodeDesc {
     /// больше — сигнал `Flooded`, стало меньше — `Drained`.
     #[serde(default)]
     pub sensor: Option<SensorDesc>,
+    /// Ручки (Ил.9б): значения настроек поведений по имени, `knobs: {"delay": 0.3}`.
+    /// Ручка ставится в каждое поведение предмета, которое объявило настройку с этим
+    /// именем в `params { }`, поверх `params` поведения. У детали — значения для всех её
+    /// копий, у копии — свои поверх них.
+    #[serde(default)]
+    pub knobs: BTreeMap<String, Prop>,
 }
 
 /// Насос: откуда и куда (сдвиги от места предмета), сколько м² воды в секунду, работает
@@ -1516,6 +1522,7 @@ impl NodeDesc {
             speak: None,
             pump: None,
             sensor: None,
+            knobs: Default::default(),
         }
     }
 

@@ -558,8 +558,19 @@ impl Spawner<'_> {
                         .set_props(&actor, &props.for_script(), &props.tags);
                     res.scripts.set_actor_name(&actor, &name, me.to_bits());
                 }
-                let level: Vec<(String, reyvec_script::PropValue)> = b
-                    .params
+                // Ручки предмета (Ил.9б) — поверх `params`, только объявленные скриптом.
+                let declared: Vec<String> = res
+                    .scripts
+                    .declared(id)
+                    .map(|d| d.params.iter().map(|p| p.name.clone()).collect())
+                    .unwrap_or_default();
+                let mut values = b.params.clone();
+                for (k, v) in &n.knobs {
+                    if declared.contains(k) {
+                        values.insert(k.clone(), v.clone());
+                    }
+                }
+                let level: Vec<(String, reyvec_script::PropValue)> = values
                     .iter()
                     .map(|(k, v)| (k.clone(), crate::PropScript::script(v)))
                     .collect();

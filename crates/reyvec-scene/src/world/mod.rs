@@ -297,6 +297,7 @@ impl SceneWorld {
             speak: None,
             pump: None,
             sensor: None,
+            knobs: Default::default(),
         };
         spawner.node(&root, None, "сцена")?;
         if !file.water.is_empty() || spawner.scripted {

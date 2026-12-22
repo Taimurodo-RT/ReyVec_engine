@@ -2054,6 +2054,47 @@ fn debug_view_tells_counters_timers_paths_and_script_errors() {
 
 /// Поведения (ЛА.2): два скрипта на предмете, параметры из уровня, общие свойства, свои
 /// поля, сохранение по поведениям; старое `script` и оба сразу.
+/// Ил.9б: ручки детали ставят настройки её поведений, у копии свои поверх ручек детали;
+/// ручка, которую скрипт не объявил, не трогает поведение.
+#[test]
+fn part_knobs_set_behaviour_params_per_copy() {
+    let dir = std::env::temp_dir().join(format!("reyvec-knobs-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("parts")).unwrap();
+    std::fs::write(
+        dir.join("parts/lift.rpart"),
+        r##"(name: "лифт", knobs: {"step": 3, "нет": 1},
+            behaviours: [(file: "step.luau", params: {"step": 2})])"##,
+    )
+    .unwrap();
+    let scripts = [(
+        "step.luau",
+        r#"params { step = number(1, "Шаг") }
+        function update(me, hero, dt)
+            me.got = me.params.step
+        end"#,
+    )];
+    let nodes = r##"(part: "parts/lift.rpart", name: "первый", at: (0.0, -0.6)),
+        (part: "parts/lift.rpart", name: "второй", at: (1.0, -0.6), knobs: {"step": 7}),
+        (name: "простой", at: (-1.0, -0.6), knobs: {"step": 5},
+            behaviours: [(file: "step.luau")])"##;
+    let mut w = scene_in(&dir, nodes, &scripts);
+    run(&mut w, 0.0, 0.1);
+    let errors = w.snapshot().scripts.errors;
+    assert!(errors.is_empty(), "{errors:?}");
+    let state = w.save();
+    let got = |name: &str| {
+        let item = state.items.iter().find(|i| i.name == name).unwrap();
+        item.script
+            .as_ref()
+            .unwrap()
+            .get("got")
+            .and_then(Prop::number)
+    };
+    assert_eq!(got("первый"), Some(3.0), "ручка детали поверх params");
+    assert_eq!(got("второй"), Some(7.0), "у копии своя ручка");
+    assert_eq!(got("простой"), Some(5.0), "ручки и у обычного предмета");
+}
+
 #[test]
 fn behaviours_run_together_with_params_and_save_apart() {
     let dir = std::env::temp_dir().join(format!("reyvec-la2-{}", std::process::id()));

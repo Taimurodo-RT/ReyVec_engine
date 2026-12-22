@@ -5,7 +5,8 @@
 //! `part` заменяют поля детали, если отличаются от значения по умолчанию: имя, место,
 //! провода, своя дверь (`door: (by: (0.0, 1.0))`) — всё что угодно. Свойства (`props`)
 //! дописываются к свойствам детали, метки (`tags`) — к меткам, вложенные предметы
-//! (`children`) — к вложенным. Деталь может сама состоять из деталей.
+//! (`children`) — к вложенным, ручки (`knobs`) — поверх ручек детали. Деталь может сама
+//! состоять из деталей.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -153,6 +154,7 @@ fn overlay(out: &mut NodeDesc, inst: NodeDesc, empty: &NodeDesc) {
         speak,
         pump,
         sensor,
+        knobs,
     } = inst;
     macro_rules! take {
         ($($f:ident),* $(,)?) => {
@@ -176,6 +178,7 @@ fn overlay(out: &mut NodeDesc, inst: NodeDesc, empty: &NodeDesc) {
         out.behaviours = behaviours;
     }
     out.props.extend(props);
+    out.knobs.extend(knobs);
     for t in tags {
         if !out.tags.contains(&t) {
             out.tags.push(t);
