@@ -140,7 +140,46 @@ pub(crate) fn behaviours_card(
                 );
                 return;
             }
+            // Мозг (Ил.10б): снять поведения, не стирая их; у копии детали — её поведения.
+            let brain = |value: Option<&str>| Action::Edit {
+                edit: Edit {
+                    path: path.to_vec(),
+                    change: Change::Field {
+                        field: "brain",
+                        value: value.map(str::to_owned),
+                    },
+                },
+                commit: true,
+            };
+            if !node.brain {
+                let n = node.behaviours.len() + usize::from(node.script.is_some());
+                ui.label(
+                    RichText::new(format!(
+                        "Мозг снят: предмет только выглядит. Поведений в файле: {n}, они не \
+                         работают."
+                    ))
+                    .small()
+                    .color(WARN),
+                );
+                if ui
+                    .add_enabled(editing, crate::editor::widgets::mini("Вернуть мозг"))
+                    .clicked()
+                {
+                    actions.push(brain(None));
+                }
+                return;
+            }
             let list = node.behaviour_list().unwrap_or_default();
+            if !list.is_empty()
+                && ui
+                    .add_enabled(editing, crate::editor::widgets::mini("Снять мозг"))
+                    .on_hover_text(
+                        "Поведения перестают работать, но остаются: «Вернуть мозг» включит их",
+                    )
+                    .clicked()
+            {
+                actions.push(brain(Some("false")));
+            }
             let mut next: Option<(Vec<Behaviour>, bool)> = None;
             if list.is_empty() {
                 ui.label(

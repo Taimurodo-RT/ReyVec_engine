@@ -96,6 +96,7 @@ impl Bot {
             adapter: "",
             scene: file.as_ref(),
             scene_text: Some(&scene_text),
+            parts_moved: &[],
             scene_name: "puzzle.ron",
             error: self.doc.error(),
             view: Some(self.view),

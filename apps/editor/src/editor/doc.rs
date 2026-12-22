@@ -93,6 +93,11 @@ pub(crate) struct SceneDoc {
     preview_base: Option<String>,
     /// Последняя готовая правка: что и когда (для слияния частых правок одного поля).
     last: Option<(Vec<usize>, String, std::time::Instant)>,
+    /// Детали сцены (`part: "…"`) такими, какими их видели копии (Ил.10б): путь → текст.
+    parts_seen: std::collections::BTreeMap<String, String>,
+    /// Детали, которые поменялись на диске после этого: копии уже новые, а человек ещё
+    /// не решил, оставить ли им старую.
+    parts_moved: Vec<String>,
 }
 
 impl SceneDoc {
@@ -108,6 +113,8 @@ impl SceneDoc {
             preview_label: String::new(),
             preview_base: None,
             last: None,
+            parts_seen: Default::default(),
+            parts_moved: Vec::new(),
         };
         doc.reparse();
         doc
@@ -118,6 +125,7 @@ impl SceneDoc {
     }
 
     fn reparse(&mut self) {
+        self.watch_parts();
         match SceneFile::parse_in(&self.text, self.dir()) {
             Ok(f) => {
                 self.file = Some(f);
@@ -130,6 +138,54 @@ impl SceneDoc {
 
     pub(crate) fn text(&self) -> &str {
         &self.text
+    }
+
+    /// Детали сцены: новые запомнить, поменявшиеся на диске — в `parts_moved`.
+    fn watch_parts(&mut self) {
+        let Some(dir) = self.dir().map(Path::to_path_buf) else {
+            return;
+        };
+        for part in crate::editor::part_fold::part_refs(&self.text) {
+            let Ok(now) = std::fs::read_to_string(reyvec_files::path_of(Some(&dir), &part)) else {
+                continue;
+            };
+            match self.parts_seen.get(&part) {
+                None => {
+                    self.parts_seen.insert(part, now);
+                }
+                Some(old) if *old != now && !self.parts_moved.contains(&part) => {
+                    self.parts_moved.push(part);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Детали, поменявшиеся на диске, пока сцена открыта (Ил.10б).
+    pub(crate) fn parts_moved(&self) -> &[String] {
+        &self.parts_moved
+    }
+
+    /// Какой была деталь `part`, когда её видели копии.
+    pub(crate) fn part_seen(&self, part: &str) -> Option<&str> {
+        self.parts_seen.get(part).map(String::as_str)
+    }
+
+    /// Принять новую деталь: копии и так новые, плашка уходит.
+    pub(crate) fn accept_part(&mut self, part: &str) {
+        self.parts_moved.retain(|p| p != part);
+        if let Some(dir) = self.dir()
+            && let Ok(now) = std::fs::read_to_string(reyvec_files::path_of(Some(dir), part))
+        {
+            self.parts_seen.insert(part.to_owned(), now);
+        }
+    }
+
+    /// Старую деталь `part` положили файлом `old` (Ил.10б): копии смотрят на него.
+    pub(crate) fn part_kept(&mut self, part: &str, old: &str, text: String) {
+        self.parts_moved.retain(|p| p != part);
+        self.parts_seen.insert(old.to_owned(), text);
+        self.accept_part(part);
     }
 
     pub(crate) fn file(&self) -> Option<&SceneFile> {

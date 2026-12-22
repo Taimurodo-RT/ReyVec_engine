@@ -159,6 +159,10 @@ pub(crate) enum Action {
     FoldPart(Vec<usize>),
     /// Разобрать экземпляр детали обратно на поля и вложенные (Ил.9).
     UnfoldPart(Vec<usize>),
+    /// Деталь поменялась на диске (Ил.10б): копиям этой сцены — старую, отдельным файлом.
+    KeepOldPart(String),
+    /// Деталь поменялась на диске: копии остаются новыми, плашка уходит.
+    AcceptPart(String),
     /// Убрать вместе с вложенными (Delete).
     Delete(Vec<usize>),
     /// Перенести в список `parent` на место `index` (перетаскивание в иерархии).
@@ -399,6 +403,8 @@ pub(crate) struct Info<'a> {
     pub scene: Option<&'a SceneFile>,
     /// Текст файла сцены как он записан (детали ещё не подставлены).
     pub scene_text: Option<&'a str>,
+    /// Детали, поменявшиеся на диске, пока сцена открыта (Ил.10б).
+    pub parts_moved: &'a [String],
     /// Имя файла сцены.
     pub scene_name: &'a str,
     /// Ошибка в файле сцены или шейдере.
@@ -3538,6 +3544,7 @@ mod tests {
             level_conflict: None,
             scene,
             scene_text: None,
+            parts_moved: &[],
             scene_name: "first-room.rscene",
             error: None,
             view: Some(View {

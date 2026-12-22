@@ -1229,6 +1229,8 @@ impl Editor {
                 | Action::Duplicate(_)
                 | Action::FoldPart(_)
                 | Action::UnfoldPart(_)
+                | Action::KeepOldPart(_)
+                | Action::AcceptPart(_)
                 | Action::Delete(_)
                 | Action::Move { .. }
                 | Action::DropAsset { .. }
@@ -1515,6 +1517,8 @@ impl Editor {
             | Action::Duplicate(_)
             | Action::FoldPart(_)
             | Action::UnfoldPart(_)
+            | Action::KeepOldPart(_)
+            | Action::AcceptPart(_)
             | Action::Delete(_)
             | Action::Move { .. }
             | Action::DropAsset { .. }
@@ -1837,6 +1841,16 @@ impl Editor {
             }
             return;
         }
+        if !doc.dirty() && text == doc.text() {
+            // Сцена та же: своё сохранение или поменялась деталь (Ил.10б — плашка у копий).
+            let before = doc.file().cloned();
+            doc.parts_changed(&text);
+            if doc.file() != before.as_ref() {
+                tracing::info!("Деталь сцены поменялась на диске, читаю заново");
+                self.doc_changed(false);
+            }
+            return;
+        }
         if doc.file_changed(text) {
             tracing::info!("Файл сцены сохранён, читаю заново");
             if self.play == PlayState::Edit {
@@ -2049,6 +2063,7 @@ impl Editor {
             adapter: &self.adapter,
             scene: doc.and_then(SceneDoc::file),
             scene_text: doc.map(SceneDoc::text),
+            parts_moved: doc.map_or(&[], SceneDoc::parts_moved),
             scene_name: &scene_name,
             error: error.as_deref(),
             view,
@@ -2807,6 +2822,37 @@ pub(crate) fn apply_to_doc(
                 return None;
             }
             select = Some(path);
+            true
+        }
+        Action::AcceptPart(part) => {
+            doc.accept_part(&part);
+            false
+        }
+        Action::KeepOldPart(part) => {
+            use crate::editor::part_fold as fold;
+            let old = doc.part_seen(&part).map(str::to_owned)?;
+            // `parts/лифт.rpart` → `parts/лифт.v2.rpart`, первое свободное имя.
+            let stem = part.strip_suffix(".rpart").unwrap_or(&part).to_owned();
+            let mut n = 2;
+            let (name, file) = loop {
+                let name = format!("{stem}.v{n}.rpart");
+                let file = reyvec_files::path_of(doc.dir(), &name);
+                if !file.exists() {
+                    break (name, file);
+                }
+                n += 1;
+            };
+            if let Err(e) = disk::write(&file, &old) {
+                tracing::warn!("Старую деталь не записать в {}: {e}", file.display());
+                return None;
+            }
+            let label = format!("оставить копиям старую деталь «{part}»");
+            if let Err(e) = doc.change(label, |t| Ok(fold::repoint(t, &part, &name))) {
+                tracing::warn!("Копии не перевести на старую деталь: {e}");
+                return None;
+            }
+            doc.part_kept(&part, &name, old);
+            tracing::info!("Копии сцены смотрят на старую деталь {name}");
             true
         }
         Action::Delete(path) => {

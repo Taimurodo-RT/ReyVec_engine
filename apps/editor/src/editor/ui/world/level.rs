@@ -776,6 +776,10 @@ impl EditorUi {
                 node,
                 info.scene_text
                     .and_then(|t| crate::editor::part_fold::copy_of(t, path))
+                    .map(|mut c| {
+                        c.moved = info.parts_moved.contains(&c.file);
+                        c
+                    })
                     .as_ref(),
                 editing,
                 (WORKSPACES[self.workspace].name == LOGIC_WORKSPACE).then_some(file),
@@ -1476,6 +1480,46 @@ pub(in crate::editor::ui) fn node_inspector(
                 buf.clone_from(&node.name);
             }
         });
+        // Деталь поменялась на диске (Ил.10б): копии уже новые; оставить им старую?
+        if let Some(copy) = part.filter(|c| c.moved) {
+            egui::Frame::NONE
+                .fill(WARN.gamma_multiply(0.12))
+                .stroke(Stroke::new(1.0, WARN.gamma_multiply(0.5)))
+                .corner_radius(RADIUS_S)
+                .inner_margin(egui::Margin::same(GAP_S as i8))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(
+                        RichText::new(format!(
+                            "Деталь {} поменялась, копии в сцене уже новые.",
+                            copy.file
+                        ))
+                        .small()
+                        .color(WARN),
+                    );
+                    ui.horizontal_wrapped(|ui| {
+                        if ui
+                            .add_enabled(editing, crate::editor::widgets::mini("Хорошо"))
+                            .clicked()
+                        {
+                            actions.push(Action::AcceptPart(copy.file.clone()));
+                        }
+                        if ui
+                            .add_enabled(
+                                editing,
+                                crate::editor::widgets::mini("Оставить копиям старую"),
+                            )
+                            .on_hover_text(
+                                "Старая деталь ляжет рядом своим файлом (.v2), копии этой \
+                                 сцены будут смотреть на неё",
+                            )
+                            .clicked()
+                        {
+                            actions.push(Action::KeepOldPart(copy.file.clone()));
+                        }
+                    });
+                });
+        }
         // Деталь (Ил.9): свернуть предмет в свой файл или разобрать обратно.
         ui.horizontal_wrapped(|ui| match part {
             Some(copy) => {
