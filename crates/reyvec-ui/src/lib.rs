@@ -1130,6 +1130,9 @@ impl UiScreen {
     fn read_images(&mut self) -> Result<(), UiError> {
         self.images_checked = Some(self.generation);
         let Some(dir) = self.dir.clone() else {
+            // Экран без папки (встроенный в программу) читает только картинки по полным
+            // путям из данных игры (кадр новеллы, Нв.1).
+            self.read_wanted(std::path::Path::new(""));
             return Ok(());
         };
         let mut found = Vec::new();
@@ -1168,13 +1171,18 @@ impl UiScreen {
                 return Err(self.at_file(pos, e));
             }
         }
-        // Вставки из текстов, которых нет в файлах (реплики, данные игры): чего нет —
-        // пропускаем молча, один раз.
+        self.read_wanted(&dir);
+        Ok(())
+    }
+
+    /// Вставки из текстов, которых нет в файлах (реплики, данные игры): чего нет —
+    /// пропускаем молча, один раз.
+    fn read_wanted(&mut self, dir: &std::path::Path) {
         for kind in std::mem::take(self.atoms_wanted.get_mut()) {
             use reyvec_text::markup::AtomKind;
             let read = match &kind {
-                AtomKind::Icon(n) => self.read_icon(&dir, n),
-                AtomKind::Image(p) => self.read_image(&dir, p),
+                AtomKind::Icon(n) => self.read_icon(dir, n),
+                AtomKind::Image(p) => self.read_image(dir, p),
                 AtomKind::Key(_) => Ok(()),
             };
             if read.is_ok() {
@@ -1182,7 +1190,6 @@ impl UiScreen {
             }
             self.atoms_seen.insert(kind);
         }
-        Ok(())
     }
 
     /// Читает свой значок `ui/icons/<name>.svg`, если его ещё нет (Lucide и Phosphor
@@ -4185,6 +4192,8 @@ impl UiScreen {
             if self.atoms_loaded.len() != had {
                 // Ширина картинки в строке — по её пропорциям: строки раскладываются заново.
                 self.resync_texts();
+                // Картинка блока по пути из данных (Нв.1) появится только в новом рисунке.
+                self.fresh = false;
             }
         }
         if !self.fresh || self.laid.viewport != viewport {
@@ -4996,15 +5005,29 @@ impl UiScreen {
                 slice: 0.0,
                 vector: true,
                 video: false,
+                fit: image::Fit::Stretch,
             })
             .or(look.image);
         let picture = shown_image.and_then(|use_| {
+            // Картинки, которой нет в файлах экрана (путь из данных, Нв.1), ещё не читали:
+            // дочитать к следующему кадру, как вставку из текста.
+            let want = |have: bool| {
+                if !have && !use_.video && icon.is_none() {
+                    self.want_atom(&reyvec_text::markup::AtomKind::Image(image::path(use_.id)));
+                }
+            };
             if !use_.vector {
-                return self.images.get(&use_.id).cloned();
+                let got = self.images.get(&use_.id).cloned();
+                want(got.is_some());
+                return got;
             }
             let vector = match &icon {
                 Some(i) => &i.vector,
-                None => self.vectors.get(&use_.id)?,
+                None => {
+                    let got = self.vectors.get(&use_.id);
+                    want(got.is_some());
+                    got?
+                }
             };
             // Рамку из девяти частей режут по пикселям картинки: её не подробнее.
             let detail = if use_.slice > 0.0 { 1.0 } else { self.detail };
@@ -5052,6 +5075,7 @@ impl UiScreen {
                     });
                 }
             } else {
+                let (rect, uv) = use_.fit.place(rect, img.size);
                 out.quads.push(UiQuad {
                     turn: NO_TURN,
                     clip: NO_CLIP,
@@ -5059,7 +5083,7 @@ impl UiScreen {
                     color,
                     kind: QuadKind::Image {
                         image: index,
-                        uv: [0.0, 0.0, 1.0, 1.0],
+                        uv,
                         radius: look.radius * scale,
                     },
                 });
@@ -11171,6 +11195,57 @@ mod tests {
 
     /// Картинки (И.6б): читаются из папки экрана вместе с файлом и попадают в `files()`;
     /// рамка режется на девять частей, простая картинка — один прямоугольник.
+    #[test]
+    fn an_image_path_from_data_is_read_when_the_game_gives_it() {
+        let dir = std::env::temp_dir().join(format!("reyvec-ui-live-image-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("bg")).unwrap();
+        let png = |side: u32| {
+            let mut bytes = Vec::new();
+            let mut enc = png::Encoder::new(&mut bytes, side, side);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            let mut w = enc.write_header().unwrap();
+            w.write_image_data(&vec![120; (side * side * 4) as usize])
+                .unwrap();
+            drop(w);
+            bytes
+        };
+        std::fs::write(dir.join("bg/les.png"), png(4)).unwrap();
+        std::fs::write(dir.join("bg/dom.png"), png(8)).unwrap();
+        std::fs::write(
+            dir.join("s.rui"),
+            r#"screen S {
+                Rect().size(100%, 100%).background(image("bg/\(story.scene.background).png"))
+            }"#,
+        )
+        .unwrap();
+        let mut ui = UiScreen::load(&dir, "s.rui").unwrap();
+        let images = |ui: &mut UiScreen| {
+            let mut sizes = Vec::new();
+            for _ in 0..3 {
+                let d = ui.draw([1920.0, 1080.0]);
+                sizes = d.images.iter().map(|i| i.size).collect::<Vec<_>>();
+            }
+            sizes
+        };
+        assert!(
+            images(&mut ui).is_empty(),
+            "игра ещё ничего не дала: без картинки"
+        );
+        ui.set_text("story.scene.background", "les");
+        assert_eq!(images(&mut ui), vec![[4, 4]]);
+        ui.set_text("story.scene.background", "dom");
+        assert_eq!(
+            images(&mut ui),
+            vec![[8, 8]],
+            "другой путь — другая картинка"
+        );
+        ui.set_text("story.scene.background", "net-takoy");
+        assert!(images(&mut ui).is_empty(), "нет файла — блок без картинки");
+        assert!(ui.problem().is_none(), "{:?}", ui.problem());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn images_are_read_with_the_screen_and_frames_split_in_nine() {
         let dir = std::env::temp_dir().join(format!("reyvec-ui-images-{}", std::process::id()));

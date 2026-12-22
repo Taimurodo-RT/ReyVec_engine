@@ -172,6 +172,16 @@ pub const KEYS: &[Key] = &[
         "Идёт сцена визуальной новеллы (была карточка «Сцена»)",
     ),
     key("story.scene.background", Kind::Text, "Картинка фона сцены"),
+    key(
+        "story.scene.picture",
+        Kind::Text,
+        "Полный путь картинки фона: для image(\"\\(story.scene.picture)\")",
+    ),
+    key(
+        "story.say.picture",
+        Kind::Text,
+        "Полный путь портрета говорящего с настроением реплики",
+    ),
     key("story.scene.music", Kind::Text, "Музыка сцены"),
     key(
         "story.scene.fade",
@@ -184,17 +194,47 @@ pub const KEYS: &[Key] = &[
         Kind::Text,
         "Его настроение (портрет)",
     ),
+    key(
+        "story.scene.left.picture",
+        Kind::Text,
+        "Полный путь портрета того, кто слева",
+    ),
+    key(
+        "story.scene.left.speaking",
+        Kind::Flag,
+        "Тот, кто слева, сейчас говорит",
+    ),
     key("story.scene.center.who", Kind::Text, "Кто стоит в центре"),
     key(
         "story.scene.center.mood",
         Kind::Text,
         "Его настроение (портрет)",
     ),
+    key(
+        "story.scene.center.picture",
+        Kind::Text,
+        "Полный путь портрета того, кто в центре",
+    ),
+    key(
+        "story.scene.center.speaking",
+        Kind::Flag,
+        "Тот, кто в центре, сейчас говорит",
+    ),
     key("story.scene.right.who", Kind::Text, "Кто стоит справа"),
     key(
         "story.scene.right.mood",
         Kind::Text,
         "Его настроение (портрет)",
+    ),
+    key(
+        "story.scene.right.picture",
+        Kind::Text,
+        "Полный путь портрета того, кто справа",
+    ),
+    key(
+        "story.scene.right.speaking",
+        Kind::Flag,
+        "Тот, кто справа, сейчас говорит",
     ),
 ];
 
@@ -387,6 +427,11 @@ pub struct Stage {
     history: Vec<Said>,
     /// Кадр визуальной новеллы.
     shot: Option<Shot>,
+    /// Папка проекта (Нв.1): от неё пути картинок кадра и папка `story/` с портретами.
+    /// `None` — ключей `…picture` нет (пустые).
+    project: Option<std::path::PathBuf>,
+    /// Портреты персонажей, прочитанные из папки (`кто` → настроения): папку читаем раз.
+    faces: std::cell::RefCell<std::collections::HashMap<String, Vec<crate::portraits::Mood>>>,
     /// Печать по буквам (МС.6): букв в секунду, 0 — сразу весь текст.
     speed: f32,
     /// Когда какая буква реплики появляется (ТК.6).
@@ -537,6 +582,43 @@ impl Stage {
         self.shot.as_ref()
     }
 
+    /// Папка проекта (Нв.1): по ней ключи `story.scene.picture`, `story.scene.<место>.picture`
+    /// и `story.say.picture` дают полные пути картинок — экрану `.rui` они годятся как есть,
+    /// где бы ни лежал сам экран (в `ui/` проекта или на полке движка).
+    pub fn set_project(&mut self, dir: Option<&std::path::Path>) {
+        let dir = dir.map(std::path::Path::to_path_buf);
+        if dir != self.project {
+            self.project = dir;
+            self.faces.borrow_mut().clear();
+        }
+    }
+
+    /// Файл портрета `who` с настроением `mood` (пусто — обычное), или пустая строка.
+    fn face(&self, who: &str, mood: &str) -> String {
+        let Some(project) = &self.project else {
+            return String::new();
+        };
+        if who.is_empty() {
+            return String::new();
+        }
+        let mut faces = self.faces.borrow_mut();
+        let moods = faces
+            .entry(who.to_owned())
+            .or_insert_with(|| crate::portraits::moods(&project.join("story"), who));
+        let mood = (!mood.is_empty()).then_some(mood);
+        crate::portraits::pick(moods, mood)
+            .map(|m| m.file.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    }
+
+    /// Полный путь файла проекта `rel`, или пустая строка.
+    fn project_file(&self, rel: &str) -> String {
+        match &self.project {
+            Some(p) if !rel.is_empty() => p.join(rel).to_string_lossy().into_owned(),
+            _ => String::new(),
+        }
+    }
+
     /// Игрок нажал «Далее»: реплика больше не ждёт.
     pub fn next(&mut self) {
         self.waiting = false;
@@ -631,8 +713,15 @@ impl Stage {
             put(&format!("story.history.{i}.chosen"), Slot::Flag(s.chosen));
         }
         let shot = self.shot.clone().unwrap_or_default();
+        let speaker = get(|l| &l.who);
+        let speaker_mood = get(|l| l.settings.mood.as_deref().unwrap_or_default());
+        put("story.say.picture", text(&self.face(speaker, speaker_mood)));
         put("story.scene.on", Slot::Flag(self.shot.is_some()));
         put("story.scene.background", text(&shot.background));
+        put(
+            "story.scene.picture",
+            text(&self.project_file(&shot.background)),
+        );
         put("story.scene.music", text(&shot.music));
         put("story.scene.fade", Slot::Number(f64::from(shot.fade)));
         for spot in Spot::ALL {
@@ -646,6 +735,19 @@ impl Stage {
                 &format!("story.scene.{n}.mood"),
                 text(a.map(|a| a.mood.as_str()).unwrap_or_default()),
             );
+            // Говорящий в кадре показывает настроение своей реплики, если оно задано.
+            let who = a.map(|a| a.who.as_str()).unwrap_or_default();
+            let speaking = !who.is_empty() && who == speaker;
+            let mood = match a {
+                Some(_) if speaking && !speaker_mood.is_empty() => speaker_mood,
+                Some(a) => a.mood.as_str(),
+                None => "",
+            };
+            put(
+                &format!("story.scene.{n}.picture"),
+                text(&self.face(who, mood)),
+            );
+            put(&format!("story.scene.{n}.speaking"), Slot::Flag(speaking));
         }
         out
     }
@@ -803,6 +905,48 @@ mod tests {
         for k in KEYS {
             assert!(k.path.starts_with(ROOT), "{}", k.path);
         }
+    }
+
+    #[test]
+    fn scene_pictures_are_full_paths_and_the_speaker_shows_his_mood() {
+        let dir = std::env::temp_dir().join(format!("reyvec-story-faces-{}", std::process::id()));
+        let faces = dir.join("story/characters/kuznec");
+        std::fs::create_dir_all(&faces).unwrap();
+        for f in ["obychno.png", "zloy.png", "dobryi.png"] {
+            std::fs::write(faces.join(f), b"png").unwrap();
+        }
+        let mut stage = Stage::new();
+        let shot =
+            Shot::parse_line("фон=assets/pictures/kuznya.png слева=kuznec:zloy справа=master")
+                .unwrap();
+        stage.set_shot(Some(&shot));
+        assert_eq!(
+            slot(&stage.slots(), "story.scene.picture"),
+            &Slot::Text(String::new()),
+            "без папки проекта путей нет"
+        );
+        stage.set_project(Some(&dir));
+        let s = stage.slots();
+        let picture = |s: &[(String, Slot)], k: &str| match slot(s, k) {
+            Slot::Text(t) => t.replace('\\', "/"),
+            other => panic!("{other:?}"),
+        };
+        assert!(picture(&s, "story.scene.picture").ends_with("assets/pictures/kuznya.png"));
+        assert!(std::path::Path::new(&picture(&s, "story.scene.picture")).is_absolute());
+        assert!(picture(&s, "story.scene.left.picture").ends_with("kuznec/zloy.png"));
+        assert_eq!(
+            picture(&s, "story.scene.right.picture"),
+            "",
+            "у мастера нет картинок"
+        );
+        assert_eq!(slot(&s, "story.scene.left.speaking"), &Slot::Flag(false));
+        // Кузнец заговорил с настроением реплики «dobryi»: в кадре он теперь такой.
+        stage.show(&line("Здравствуй", &[]));
+        let s = stage.slots();
+        assert!(picture(&s, "story.scene.left.picture").ends_with("kuznec/dobryi.png"));
+        assert_eq!(slot(&s, "story.scene.left.speaking"), &Slot::Flag(true));
+        assert!(picture(&s, "story.say.picture").ends_with("kuznec/dobryi.png"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

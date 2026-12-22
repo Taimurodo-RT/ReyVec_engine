@@ -21,6 +21,12 @@
 //   story.quests         — начатые задания: .count, .0.title, .0.text (запись журнала),
 //                          .0.status (active, done, failed), .0.goals — цели:
 //                          .0.goals.count, .0.goals.0.text, .done, .need
+//   story.say.picture    — полный путь портрета говорящего с настроением реплики
+//   story.scene.on       — идёт сцена визуальной новеллы (была карточка «Сцена»)
+//   story.scene.picture  — полный путь картинки фона, story.scene.fade — затемнение, секунды
+//   story.scene.left.picture, .center.picture, .right.picture — портреты тех, кто
+//                          стоит слева, в центре и справа (пусто — никого);
+//                          .left.speaking — он сейчас говорит
 //
 // Что делают кнопки:
 //   story_next()      — дальше (то же — Пробел и Enter)
@@ -40,7 +46,28 @@ head {
     theme("system:forge")
 }
 
+// Кадр визуальной новеллы (Нв.1): фон на весь экран и персонажи слева, в центре и
+// справа. Его рисуют экраны Say и Voiceover под окном реплики; пока карточки «Сцена»
+// не было, кадра нет и видна игра.
+piece Scene() {
+    Rect() {
+        Rect().size(100%, 100%).background(image("\(story.scene.picture)", fit: cover))
+        Rect().size(34%, 92%).anchor(bottom_left)
+            .background(image("\(story.scene.left.picture)", fit: stand))
+        Rect().size(34%, 92%).anchor(bottom)
+            .background(image("\(story.scene.center.picture)", fit: stand))
+        Rect().size(34%, 92%).anchor(bottom_right)
+            .background(image("\(story.scene.right.picture)", fit: stand))
+    }
+    .size(100%, 100%)
+    .anchor(center)
+    .background(#000000)
+    .opacity(story.scene.on ? 1 : 0)
+    .transition(opacity, 0.4)
+}
+
 screen Say {
+    Scene()
     // Что герой слышит от персонажей, говорящих между собой: слева внизу, над окном
     // разговора, если он идёт.
     if story.heard.count > 0 {
@@ -183,6 +210,7 @@ screen Bubble {
 
 // Голос за кадром (вид «за кадром»): только текст, как субтитр, без имени и кнопок.
 screen Voiceover {
+    Scene()
     if story.talking == true {
         Text("\(story.say.shown)").alt("\(story.say.name) \(story.say.text)").announce().text_size(22).color(var(text))
             .padding(8, 16)

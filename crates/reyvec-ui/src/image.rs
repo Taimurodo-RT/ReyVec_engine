@@ -46,6 +46,67 @@ pub struct ImageUse {
     /// Ролик (`video("videos/intro.webm")`, Вд.2): кадры кладёт игра через
     /// [`crate::UiScreen::set_video_frame`], сам экран файл не читает.
     pub video: bool,
+    /// Как картинка ложится в блок (`image("…", fit: contain)`, Нв.1).
+    pub fit: Fit,
+}
+
+/// Как картинка ложится в блок другой формы.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Fit {
+    /// Растянуть на весь блок (как было всегда).
+    #[default]
+    Stretch,
+    /// Закрыть весь блок без искажений, лишнее срезать (фон сцены).
+    Cover,
+    /// Целиком внутри блока без искажений, по середине.
+    Contain,
+    /// Целиком внутри блока, стоит на его нижнем краю (персонаж на сцене).
+    Stand,
+}
+
+impl Fit {
+    pub const WORDS: [(&'static str, Fit); 4] = [
+        ("stretch", Fit::Stretch),
+        ("cover", Fit::Cover),
+        ("contain", Fit::Contain),
+        ("stand", Fit::Stand),
+    ];
+
+    pub fn of_word(w: &str) -> Option<Fit> {
+        Fit::WORDS.iter().find(|(n, _)| *n == w).map(|(_, f)| *f)
+    }
+
+    /// Где рисовать картинку размером `size` в блоке `rect` и какую её часть (uv).
+    pub fn place(self, rect: [f32; 4], size: [u32; 2]) -> ([f32; 4], [f32; 4]) {
+        let full = [0.0, 0.0, 1.0, 1.0];
+        let (w, h) = (rect[2] - rect[0], rect[3] - rect[1]);
+        if self == Fit::Stretch || w <= 0.0 || h <= 0.0 || size[0] == 0 || size[1] == 0 {
+            return (rect, full);
+        }
+        let ratio = size[0] as f32 / size[1] as f32;
+        if self == Fit::Cover {
+            // Какая доля картинки видна по ширине и по высоте.
+            let (u, v) = if w / h > ratio {
+                (1.0, (ratio * h / w).min(1.0))
+            } else {
+                ((w / h / ratio).min(1.0), 1.0)
+            };
+            let (u0, v0) = ((1.0 - u) / 2.0, (1.0 - v) / 2.0);
+            return (rect, [u0, v0, u0 + u, v0 + v]);
+        }
+        let (iw, ih) = if w / h > ratio {
+            (h * ratio, h)
+        } else {
+            (w, w / ratio)
+        };
+        let x0 = rect[0] + (w - iw) / 2.0;
+        let y0 = if self == Fit::Stand {
+            rect[3] - ih
+        } else {
+            rect[1] + (h - ih) / 2.0
+        };
+        ([x0, y0, x0 + iw, y0 + ih], full)
+    }
 }
 
 /// Расширения роликов — как `reyvec_video::VIDEO_EXTENSIONS` (интерфейс от службы видео
@@ -384,5 +445,22 @@ mod import_tests {
         assert_eq!(one.pixels, [255, 0, 0, 128]);
         let sharp = img.imported(true, None);
         assert!(sharp.pixel && sharp.size == [4, 2]);
+    }
+
+    #[test]
+    fn fit_keeps_the_picture_proportions() {
+        // Блок 200×100, картинка квадратная.
+        let rect = [0.0, 0.0, 200.0, 100.0];
+        let (r, uv) = Fit::Stretch.place(rect, [10, 10]);
+        assert_eq!((r, uv), (rect, [0.0, 0.0, 1.0, 1.0]));
+        let (r, _) = Fit::Contain.place(rect, [10, 10]);
+        assert_eq!(r, [50.0, 0.0, 150.0, 100.0]);
+        // Высокий персонаж в широком блоке стоит на нижнем краю.
+        let (r, _) = Fit::Stand.place([0.0, 0.0, 100.0, 300.0], [10, 20]);
+        assert_eq!(r, [0.0, 100.0, 100.0, 300.0]);
+        // Фон закрывает весь блок, сверху и снизу срезано поровну.
+        let (r, uv) = Fit::Cover.place(rect, [10, 10]);
+        assert_eq!(r, rect);
+        assert_eq!(uv, [0.0, 0.25, 1.0, 0.75]);
     }
 }

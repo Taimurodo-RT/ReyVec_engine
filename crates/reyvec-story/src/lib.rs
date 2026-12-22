@@ -131,6 +131,9 @@ pub struct Story {
     pub(crate) conds: cond::Conditions,
     /// Модель для карточек «Сгенерировать» (Сю.10). Нет — звучит запасной текст.
     pub writer: Option<Box<dyn writer::Writer>>,
+    /// Папка `story/`, из которой прочитан сюжет ([`Story::load_dir`]); у сюжета из
+    /// текстов её нет. По ней игра находит портреты для кадра новеллы (Нв.1).
+    pub dir: Option<std::path::PathBuf>,
 }
 
 /// Состояние сюжета в игре — часть сохранения ([`Story::save`], [`Story::restore`]).
@@ -222,7 +225,8 @@ impl Story {
             .iter()
             .map(|(a, b)| (a.as_str(), b.as_str()))
             .collect();
-        let (story, more) = Story::from_texts(&refs);
+        let (mut story, more) = Story::from_texts(&refs);
+        story.dir = Some(dir.to_path_buf());
         problems.extend(more);
         (story, problems)
     }

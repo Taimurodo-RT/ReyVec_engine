@@ -14,7 +14,27 @@ head {
     styles("styles/story")
 }
 
+// Кадр визуальной новеллы (Нв.1), как в файле движка: фон и персонажи карточки «Сцена»
+// под окном реплики. Пока карточки «Сцена» в разговоре не было, кадра нет.
+piece Scene() {
+    Rect() {
+        Rect().size(100%, 100%).background(image("\(story.scene.picture)", fit: cover))
+        Rect().size(34%, 92%).anchor(bottom_left)
+            .background(image("\(story.scene.left.picture)", fit: stand))
+        Rect().size(34%, 92%).anchor(bottom)
+            .background(image("\(story.scene.center.picture)", fit: stand))
+        Rect().size(34%, 92%).anchor(bottom_right)
+            .background(image("\(story.scene.right.picture)", fit: stand))
+    }
+    .size(100%, 100%)
+    .anchor(center)
+    .background(#000000)
+    .opacity(story.scene.on ? 1 : 0)
+    .transition(opacity, 0.4)
+}
+
 screen Say {
+    Scene()
     if story.talking == true {
         Row(spacing: 24, align: start) {
             // Портрет: рассказчик (пустой story.say.who) говорит без портрета.
@@ -99,6 +119,7 @@ screen Bubble {
 
 // Голос за кадром: только текст, как субтитр.
 screen Voiceover {
+    Scene()
     if story.talking == true {
         Text("\(story.say.shown)").alt("\(story.say.name) \(story.say.text)").announce().text_size(24).color(var(text))
             .padding(8, 18)
