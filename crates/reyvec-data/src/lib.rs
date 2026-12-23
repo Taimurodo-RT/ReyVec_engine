@@ -775,6 +775,8 @@ pub const EXAMPLE: &[(&str, &str)] = &[
     ),
 ];
 
+pub mod items;
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -525,7 +525,12 @@ impl Scripts {
         if let Err(e) = progress::install(&self.lua, &host) {
             tracing::warn!("память игры для скриптов: {e}");
         }
+        if let Some(s) = &self.story {
+            story::lock(s).progress = Some(host.clone());
+        }
         self.progress = host;
+        // У таблицы `hero` новая метатаблица с функциями умений.
+        self.hero_cache = None;
     }
 
     /// Вид сцены для `scene.*` (9.10): движок кладёт в него предметы и забирает команды.
@@ -558,6 +563,7 @@ impl Scripts {
     pub fn set_story(&mut self, story: reyvec_story::Story) -> SharedStory {
         let mut h = StoryHost::new(story);
         h.block_kinds = self.block_kinds.clone();
+        h.progress = Some(self.progress.clone());
         let host = Arc::new(std::sync::Mutex::new(h));
         if let Err(e) = story::install(&self.lua, &host) {
             tracing::warn!("сюжет для скриптов: {e}");
@@ -575,6 +581,7 @@ impl Scripts {
         if let Err(e) = story::install(&self.lua, &host) {
             tracing::warn!("сюжет для скриптов: {e}");
         }
+        story::lock(&host).progress = Some(self.progress.clone());
         self.story = Some(host);
     }
 
@@ -1341,6 +1348,10 @@ impl Scripts {
         h.raw_set("vy", hero.vy)?;
         h.raw_set("vz", hero.vz)?;
         h.raw_set("striking", hero.striking)?;
+        // Умения (Жн.3): `hero:give("dash")` и `hero.give(hero, …)` — из метатаблицы.
+        if let Ok(meta) = self.lua.named_registry_value::<Table>(progress::HERO_META) {
+            h.set_metatable(Some(meta))?;
+        }
         Ok(h)
     }
 
@@ -1544,7 +1555,11 @@ mod tests {
             );
         }
         let hero = list("hero=");
-        let mut described: Vec<String> = HERO_FIELDS.iter().map(|f| f.name.to_owned()).collect();
+        let mut described: Vec<String> = HERO_FIELDS
+            .iter()
+            .filter(|f| f.kind == catalog::Kind::Field)
+            .map(|f| f.name.to_owned())
+            .collect();
         described.sort();
         assert_eq!(hero, described);
     }

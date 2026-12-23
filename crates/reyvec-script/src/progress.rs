@@ -42,6 +42,29 @@ impl Layer {
     }
 }
 
+/// Умения героя, которые можно закрыть и выдать (Жн.3): имя в файле и скриптах и
+/// название для людей (его тоже понимает `hero.give`).
+pub const ABILITIES: &[(&str, &str)] = &[
+    ("dash", "рывок"),
+    ("double_jump", "прыжок в воздухе"),
+    ("wall_jump", "прыжок от стены"),
+    ("ledge", "цепляться за край"),
+];
+
+/// Имя умения из файла или названия для людей: `"dash"` и `"рывок"` — одно и то же.
+pub fn ability_id(name: &str) -> Option<&'static str> {
+    let low = name.trim().to_lowercase();
+    ABILITIES
+        .iter()
+        .find(|(id, ru)| *id == low || *ru == low)
+        .map(|(id, _)| *id)
+}
+
+/// Имя записи в памяти игры, которая открывает умение `id`.
+pub fn ability_key(id: &str) -> String {
+    format!("ability.{id}")
+}
+
 /// Значения одного слоя по именам.
 pub type Values = BTreeMap<String, Value>;
 
@@ -94,6 +117,21 @@ impl Progress {
             return;
         }
         self.layer_mut(layer).insert(name.to_owned(), value);
+    }
+
+    /// Стереть запись (как `set(имя, nil)` в скрипте).
+    pub fn remove(&mut self, layer: Layer, name: &str) {
+        self.layer_mut(layer).remove(name);
+    }
+
+    /// Число записи памяти игры: нет записи или не число — 0, «да» — 1.
+    pub fn number(&self, name: &str) -> f64 {
+        match self.game.get(name) {
+            Some(Value::Int(n)) => *n as f64,
+            Some(Value::Float(n)) => *n,
+            Some(Value::Bool(true)) => 1.0,
+            _ => 0.0,
+        }
     }
 
     /// Прибавить к числу (нет записи — от нуля). Не число — ошибка словами.
@@ -257,7 +295,65 @@ pub(crate) fn install(lua: &Lua, host: &SharedProgress) -> mlua::Result<()> {
         }
         lua.globals().raw_set(name, t)?;
     }
-    Ok(())
+    install_hero(lua, host)
+}
+
+/// Имя таблицы в реестре Luau: общие функции таблицы `hero` (её метатаблица).
+pub(crate) const HERO_META: &str = "reyvec.hero_meta";
+
+/// `hero.give`, `hero.take`, `hero.has` (Жн.3): умения героя в памяти игры. Таблица
+/// `hero` новая на каждый шаг, функции — в её метатаблице, одной на все шаги.
+fn install_hero(lua: &Lua, host: &SharedProgress) -> mlua::Result<()> {
+    let funcs = lua.create_table()?;
+    // `hero:give("dash")` и `hero.give("dash")`: имя — последний аргумент.
+    fn name_of(a: Lv, b: Option<String>) -> String {
+        b.or_else(|| a.as_string().map(|s| s.to_string_lossy()))
+            .unwrap_or_default()
+    }
+    let id_of = |lua: &Lua, who: &str, name: &str| -> mlua::Result<&'static str> {
+        ability_id(name).ok_or_else(|| {
+            let known: Vec<String> = ABILITIES
+                .iter()
+                .map(|(id, ru)| format!("{id} ({ru})"))
+                .collect();
+            crate::story::err(
+                lua,
+                format!("hero.{who}: нет умения «{name}», есть {}", known.join(", ")),
+            )
+        })
+    };
+    let h = Arc::clone(host);
+    funcs.raw_set(
+        "give",
+        lua.create_function(move |lua, (a, b): (Lv, Option<String>)| {
+            let id = id_of(lua, "give", &name_of(a, b))?;
+            lock(&h).set(Layer::Game, &ability_key(id), Value::Bool(true));
+            Ok(())
+        })?,
+    )?;
+    let h = Arc::clone(host);
+    funcs.raw_set(
+        "take",
+        lua.create_function(move |lua, (a, b): (Lv, Option<String>)| {
+            let id = id_of(lua, "take", &name_of(a, b))?;
+            lock(&h).layer_mut(Layer::Game).remove(&ability_key(id));
+            Ok(())
+        })?,
+    )?;
+    let h = Arc::clone(host);
+    funcs.raw_set(
+        "has",
+        lua.create_function(move |lua, (a, b): (Lv, Option<String>)| {
+            let id = id_of(lua, "has", &name_of(a, b))?;
+            Ok(matches!(
+                lock(&h).get(Layer::Game, &ability_key(id)),
+                Some(Value::Bool(true))
+            ))
+        })?,
+    )?;
+    let meta = lua.create_table()?;
+    meta.raw_set("__index", funcs)?;
+    lua.set_named_registry_value(HERO_META, meta)
 }
 
 #[cfg(test)]
@@ -378,5 +474,27 @@ mod tests {
             &mut b,
             r#"assert(progress.get("door") == true) run.reset()"#,
         );
+    }
+
+    /// Жн.3: `hero:give`, `hero.has` и `hero:take` — по имени или по-русски.
+    #[test]
+    fn hero_gives_and_takes_abilities() {
+        let mut s = Scripts::new();
+        run_ok(
+            &mut s,
+            r#"
+            assert(not hero:has("dash"))
+            hero:give("рывок")
+            assert(hero.has("dash"))
+            hero.give("double_jump")
+            hero:take("dash")
+            assert(not hero:has("рывок"))
+            "#,
+        );
+        let p = lock(s.progress()).clone();
+        assert_eq!(p.game.get("ability.double_jump"), Some(&Value::Bool(true)));
+        assert!(!p.game.contains_key("ability.dash"));
+        let e = run(&mut s, r#"hero:give("полёт")"#).join(" ");
+        assert!(e.contains("полёт") && e.contains("рывок"), "{e}");
     }
 }

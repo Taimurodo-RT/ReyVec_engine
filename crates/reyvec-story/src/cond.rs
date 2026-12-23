@@ -6,7 +6,7 @@
 //! `quest.<имя>.state` (`"none"`, `"active"`, `"done"`, `"failed"`) и `quest.<имя>.stage`.
 //! Математика и строки Luau доступны, запись в глобальные — нет (песочница).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -166,10 +166,62 @@ impl Conditions {
         }
         env.raw_set("memory", memory)?;
         env.raw_set("relation", relation)?;
+        self.game_words(&env, &state.game)?;
         let meta = self.lua.create_table()?;
         meta.raw_set("__index", self.lua.globals())?;
         env.set_metatable(Some(meta))?;
         Ok(env)
+    }
+
+    /// Слова условий о памяти игры (Жн.4): `has("klyuch")`, `has("monety", 3)` — есть
+    /// предмет (`item.<имя>` не меньше); `can("dash")` — открыто умение; `flag("most")` —
+    /// запись «да», не ноль и не пустая; `count("kills")` — число записи (нет — 0).
+    fn game_words(&self, env: &Table, game: &BTreeMap<String, Value>) -> mlua::Result<()> {
+        fn number(v: Option<&Value>) -> f64 {
+            match v {
+                Some(Value::Int(i)) => *i as f64,
+                Some(Value::Float(f)) => *f,
+                Some(Value::Bool(true)) => 1.0,
+                _ => 0.0,
+            }
+        }
+        let g = Arc::new(game.clone());
+        let m = Arc::clone(&g);
+        env.raw_set(
+            "has",
+            self.lua
+                .create_function(move |_, (id, n): (String, Option<f64>)| {
+                    Ok(number(m.get(&format!("item.{id}"))) >= n.unwrap_or(1.0))
+                })?,
+        )?;
+        let m = Arc::clone(&g);
+        env.raw_set(
+            "can",
+            self.lua.create_function(move |_, id: String| {
+                Ok(matches!(
+                    m.get(&format!("ability.{id}")),
+                    Some(Value::Bool(true))
+                ))
+            })?,
+        )?;
+        let m = Arc::clone(&g);
+        env.raw_set(
+            "flag",
+            self.lua.create_function(move |_, name: String| {
+                Ok(match m.get(&name) {
+                    Some(Value::Bool(b)) => *b,
+                    Some(Value::Text(t)) => !t.is_empty(),
+                    v => number(v) != 0.0,
+                })
+            })?,
+        )?;
+        let m = g;
+        env.raw_set(
+            "count",
+            self.lua
+                .create_function(move |_, name: String| Ok(number(m.get(&name))))?,
+        )?;
+        Ok(())
     }
 
     fn value(&self, v: &Value) -> mlua::Result<mlua::Value> {
@@ -186,4 +238,38 @@ impl Conditions {
 fn clean(e: &mlua::Error) -> String {
     let s = e.to_string();
     s.lines().next().unwrap_or("").trim().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Жн.4: условия видят память игры — предметы, умения, отметки и числа.
+    #[test]
+    fn conditions_read_the_game_memory() {
+        let mut c = Conditions::new();
+        let mut state = State::default();
+        let check = |c: &mut Conditions, s: &State, e: &str| c.eval(e, s).unwrap();
+        assert!(!check(
+            &mut c,
+            &state,
+            r#"has("klyuch") or can("dash") or flag("most")"#
+        ));
+        assert!(check(&mut c, &state, r#"count("kills") == 0"#));
+        state.game.insert("item.klyuch".into(), Value::Int(2));
+        state.game.insert("ability.dash".into(), Value::Bool(true));
+        state.game.insert("most".into(), Value::Bool(true));
+        state.game.insert("kills".into(), Value::Float(3.0));
+        assert!(check(
+            &mut c,
+            &state,
+            r#"has("klyuch", 2) and not has("klyuch", 3)"#
+        ));
+        assert!(check(&mut c, &state, r#"can("dash") and not can("ledge")"#));
+        assert!(check(
+            &mut c,
+            &state,
+            r#"flag("most") and count("kills") >= 3"#
+        ));
+    }
 }

@@ -453,6 +453,21 @@ pub struct NodeDesc {
     /// `"found.map"` — просто отметка для скриптов и условий.
     #[serde(default)]
     pub remember: Option<String>,
+    /// Предмет из таблицы «Данных» `predmety` (Жн.2): герой касается — предмет прячется,
+    /// у игрока его на один больше (`item.<имя>` в памяти игры); если у строки есть
+    /// `umenie`, открывается и умение.
+    #[serde(default)]
+    pub item: Option<String>,
+    /// Преграда (Жн.4): предмет стоит (виден и твёрд), пока условие не выполнено, потом
+    /// пропадает и больше не встаёт. Условие — как в сюжете: `"has(\"klyuch\")"`,
+    /// `"can(\"dash\")"`, `"flag(\"rychag\") and kuznec.znakom"`.
+    #[serde(default)]
+    pub barrier: Option<String>,
+    /// Место (Жн.5): герой подходит — видна подсказка «E — открыть сундук», нажал —
+    /// действие: сигнал `Used` проводам и сюжету, текст «смотреть», а предмет `item`
+    /// берётся только так, не касанием.
+    #[serde(default)]
+    pub spot: Option<SpotDesc>,
     /// Батут (Дм.8ц): герой, вставший на твёрдое предмета сверху, взлетает на столько
     /// единиц (0,3–5), нажат прыжок или нет.
     #[serde(default)]
@@ -1299,6 +1314,44 @@ impl AttackDesc {
     }
 }
 
+/// Место (Жн.5): что игрок может сделать с предметом, подойдя к нему.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct SpotDesc {
+    /// Как назвать предмет в подсказке: «сундук». Пусто — имя предмета.
+    pub name: String,
+    /// Что с ним сделать: «открыть», «прочитать». Пусто — «взять» у предмета с `item`,
+    /// иначе «осмотреть».
+    pub verb: String,
+    /// Текст, который виден после действия несколько секунд: «Пусто. Только пыль».
+    pub look: String,
+    /// Действие одно на всю игру: после него подсказки больше нет.
+    pub once: bool,
+    /// Предмет остаётся на месте, когда из него взяли `item` (сундук, полка). Без этого
+    /// взятый предмет пропадает, как поднятый с пола.
+    pub stays: bool,
+    /// «Использовать на» (Жн.6): какие предметы из руки здесь подходят. Есть список —
+    /// сигнал `Used` бывает только от подходящего предмета, без предмета в руке видно
+    /// `look` («Заперто»), с неподходящим — `wrong`.
+    pub uses: Vec<UseDesc>,
+    /// Что сказать, когда в руке не тот предмет. Пусто — «Это здесь не пригодится».
+    pub wrong: String,
+}
+
+/// Сочетание «предмет + место» (Жн.6).
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct UseDesc {
+    /// Имя строки таблицы `predmety`.
+    pub item: String,
+    /// Что сказать после действия: «Ключ подошёл».
+    pub say: String,
+    /// Предмет тратится: у игрока его на один меньше.
+    pub spend: bool,
+    /// Запись памяти игры, которая станет «да»: для преград (`flag("...")`) и скриптов.
+    pub flag: String,
+}
+
 /// Невидимый твёрдый прямоугольник с серединой `at` и размером `size`.
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1527,6 +1580,9 @@ impl NodeDesc {
             coin: false,
             heal: 0,
             remember: None,
+            item: None,
+            barrier: None,
+            spot: None,
             spring: None,
             parallax: None,
             crumble: None,
@@ -1689,9 +1745,14 @@ impl NodeDesc {
             if r.trim().is_empty() {
                 return Err("remember — пустое имя записи".into());
             }
-            if self.key || self.coin || self.heal > 0 {
-                return Err("remember — без key, coin и heal у того же предмета".into());
+            if self.key || self.coin || self.heal > 0 || self.item.is_some() {
+                return Err("remember — без key, coin, heal и item у того же предмета".into());
             }
+        }
+        if let Some(i) = &self.item
+            && (i.trim().is_empty() || self.key || self.coin || self.heal > 0)
+        {
+            return Err("item — имя строки таблицы predmety, без key, coin и heal".into());
         }
         if let Some(h) = self.spring {
             if !(h.is_finite() && (0.3..=5.0).contains(&h)) {
@@ -1773,6 +1834,7 @@ impl NodeDesc {
                 Signal::Taken => self.body.is_some(),
                 Signal::Flooded | Signal::Drained => self.sensor.is_some(),
                 Signal::Touched => true,
+                Signal::Used => self.spot.is_some(),
             };
             if !has {
                 let what = match w.on {
@@ -1785,6 +1847,7 @@ impl NodeDesc {
                     Signal::Opened | Signal::Closed => "door",
                     Signal::Taken => "body",
                     Signal::Flooded | Signal::Drained => "sensor",
+                    Signal::Used => "spot",
                     _ => "timer",
                 };
                 return Err(format!(
@@ -3524,6 +3587,8 @@ pub use game3d::Game3d;
 pub use level_game::Game;
 pub use loader::{LoadJob, LoadResult, Loaded, Loader};
 pub use logic::{STEP, SceneLogic, TIME_SCALE};
+/// Предметы проекта (Жн.2): вид строки и имена записей памяти, для окна «Вещи».
+pub use reyvec_data::items as reyvec_data_items;
 /// Игровые системы (этап 6): ввод и контроллер персонажа.
 pub use reyvec_game as game;
 /// Сюжет (Сю.7): общий сюжет мира, реплика на экране и ответы игрока.
@@ -3551,3 +3616,11 @@ mod tests_logic;
 mod tests_phys;
 #[cfg(test)]
 mod tests_saves;
+
+/// Предметы проекта (Жн.2, таблица `predmety`) для сцены в папке `scene_dir`: та же
+/// папка `data/`, которую найдёт мир. Нет таблицы — пусто. Для окна «Вещи» (Жн.6).
+pub fn project_items(scene_dir: &std::path::Path) -> Vec<reyvec_data::items::Item> {
+    world::find_data_dir(scene_dir)
+        .map(|d| reyvec_data::items::items(&reyvec_data::Data::load_dir(&d).0))
+        .unwrap_or_default()
+}

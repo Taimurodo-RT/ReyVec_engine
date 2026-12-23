@@ -34,6 +34,10 @@ pub(super) struct KeyItem {
     pub(super) heal: u32,
     /// Находка (Жн.3): какую запись поставить в памяти игры.
     pub(super) remember: Option<std::sync::Arc<str>>,
+    /// Предмет таблицы `predmety` (Жн.2).
+    pub(super) item: Option<std::sync::Arc<str>>,
+    /// Берётся только действием «Места» (Жн.5), не касанием.
+    pub(super) by_hand: bool,
 }
 
 /// Замок двери: открыть может только герой с ключом.
@@ -80,7 +84,12 @@ impl Crumble {
 type Keys<'w, 's> = Query<
     'w,
     's,
-    (Entity, &'static KeyItem, &'static GlobalPlacement),
+    (
+        Entity,
+        &'static KeyItem,
+        &'static GlobalPlacement,
+        Option<&'static signals::Spot>,
+    ),
     (Without<Hidden>, Without<Player>),
 >;
 type Locks<'w, 's> = Query<
@@ -102,22 +111,36 @@ pub(super) fn keys_and_locks(
     keys: Keys,
     mut locks: Locks,
     scripts: Res<ScriptRes>,
+    items: Res<super::live::Items>,
 ) {
     let step = events.step;
-    for (e, k, g) in &keys {
+    for (e, k, g, spot) in &keys {
         if g.hidden {
             continue;
         }
         let area = props::area_in(g, k.center, k.half);
-        if let Some(mut p) = players
-            .iter_mut()
-            .find(|p| p.body.bounds(&p.tuning).overlaps(&area))
-        {
+        let found = if k.by_hand {
+            // Взять у «Места» (Жн.5): в этом шаге нажали «взять» рядом.
+            match spot.is_some_and(|s| s.take_now) {
+                true => players.iter_mut().find(|p| p.controlled),
+                false => None,
+            }
+        } else {
+            players
+                .iter_mut()
+                .find(|p| p.body.bounds(&p.tuning).overlaps(&area))
+        };
+        if let Some(mut p) = found {
             if k.heal > 0 && p.health.hp >= p.health.max {
                 // Здоровье полное: сердце лежит дальше, ещё пригодится.
                 continue;
             }
-            commands.entity(e).insert((Hidden, Dynamic));
+            if spot.is_some_and(|s| s.stays) {
+                // Сундук остаётся, взят только предмет из него.
+                commands.entity(e).remove::<KeyItem>();
+            } else {
+                commands.entity(e).insert((Hidden, Dynamic));
+            }
             let c = area.center();
             let at = [c[0] as f32, c[1] as f32];
             if k.heal > 0 {
@@ -145,6 +168,21 @@ pub(super) fn keys_and_locks(
                     name,
                     reyvec_script::Value::Bool(true),
                 );
+            } else if let Some(id) = &k.item {
+                let mut memory = reyvec_script::lock_progress(scripts.scripts.progress());
+                let key = reyvec_data::items::memory_key(id);
+                if let Err(e) = memory.add(reyvec_script::Layer::Game, &key, 1.0) {
+                    tracing::warn!("{e}");
+                }
+                if let Some(ability) = items.0.get(&**id).map(|i| i.ability.as_str())
+                    && let Some(ability) = reyvec_script::progress::ability_id(ability)
+                {
+                    memory.set(
+                        reyvec_script::Layer::Game,
+                        &reyvec_script::progress::ability_key(ability),
+                        reyvec_script::Value::Bool(true),
+                    );
+                }
             } else {
                 p.keys += 1;
             }
@@ -314,6 +352,91 @@ pub(super) fn springs(
                     burst: true,
                 },
             ));
+        }
+    }
+}
+
+/// Преграда (Жн.4): стоит, пока условие не выполнено.
+#[derive(Component, Clone, Debug)]
+pub(super) struct Barrier {
+    pub(super) cond: std::sync::Arc<str>,
+    /// Ошибку условия уже написали в журнал.
+    pub(super) warned: bool,
+}
+
+/// Через сколько шагов логики преграды снова смотрят на свои условия.
+const BARRIER_STEPS: u32 = 10;
+
+/// Проверка условий преград: свой Luau (условия сюжета), раз в [`BARRIER_STEPS`] шагов.
+#[derive(Resource)]
+pub(super) struct BarrierCheck {
+    conditions: std::sync::Mutex<reyvec_story::cond::Conditions>,
+    until: u32,
+}
+
+impl Default for BarrierCheck {
+    fn default() -> Self {
+        Self {
+            conditions: std::sync::Mutex::new(reyvec_story::cond::Conditions::new()),
+            until: 0,
+        }
+    }
+}
+
+/// Преграды, чьё условие выполнилось, пропадают (как спрятанный провод) со звоном.
+pub(super) fn barriers(
+    mut commands: Commands,
+    check: Option<ResMut<BarrierCheck>>,
+    mut events: ResMut<Events>,
+    scripts: Res<ScriptRes>,
+    mut list: Query<(Entity, &mut Barrier, &GlobalPlacement), Without<Hidden>>,
+) {
+    let Some(mut check) = check else {
+        return;
+    };
+    if check.until > 0 {
+        check.until -= 1;
+        return;
+    }
+    check.until = BARRIER_STEPS;
+    if list.is_empty() {
+        return;
+    }
+    // Сюжет (переменные, задания) и память игры — как у условий диалогов.
+    let mut state = scripts
+        .scripts
+        .story()
+        .map(|s| reyvec_script::lock_story(s).state.clone())
+        .unwrap_or_default();
+    state
+        .game
+        .clone_from(&reyvec_script::lock_progress(scripts.scripts.progress()).game);
+    let mut conditions = check.conditions.lock().unwrap_or_else(|e| e.into_inner());
+    let step = events.step;
+    for (e, mut b, g) in &mut list {
+        match conditions.eval(&b.cond, &state) {
+            Ok(true) => {
+                commands.entity(e).insert((Hidden, Dynamic));
+                let c = g.affine * reyvec_vector::Point::new(0.0, 0.0);
+                let at = [c.x as f32, c.y as f32];
+                events.list.push_back((
+                    step,
+                    GameEvent::Cue {
+                        at,
+                        cue: crate::Cue::Pickup,
+                        power: 1.0,
+                        dir: 0.0,
+                        sound: true,
+                        burst: true,
+                    },
+                ));
+            }
+            Ok(false) => {}
+            Err(err) if !b.warned => {
+                b.warned = true;
+                tracing::warn!("преграда «{}»: {err}", b.cond);
+            }
+            Err(_) => {}
         }
     }
 }

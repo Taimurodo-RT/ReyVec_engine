@@ -16,6 +16,8 @@ screen Pause {
         Rect().height(4)
         Button(tr("pause.resume"), icon: "play") { close() }.class(main)
         Button(tr("pause.controls"), icon: "gamepad-2") { open(Controls) }
+        // Вещи игрока (Жн.6): только когда у него что-то есть.
+        Button("Вещи", icon: "backpack") { open(Things) }.visible(game.items.count > 0)
         Button(tr("pause.save_story"), icon: "save") { save_story() }.visible(game.story.on)
         Button(tr("pause.load_story"), icon: "folder-open") { load_story() }.visible(game.story.on)
         Button(tr("pause.main_menu"), icon: "house") { main_menu() }.visible(game.menu)
@@ -36,6 +38,25 @@ screen Pause {
             .opacity(0)
             .when(input: gamepad) { .opacity(1) }
         }
+    }
+    .class(menu, panel)
+}.tier(menu)
+
+// Вещи игрока (Жн.6): предметы таблицы data/predmety.rtable, которые у него есть
+// (game.items, у каждой name, about, count, held). Щелчок — вещь в руку (hold(id)),
+// ещё раз — рука пуста. Вещь из руки применяют у «Места» клавишей «взять».
+screen Things {
+    Rect().size(100%, 100%).background(#06100AB0)
+
+    Column(align: stretch) {
+        Text("Вещи").class(title)
+        Text("Выбери вещь, она будет в руке. У места нажми «взять», чтобы применить её.").class(note)
+        for item in game.items {
+            Button("\(item.name) × \(item.count)", icon: "hand") { hold(item.id) }
+                .when(item.held) { .color(var(accent)) }
+        }
+        Text("В руке: \(game.hand.name)").class(note).visible(game.hand.shown)
+        Button("Назад", icon: "arrow-left") { back() }
     }
     .class(menu, panel)
 }.tier(menu)

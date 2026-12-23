@@ -22,6 +22,8 @@
 //   game.total.coins, .coins_total, .time_text — итог игры для титров (Дм.8х)
 //   game.level.intro   — первые 2,5 с уровня: показать его название (Дм.8ф)
 //   game.hint.shown, game.hint.text — герой у таблички с подсказкой (Дм.8с)
+//   game.items         — вещи игрока (Жн.6): .count, у каждой .name, .count, .held;
+//   game.hand.shown, game.hand.name — что в руке
 //   game.finished      — игра пройдена: титры (Дм.5)
 //   game.travel        — герой переходит на другой уровень (Пр.2): экран темнеет
 //   game.targets       — цели и враги сцены (И.9): game.targets.count — сколько их,
@@ -76,6 +78,16 @@ overlay Hud {
         }
         .follow(target)
         .offset(0, -8)
+    }
+
+    // Вещь в руке (Жн.6): слева снизу, пока она есть. Выбирают в паузе, «Вещи».
+    if game.hand.shown {
+        Row(spacing: 8, align: center) {
+            Icon("hand").class(key_icon)
+            Text("\(game.hand.name)").class(counter)
+        }
+        .class(hud)
+        .anchor(bottom_left, margin: 20)
     }
 
     // Подсказка таблички (Дм.8с): внизу посередине, пока герой стоит у таблички.

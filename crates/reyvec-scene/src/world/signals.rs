@@ -288,6 +288,8 @@ pub(super) struct Logic {
     arrived: Vec<Entity>,
     /// Двери, доехавшие до конца в прошлом шаге: открылась ли (9.14).
     doors_done: Vec<(Entity, bool)>,
+    /// «Места», у которых в этом шаге сделали действие (Жн.5).
+    used: Vec<Entity>,
     /// Провода за границу листа с задержкой (С.2): когда отправить и что.
     far_later: Vec<(f64, FarLater)>,
     /// До этого времени провода `Enter` молчат (С.7г): герой только что вошёл и стоит в
@@ -449,6 +451,8 @@ pub(super) fn signals(world: &mut World) {
     let mut fired: Vec<(Entity, Signal)> = Vec::new();
     let arrived = std::mem::take(&mut world.resource_mut::<Logic>().arrived);
     fired.extend(arrived.into_iter().map(|e| (e, Signal::Arrived)));
+    let used = std::mem::take(&mut world.resource_mut::<Logic>().used);
+    fired.extend(used.into_iter().map(|e| (e, Signal::Used)));
     let doors = std::mem::take(&mut world.resource_mut::<Logic>().doors_done);
     fired.extend(
         doors
@@ -964,6 +968,189 @@ pub(super) fn check_story_links(world: &mut World) -> Result<(), SceneError> {
     Ok(())
 }
 
+/// Место (Жн.5): подсказка у предмета и действие клавишей «взять».
+#[derive(Component, Clone, Debug)]
+pub(crate) struct Spot {
+    /// Как назвать предмет и что с ним сделать: «сундук», «открыть».
+    pub(crate) name: String,
+    pub(crate) verb: String,
+    pub(crate) look: String,
+    pub(crate) once: bool,
+    /// Остаётся, когда из него взяли предмет (сундук).
+    pub(crate) stays: bool,
+    /// Сочетания с предметом в руке (Жн.6) и фраза для неподходящего.
+    pub(crate) uses: Vec<crate::UseDesc>,
+    pub(crate) wrong: String,
+    /// Текст, видный после последнего действия (`look`, `say` или `wrong`).
+    pub(super) said: String,
+    /// Где герой должен стоять: прямоугольник касания предмета.
+    pub(super) center: [f64; 2],
+    pub(super) half: [f64; 2],
+    /// Действие уже было.
+    pub(crate) used: bool,
+    /// До этого времени сцены вместо подсказки виден текст `look`.
+    pub(super) look_until: f64,
+    /// Действие было в этом шаге: предмет `item` берётся (`keys_and_locks`).
+    pub(super) take_now: bool,
+}
+
+/// Сколько секунд виден текст «смотреть» после действия.
+const LOOK_SECONDS: f64 = 4.0;
+
+impl Spot {
+    pub(super) fn of(d: &crate::SpotDesc, n: &NodeDesc, center: [f64; 2], half: [f64; 2]) -> Self {
+        let name = if d.name.trim().is_empty() {
+            n.name.clone()
+        } else {
+            d.name.trim().to_owned()
+        };
+        let verb = match (d.verb.trim(), n.item.is_some()) {
+            ("", true) => "взять".to_owned(),
+            ("", false) => "осмотреть".to_owned(),
+            (v, _) => v.to_owned(),
+        };
+        Self {
+            name,
+            verb,
+            look: d.look.trim().to_owned(),
+            once: d.once || (d.stays && n.item.is_some()),
+            stays: d.stays,
+            uses: d.uses.clone(),
+            wrong: match d.wrong.trim() {
+                "" => "Это здесь не пригодится".to_owned(),
+                w => w.to_owned(),
+            },
+            said: String::new(),
+            center,
+            half,
+            used: false,
+            look_until: f64::NEG_INFINITY,
+            take_now: false,
+        }
+    }
+
+    /// Подсказка: «{взять} — открыть сундук» (окно ставит клавишу вместо `{взять}`).
+    pub(super) fn prompt(&self) -> String {
+        format!("{{взять}} — {} {}", self.verb, self.name)
+            .trim_end()
+            .to_owned()
+    }
+
+    /// Что сейчас видно у места: текст «смотреть», подсказка или ничего.
+    pub(super) fn text(&self, now: f64) -> Option<String> {
+        if now < self.look_until {
+            Some(self.said.clone())
+        } else if self.once && self.used {
+            None
+        } else {
+            Some(self.prompt())
+        }
+    }
+
+    /// Можно ли действовать сейчас.
+    fn ready(&self) -> bool {
+        !(self.once && self.used)
+    }
+}
+
+/// «Места» (Жн.5): нажали «взять» у места — действие. `true` — клавиша ушла на место
+/// (разговор по ней в этом шаге не начинается).
+fn use_spots(world: &mut World) -> bool {
+    let mut q = world.query::<&mut Spot>();
+    for mut s in q.iter_mut(world) {
+        if s.take_now {
+            s.take_now = false;
+        }
+    }
+    if !world.resource::<GameInput>().0.pressed(Action::Grab) {
+        return false;
+    }
+    let mut heroes = world.query::<&Player>();
+    let Some(hero) = heroes
+        .iter(world)
+        .find(|p| p.controlled)
+        .map(|p| p.body.bounds(&p.tuning))
+    else {
+        return false;
+    };
+    let now = world.resource::<SceneTime>().0;
+    let shared = world.resource::<ScriptRes>().scripts.progress().clone();
+    let mut memory = reyvec_script::lock_progress(&shared);
+    // Предмет в руке (Жн.6), если он ещё есть у игрока.
+    let hand = match memory.game.get(reyvec_data::items::HAND) {
+        Some(reyvec_script::Value::Text(id))
+            if memory.number(&reyvec_data::items::memory_key(id)) > 0.0 =>
+        {
+            Some(id.clone())
+        }
+        _ => None,
+    };
+    let mut q = world.query::<(
+        Entity,
+        &mut Spot,
+        &GlobalPlacement,
+        Has<super::details::KeyItem>,
+    )>();
+    let Some((e, fired)) = q.iter_mut(world).find_map(|(e, mut s, g, item)| {
+        if g.hidden || !s.ready() || !area_in(g, s.center, s.half).overlaps(&hero) {
+            return None;
+        }
+        let mut say = s.look.clone();
+        let mut fired = true;
+        if !s.uses.is_empty() {
+            // «Использовать на» (Жн.6): действует только подходящий предмет из руки.
+            let found = hand
+                .as_ref()
+                .and_then(|h| s.uses.iter().find(|u| &u.item == h).cloned());
+            match (found, &hand) {
+                (Some(u), _) => {
+                    use_item(&mut memory, &u);
+                    if !u.say.is_empty() {
+                        say = u.say;
+                    }
+                }
+                (None, Some(_)) => {
+                    say = s.wrong.clone();
+                    fired = false;
+                }
+                (None, None) => fired = false,
+            }
+        }
+        if fired {
+            s.used = true;
+            s.take_now = item;
+        }
+        if !say.is_empty() {
+            s.said = say;
+            s.look_until = now + LOOK_SECONDS;
+        }
+        Some((e, fired))
+    }) else {
+        return false;
+    };
+    drop(memory);
+    if fired {
+        world.resource_mut::<Logic>().used.push(e);
+    }
+    true
+}
+
+/// Подходящий предмет использован (Жн.6): потратить, если надо, и поставить отметку.
+fn use_item(memory: &mut reyvec_script::Progress, u: &crate::UseDesc) {
+    use reyvec_script::{Layer, Value};
+    if u.spend {
+        let key = reyvec_data::items::memory_key(&u.item);
+        let _ = memory.add(Layer::Game, &key, -1.0);
+        if memory.number(&key) <= 0.0 {
+            memory.remove(Layer::Game, &key);
+            memory.remove(Layer::Game, reyvec_data::items::HAND);
+        }
+    }
+    if !u.flag.trim().is_empty() {
+        memory.set(Layer::Game, u.flag.trim(), Value::Bool(true));
+    }
+}
+
 /// Подсказка предмета (Дм.8с): текст из поля `hint`, виден, пока герой в касании.
 #[derive(Component, Clone)]
 pub(super) struct Hint(pub(super) String);
@@ -1023,7 +1210,7 @@ pub(super) fn check_talkers(world: &mut World) -> Result<(), SceneError> {
 /// «Взять» — начинается его диалог, а «Взять» в этом шаге больше ничего не делает
 /// (разговор идёт — шаг героя ввод не получает).
 pub(super) fn talk_by_key(world: &mut World) {
-    if !world.resource::<GameInput>().0.pressed(Action::Grab) {
+    if use_spots(world) || !world.resource::<GameInput>().0.pressed(Action::Grab) {
         return;
     }
     let mut heroes = world.query::<&Player>();

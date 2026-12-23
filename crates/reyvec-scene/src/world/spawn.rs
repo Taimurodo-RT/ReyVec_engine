@@ -299,6 +299,12 @@ impl Spawner<'_> {
                 .entity_mut(me)
                 .insert(super::signals::Hint(text.clone()));
         }
+        if let Some(s) = &n.spot {
+            let spot = super::signals::Spot::of(s, n, center, half);
+            self.world
+                .entity_mut(me)
+                .insert((super::signals::Hint(spot.prompt()), spot));
+        }
         if let Some(dialog) = &n.talk {
             self.world
                 .entity_mut(me)
@@ -341,10 +347,42 @@ impl Spawner<'_> {
                 e.insert(super::details::Lock { center, half });
             }
         }
-        if n.key || n.coin || n.heal > 0 || n.remember.is_some() {
+        let used = n.spot.iter().flat_map(|s| s.uses.iter().map(|u| &u.item));
+        for id in n.item.iter().chain(used) {
+            let items = self.world.resource::<super::live::Items>();
+            if !items.0.contains_key(id) {
+                let mut known: Vec<&str> = items.0.keys().map(String::as_str).collect();
+                known.truncate(12);
+                return Err(SceneError::new(if known.is_empty() {
+                    format!("{name}: item «{id}» — в проекте нет таблицы «Данных» predmety (Жн.2)")
+                } else {
+                    format!(
+                        "{name}: item «{id}» — нет такой строки в таблице predmety; есть {}",
+                        known.join(", ")
+                    )
+                }));
+            }
+        }
+        if let Some(cond) = &n.barrier {
+            let mut c = reyvec_story::cond::Conditions::new();
+            c.compile(cond)
+                .map_err(|e| SceneError::new(format!("{name}: barrier «{cond}»: {e}")))?;
+            self.world.entity_mut(me).insert((
+                super::details::Barrier {
+                    cond: std::sync::Arc::from(cond.as_str()),
+                    warned: false,
+                },
+                Dynamic,
+            ));
+            self.world
+                .get_resource_or_insert_with(super::details::BarrierCheck::default);
+        }
+        if n.key || n.coin || n.heal > 0 || n.remember.is_some() || n.item.is_some() {
             let (center, half) = super::props::touch_box(n);
             let (coin, heal) = (n.coin, n.heal);
             let remember = n.remember.as_deref().map(std::sync::Arc::from);
+            let item = n.item.as_deref().map(std::sync::Arc::from);
+            let by_hand = n.spot.is_some();
             self.world.entity_mut(me).insert((
                 super::details::KeyItem {
                     center,
@@ -352,6 +390,8 @@ impl Spawner<'_> {
                     coin,
                     heal,
                     remember,
+                    item,
+                    by_hand,
                 },
                 Dynamic,
             ));

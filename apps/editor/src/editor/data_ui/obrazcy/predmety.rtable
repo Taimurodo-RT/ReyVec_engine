@@ -1,0 +1,20 @@
+// Образец «Предметы» (Жн.2): все предметы игры одной таблицей. Имя таблицы predmety
+// движок узнаёт сам: деталь «item» в уровне берёт строку отсюда, условия видят has("имя").
+// Столбцы name, vid, znachok, opisanie, umenie движок понимает сам, остальные — свои.
+(
+    format: "reyvec-table",
+    version: 1,
+    title: "Предметы",
+    note: "Ключи, оружие, награды, расходники, умения. umenie — какое умение героя даёт находка: dash, double_jump, wall_jump, ledge.",
+    columns: [
+        (id: "name", title: "Название", kind: Text, required: true),
+        (id: "vid", title: "Вид", kind: Choice(["klyuch", "oruzhie", "nagrada", "rashodnik", "umenie", "osoboe"])),
+        (id: "znachok", title: "Значок", kind: Asset),
+        (id: "opisanie", title: "Описание", kind: Text),
+        (id: "umenie", title: "Умение героя", kind: Text, note: "dash, double_jump, wall_jump или ledge"),
+        (id: "cena", title: "Цена", kind: Int(min: 0)),
+    ],
+    rows: [
+        (id: "klyuch", values: {"name": "Ключ", "vid": "klyuch", "opisanie": "Открывает запертое"}),
+    ],
+)

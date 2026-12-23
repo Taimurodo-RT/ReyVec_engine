@@ -231,6 +231,7 @@ pub fn run_with(
         live_scene: None,
         story_lang: String::new(),
         extras_fresh: false,
+        items: None,
         // Профиль игрока (Жн.1): переживает новую игру и загрузку.
         profile: std::fs::read_to_string(save_path.with_file_name(PROFILE_FILE))
             .ok()
@@ -416,6 +417,9 @@ struct App {
     extras_fresh: bool,
     /// Профиль игрока (Жн.1, `profile.*` скриптов): последняя записанная копия.
     profile: reyvec_script::progress::Values,
+    /// Предметы проекта (Жн.2) для окна «Вещи» (Жн.6): читаются при первой нужде и
+    /// заново на «Новой игре».
+    items: Option<Vec<reyvec_scene::reyvec_data_items::Item>>,
     /// «Продолжить» главного меню с сохранения (Пр.5): загрузит начало кадра.
     load_game: bool,
     /// Ячейку сохранения (Нв.3в) загрузить в следующем кадре.
@@ -1624,6 +1628,7 @@ impl App {
                     self.new_game = true;
                     self.new_scene = Some(path);
                 }
+                crate::rui_demo::Request::Hold(id) => hold(&self.game, &id),
                 crate::rui_demo::Request::NextLevel => self.level_go = self.level_done.is_some(),
                 crate::rui_demo::Request::LoadCheckpoint => self.load_checkpoint = true,
             }
@@ -1725,6 +1730,11 @@ impl App {
                 .file_hint()
                 .filter(|_| in_game)
                 .map(|h| self.game_ui.controls().with_keys(h)),
+            items: if in_game {
+                things(&self.game, &mut self.items, &self.config)
+            } else {
+                Vec::new()
+            },
             boss: boss_data(renderer.file_boss(), |at| {
                 renderer
                     .level_point(at, picture[0] / picture[1].max(1.0))
@@ -2223,6 +2233,7 @@ impl App {
     /// «Новая игра» главного меню (Пр.4): первая сцена проекта открывается с начала,
     /// монеты считаются с нуля.
     fn start_new_game(&mut self) {
+        self.items = None;
         self.game_ui.set_coins(0);
         self.level_time = 0.0;
         self.game_total = crate::rui_demo::GameTotal::default();
@@ -3615,6 +3626,68 @@ fn space_file_name(path: &std::path::Path) -> String {
         _ => return stem,
     };
     known.to_owned()
+}
+
+/// Вещи игрока (Жн.6): предметы таблицы проекта, которых в памяти игры больше нуля.
+fn things(
+    game: &crate::GameHost,
+    items: &mut Option<Vec<reyvec_scene::reyvec_data_items::Item>>,
+    config: &AppConfig,
+) -> Vec<crate::rui_demo::Thing> {
+    let Some(logic) = game.logic() else {
+        return Vec::new();
+    };
+    let progress = logic.progress().clone();
+    if items.is_none() {
+        let dir = config
+            .project_dir
+            .clone()
+            .or_else(|| config.scene_file.as_ref()?.parent().map(Into::into));
+        *items = Some(dir.map_or_else(Vec::new, |d| reyvec_scene::project_items(&d)));
+    }
+    let memory = reyvec_script::lock_progress(&progress);
+    let hand = match memory.game.get(reyvec_scene::reyvec_data_items::HAND) {
+        Some(reyvec_script::Value::Text(t)) => t.clone(),
+        _ => String::new(),
+    };
+    items
+        .iter()
+        .flatten()
+        .filter_map(|i| {
+            let n = memory.number(&reyvec_scene::reyvec_data_items::memory_key(&i.id));
+            (n >= 1.0).then(|| crate::rui_demo::Thing {
+                id: i.id.clone(),
+                name: if i.name.is_empty() {
+                    i.id.clone()
+                } else {
+                    i.name.clone()
+                },
+                about: i.about.clone(),
+                icon: i.icon.clone(),
+                count: n as u32,
+                held: hand == i.id,
+            })
+        })
+        .collect()
+}
+
+/// `hold("klyuch")` (Жн.6): вещь в руку; та же ещё раз или которой нет — рука пуста.
+fn hold(game: &crate::GameHost, id: &str) {
+    let Some(logic) = game.logic() else {
+        return;
+    };
+    use reyvec_scene::reyvec_data_items::{HAND, memory_key};
+    let mut memory = reyvec_script::lock_progress(logic.progress());
+    let same = matches!(memory.game.get(HAND), Some(reyvec_script::Value::Text(t)) if t == id);
+    if same || memory.number(&memory_key(id)) < 1.0 {
+        memory.remove(reyvec_script::Layer::Game, HAND);
+    } else {
+        memory.set(
+            reyvec_script::Layer::Game,
+            HAND,
+            reyvec_script::Value::Text(id.to_owned()),
+        );
+    }
 }
 
 #[cfg(test)]
