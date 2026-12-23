@@ -1,0 +1,33 @@
+// Глава 1. Опушка: Ася встречает лесника и сову и выбирает тропу.
+(
+    format: "reyvec-dialog",
+    version: 1,
+    id: "glava1",
+    title: "Глава 1. Опушка",
+    with: ["geroinya", "lesnik", "sova"],
+    about: "Ася заблудилась, лесник и сова показывают две тропы",
+    nodes: [
+        Scene(id: "kadr1", at: (0, 0), shot: (background: "assets/pictures/opushka.png", center: (who: "geroinya"), fade: 1.0), next: "temneet"),
+        Line(id: "temneet", at: (390, 0), who: "geroinya", text: "Темнеет... Кажется, я свернула не туда.", next: "kadr2"),
+        Scene(id: "kadr2", at: (780, 0), shot: (background: "assets/pictures/opushka.png", left: (who: "lesnik"), right: (who: "geroinya")), next: "tishe"),
+        Line(id: "tishe", at: (1170, 0), who: "lesnik", text: "Тише. Слышишь, как лес дышит?", choices: [
+            (text: "Добрый вечер. Вы здесь живёте?", next: "vezhlivo"),
+            (text: "Мне не до леса. Где дорога?", next: "speshit"),
+        ]),
+        Set(id: "vezhlivo", at: (1560, -450), changes: [(var: "vezhliva", to: true)], next: "zhivu"),
+        Line(id: "zhivu", at: (1950, -450), who: "lesnik", text: "Живу. Сорок лет сторожу этот лес. Вежливых гостей он любит.", next: "kadr3"),
+        Line(id: "speshit", at: (1560, 450), who: "lesnik", text: "Торопишься — заблудишься ещё раз. Лес спешки не любит.", next: "kadr3"),
+        Scene(id: "kadr3", at: (2340, 0), shot: (background: "assets/pictures/opushka.png", left: (who: "lesnik"), center: (who: "sova"), right: (who: "geroinya"), flash: 0.3), next: "uhu"),
+        Line(id: "uhu", at: (2730, 0), who: "sova", text: "Уху! Опять кто-то потерялся на моей опушке.", next: "govorit"),
+        Line(id: "govorit", at: (3120, 0), who: "geroinya", text: "Сова... разговаривает?", next: "dve"),
+        Line(id: "dve", at: (3510, 0), who: "lesnik", text: "Здесь все разговаривают, если слушать. Троп к деревне две: вдоль ручья и через старый бор.", next: "sovet"),
+        Line(id: "sovet", at: (3900, 0), who: "sova", text: "У ручья светлее, но дольше. В бору короче, но там не спят светлячки.", choices: [
+            (text: "Пойду у ручья.", next: "k_ruchyu"),
+            (text: "Пойду через бор.", next: "k_boru"),
+        ]),
+        Set(id: "k_ruchyu", at: (4290, -450), changes: [(var: "tropa", to: "ruchey")], next: "v_ruchey"),
+        Jump(id: "v_ruchey", at: (4680, -450), dialog: "glava2.ruchey"),
+        Set(id: "k_boru", at: (4290, 450), changes: [(var: "tropa", to: "bor")], next: "v_bor"),
+        Jump(id: "v_bor", at: (4680, 450), dialog: "glava2.bor"),
+    ],
+)
