@@ -326,6 +326,16 @@ pub enum Node {
         seconds: Option<f32>,
         next: String,
     },
+    /// Игровая вставка (Нв.8): открыть сцену проекта `scene` (`scenes/les-1.rscene`) и дать
+    /// игроку поиграть. Окно новеллы прячется, сюжет ждёт, пока скрипт сцены не позовёт
+    /// `story.resume()`, и идёт в `next`.
+    Play {
+        id: String,
+        #[serde(default)]
+        at: At,
+        scene: String,
+        next: String,
+    },
     /// Кадр визуальной новеллы (Сю.24): фон, кто стоит слева, в центре, справа, музыка.
     /// Тихая карточка: игрок видит кадр со следующей репликой.
     Scene {
@@ -581,6 +591,7 @@ impl Node {
             | Node::Random { id, .. }
             | Node::Chance { id, .. }
             | Node::Wait { id, .. }
+            | Node::Play { id, .. }
             | Node::Scene { id, .. }
             | Node::End { id, .. } => id,
         }
@@ -608,6 +619,7 @@ impl Node {
             | Node::Event { next, .. }
             | Node::Run { next, .. }
             | Node::Wait { next, .. }
+            | Node::Play { next, .. }
             | Node::Scene { next, .. } => vec![next],
             Node::Random { next, .. } => next.iter().map(String::as_str).collect(),
             Node::Jump { .. } | Node::End { .. } => Vec::new(),

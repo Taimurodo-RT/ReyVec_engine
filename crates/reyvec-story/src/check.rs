@@ -444,6 +444,13 @@ fn check_dialog(story: &mut Story, id: &str, out: &mut Vec<Problem>) {
                     "процент должен быть от 0 до 100",
                 ));
             }
+            Node::Play { scene, .. } if !crate::format::is_live(scene) => {
+                out.push(Problem::error(
+                    &file,
+                    place,
+                    format!("игра: «{scene}» — не сцена (нужен файл .rscene)"),
+                ));
+            }
             Node::Scene { shot, .. } => {
                 for (spot, a) in shot.actors() {
                     if !story.characters.contains_key(&a.who) {

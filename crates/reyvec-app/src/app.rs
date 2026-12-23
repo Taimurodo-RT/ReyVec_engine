@@ -928,9 +928,9 @@ impl App {
         for action in actions {
             self.apply(action);
         }
-        // Живой фон кадра (Нв.6): сцена из карточки «Сцена» становится миром за кадром.
+        // Живой фон кадра (Нв.6) или игровая вставка (Нв.8): сцена становится миром.
         // Сюжет новый мир берёт с собой (`keep_story_from`).
-        let live = self.game_ui.story_live_scene().map(str::to_owned);
+        let live = self.game_ui.story_live_scene();
         if live != self.live_scene {
             if let Some(rel) = &live
                 && let Some(dir) = &self.config.project_dir

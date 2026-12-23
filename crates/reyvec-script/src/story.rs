@@ -86,6 +86,9 @@ pub struct StoryHost {
     /// разговора, последняя — та, что на экране. Событие для игры или карточка «Скрипт»
     /// тронули мир — откатиться за них нельзя, список начинается заново.
     back: Vec<Back>,
+    /// Игровая вставка (Нв.8): сцена, в которой игрок сейчас играет, пока разговор ждёт
+    /// `story.resume()`.
+    pub play: Option<String>,
 }
 
 /// Сколько реплик назад можно откатиться.
@@ -193,6 +196,7 @@ impl StoryHost {
     pub fn continue_talk(&mut self, old: &StoryHost) {
         self.talk.clone_from(&old.talk);
         self.screen.clone_from(&old.screen);
+        self.play.clone_from(&old.play);
         self.back = old
             .back
             .iter()
@@ -281,6 +285,7 @@ impl StoryHost {
 
     /// Оборвать разговор (загрузка, смена сцены).
     pub fn stop(&mut self) {
+        self.play = None;
         self.live = None;
         self.typed = None;
         self.talk = None;
@@ -306,6 +311,7 @@ impl StoryHost {
             distances,
             heard,
             back,
+            play,
             ..
         } = self;
         // Время игры идёт и без разговора: слабые факты памяти забываются.
@@ -353,6 +359,10 @@ impl StoryHost {
             *screen = None;
             return None;
         };
+        // Вставка (Нв.8): играет игрок, разговор ждёт `story.resume()`.
+        if play.is_some() {
+            return None;
+        }
         if screen.is_some() {
             let a = answer.take()?;
             if t.waiting() {
@@ -411,6 +421,13 @@ impl StoryHost {
                     *screen = Some(Screen::Pause);
                     return None;
                 }
+                Step::Play { scene } => {
+                    // Мир сменится: откатиться за вставку нельзя.
+                    back.clear();
+                    tracing::info!("сюжет: игровая вставка «{scene}»");
+                    *play = Some(scene);
+                    return None;
+                }
                 Step::End => {
                     if let Some(e) = &t.error {
                         keep(problems, format!("диалог «{}»: {e}", t.dialog));
@@ -429,6 +446,12 @@ impl StoryHost {
         *talk = None;
         *screen = None;
         None
+    }
+
+    /// Игра вернула сюжет из вставки (Нв.8, `story.resume()`): разговор идёт дальше со
+    /// следующего шага логики. `false` — вставки не было.
+    pub fn resume(&mut self) -> bool {
+        self.play.take().is_some()
     }
 
     /// Ошибка функции сюжета (карточка «Скрипт»).
@@ -505,6 +528,16 @@ pub(crate) fn install(lua: &Lua, host: &SharedStory) -> mlua::Result<()> {
         lua.create_function(move |lua, (dialog, _who): (String, Lv)| {
             lock(&h).talk(&dialog).map_err(|e| err(lua, e))
         })?,
+    )?;
+    let h = Arc::clone(host);
+    story.set(
+        "resume",
+        lua.create_function(move |_, ()| Ok(lock(&h).resume()))?,
+    )?;
+    let h = Arc::clone(host);
+    story.set(
+        "playing",
+        lua.create_function(move |_, ()| Ok(lock(&h).play.is_some()))?,
     )?;
     let h = Arc::clone(host);
     story.set(
@@ -785,6 +818,47 @@ mod tests {
             ..ActorIn::default()
         };
         s.run(&actor, &input, &HeroIn::default(), 0.016);
+    }
+
+    /// Нв.8: карточка «Игра» прячет окно (на экране ничего), разговор ждёт, пока скрипт
+    /// сцены не позовёт `story.resume()`; новый мир берёт вставку с собой.
+    #[test]
+    fn play_card_waits_for_the_scene_script_to_resume() {
+        let (mut s, host) = scripts();
+        {
+            let mut h = lock(&host);
+            let text = "== s\nигра scenes/les-1.rscene\n-> j\n\n== j\nkuznec: Вернулся.\n-> z\n\n== z\nконец\n";
+            let old = h.story.dialogs["kuznec.privet"].clone();
+            let mut d = reyvec_story::text::from_text(text, &old).unwrap();
+            d.id = "vstavka".into();
+            h.story.dialogs.insert("vstavka".into(), d);
+            assert!(h.talk("vstavka").unwrap());
+            h.advance(0.016);
+            assert_eq!(h.play.as_deref(), Some("scenes/les-1.rscene"));
+            assert!(h.screen.is_none(), "окно новеллы спрятано");
+            assert!(h.busy(), "разговор не кончился");
+            assert!(!h.waits(), "мир идёт: игрок играет");
+            for _ in 0..10 {
+                h.advance(0.1);
+            }
+            assert!(h.screen.is_none(), "без resume сюжет стоит");
+            let mut next = StoryHost::new(Story::from_texts(reyvec_story::EXAMPLE).0);
+            next.continue_talk(&h);
+            assert_eq!(next.play, h.play, "новый мир — та же вставка");
+        }
+        run(
+            &mut s,
+            "vyhod.luau",
+            "function update(me) assert(story.playing()); assert(story.resume()) end",
+        );
+        let mut h = lock(&host);
+        assert!(h.play.is_none());
+        h.advance(0.016);
+        match &h.screen {
+            Some(Screen::Line(l)) => assert_eq!(l.text, "Вернулся."),
+            other => panic!("{other:?}"),
+        }
+        assert!(!h.resume(), "второй раз — вставки нет");
     }
 
     /// Всё, что лежит в `story` и `quest`, описано в STORY_FUNCS и QUEST_FUNCS (по ним

@@ -56,6 +56,8 @@ pub enum Step {
     Run { func: String, args: Vec<Value> },
     /// Пауза: секунды или до нажатия.
     Wait { seconds: Option<f32> },
+    /// Игровая вставка (Нв.8): открыть сцену и ждать, пока игра не вернёт сюжет.
+    Play { scene: String },
     /// Разговор окончен.
     End,
 }
@@ -431,6 +433,10 @@ impl Story {
             Node::Wait { seconds, next, .. } => {
                 talk.pending = Pending::Then(next);
                 Some(Step::Wait { seconds })
+            }
+            Node::Play { scene, next, .. } => {
+                talk.pending = Pending::Then(next);
+                Some(Step::Play { scene })
             }
             Node::Scene { shot, next, .. } => {
                 talk.shot = Some(shot);

@@ -293,3 +293,49 @@ kuznec: Привет.
         "{problems:?}"
     );
 }
+
+/// Нв.8: карточка «Игра» — текстом `игра scenes/x.rscene`; проигрыватель отдаёт шаг
+/// `Play` со сценой и после него идёт дальше по стрелке.
+#[test]
+fn play_card_round_trips_and_hands_the_scene_to_the_game() {
+    let text = "== s
+игра scenes/les-1.rscene
+-> j
+
+== j
+kuznec: Вернулся.
+-> z
+
+== z
+конец
+";
+    let mut s = example();
+    let old = s.dialogs["kuznec.privet"].clone();
+    let mut d = from_text(text, &old).unwrap();
+    d.id = "vstavka".into();
+    match &d.nodes[0] {
+        Node::Play { scene, next, .. } => {
+            assert_eq!(scene, "scenes/les-1.rscene");
+            assert_eq!(next, "j");
+        }
+        n => panic!("{n:?}"),
+    }
+    assert_eq!(to_text(&d).lines().nth(1), text.lines().nth(1));
+    let again = from_text(&to_text(&d), &d).unwrap();
+    assert_eq!(ron(&again), ron(&d));
+    assert!(from_text("== s\nигра\n", &old).is_err());
+
+    s.dialogs.insert("vstavka".into(), d);
+    let mut state = s.new_state();
+    let mut talk = s.talk("vstavka").unwrap();
+    assert_eq!(
+        s.step(&mut talk, &mut state),
+        reyvec_story::Step::Play {
+            scene: "scenes/les-1.rscene".into()
+        }
+    );
+    match s.step(&mut talk, &mut state) {
+        reyvec_story::Step::Line(l) => assert_eq!(l.text, "Вернулся."),
+        other => panic!("{other:?}"),
+    }
+}

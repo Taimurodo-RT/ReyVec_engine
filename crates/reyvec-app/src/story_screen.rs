@@ -211,7 +211,8 @@ impl StoryScreen {
         if self.stage.shot() != shot {
             self.stage.set_shot(shot);
         }
-        if !h.busy() {
+        // Игровая вставка (Нв.8): окно новеллы прячется, как без разговора.
+        if !h.busy() || h.play.is_some() {
             if self.stage.talking() || self.pause {
                 self.stage.end();
             }

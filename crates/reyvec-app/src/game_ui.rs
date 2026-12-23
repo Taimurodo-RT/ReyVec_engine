@@ -272,8 +272,14 @@ impl GameUi {
     }
 
     /// Живой фон кадра новеллы (Нв.6): сцена от папки проекта.
-    pub(crate) fn story_live_scene(&self) -> Option<&str> {
-        self.host.as_ref().and(self.talk.live_scene())
+    /// Сцена, которую сюжет хочет видеть миром: игровая вставка (Нв.8) или живой фон
+    /// кадра (Нв.6).
+    pub(crate) fn story_live_scene(&self) -> Option<String> {
+        let host = self.host.as_ref()?;
+        if let Some(play) = reyvec_script::lock_story(host).play.clone() {
+            return Some(play);
+        }
+        self.talk.live_scene().map(str::to_owned)
     }
 
     /// Идёт ли разговор сюжета (Нв.6: его конец у новеллы открывает главное меню).
