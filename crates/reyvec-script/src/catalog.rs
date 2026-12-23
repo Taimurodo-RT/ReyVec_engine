@@ -1022,6 +1022,125 @@ pub const UI: &[Cap] = &[
     ),
 ];
 
+/// Память игры, слой «игра» (Жн.1): `progress.get`, `progress.set`… — то же в двух
+/// других слоях.
+pub const PROGRESS: &[Cap] = &[
+    func(
+        "get",
+        "Взять из памяти",
+        "(имя [, иначе])",
+        &[arg("имя", Ty::Text), opt("иначе", Ty::Value)],
+        Ty::Value,
+        "progress.get(\"most_open\", false) — записанное значение; записи нет — второе (или nil)",
+    ),
+    func(
+        "has",
+        "Есть в памяти",
+        "(имя)",
+        &[arg("имя", Ty::Text)],
+        Ty::Bool,
+        "progress.has(\"most_open\") — записано ли такое имя",
+    ),
+    func(
+        "set",
+        "Записать в память",
+        "(имя, значение)",
+        &[arg("имя", Ty::Text), arg("значение", Ty::Value)],
+        Ty::Nothing,
+        "progress.set(\"most_open\", true) — да/нет, число или текст; nil — стереть",
+    ),
+    func(
+        "add",
+        "Прибавить в памяти",
+        "(имя [, сколько])",
+        &[arg("имя", Ty::Text), opt("сколько", Ty::Number)],
+        Ty::Number,
+        "progress.add(\"most_open\", 1) — прибавить к числу (записи не было — от нуля), ответ — новое",
+    ),
+];
+
+/// Память игры, слой «забег» (Жн.1): `run.get`, `run.set`… — то же в двух
+/// других слоях.
+pub const RUN: &[Cap] = &[
+    func(
+        "get",
+        "Взять из памяти",
+        "(имя [, иначе])",
+        &[arg("имя", Ty::Text), opt("иначе", Ty::Value)],
+        Ty::Value,
+        "run.get(\"kills\", false) — записанное значение; записи нет — второе (или nil)",
+    ),
+    func(
+        "has",
+        "Есть в памяти",
+        "(имя)",
+        &[arg("имя", Ty::Text)],
+        Ty::Bool,
+        "run.has(\"kills\") — записано ли такое имя",
+    ),
+    func(
+        "set",
+        "Записать в память",
+        "(имя, значение)",
+        &[arg("имя", Ty::Text), arg("значение", Ty::Value)],
+        Ty::Nothing,
+        "run.set(\"kills\", true) — да/нет, число или текст; nil — стереть",
+    ),
+    func(
+        "add",
+        "Прибавить в памяти",
+        "(имя [, сколько])",
+        &[arg("имя", Ty::Text), opt("сколько", Ty::Number)],
+        Ty::Number,
+        "run.add(\"kills\", 1) — прибавить к числу (записи не было — от нуля), ответ — новое",
+    ),
+    func(
+        "reset",
+        "Новый забег",
+        "()",
+        &[],
+        Ty::Nothing,
+        "run.reset() — забыть забег (герой погиб, начался новый круг); игра и профиль остаются",
+    ),
+];
+
+/// Память игры, слой «профиль» (Жн.1): `profile.get`, `profile.set`… — то же в двух
+/// других слоях.
+pub const PROFILE: &[Cap] = &[
+    func(
+        "get",
+        "Взять из памяти",
+        "(имя [, иначе])",
+        &[arg("имя", Ty::Text), opt("иначе", Ty::Value)],
+        Ty::Value,
+        "profile.get(\"best_time\", false) — записанное значение; записи нет — второе (или nil)",
+    ),
+    func(
+        "has",
+        "Есть в памяти",
+        "(имя)",
+        &[arg("имя", Ty::Text)],
+        Ty::Bool,
+        "profile.has(\"best_time\") — записано ли такое имя",
+    ),
+    func(
+        "set",
+        "Записать в память",
+        "(имя, значение)",
+        &[arg("имя", Ty::Text), arg("значение", Ty::Value)],
+        Ty::Nothing,
+        "profile.set(\"best_time\", true) — да/нет, число или текст; nil — стереть",
+    ),
+    func(
+        "add",
+        "Прибавить в памяти",
+        "(имя [, сколько])",
+        &[arg("имя", Ty::Text), opt("сколько", Ty::Number)],
+        Ty::Number,
+        "profile.add(\"best_time\", 1) — прибавить к числу (записи не было — от нуля), ответ — новое",
+    ),
+];
+
 /// Команды игры из скриптов экранов: `game.respawn()` (работает в сцене с героем).
 pub const GAME: &[Cap] = &[
     func(
@@ -1290,6 +1409,21 @@ pub const SECTIONS: &[Section] = &[
         table: "npc",
         title: "npc — память и отношения",
         caps: NPC,
+    },
+    Section {
+        table: "progress",
+        title: "progress — память игры (в сохранении, идёт по уровням)",
+        caps: PROGRESS,
+    },
+    Section {
+        table: "run",
+        title: "run — память забега (до run.reset)",
+        caps: RUN,
+    },
+    Section {
+        table: "profile",
+        title: "profile — профиль игрока (переживает новую игру)",
+        caps: PROFILE,
     },
     Section {
         table: "ui",

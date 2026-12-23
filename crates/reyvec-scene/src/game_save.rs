@@ -161,5 +161,6 @@ fn left(mut state: SaveState) -> SaveState {
     state.hero = None;
     state.heroes.clear();
     state.story = None;
+    state.progress = None;
     state
 }

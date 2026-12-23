@@ -284,6 +284,7 @@ impl SceneWorld {
             key: false,
             coin: false,
             heal: 0,
+            remember: None,
             spring: None,
             parallax: None,
             crumble: None,
@@ -412,6 +413,24 @@ impl SceneWorld {
         self.world
             .get_resource::<speak::DialogRes>()
             .is_some_and(|d| d.0.is_some())
+    }
+
+    /// Память игры (Жн.1): `progress`, `run` и `profile` скриптов.
+    pub fn progress(&self) -> reyvec_script::SharedProgress {
+        self.world
+            .resource::<ScriptRes>()
+            .scripts
+            .progress()
+            .clone()
+    }
+
+    /// Новый мир той же игры помнит то же, что `old` (одна общая память на все уровни).
+    pub fn keep_progress_from(&mut self, old: &SceneWorld) {
+        let host = old.progress();
+        self.world
+            .resource_mut::<ScriptRes>()
+            .scripts
+            .share_progress(host);
     }
 
     /// Новый мир того же проекта (сцену сохранили или открыли другую): сюжет идёт дальше

@@ -226,10 +226,20 @@ pub fn run_with(
         travel_done: None,
         new_game: false,
         new_chapter: None,
+        new_scene: None,
         novel_busy: false,
         live_scene: None,
         story_lang: String::new(),
         extras_fresh: false,
+        // Профиль игрока (Жн.1): переживает новую игру и загрузку.
+        profile: std::fs::read_to_string(save_path.with_file_name(PROFILE_FILE))
+            .ok()
+            .and_then(|t| {
+                reyvec_script::progress::profile_from_text(&t)
+                    .map_err(|e| tracing::warn!("{e}"))
+                    .ok()
+            })
+            .unwrap_or_default(),
         load_game: false,
         load_slot: None,
         save_slot: None,
@@ -392,6 +402,8 @@ struct App {
     new_game: bool,
     /// «Выбор главы» (Нв.5): новая игра сразу с этого диалога.
     new_chapter: Option<String>,
+    /// Новая игра с этой сцены проекта, а не с первой (плитка «Витрины», Жн).
+    new_scene: Option<String>,
     /// Новелла (Нв.6): в прошлом кадре шёл разговор.
     novel_busy: bool,
     /// Живой фон, который уже открыт миром (Нв.6).
@@ -402,6 +414,8 @@ struct App {
     /// «Дополнительно» в главном меню показывает свежее (Нв.5): сбрасывается, когда меню
     /// закрыто или открылось новое.
     extras_fresh: bool,
+    /// Профиль игрока (Жн.1, `profile.*` скриптов): последняя записанная копия.
+    profile: reyvec_script::progress::Values,
     /// «Продолжить» главного меню с сохранения (Пр.5): загрузит начало кадра.
     load_game: bool,
     /// Ячейку сохранения (Нв.3в) загрузить в следующем кадре.
@@ -971,6 +985,7 @@ impl App {
             }
             self.live_scene = None;
         }
+        self.sync_profile();
         // Открытое за все игры (Нв.5): новое — в файл рядом с сохранениями.
         if let Some(open) = self.game_ui.take_unlocked() {
             let path = unlocked_path(self.config.game_name.as_deref());
@@ -1605,6 +1620,10 @@ impl App {
                     self.new_game = true;
                     self.new_chapter = Some(d);
                 }
+                crate::rui_demo::Request::StartScene(path) => {
+                    self.new_game = true;
+                    self.new_scene = Some(path);
+                }
                 crate::rui_demo::Request::NextLevel => self.level_go = self.level_done.is_some(),
                 crate::rui_demo::Request::LoadCheckpoint => self.load_checkpoint = true,
             }
@@ -2180,6 +2199,27 @@ impl App {
         }
     }
 
+    /// Профиль игрока (Жн.1): скрипт поменял — в файл рядом с сохранениями; память
+    /// нового потока логики пуста — получает профиль из файла.
+    fn sync_profile(&mut self) {
+        let Some(logic) = self.game.logic() else {
+            return;
+        };
+        let mut memory = reyvec_script::lock_progress(logic.progress());
+        if let Some(profile) = memory.take_profile_change() {
+            drop(memory);
+            let path =
+                game_save_path(self.config.game_name.as_deref()).with_file_name(PROFILE_FILE);
+            let text = reyvec_script::progress::profile_to_text(&profile);
+            if let Err(e) = crate::save_slots::write_text(&path, &text) {
+                tracing::warn!("{}: {e}", path.display());
+            }
+            self.profile = profile;
+        } else if memory.profile != self.profile {
+            memory.set_profile(self.profile.clone());
+        }
+    }
+
     /// «Новая игра» главного меню (Пр.4): первая сцена проекта открывается с начала,
     /// монеты считаются с нуля.
     fn start_new_game(&mut self) {
@@ -2194,7 +2234,11 @@ impl App {
         self.travel_done = None;
         self.rui_demo.set_curtain(false);
         self.game.flat.release_all();
-        match self.config.scene_file.clone() {
+        let chosen = self
+            .new_scene
+            .take()
+            .and_then(|rel| Some(self.config.project_dir.as_ref()?.join(rel)));
+        match chosen.or_else(|| self.config.scene_file.clone()) {
             Some(first) => self.open_scene_file(first),
             None => tracing::warn!("Новая игра: у проекта нет первой сцены 2D"),
         }
@@ -2360,6 +2404,9 @@ fn level_title(path: &std::path::Path, text: &str) -> String {
 /// Файл сохранения всей игры (Пр.5). У каждой игры своя папка по её имени (Дм.1),
 /// чтобы демо и пример движка не затирали сохранения друг друга.
 /// Что игрок открыл за все игры (Нв.5): файл рядом с сохранениями игры.
+/// Файл профиля игрока рядом с сохранениями игры (Жн.1).
+const PROFILE_FILE: &str = "profile.ron";
+
 fn unlocked_path(game: Option<&str>) -> std::path::PathBuf {
     game_save_path(game).with_file_name(reyvec_story::extras::Unlocked::FILE)
 }

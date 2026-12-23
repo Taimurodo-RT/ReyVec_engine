@@ -862,6 +862,8 @@ pub(crate) enum Request {
     LoadSlot(usize),
     /// «Выбор главы» (Нв.5): новая игра сразу с этого диалога.
     StartChapter(String),
+    /// Плитка «Витрины» (Жн): новая игра с этой сцены проекта (путь от его папки).
+    StartScene(String),
     /// `game.spend(n)` из скрипта экрана (ЛЭ.3): потратить монеты героя.
     Spend(u32),
     /// Звук экрана (Вз.6): нажатие блока с `.sound(…)` или вход в состояние со звуком.
@@ -1203,6 +1205,21 @@ impl RuiDemo {
                     self.game_started = true;
                     self.shown = false;
                 }
+            }
+            // Новая игра с другой сцены проекта (плитки «Витрины», Жн): путь от папки
+            // проекта, только вниз по папкам.
+            "start_scene" => {
+                let Some(Value::Text(path)) = args.first() else {
+                    return true;
+                };
+                if !scene_path_ok(path) {
+                    tracing::warn!("start_scene(\"{path}\"): нужен путь .rscene внутри проекта");
+                    return true;
+                }
+                self.room_music = None;
+                self.requests.push(Request::StartScene(path.clone()));
+                self.game_started = true;
+                self.shown = false;
             }
             "start_game" => {
                 self.room_music = None;
@@ -2953,6 +2970,15 @@ fn texts(dir: &Path) -> Result<Texts, UiError> {
 }
 
 /// Щелчки колеса мыши, больше нуля — к концу списка (колесо на себя).
+/// Путь сцены для `start_scene`: файл `.rscene` внутри папки проекта (без `..` и
+/// без начала с диска).
+fn scene_path_ok(path: &str) -> bool {
+    let p = std::path::Path::new(path);
+    path.ends_with(".rscene")
+        && p.components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)))
+}
+
 /// Номер ячейки сохранения из аргумента кнопки: целое от 1 до `SLOTS`.
 fn slot_number(args: &[Value]) -> Option<usize> {
     match args.first() {
@@ -4095,6 +4121,25 @@ mod tests {
         demo.run(&[action("start_game")], None);
         assert!(!demo.main_menu_shown());
         assert_eq!(demo.take_requests(), [Request::NewGame]);
+
+        // Жн: плитка «Витрины» начинает игру со своей сцены, путь — только в проекте.
+        let mut shelf = RuiDemo::new();
+        shelf.set_main_menu("Проба");
+        let scene = |path: &str| UiAction {
+            name: "start_scene".into(),
+            args: vec![Value::Text(path.into())],
+            pos: Default::default(),
+        };
+        shelf.run(&[scene("../chuzhoe.rscene"), scene("C:/x.rscene")], None);
+        assert!(shelf.main_menu_shown() && shelf.take_requests().is_empty());
+        shelf.run(&[scene("scenes/vitrina/kladovaya.rscene")], None);
+        assert!(!shelf.main_menu_shown());
+        assert_eq!(
+            shelf.take_requests(),
+            [Request::StartScene(
+                "scenes/vitrina/kladovaya.rscene".into()
+            )]
+        );
 
         // Пр.5: есть сохранение — «Продолжить» до начала игры загружает его.
         let mut saved = RuiDemo::new();
