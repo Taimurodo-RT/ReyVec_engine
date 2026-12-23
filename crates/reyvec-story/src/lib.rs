@@ -32,6 +32,7 @@ pub mod portraits;
 pub mod quest;
 pub mod reach;
 pub mod rename;
+pub mod staging;
 pub mod text;
 pub mod translate;
 pub mod typing;

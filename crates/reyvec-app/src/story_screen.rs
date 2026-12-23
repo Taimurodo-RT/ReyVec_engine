@@ -211,6 +211,8 @@ impl StoryScreen {
                 Some(Screen::Line(shown)) => {
                     self.pause = false;
                     if std::mem::take(&mut self.backed) {
+                        // Откат (Нв.3) ставит прошлый кадр сразу, без переходов.
+                        self.stage.finish_staging();
                         self.stage.back_to(shown);
                     } else {
                         self.stage.show(shown);
@@ -246,12 +248,15 @@ impl StoryScreen {
         {
             self.skip = false;
         }
-        if (self.stage.typing() || self.stage.paused()) && self.skip {
-            // «Пропуск» не ждёт печати.
-            self.stage.finish_all();
+        if self.skip {
+            // «Пропуск» не ждёт ни печати, ни постановки кадра (Нв.4).
+            self.stage.finish_staging();
+            if self.stage.typing() || self.stage.paused() {
+                self.stage.finish_all();
+            }
         }
-        // «Авто» отсчитывает время на чтение с конца печати и с конца голоса.
-        let busy = self.stage.typing() || self.voice_on;
+        // «Авто» отсчитывает время на чтение с конца печати, голоса и смены кадра.
+        let busy = self.stage.typing() || self.voice_on || self.stage.staging_busy();
         if busy && !self.skip {
             self.since = Some(now);
         }
@@ -323,6 +328,15 @@ impl StoryScreen {
             Action::Next => {
                 if h.screen.is_none() || self.answered {
                     return false;
+                }
+                // Кадр ещё сменяется (Нв.4): нажатие доводит переходы до конца. В
+                // затемнении этим всё и кончается: реплику игрок ещё не видел.
+                if self.stage.staging_busy() {
+                    let dark = self.stage.staging_fading();
+                    self.stage.finish_staging();
+                    if dark {
+                        return true;
+                    }
                 }
                 // Реплика ещё печатается: первое нажатие допечатывает её (до `{w}`), а
                 // не листает; на `{w}` — печатает дальше (ТК.6).

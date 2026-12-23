@@ -367,6 +367,18 @@ pub struct Shot {
     /// Переход затемнением, секунды. 0 — сразу.
     #[serde(skip_serializing_if = "is_zero")]
     pub fade: f32,
+    /// Старый фон растворяется в новом, секунды (Нв.4). 0 — сразу.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub dissolve: f32,
+    /// Кадр трясётся, секунды (Нв.4).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub shake: f32,
+    /// Белая вспышка гаснет за столько секунд (Нв.4).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub flash: f32,
+    /// Приближение кадра: 1.3 — на 30 % крупнее; 0 и 1 — как есть (Нв.4).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub zoom: f32,
 }
 
 fn is_zero(v: &f32) -> bool {
@@ -380,6 +392,10 @@ pub struct Actor {
     pub who: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub mood: String,
+    /// Своё место по ширине экрана (Нв.4): 0 — левый край, 1 — правый, середина
+    /// портрета. `None` — как у места (слева, в центре, справа).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<f32>,
 }
 
 /// Место в кадре.
@@ -438,7 +454,8 @@ impl Shot {
         }
     }
 
-    /// Кадр одной строкой текстового вида: `фон=… слева=kuznec:zloy музыка=… затемнение=0.5`.
+    /// Кадр одной строкой текстового вида: `фон=… слева=kuznec:zloy@0.3 музыка=…
+    /// затемнение=0.5 растворение=1 тряска=0.4 вспышка=0.3 приближение=1.2`.
     /// Пустой кадр — пустая строка.
     pub fn to_line(&self) -> String {
         let mut parts = Vec::new();
@@ -447,17 +464,20 @@ impl Shot {
         }
         for (spot, a) in self.actors() {
             let key = spot_key(spot);
+            let at = a.at.map(|x| format!("@{x}")).unwrap_or_default();
             if a.mood.is_empty() {
-                parts.push(format!("{key}={}", a.who));
+                parts.push(format!("{key}={}{at}", a.who));
             } else {
-                parts.push(format!("{key}={}:{}", a.who, a.mood));
+                parts.push(format!("{key}={}:{}{at}", a.who, a.mood));
             }
         }
         if !self.music.is_empty() {
             parts.push(format!("музыка={}", self.music));
         }
-        if self.fade != 0.0 {
-            parts.push(format!("затемнение={}", self.fade));
+        for (word, v) in self.numbers() {
+            if v != 0.0 {
+                parts.push(format!("{word}={v}"));
+            }
         }
         parts.join(" ")
     }
@@ -472,19 +492,37 @@ impl Shot {
             match k {
                 "фон" => shot.background = v.into(),
                 "музыка" => shot.music = v.into(),
-                "затемнение" => {
-                    shot.fade = v
+                "затемнение" | "растворение" | "тряска" | "вспышка" | "приближение" =>
+                {
+                    let n: f32 = v
                         .replace(',', ".")
                         .parse()
-                        .map_err(|_| format!("затемнение: «{v}» — не число секунд"))?
+                        .map_err(|_| format!("{k}: «{v}» — не число"))?;
+                    match k {
+                        "затемнение" => shot.fade = n,
+                        "растворение" => shot.dissolve = n,
+                        "тряска" => shot.shake = n,
+                        "вспышка" => shot.flash = n,
+                        _ => shot.zoom = n,
+                    }
                 }
                 _ => {
                     let spot = Spot::ALL
                         .into_iter()
                         .find(|s| spot_key(*s) == k)
                         .ok_or(format!(
-                            "«{k}»: знаем фон, слева, центр, справа, музыка, затемнение"
+                            "«{k}»: знаем фон, слева, центр, справа, музыка, затемнение, \
+                             растворение, тряска, вспышка, приближение"
                         ))?;
+                    let (v, at) = match v.split_once('@') {
+                        Some((v, at)) => (
+                            v,
+                            Some(at.replace(',', ".").parse::<f32>().map_err(|_| {
+                                format!("{}: место «{at}» — не число", spot.word())
+                            })?),
+                        ),
+                        None => (v, None),
+                    };
                     let (who, mood) = v.split_once(':').unwrap_or((v, ""));
                     if who.is_empty() {
                         return Err(format!("{}: не сказано, кто", spot.word()));
@@ -492,11 +530,23 @@ impl Shot {
                     *shot.actor_mut(spot) = Some(Actor {
                         who: who.into(),
                         mood: mood.into(),
+                        at,
                     });
                 }
             }
         }
         Ok(shot)
+    }
+
+    /// Числа постановки (Нв.4) со словами текстового вида.
+    pub fn numbers(&self) -> [(&'static str, f32); 5] {
+        [
+            ("затемнение", self.fade),
+            ("растворение", self.dissolve),
+            ("тряска", self.shake),
+            ("вспышка", self.flash),
+            ("приближение", self.zoom),
+        ]
     }
 
     /// Кто стоит в кадре: (место, актёр).

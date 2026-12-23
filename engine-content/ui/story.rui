@@ -25,6 +25,10 @@
 //   story.say.picture    — полный путь портрета говорящего с настроением реплики
 //   story.scene.on       — идёт сцена визуальной новеллы (была карточка «Сцена»)
 //   story.scene.picture  — полный путь картинки фона, story.scene.fade — затемнение, секунды
+//   story.scene.old_picture, .old_alpha — старый фон, растворяющийся поверх нового (Нв.4)
+//   story.scene.dark, .flash — затемнение и вспышка сейчас (0…1), .shake_x, .shake_y —
+//   сдвиг тряски, .zoom — приближение; .left.alpha, .left.x (и у center, right) —
+//   насколько виден персонаж и его сдвиг по ширине
 //   story.scene.left.picture, .center.picture, .right.picture — портреты тех, кто
 //                          стоит слева, в центре и справа (пусто — никого);
 //                          .left.speaking — он сейчас говорит
@@ -52,13 +56,28 @@ head {
 // не было, кадра нет и видна игра.
 piece Scene() {
     Rect() {
-        Rect().size(100%, 100%).background(image("\(story.scene.picture)", fit: cover))
-        Rect().size(34%, 92%).anchor(bottom_left)
-            .background(image("\(story.scene.left.picture)", fit: stand))
-        Rect().size(34%, 92%).anchor(bottom)
-            .background(image("\(story.scene.center.picture)", fit: stand))
-        Rect().size(34%, 92%).anchor(bottom_right)
-            .background(image("\(story.scene.right.picture)", fit: stand))
+        // Постановка (Нв.4): числа считает движок, экран их только берёт. Старый фон
+        // растворяется поверх нового, персонажи проявляются и въезжают, кадр трясётся
+        // и приближается; поверх — затемнение и вспышка.
+        Rect() {
+            Rect().size(100%, 100%).background(image("\(story.scene.picture)", fit: cover))
+            Rect().size(100%, 100%).background(image("\(story.scene.old_picture)", fit: cover))
+                .opacity(story.scene.old_alpha)
+            Rect().size(34%, 92%).anchor(bottom_left)
+                .background(image("\(story.scene.left.picture)", fit: stand))
+                .opacity(story.scene.left.alpha).offset(x: story.scene.left.x)
+            Rect().size(34%, 92%).anchor(bottom)
+                .background(image("\(story.scene.center.picture)", fit: stand))
+                .opacity(story.scene.center.alpha).offset(x: story.scene.center.x)
+            Rect().size(34%, 92%).anchor(bottom_right)
+                .background(image("\(story.scene.right.picture)", fit: stand))
+                .opacity(story.scene.right.alpha).offset(x: story.scene.right.x)
+        }
+        .size(100%, 100%)
+        .scale(story.scene.zoom > 0.1 ? (story.scene.zoom < 5 ? story.scene.zoom : 1) : 1)
+        .offset(x: story.scene.shake_x, y: story.scene.shake_y)
+        Rect().size(100%, 100%).background(#000000).opacity(story.scene.dark)
+        Rect().size(100%, 100%).background(#FFFFFF).opacity(story.scene.flash)
     }
     .size(100%, 100%)
     .anchor(center)

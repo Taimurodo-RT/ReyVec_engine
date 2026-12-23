@@ -193,6 +193,41 @@ pub const KEYS: &[Key] = &[
         Kind::Number,
         "Переход затемнением, секунды",
     ),
+    key(
+        "story.scene.old_picture",
+        Kind::Text,
+        "Старый фон, который растворяется поверх нового (Нв.4)",
+    ),
+    key(
+        "story.scene.old_alpha",
+        Kind::Number,
+        "Насколько старый фон ещё виден, 0…1",
+    ),
+    key(
+        "story.scene.dark",
+        Kind::Number,
+        "Затемнение кадра сейчас, 0…1: чёрный слой поверх",
+    ),
+    key(
+        "story.scene.flash",
+        Kind::Number,
+        "Вспышка сейчас, 0…1: белый слой поверх",
+    ),
+    key(
+        "story.scene.shake_x",
+        Kind::Number,
+        "Сдвиг тряски по ширине, пикселей",
+    ),
+    key(
+        "story.scene.shake_y",
+        Kind::Number,
+        "Сдвиг тряски по высоте, пикселей",
+    ),
+    key(
+        "story.scene.zoom",
+        Kind::Number,
+        "Приближение кадра сейчас: 1 — как есть",
+    ),
     key("story.scene.left.who", Kind::Text, "Кто стоит слева"),
     key(
         "story.scene.left.mood",
@@ -208,6 +243,16 @@ pub const KEYS: &[Key] = &[
         "story.scene.left.speaking",
         Kind::Flag,
         "Тот, кто слева, сейчас говорит",
+    ),
+    key(
+        "story.scene.left.alpha",
+        Kind::Number,
+        "Насколько виден тот, кто слева, 0…1: входит и уходит плавно (Нв.4)",
+    ),
+    key(
+        "story.scene.left.x",
+        Kind::Number,
+        "Сдвиг того, кто слева, по ширине, пикселей: своё место и въезд",
     ),
     key("story.scene.center.who", Kind::Text, "Кто стоит в центре"),
     key(
@@ -225,6 +270,16 @@ pub const KEYS: &[Key] = &[
         Kind::Flag,
         "Тот, кто в центре, сейчас говорит",
     ),
+    key(
+        "story.scene.center.alpha",
+        Kind::Number,
+        "Насколько виден тот, кто в центре, 0…1: входит и уходит плавно (Нв.4)",
+    ),
+    key(
+        "story.scene.center.x",
+        Kind::Number,
+        "Сдвиг того, кто в центре, по ширине, пикселей: своё место и въезд",
+    ),
     key("story.scene.right.who", Kind::Text, "Кто стоит справа"),
     key(
         "story.scene.right.mood",
@@ -240,6 +295,16 @@ pub const KEYS: &[Key] = &[
         "story.scene.right.speaking",
         Kind::Flag,
         "Тот, кто справа, сейчас говорит",
+    ),
+    key(
+        "story.scene.right.alpha",
+        Kind::Number,
+        "Насколько виден тот, кто справа, 0…1: входит и уходит плавно (Нв.4)",
+    ),
+    key(
+        "story.scene.right.x",
+        Kind::Number,
+        "Сдвиг того, кто справа, по ширине, пикселей: своё место и въезд",
     ),
 ];
 
@@ -437,6 +502,8 @@ pub struct Stage {
     history: Vec<Said>,
     /// Кадр визуальной новеллы.
     shot: Option<Shot>,
+    /// Как кадр сменяется во времени (Нв.4): затемнение, вход персонажей и другое.
+    staging: crate::staging::Staging,
     /// Папка проекта (Нв.1): от неё пути картинок кадра и папка `story/` с портретами.
     /// `None` — ключей `…picture` нет (пустые).
     project: Option<std::path::PathBuf>,
@@ -503,7 +570,9 @@ impl Stage {
 
     /// Прошло `seconds`: печать идёт дальше.
     pub fn tick(&mut self, seconds: f32) {
-        if self.typing() {
+        self.staging.tick(seconds);
+        // В затемнении (Нв.4) реплика не печатается: начнёт, когда кадр проявится.
+        if self.typing() && !self.staging.fading() {
             self.time = (self.time + seconds.max(0.0)).min(self.timeline.end_of(self.seg));
         }
     }
@@ -586,6 +655,22 @@ impl Stage {
     /// `None` — сцены нет.
     pub fn set_shot(&mut self, shot: Option<&Shot>) {
         self.shot = shot.cloned();
+        self.staging.set(shot);
+    }
+
+    /// Переходы кадра — сразу к концу (Нв.4): «Пропуск», откат, загрузка.
+    pub fn finish_staging(&mut self) {
+        self.staging.finish();
+    }
+
+    /// Идёт затемнение кадра: реплика ждёт его конца.
+    pub fn staging_fading(&self) -> bool {
+        self.staging.fading()
+    }
+
+    /// Кадр ещё сменяется (затемнение, вход персонажей…).
+    pub fn staging_busy(&self) -> bool {
+        self.staging.busy()
     }
 
     pub fn shot(&self) -> Option<&Shot> {
@@ -736,18 +821,36 @@ impl Stage {
             put(&format!("story.history.{i}.chosen"), Slot::Flag(s.chosen));
         }
         let shot = self.shot.clone().unwrap_or_default();
+        // Что видно в этот миг (Нв.4): во время затемнения — старый кадр до середины,
+        // уходящий персонаж ещё виден.
+        let look = self.staging.look();
+        let seen = look.shot.clone().unwrap_or_default();
         let speaker = get(|l| &l.who);
         let speaker_mood = get(|l| l.settings.mood.as_deref().unwrap_or_default());
         put("story.say.picture", text(&self.face(speaker, speaker_mood)));
-        put("story.scene.on", Slot::Flag(self.shot.is_some()));
+        put(
+            "story.scene.on",
+            Slot::Flag(self.shot.is_some() || look.shot.is_some()),
+        );
         put("story.scene.background", text(&shot.background));
         put(
             "story.scene.picture",
-            text(&self.project_file(&shot.background)),
+            text(&self.project_file(&seen.background)),
         );
+        put(
+            "story.scene.old_picture",
+            text(&self.project_file(&look.old_background)),
+        );
+        let num = |v: f32| Slot::Number(f64::from(v));
+        put("story.scene.old_alpha", num(look.old_alpha));
         put("story.scene.music", text(&shot.music));
-        put("story.scene.fade", Slot::Number(f64::from(shot.fade)));
-        for spot in Spot::ALL {
+        put("story.scene.fade", num(shot.fade));
+        put("story.scene.dark", num(look.dark));
+        put("story.scene.flash", num(look.flash));
+        put("story.scene.shake_x", num(look.shake[0]));
+        put("story.scene.shake_y", num(look.shake[1]));
+        put("story.scene.zoom", num(look.zoom));
+        for (i, spot) in Spot::ALL.into_iter().enumerate() {
             let a = shot.actor(spot);
             let n = spot.name();
             put(
@@ -758,6 +861,10 @@ impl Stage {
                 &format!("story.scene.{n}.mood"),
                 text(a.map(|a| a.mood.as_str()).unwrap_or_default()),
             );
+            let (visible, alpha, x) = &look.figures[i];
+            put(&format!("story.scene.{n}.alpha"), num(*alpha));
+            put(&format!("story.scene.{n}.x"), num(*x));
+            let a = visible.as_ref();
             // Говорящий в кадре показывает настроение своей реплики, если оно задано.
             let who = a.map(|a| a.who.as_str()).unwrap_or_default();
             let speaking = !who.is_empty() && who == speaker;
@@ -928,6 +1035,50 @@ mod tests {
         for k in KEYS {
             assert!(k.path.starts_with(ROOT), "{}", k.path);
         }
+    }
+
+    /// Нв.4: затемнение видно в ключах, реплика в темноте не печатается, вошедший
+    /// персонаж проявляется.
+    #[test]
+    fn staging_reaches_the_keys_and_holds_the_text_in_the_dark() {
+        let num = |s: &[(String, Slot)], k: &str| match slot(s, k) {
+            Slot::Number(n) => *n as f32,
+            other => panic!("{k}: {other:?}"),
+        };
+        let mut stage = Stage::new();
+        stage.set_speed(40.0);
+        stage.set_shot(Some(&Shot::parse_line("фон=les.png слева=asya").unwrap()));
+        assert_eq!(num(&stage.slots(), "story.scene.left.alpha"), 0.0);
+        stage.tick(0.1);
+        stage.tick(0.1);
+        stage.tick(0.1);
+        assert_eq!(num(&stage.slots(), "story.scene.left.alpha"), 1.0);
+        stage.set_shot(Some(
+            &Shot::parse_line("фон=noch.png слева=asya затемнение=1").unwrap(),
+        ));
+        stage.show(&line("Темнеет.", &[]));
+        for _ in 0..4 {
+            stage.tick(0.1);
+        }
+        let s = stage.slots();
+        assert!(num(&s, "story.scene.dark") > 0.5);
+        assert!(stage.staging_fading());
+        assert_eq!(
+            stage.shown_text(),
+            "{typed}Темнеет.",
+            "в темноте не печатаем"
+        );
+        for _ in 0..7 {
+            stage.tick(0.1);
+        }
+        assert!(!stage.staging_fading());
+        assert_eq!(num(&stage.slots(), "story.scene.dark"), 0.0);
+        stage.tick(0.1);
+        assert_ne!(
+            stage.shown_text(),
+            "{typed}Темнеет.",
+            "проявилось — печатаем"
+        );
     }
 
     #[test]

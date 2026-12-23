@@ -4631,7 +4631,25 @@ mod tests {
             text("story.scene.left.picture", ""),
             text("story.scene.center.picture", ""),
             text("story.scene.right.picture", ""),
+            text("story.scene.old_picture", ""),
         ];
+        // Постановка (Нв.4): переходы кончились, все стоят на местах.
+        for (k, v) in [
+            ("old_alpha", 0.0),
+            ("dark", 0.0),
+            ("flash", 0.0),
+            ("shake_x", 0.0),
+            ("shake_y", 0.0),
+            ("zoom", 1.0),
+            ("left.alpha", 1.0),
+            ("left.x", 0.0),
+            ("center.alpha", 1.0),
+            ("center.x", 0.0),
+            ("right.alpha", 1.0),
+            ("right.x", 0.0),
+        ] {
+            out.push((format!("story.scene.{k}"), Slot::Number(v)));
+        }
         for (i, c) in choices.iter().enumerate() {
             out.push(text(&format!("story.choices.{i}.text"), c));
             out.push((format!("story.choices.{i}.seen"), Slot::Flag(i == 0)));

@@ -454,12 +454,30 @@ fn check_dialog(story: &mut Story, id: &str, out: &mut Vec<Problem>) {
                         ));
                     }
                 }
-                if shot.fade < 0.0 {
-                    out.push(Problem::error(
+                for (word, v) in shot.numbers() {
+                    if v < 0.0 {
+                        out.push(Problem::error(
+                            &file,
+                            place,
+                            format!("сцена: {word} не может быть меньше нуля"),
+                        ));
+                    }
+                }
+                if shot.zoom > 4.0 {
+                    out.push(Problem::warning(
                         &file,
                         place,
-                        "сцена: затемнение не может быть меньше нуля",
+                        "сцена: приближение больше 4 — кадр станет кашей",
                     ));
+                }
+                for (spot, a) in shot.actors() {
+                    if a.at.is_some_and(|x| !(-0.2..=1.2).contains(&x)) {
+                        out.push(Problem::warning(
+                            &file,
+                            place,
+                            format!("сцена: {} место за краем экрана", spot.word()),
+                        ));
+                    }
                 }
             }
             _ => {}
