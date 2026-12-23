@@ -98,6 +98,19 @@ style Settings {
 style Load {
     Column.menu { .width(760).enter(right, 0.3) }
 }
+// «Дополнительно» (Нв.5).
+style Gallery {
+    Column.menu { .width(820).enter(right, 0.3) }   // три картинки в ряд
+}
+style Endings {
+    Column.menu { .width(560).enter(right, 0.3) }
+}
+style Chapters {
+    Column.menu { .width(620).enter(right, 0.3) }
+}
+style Music {
+    Column.menu { .width(620).enter(right, 0.3) }
+}
 style Inventory {
     Column.menu { .width(850).enter(right, 0.3) }   // шесть ячеек в ряд
 }

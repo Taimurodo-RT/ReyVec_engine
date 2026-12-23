@@ -282,7 +282,7 @@ kuznec: Привет.
     if let Some(Node::Scene { shot, .. }) = s.dialogs.get_mut("scena").map(|d| &mut d.nodes[0]) {
         shot.center = Some(reyvec_story::Actor {
             who: "nikto".into(),
-            mood: String::new(),
+            ..Default::default()
         });
     }
     let problems = reyvec_story::check::check(&mut s);

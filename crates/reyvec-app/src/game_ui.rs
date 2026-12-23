@@ -271,6 +271,25 @@ impl GameUi {
         )
     }
 
+    /// Открытое прошлых игр (Нв.5) из файла.
+    pub(crate) fn set_unlocked(&mut self, u: reyvec_story::extras::Unlocked) {
+        self.talk.set_unlocked(u);
+    }
+
+    /// Открылось новое (Нв.5): что открыто теперь.
+    pub(crate) fn take_unlocked(&mut self) -> Option<reyvec_story::extras::Unlocked> {
+        self.talk.take_unlocked()
+    }
+
+    /// Что есть в истории и что игрок открыл (Нв.5); `None` — сюжета нет.
+    pub(crate) fn extras(
+        &self,
+    ) -> Option<(reyvec_story::extras::Extras, reyvec_story::extras::Unlocked)> {
+        let h = self.host.as_ref()?;
+        let x = reyvec_story::extras::Extras::of(&reyvec_script::lock_story(h).story);
+        Some((x, self.talk.unlocked().clone()))
+    }
+
     pub(crate) fn story_music(&self) -> &str {
         if self.host.is_some() {
             self.talk.music()

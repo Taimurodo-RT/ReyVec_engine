@@ -7,11 +7,19 @@
 //   continue_game() — вернуться в начатую игру (из паузы сюда ведёт «В главное меню»);
 //                     до начала игры — загрузить сохранение (Пр.5)
 //   load_slot(n)    — загрузить ячейку сохранения n (Нв.3в); пустая ячейка — ничего
+//   view_picture(n) — галерея (Нв.5): картинка n на весь экран; закрытая — ничего
+//   start_chapter(n) — новая игра сразу с главы n (только открытой)
+//   play_music(n), stop_music() — комната музыки: трек n играет, пока меню на экране
 // Данные, которые даёт игра:
 //   game.name    — имя игры из project.ron
 //   game.started — игра уже начата, game.saved — есть сохранение игры;
 //   game.can_continue — одно из двух: тогда видна кнопка «Продолжить»
 //   game.saves   — ячейки сохранений (список): used, number, picture, text, when
+//   game.extras.on — у игры есть новелла: видна кнопка «Дополнительно» (Нв.5)
+//   game.extras.pictures, .endings, .chapters, .music — списки: name, open (игрок уже
+//   видел это в какой-нибудь игре), number, у картинок picture (полный путь), у
+//   музыки playing; game.extras.view — картинка на весь экран (пусто — нет),
+//   game.extras.playing — что-то играет, game.extras.endings_open — сколько концовок
 // Настройки — те же, что в примере ui/demo.rui: settings.audio.*, settings.ui.scale.
 
 head {
@@ -29,6 +37,7 @@ screen Main {
         Button(tr("menu.continue")) { continue_game() }.visible(game.can_continue)
         Button(tr("menu.new_game")) { start_game() }
         Button(tr("menu.load")) { open(Load) }
+        Button(tr("menu.extras")) { open(Extras) }.visible(game.extras.on)
         Button(tr("menu.settings")) { open(Settings) }
         Button(tr("menu.quit")) { quit() }.class(danger)
     }
@@ -134,6 +143,132 @@ screen Load {
             }
         }
         Row(spacing: 12, align: center) {
+            Spacer()
+            Button(tr("saves.back")) { back() }
+        }
+    }
+    .class(menu, panel)
+}.tier(menu)
+
+// «Дополнительно» (Нв.5): что игрок открыл за все свои игры. Закрытое видно знаком
+// вопроса: что оно есть, игрок знает, что там — нет.
+screen Extras {
+    Rect().size(100%, 100%).background(#10141C)
+
+    Column(align: stretch) {
+        Text(tr("extras.title")).class(title)
+        Rect().height(8)
+        Button(tr("extras.gallery")) { open(Gallery) }.visible(game.extras.pictures.count > 0)
+        Button(tr("extras.endings")) { open(Endings) }.visible(game.extras.endings.count > 0)
+        Button(tr("extras.chapters")) { open(Chapters) }.visible(game.extras.chapters.count > 0)
+        Button(tr("extras.music")) { open(Music) }.visible(game.extras.music.count > 0)
+        Button(tr("saves.back")) { stop_music() back() }
+    }
+    .class(menu, panel)
+}.tier(menu)
+
+screen Gallery {
+    Rect().size(100%, 100%).background(#10141C)
+
+    Column(align: stretch) {
+        Text(tr("extras.gallery")).class(title)
+        Scroll {
+            Grid(columns: 3, spacing: 12) {
+                for pic in game.extras.pictures {
+                    Column(spacing: 6, align: stretch) {
+                        Rect() {
+                            Rect().size(100%, 100%)
+                                .background(image("\(pic.picture)", fit: cover))
+                            Text("?").class(hint).text_size(40).anchor(center)
+                                .visible(pic.open == false)
+                        }
+                        .size(240, 135)
+                        .radius(8)
+                        .background(#0B0E14)
+                        .border(var(line), 1)
+                        Button(tr("extras.view")) { view_picture(pic.number) open(Picture) }
+                            .visible(pic.open)
+                    }
+                    .width(240)
+                }
+            }
+        }
+        Row(spacing: 12, align: center) {
+            Spacer()
+            Button(tr("saves.back")) { back() }
+        }
+    }
+    .class(menu, panel)
+}.tier(menu)
+
+// Картинка галереи на весь экран, «Назад» возвращает к галерее.
+screen Picture {
+    Rect().size(100%, 100%).background(#000000)
+    Rect().size(100%, 100%).background(image("\(game.extras.view)", fit: contain))
+    Button(tr("saves.back")) { back() }.anchor(bottom_right).offset(-24, -24)
+}.tier(menu)
+
+screen Endings {
+    Rect().size(100%, 100%).background(#10141C)
+
+    Column(align: stretch) {
+        Text(tr("extras.endings")).class(title)
+        Text(tr("extras.endings_count", n: game.extras.endings_open, of: game.extras.endings.count))
+            .class(hint)
+        for e in game.extras.endings {
+            Row(spacing: 12, align: center) {
+                Text("\(e.number).").class(hint)
+                Text("\(e.name)").visible(e.open)
+                Text("???").class(hint).visible(e.open == false)
+            }
+        }
+        Row(spacing: 12, align: center) {
+            Spacer()
+            Button(tr("saves.back")) { back() }
+        }
+    }
+    .class(menu, panel)
+}.tier(menu)
+
+screen Chapters {
+    Rect().size(100%, 100%).background(#10141C)
+
+    Column(align: stretch) {
+        Text(tr("extras.chapters")).class(title)
+        for c in game.extras.chapters {
+            Row(spacing: 12, align: center) {
+                Text("\(c.name)").visible(c.open)
+                Text("???").class(hint).visible(c.open == false)
+                Spacer()
+                Button(tr("extras.play")) { start_chapter(c.number) }
+                    .when(c.open == false) { .opacity(0.4) }
+            }
+        }
+        Row(spacing: 12, align: center) {
+            Spacer()
+            Button(tr("saves.back")) { back() }
+        }
+    }
+    .class(menu, panel)
+}.tier(menu)
+
+screen Music {
+    Rect().size(100%, 100%).background(#10141C)
+
+    Column(align: stretch) {
+        Text(tr("extras.music")).class(title)
+        for m in game.extras.music {
+            Row(spacing: 12, align: center) {
+                Text("\(m.name)").visible(m.open)
+                    .when(m.playing) { .color(var(accent)) }
+                Text("???").class(hint).visible(m.open == false)
+                Spacer()
+                Button(tr("extras.listen")) { play_music(m.number) }
+                    .when(m.open == false) { .opacity(0.4) }
+            }
+        }
+        Row(spacing: 12, align: center) {
+            Button(tr("extras.stop")) { stop_music() }.visible(game.extras.playing)
             Spacer()
             Button(tr("saves.back")) { back() }
         }

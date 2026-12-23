@@ -44,6 +44,31 @@ game.saves[].number: число     // номер ячейки с 1
 game.saves[].picture: текст    // картинка кадра (полный путь, пусто — нет)
 game.saves[].text: текст       // реплика или уровень
 game.saves[].when: текст       // когда сохранились
+game.extras.on: да/нет         // у игры есть новелла: «Дополнительно» (Нв.5)
+game.extras.pictures: список   // фоны карточек «Сцена» (галерея)
+game.extras.pictures[].name: текст     // имя файла без папки
+game.extras.pictures[].open: да/нет    // игрок видел её в какой-нибудь игре
+game.extras.pictures[].number: число   // номер с 1
+game.extras.pictures[].picture: текст  // полный путь (пусто — закрыта)
+game.extras.endings: список    // концовки истории
+game.extras.endings[].name: текст
+game.extras.endings[].open: да/нет
+game.extras.endings[].number: число
+game.extras.endings[].picture: текст
+game.extras.chapters: список   // главы: диалоги с карточкой «Сцена»
+game.extras.chapters[].name: текст
+game.extras.chapters[].open: да/нет
+game.extras.chapters[].number: число
+game.extras.chapters[].picture: текст
+game.extras.music: список      // музыка карточек «Сцена»
+game.extras.music[].name: текст
+game.extras.music[].open: да/нет
+game.extras.music[].number: число
+game.extras.music[].picture: текст
+game.extras.music[].playing: да/нет    // этот трек играет
+game.extras.playing: да/нет    // комната музыки что-то играет
+game.extras.endings_open: число        // сколько концовок открыто
+game.extras.view: текст        // картинка галереи на весь экран (пусто — нет)
 game.finished: да/нет          // игра пройдена
 game.travel: да/нет            // идёт переход между уровнями (занавес)
 game.menu: да/нет              // пауза открыта из главного меню
@@ -134,15 +159,28 @@ story.scene.picture: текст  // Полный путь картинки фо�
 story.say.picture: текст  // Полный путь портрета говорящего с настроением реплики
 story.scene.music: текст  // Музыка сцены
 story.scene.fade: число  // Переход затемнением, секунды
+story.scene.old_picture: текст  // Старый фон, который растворяется поверх нового (Нв.4)
+story.scene.old_alpha: число  // Насколько старый фон ещё виден, 0…1
+story.scene.dark: число  // Затемнение кадра сейчас, 0…1: чёрный слой поверх
+story.scene.flash: число  // Вспышка сейчас, 0…1: белый слой поверх
+story.scene.shake_x: число  // Сдвиг тряски по ширине, пикселей
+story.scene.shake_y: число  // Сдвиг тряски по высоте, пикселей
+story.scene.zoom: число  // Приближение кадра сейчас: 1 — как есть
 story.scene.left.who: текст  // Кто стоит слева
 story.scene.left.mood: текст  // Его настроение (портрет)
 story.scene.left.picture: текст  // Полный путь портрета того, кто слева
 story.scene.left.speaking: да/нет  // Тот, кто слева, сейчас говорит
+story.scene.left.alpha: число  // Насколько виден тот, кто слева, 0…1: входит и уходит плавно (Нв.4)
+story.scene.left.x: число  // Сдвиг того, кто слева, по ширине, пикселей: своё место и въезд
 story.scene.center.who: текст  // Кто стоит в центре
 story.scene.center.mood: текст  // Его настроение (портрет)
 story.scene.center.picture: текст  // Полный путь портрета того, кто в центре
 story.scene.center.speaking: да/нет  // Тот, кто в центре, сейчас говорит
+story.scene.center.alpha: число  // Насколько виден тот, кто в центре, 0…1: входит и уходит плавно (Нв.4)
+story.scene.center.x: число  // Сдвиг того, кто в центре, по ширине, пикселей: своё место и въезд
 story.scene.right.who: текст  // Кто стоит справа
 story.scene.right.mood: текст  // Его настроение (портрет)
 story.scene.right.picture: текст  // Полный путь портрета того, кто справа
 story.scene.right.speaking: да/нет  // Тот, кто справа, сейчас говорит
+story.scene.right.alpha: число  // Насколько виден тот, кто справа, 0…1: входит и уходит плавно (Нв.4)
+story.scene.right.x: число  // Сдвиг того, кто справа, по ширине, пикселей: своё место и въезд

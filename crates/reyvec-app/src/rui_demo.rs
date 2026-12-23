@@ -848,6 +848,8 @@ pub(crate) enum Request {
     SaveSlot(usize),
     /// Загрузить ячейку: `load_slot(n)` меню паузы или главного меню.
     LoadSlot(usize),
+    /// «Выбор главы» (Нв.5): новая игра сразу с этого диалога.
+    StartChapter(String),
     /// `game.spend(n)` из скрипта экрана (ЛЭ.3): потратить монеты героя.
     Spend(u32),
     /// Звук экрана (Вз.6): нажатие блока с `.sound(…)` или вход в состояние со звуком.
@@ -909,6 +911,12 @@ pub(crate) struct RuiDemo {
     game_saved: bool,
     /// Ячейки сохранений (Нв.3в) для ключей `game.saves`.
     saves: Vec<crate::save_slots::SlotInfo>,
+    /// «Дополнительно» главного меню (Нв.5): что есть в истории и что открыто.
+    extras: Option<(reyvec_story::extras::Extras, reyvec_story::extras::Unlocked)>,
+    /// Комната музыки играет этот трек (путь от папки проекта), пока меню на экране.
+    room_music: Option<String>,
+    /// Галерея: открытая на весь экран картинка (номер с 1).
+    viewing: Option<usize>,
     hud: Page,
     /// Меню паузы (И.4в) и было ли оно видно в прошлом кадре.
     pause: Page,
@@ -977,6 +985,9 @@ impl RuiDemo {
         let mut demo = Self {
             dir,
             project_ui: None,
+            extras: None,
+            room_music: None,
+            viewing: None,
             level: LevelData::default(),
             shown: false,
             demo: Page::new("demo.rui", 1),
@@ -1115,6 +1126,21 @@ impl RuiDemo {
         self.saves = saves;
     }
 
+    /// «Дополнительно» (Нв.5): что есть в истории и что игрок открыл.
+    pub(crate) fn set_extras(
+        &mut self,
+        extras: Option<(reyvec_story::extras::Extras, reyvec_story::extras::Unlocked)>,
+    ) {
+        self.extras = extras;
+    }
+
+    /// Трек комнаты музыки (путь от папки проекта), пока главное меню на экране.
+    pub(crate) fn room_music(&self) -> Option<&str> {
+        self.room_music
+            .as_deref()
+            .filter(|_| self.main_menu_shown())
+    }
+
     /// Главное меню на экране: мир стоит, Esc паузу не открывает.
     pub(crate) fn main_menu_shown(&self) -> bool {
         self.main_menu.is_some() && self.shown
@@ -1132,6 +1158,31 @@ impl RuiDemo {
             return false;
         }
         match name {
+            // «Дополнительно» (Нв.5): галерея, главы, комната музыки. Закрытое не
+            // открывается и не играет.
+            "view_picture" => {
+                let n = slot_number(args);
+                self.viewing = n.filter(|&n| self.extra_open(Extra::Picture, n));
+            }
+            "start_chapter" => {
+                let Some(dialog) = slot_number(args)
+                    .filter(|&n| self.extra_open(Extra::Chapter, n))
+                    .and_then(|n| self.extras.as_ref()?.0.chapters.get(n - 1))
+                    .map(|c| c.dialog.clone())
+                else {
+                    return true;
+                };
+                self.room_music = None;
+                self.requests.push(Request::StartChapter(dialog));
+                self.game_started = true;
+                self.shown = false;
+            }
+            "play_music" => {
+                self.room_music = slot_number(args)
+                    .filter(|&n| self.extra_open(Extra::Music, n))
+                    .and_then(|n| self.extras.as_ref()?.0.music.get(n - 1).cloned());
+            }
+            "stop_music" => self.room_music = None,
             // Ячейка сохранения (Нв.3в): загрузить, если в ней что-то есть.
             "load_slot" => {
                 let n = slot_number(args);
@@ -1142,6 +1193,7 @@ impl RuiDemo {
                 }
             }
             "start_game" => {
+                self.room_music = None;
                 self.requests.push(Request::NewGame);
                 self.game_started = true;
                 self.shown = false;
@@ -1159,6 +1211,22 @@ impl RuiDemo {
             _ => return false,
         }
         true
+    }
+
+    /// Открыт ли пункт `n` (с 1) раздела «Дополнительно».
+    fn extra_open(&self, kind: Extra, n: usize) -> bool {
+        let Some((x, u)) = &self.extras else {
+            return false;
+        };
+        let i = n.wrapping_sub(1);
+        match kind {
+            Extra::Picture => x.pictures.get(i).is_some_and(|p| u.pictures.contains(p)),
+            Extra::Music => x.music.get(i).is_some_and(|p| u.music.contains(p)),
+            Extra::Chapter => x
+                .chapters
+                .get(i)
+                .is_some_and(|c| u.chapters.contains(&c.dialog)),
+        }
     }
 
     /// В главное меню (Пр.4, Дм.5): пауза закрывается, мир стоит уже за меню. `false` —
@@ -2383,6 +2451,13 @@ impl RuiDemo {
                 s.set_flag("game.saved", self.game_saved);
                 s.set_flag("game.can_continue", self.game_started || self.game_saved);
                 show_saves(s, &self.saves);
+                show_extras(
+                    s,
+                    self.extras.as_ref(),
+                    self.project_ui.as_deref().and_then(Path::parent),
+                    self.room_music.as_deref(),
+                    self.viewing,
+                );
             }
             show_bag(s, &self.bag);
         }
@@ -2873,6 +2948,108 @@ fn slot_number(args: &[Value]) -> Option<usize> {
 
 /// Ячейки сохранений в данные экрана: `game.saves` и у каждой `used`, `picture`,
 /// `text`, `when`, `number`.
+/// Раздел «Дополнительно» главного меню (Нв.5).
+#[derive(Clone, Copy)]
+enum Extra {
+    Picture,
+    Music,
+    Chapter,
+}
+
+/// «Дополнительно» в данные экрана: `game.extras.on` (есть что показать), списки
+/// `pictures`, `endings`, `chapters`, `music` (у каждого `open`, `number`, `name`, у
+/// картинок полный путь `picture`, у музыки `playing`) и `view` — картинка на весь экран.
+fn show_extras(
+    s: &mut UiScreen,
+    extras: Option<&(reyvec_story::extras::Extras, reyvec_story::extras::Unlocked)>,
+    project: Option<&Path>,
+    playing: Option<&str>,
+    viewing: Option<usize>,
+) {
+    let empty = Default::default();
+    let (x, u) = extras.unwrap_or(&empty);
+    let full = |p: &str| {
+        project
+            .map(|d| {
+                reyvec_files::path_of(Some(d), p)
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .unwrap_or_default()
+    };
+    // Имя для списка: файл без папки и без расширения.
+    let short = |p: &str| {
+        Path::new(p)
+            .file_stem()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
+    s.set_flag("game.extras.on", x.any());
+    let mut list = |name: &str, items: Vec<(String, bool, String)>| {
+        s.set_count(&format!("game.extras.{name}"), items.len());
+        for (i, (title, open, picture)) in items.into_iter().enumerate() {
+            let k = format!("game.extras.{name}.{i}");
+            s.set_text(&format!("{k}.name"), &title);
+            s.set_flag(&format!("{k}.open"), open);
+            s.set_number(&format!("{k}.number"), (i + 1) as f64);
+            s.set_text(&format!("{k}.picture"), &picture);
+        }
+    };
+    list(
+        "pictures",
+        x.pictures
+            .iter()
+            .map(|p| {
+                let open = u.pictures.contains(p);
+                (short(p), open, if open { full(p) } else { String::new() })
+            })
+            .collect(),
+    );
+    list(
+        "endings",
+        x.endings
+            .iter()
+            .map(|e| (e.clone(), u.endings.contains(e), String::new()))
+            .collect(),
+    );
+    list(
+        "chapters",
+        x.chapters
+            .iter()
+            .map(|c| {
+                (
+                    c.title.clone(),
+                    u.chapters.contains(&c.dialog),
+                    String::new(),
+                )
+            })
+            .collect(),
+    );
+    list(
+        "music",
+        x.music
+            .iter()
+            .map(|m| (short(m), u.music.contains(m), String::new()))
+            .collect(),
+    );
+    for (i, m) in x.music.iter().enumerate() {
+        s.set_flag(
+            &format!("game.extras.music.{i}.playing"),
+            playing == Some(m.as_str()),
+        );
+    }
+    s.set_flag("game.extras.playing", playing.is_some());
+    s.set_number(
+        "game.extras.endings_open",
+        x.endings.iter().filter(|e| u.endings.contains(*e)).count() as f64,
+    );
+    let view = viewing
+        .and_then(|n| x.pictures.get(n.wrapping_sub(1)))
+        .map(|p| full(p))
+        .unwrap_or_default();
+    s.set_text("game.extras.view", &view);
+}
+
 fn show_saves(s: &mut UiScreen, saves: &[crate::save_slots::SlotInfo]) {
     s.set_count("game.saves", saves.len());
     for (i, slot) in saves.iter().enumerate() {
@@ -4359,6 +4536,88 @@ mod tests {
         assert_eq!(demo.take_requests(), [Request::LoadSlot(2)]);
     }
 
+    /// Нв.5: «Дополнительно» показывает открытое, закрытое не смотрится и не играет,
+    /// открытая глава начинает новую игру с себя.
+    #[test]
+    fn main_menu_extras_open_only_what_was_seen() {
+        use reyvec_story::extras::{Chapter, Extras, Unlocked};
+        let mut demo = RuiDemo::new();
+        demo.set_main_menu("Проба");
+        // Встроенное меню; картинки — от папки демо (её меню своё, без «Дополнительно»).
+        demo.project_ui = Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../games/demo/ui"));
+        let pic = "ui/portrets/kto.png".to_string();
+        let x = Extras {
+            pictures: vec![pic.clone(), "ui/portrets/geroy.png".into()],
+            music: vec!["les.ogg".into(), "noch.ogg".into()],
+            endings: vec!["Ручей".into(), "Бор".into()],
+            chapters: vec![
+                Chapter {
+                    dialog: "glava1".into(),
+                    title: "Глава 1".into(),
+                },
+                Chapter {
+                    dialog: "glava2".into(),
+                    title: "Глава 2".into(),
+                },
+            ],
+        };
+        let mut u = Unlocked::default();
+        u.pictures.insert(pic);
+        u.music.insert("les.ogg".into());
+        u.endings.insert("Бор".into());
+        u.chapters.insert("glava1".into());
+        demo.set_extras(Some((x, u)));
+        demo.frame([1920.0, 1080.0], None, sound(), None);
+        let s = demo.demo.host.as_mut().map(ScreenHost::ui_mut).unwrap();
+        s.open("Gallery");
+        let mut pictures = 0;
+        for _ in 0..3 {
+            s.advance(1.0);
+            let d = s.draw([1920.0, 1080.0]);
+            pictures = d
+                .quads
+                .iter()
+                .filter(|q| {
+                    matches!(q.kind, reyvec_ui::QuadKind::Image { image, .. }
+                        if d.images[image as usize].size[0] >= 64)
+                })
+                .count();
+        }
+        assert!(s.problem().is_none(), "{:?}", s.problem());
+        assert_eq!(pictures, 1, "открыта одна картинка из двух");
+        for screen in ["Extras", "Endings", "Chapters", "Music", "Picture"] {
+            s.open(screen);
+            s.advance(1.0);
+            s.draw([1920.0, 1080.0]);
+            assert!(s.problem().is_none(), "{screen}: {:?}", s.problem());
+        }
+        let act = |name: &str, n: f32| UiAction {
+            name: name.into(),
+            args: vec![Value::Number(n)],
+            pos: Default::default(),
+        };
+        demo.run(&[act("view_picture", 2.0)], None);
+        assert_eq!(demo.viewing, None, "закрытая не смотрится");
+        demo.run(&[act("view_picture", 1.0)], None);
+        assert_eq!(demo.viewing, Some(1));
+        demo.run(&[act("play_music", 2.0)], None);
+        assert_eq!(demo.room_music(), None, "закрытая не играет");
+        demo.run(&[act("play_music", 1.0)], None);
+        assert_eq!(demo.room_music(), Some("les.ogg"));
+        demo.run(&[act("start_chapter", 2.0)], None);
+        assert!(demo.take_requests().is_empty(), "закрытая глава");
+        demo.run(&[act("start_chapter", 1.0)], None);
+        assert_eq!(
+            demo.take_requests(),
+            [Request::StartChapter("glava1".into())]
+        );
+        assert_eq!(
+            demo.room_music(),
+            None,
+            "игра началась — музыка комнаты молчит"
+        );
+    }
+
     #[test]
     fn demo_story_is_its_own() {
         let mut demo = RuiDemo::new();
@@ -4631,7 +4890,25 @@ mod tests {
             text("story.scene.left.picture", ""),
             text("story.scene.center.picture", ""),
             text("story.scene.right.picture", ""),
+            text("story.scene.old_picture", ""),
         ];
+        // Постановка (Нв.4): переходы кончились, все стоят на местах.
+        for (k, v) in [
+            ("old_alpha", 0.0),
+            ("dark", 0.0),
+            ("flash", 0.0),
+            ("shake_x", 0.0),
+            ("shake_y", 0.0),
+            ("zoom", 1.0),
+            ("left.alpha", 1.0),
+            ("left.x", 0.0),
+            ("center.alpha", 1.0),
+            ("center.x", 0.0),
+            ("right.alpha", 1.0),
+            ("right.x", 0.0),
+        ] {
+            out.push((format!("story.scene.{k}"), Slot::Number(v)));
+        }
         for (i, c) in choices.iter().enumerate() {
             out.push(text(&format!("story.choices.{i}.text"), c));
             out.push((format!("story.choices.{i}.seen"), Slot::Flag(i == 0)));

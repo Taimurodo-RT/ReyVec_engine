@@ -24,6 +24,10 @@ const AUTO_PER_LETTER: Duration = Duration::from_millis(45);
 #[derive(Default)]
 pub(crate) struct StoryScreen {
     stage: Stage,
+    /// Что игрок открыл за все игры (Нв.5): фоны, музыка, концовки, главы.
+    unlocked: reyvec_story::extras::Unlocked,
+    /// С прошлого [`Self::take_unlocked`] открылось новое.
+    unlocked_new: bool,
     /// Что сюжет показывал в прошлый раз: по смене видно новую реплику.
     last: Option<Screen>,
     /// Игрок уже ответил на то, что на экране; сюжет ответ ещё не забрал.
@@ -152,6 +156,20 @@ impl StoryScreen {
         self.auto_base.unwrap_or(AUTO_BASE)
     }
 
+    /// Открытое прошлых игр (Нв.5) из файла.
+    pub(crate) fn set_unlocked(&mut self, u: reyvec_story::extras::Unlocked) {
+        self.unlocked = u;
+    }
+
+    /// Открылось новое — что открыто теперь (записать в файл).
+    pub(crate) fn take_unlocked(&mut self) -> Option<reyvec_story::extras::Unlocked> {
+        std::mem::take(&mut self.unlocked_new).then(|| self.unlocked.clone())
+    }
+
+    pub(crate) fn unlocked(&self) -> &reyvec_story::extras::Unlocked {
+        &self.unlocked
+    }
+
     /// Игра говорит, звучит ли ещё голос реплики (Зв.5): «Авто» его дослушивает.
     pub(crate) fn set_voice_playing(&mut self, on: bool) {
         self.voice_on = on;
@@ -184,6 +202,7 @@ impl StoryScreen {
         self.stage
             .set_project(h.story.dir.as_deref().and_then(std::path::Path::parent));
         let shot = h.talk.as_ref().and_then(|t| t.shot.as_ref());
+        self.unlocked_new |= self.unlocked.take(&h.state, shot);
         if self.stage.shot() != shot {
             self.stage.set_shot(shot);
         }
@@ -211,6 +230,8 @@ impl StoryScreen {
                 Some(Screen::Line(shown)) => {
                     self.pause = false;
                     if std::mem::take(&mut self.backed) {
+                        // Откат (Нв.3) ставит прошлый кадр сразу, без переходов.
+                        self.stage.finish_staging();
                         self.stage.back_to(shown);
                     } else {
                         self.stage.show(shown);
@@ -246,12 +267,15 @@ impl StoryScreen {
         {
             self.skip = false;
         }
-        if (self.stage.typing() || self.stage.paused()) && self.skip {
-            // «Пропуск» не ждёт печати.
-            self.stage.finish_all();
+        if self.skip {
+            // «Пропуск» не ждёт ни печати, ни постановки кадра (Нв.4).
+            self.stage.finish_staging();
+            if self.stage.typing() || self.stage.paused() {
+                self.stage.finish_all();
+            }
         }
-        // «Авто» отсчитывает время на чтение с конца печати и с конца голоса.
-        let busy = self.stage.typing() || self.voice_on;
+        // «Авто» отсчитывает время на чтение с конца печати, голоса и смены кадра.
+        let busy = self.stage.typing() || self.voice_on || self.stage.staging_busy();
         if busy && !self.skip {
             self.since = Some(now);
         }
@@ -323,6 +347,15 @@ impl StoryScreen {
             Action::Next => {
                 if h.screen.is_none() || self.answered {
                     return false;
+                }
+                // Кадр ещё сменяется (Нв.4): нажатие доводит переходы до конца. В
+                // затемнении этим всё и кончается: реплику игрок ещё не видел.
+                if self.stage.staging_busy() {
+                    let dark = self.stage.staging_fading();
+                    self.stage.finish_staging();
+                    if dark {
+                        return true;
+                    }
                 }
                 // Реплика ещё печатается: первое нажатие допечатывает её (до `{w}`), а
                 // не листает; на `{w}` — печатает дальше (ТК.6).

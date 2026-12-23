@@ -46,6 +46,8 @@ enum Command {
     Level(String),
     /// Хозяин показал просьбу о переходе и никуда не пошёл (Пр.6): забыть её.
     ForgetTravel,
+    /// Новая игра (Нв.5): сюжет с начала, с главой — сразу её диалог.
+    RestartStory(Option<String>),
     /// Сохранить всю игру (Пр.5): путь, монеты, куда ответить.
     SaveGame(std::path::PathBuf, u32, Sender<Result<String, String>>),
     /// Загрузить всю игру (Пр.5): только что построенный мир её уровня и сохранение.
@@ -181,6 +183,15 @@ impl SceneLogic {
     /// Забыть просьбу о переходе на другой уровень (Пр.6): см. [`SceneWorld::forget_travel`].
     pub fn forget_travel(&self) {
         let _ = self.commands.send(Command::ForgetTravel);
+    }
+
+    /// Новая игра (Нв.5): сюжет мира с начала (прочитанное игрок помнит), с `chapter` —
+    /// сразу этот диалог. Идёт по очереди с другими просьбами: новый мир, открытый
+    /// перед этим, получит уже начатый заново сюжет.
+    pub fn restart_story(&self, chapter: Option<&str>) {
+        let _ = self
+            .commands
+            .send(Command::RestartStory(chapter.map(str::to_owned)));
     }
 
     /// Имя нынешнего уровня (путь от папки проекта, Пр.5): игра начата с него.
@@ -563,6 +574,15 @@ fn run(
                 Command::Level(level) => levels.fresh(&level),
                 Command::ForgetTravel => {
                     world.forget_travel();
+                    changed = true;
+                }
+                Command::RestartStory(chapter) => {
+                    if let Some(story) = world.story() {
+                        let mut h = reyvec_script::lock_story(&story);
+                        if let Err(e) = h.restart(chapter.as_deref()) {
+                            tracing::warn!("Новая игра: глава: {e}");
+                        }
+                    }
                     changed = true;
                 }
                 Command::SaveGame(path, coins, reply) => {

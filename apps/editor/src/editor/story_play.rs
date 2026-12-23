@@ -873,8 +873,12 @@ fn shot_frame(
     if !shot.music.is_empty() {
         notes.push(format!("музыка: {}", shot.music));
     }
-    if shot.fade > 0.0 {
-        notes.push(format!("затемнение {} с", shot.fade));
+    for (word, v) in shot.numbers() {
+        if v > 0.0 && word == "приближение" {
+            notes.push(format!("{word} ×{v}"));
+        } else if v > 0.0 {
+            notes.push(format!("{word} {v} с"));
+        }
     }
     if !notes.is_empty() {
         p.text(

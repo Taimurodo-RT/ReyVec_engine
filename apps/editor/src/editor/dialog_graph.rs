@@ -1704,7 +1704,7 @@ fn scene_body(ui: &mut Ui, shot: &mut reyvec_story::Shot, around: &Around) -> bo
                             {
                                 *slot = Some(reyvec_story::Actor {
                                     who: s.id.clone(),
-                                    mood: String::new(),
+                                    ..Default::default()
                                 });
                                 changed = true;
                             }
@@ -1717,20 +1717,70 @@ fn scene_body(ui: &mut Ui, shot: &mut reyvec_story::Shot, around: &Around) -> bo
                     a.mood = mood.unwrap_or_default();
                     changed = true;
                 }
+                // Своё место по ширине (Нв.4): 0 — левый край, 1 — правый.
+                ui.horizontal(|ui| {
+                    ui.add_space(64.0 + GAP_S);
+                    let mut own = a.at.is_some();
+                    if ui.checkbox(&mut own, "своё место").changed() {
+                        a.at = own.then(|| reyvec_story::staging::spot_center(spot));
+                        changed = true;
+                    }
+                    if let Some(at) = &mut a.at {
+                        changed |= ui
+                            .add(egui::DragValue::new(at).range(0.0..=1.0).speed(0.005))
+                            .on_hover_text("0 — у левого края, 1 — у правого")
+                            .changed();
+                    }
+                });
             }
         });
     }
     changed |= path_field(ui, "музыка", "assets/sounds/….ogg", &mut shot.music);
-    ui.horizontal(|ui| {
-        ui.label(RichText::new("затемнение").color(MUTED));
-        changed |= ui
-            .add(
-                egui::DragValue::new(&mut shot.fade)
+    // Постановка (Нв.4): переходы в секундах и приближение.
+    let seconds = |ui: &mut Ui, label: &str, hint: &str, v: &mut f32| {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(label).color(MUTED))
+                .on_hover_text(hint);
+            ui.add(
+                egui::DragValue::new(v)
                     .range(0.0..=10.0)
                     .speed(0.05)
                     .suffix(" с"),
             )
-            .changed();
+            .changed()
+        })
+        .inner
+    };
+    changed |= seconds(
+        ui,
+        "затемнение",
+        "Кадр темнеет и проявляется уже новым; реплика ждёт",
+        &mut shot.fade,
+    );
+    changed |= seconds(
+        ui,
+        "растворение",
+        "Старый фон плавно растворяется в новом",
+        &mut shot.dissolve,
+    );
+    changed |= seconds(ui, "тряска", "Кадр трясётся и затихает", &mut shot.shake);
+    changed |= seconds(ui, "вспышка", "Белая вспышка гаснет", &mut shot.flash);
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("приближение").color(MUTED))
+            .on_hover_text("1 — как есть, 1.3 — на 30 % крупнее; меняется плавно");
+        let mut zoom = if shot.zoom > 0.0 { shot.zoom } else { 1.0 };
+        if ui
+            .add(
+                egui::DragValue::new(&mut zoom)
+                    .range(1.0..=3.0)
+                    .speed(0.01)
+                    .prefix("×"),
+            )
+            .changed()
+        {
+            shot.zoom = if zoom == 1.0 { 0.0 } else { zoom };
+            changed = true;
+        }
     });
     changed
 }

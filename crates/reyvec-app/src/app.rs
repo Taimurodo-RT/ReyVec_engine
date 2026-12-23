@@ -222,6 +222,8 @@ pub fn run_with(
         travel: None,
         travel_done: None,
         new_game: false,
+        new_chapter: None,
+        extras_fresh: false,
         load_game: false,
         load_slot: None,
         save_slot: None,
@@ -234,7 +236,16 @@ pub fn run_with(
         space_file_now: None,
         modifiers: ModifiersState::empty(),
         gamepads: crate::gamepad::Gamepads::new(),
-        game_ui: crate::game_ui::GameUi::new(),
+        game_ui: {
+            let mut ui = crate::game_ui::GameUi::new();
+            // Что игрок открыл в прошлых играх (Нв.5).
+            if let Ok(text) = std::fs::read_to_string(
+                save_path.with_file_name(reyvec_story::extras::Unlocked::FILE),
+            ) {
+                ui.set_unlocked(reyvec_story::extras::Unlocked::parse(&text));
+            }
+            ui
+        },
         rui_demo: {
             let mut ui = crate::rui_demo::RuiDemo::new();
             if let Some(saved) = saved {
@@ -373,6 +384,11 @@ struct App {
     travel_done: Option<std::sync::Arc<reyvec_frame::Travel>>,
     /// «Новая игра» главного меню (Пр.4) нажата: первую сцену откроет начало кадра.
     new_game: bool,
+    /// «Выбор главы» (Нв.5): новая игра сразу с этого диалога.
+    new_chapter: Option<String>,
+    /// «Дополнительно» в главном меню показывает свежее (Нв.5): сбрасывается, когда меню
+    /// закрыто или открылось новое.
+    extras_fresh: bool,
     /// «Продолжить» главного меню с сохранения (Пр.5): загрузит начало кадра.
     load_game: bool,
     /// Ячейку сохранения (Нв.3в) загрузить в следующем кадре.
@@ -914,6 +930,24 @@ impl App {
         }
         if std::mem::take(&mut self.new_game) {
             self.start_new_game();
+            // Сюжет с начала (Нв.5): раньше «Новая игра» продолжала начатую главу.
+            if let Some(logic) = self.game.logic() {
+                logic.restart_story(self.new_chapter.take().as_deref());
+            }
+        }
+        // Открытое за все игры (Нв.5): новое — в файл рядом с сохранениями.
+        if let Some(open) = self.game_ui.take_unlocked() {
+            let path = unlocked_path(self.config.game_name.as_deref());
+            if let Err(e) = crate::save_slots::write_text(&path, &open.to_text()) {
+                tracing::warn!("{}: {e}", path.display());
+            }
+            self.extras_fresh = false;
+        }
+        if !self.rui_demo.main_menu_shown() {
+            self.extras_fresh = false;
+        } else if !self.extras_fresh {
+            self.extras_fresh = true;
+            self.rui_demo.set_extras(self.game_ui.extras());
         }
         if std::mem::take(&mut self.load_game) {
             self.hero_dead = false;
@@ -1110,8 +1144,14 @@ impl App {
             self.rui_demo.open_main_menu();
         }
         self.menu_seen = menu;
-        // Музыка кадра новеллы (Нв.1) звучит вместо музыки уровня, пока кадр на экране.
-        let scene_music = self.game_ui.story_music();
+        // Музыка кадра новеллы (Нв.1) звучит вместо музыки уровня, пока кадр на экране;
+        // в главном меню — трек комнаты музыки (Нв.5), если его включили.
+        let scene_music = self
+            .rui_demo
+            .room_music()
+            .unwrap_or_else(|| self.game_ui.story_music())
+            .to_owned();
+        let scene_music = scene_music.as_str();
         let music = if scene_music.is_empty() {
             music
         } else {
@@ -1510,6 +1550,10 @@ impl App {
                 crate::rui_demo::Request::LoadGame => self.load_game = true,
                 crate::rui_demo::Request::SaveSlot(n) => self.save_slot = Some(n),
                 crate::rui_demo::Request::LoadSlot(n) => self.load_slot = Some(n),
+                crate::rui_demo::Request::StartChapter(d) => {
+                    self.new_game = true;
+                    self.new_chapter = Some(d);
+                }
                 crate::rui_demo::Request::NextLevel => self.level_go = self.level_done.is_some(),
                 crate::rui_demo::Request::LoadCheckpoint => self.load_checkpoint = true,
             }
@@ -2264,6 +2308,11 @@ fn level_title(path: &std::path::Path, text: &str) -> String {
 
 /// Файл сохранения всей игры (Пр.5). У каждой игры своя папка по её имени (Дм.1),
 /// чтобы демо и пример движка не затирали сохранения друг друга.
+/// Что игрок открыл за все игры (Нв.5): файл рядом с сохранениями игры.
+fn unlocked_path(game: Option<&str>) -> std::path::PathBuf {
+    game_save_path(game).with_file_name(reyvec_story::extras::Unlocked::FILE)
+}
+
 fn game_save_path(game: Option<&str>) -> std::path::PathBuf {
     let saves = crate::controls::controls_path().with_file_name("saves");
     match game.map(save_folder) {
