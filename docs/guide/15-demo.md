@@ -59,6 +59,7 @@ flowchart LR
 | Тесты | `reyvec-scene/src/tests.rs`: `demo_*`, `coin_*`; бот — `demo_bot_walks_every_level` |
 | Замер | `tools\zamer.bat -Demo` |
 | Сценарии | `games/demo/tests/scenarios/*.txt`, выполняет `crates/reyvec-app/src/scenario.rs` |
+| Витрина (Жн) | экран `Showcase` в `games/demo/ui/menu.rui`, плитка — `start_scene("…")` (новая игра с этой сцены, `Request::StartScene`); сцены демо — `games/demo/scenes/vitrina/`, план плиток — `docs/roadmap/zhanry.md`. «Кладовая»: `kladovaya-1/2.rscene`, скрипт ламп `scripts/vitrina-lampy.luau`, тест `showcase_storeroom_needs_the_found_abilities`, сценарий `tests/scenarios/vitrina.txt` |
 
 Время чистого бега бота (без врагов и разговоров): Опушка 34 с, Чаща 38 с, Мастерская 42 с, Кузня 26 с.
 

@@ -341,15 +341,17 @@ impl Spawner<'_> {
                 e.insert(super::details::Lock { center, half });
             }
         }
-        if n.key || n.coin || n.heal > 0 {
+        if n.key || n.coin || n.heal > 0 || n.remember.is_some() {
             let (center, half) = super::props::touch_box(n);
             let (coin, heal) = (n.coin, n.heal);
+            let remember = n.remember.as_deref().map(std::sync::Arc::from);
             self.world.entity_mut(me).insert((
                 super::details::KeyItem {
                     center,
                     half,
                     coin,
                     heal,
+                    remember,
                 },
                 Dynamic,
             ));
@@ -485,6 +487,7 @@ impl Spawner<'_> {
                     layer,
                     controlled,
                     keys: 0,
+                    locked: p.locked.clone(),
                 },
                 Dynamic,
             ));

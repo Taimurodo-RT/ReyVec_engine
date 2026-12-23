@@ -37,7 +37,9 @@ mod data;
 pub mod graph;
 pub mod graph_more;
 mod params;
+pub mod progress;
 pub use params::{Declared, ParamDecl, ParamKind, ParamProblem, resolve as resolve_params};
+pub use progress::{Layer, Progress, SharedProgress, lock as lock_progress};
 mod scene;
 mod screen;
 pub use scene::{
@@ -339,6 +341,8 @@ pub struct Scripts {
     trace: bool,
     /// Срабатывания узлов, пока их не забрал редактор (Ил.3).
     hits: trace::Hits,
+    /// Память игры (Жн.1): `progress`, `run`, `profile`.
+    progress: SharedProgress,
 }
 
 /// Имена полей, которые движок пишет и читает каждый шаг у каждого предмета. Строка
@@ -477,6 +481,10 @@ impl Scripts {
         if let Err(e) = trace::install(&lua, &hits) {
             tracing::warn!("след узлов: {e}");
         }
+        let progress = SharedProgress::default();
+        if let Err(e) = progress::install(&lua, &progress) {
+            tracing::warn!("память игры для скриптов: {e}");
+        }
         Self {
             lua,
             files: Vec::new(),
@@ -499,7 +507,25 @@ impl Scripts {
             screen_shadow: None,
             trace: false,
             hits,
+            progress,
         }
+    }
+
+    /// Память игры (Жн.1): общая копия, её ведут скрипты и игра (сохранение, профиль).
+    pub fn progress(&self) -> &SharedProgress {
+        &self.progress
+    }
+
+    /// Даёт скриптам уже идущую память игры `host`: новый уровень помнит то же, что
+    /// прошлый.
+    pub fn share_progress(&mut self, host: SharedProgress) {
+        if std::sync::Arc::ptr_eq(&self.progress, &host) {
+            return;
+        }
+        if let Err(e) = progress::install(&self.lua, &host) {
+            tracing::warn!("память игры для скриптов: {e}");
+        }
+        self.progress = host;
     }
 
     /// Вид сцены для `scene.*` (9.10): движок кладёт в него предметы и забирает команды.

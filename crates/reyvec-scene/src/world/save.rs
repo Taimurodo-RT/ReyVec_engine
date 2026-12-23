@@ -111,6 +111,10 @@ pub struct SaveState {
     /// Сюжет (9.12б): его собственный текст сохранения.
     #[serde(default)]
     pub story: Option<String>,
+    /// Память игры и забега (Жн.1): текст [`reyvec_script::Progress::save`]. Профиль
+    /// игрока сюда не пишется — у него свой файл.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<String>,
     /// Водоёмы по порядку в файле сцены (10.11): байты `Water::save` шестнадцатеричной
     /// строкой.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -376,6 +380,10 @@ impl SceneWorld {
             .get_resource::<ScriptRes>()
             .and_then(|r| r.scripts.story().cloned())
             .and_then(|s| lock_story(&s).save().ok());
+        let progress = w.get_resource::<ScriptRes>().and_then(|r| {
+            let p = reyvec_script::lock_progress(r.scripts.progress());
+            (!p.game.is_empty() || !p.run.is_empty()).then(|| p.save())
+        });
         let water = w
             .resource::<WaterRes>()
             .list
@@ -403,6 +411,7 @@ impl SceneWorld {
             items,
             bodies,
             story,
+            progress,
             water,
             earth,
             space,
@@ -541,6 +550,15 @@ impl SceneWorld {
             lock_story(story)
                 .load(text)
                 .map_err(|e| format!("сюжет: {e}"))?;
+        }
+        // Память игры (Жн.1): тоже до изменений мира. Сохранение без неё — память пуста
+        // (флажок поставлен до первой записи); профиль не трогается.
+        if let Some(r) = w.get_resource::<ScriptRes>() {
+            let mut p = reyvec_script::lock_progress(r.scripts.progress());
+            match &s.progress {
+                Some(text) => p.load(text)?,
+                None => p.new_game(),
+            }
         }
 
         let mut q = w.query::<(&mut Player, &mut Placement, &SaveKey)>();

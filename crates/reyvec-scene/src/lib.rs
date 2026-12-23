@@ -448,6 +448,11 @@ pub struct NodeDesc {
     /// сердце.
     #[serde(default)]
     pub heal: u32,
+    /// Находка (Жн.3): герой касается — предмет прячется, а в памяти игры появляется
+    /// запись с этим именем (да). `remember: "ability.dash"` открывает рывок,
+    /// `"found.map"` — просто отметка для скриптов и условий.
+    #[serde(default)]
+    pub remember: Option<String>,
     /// Батут (Дм.8ц): герой, вставший на твёрдое предмета сверху, взлетает на столько
     /// единиц (0,3–5), нажат прыжок или нет.
     #[serde(default)]
@@ -1353,6 +1358,9 @@ pub struct PlayerDesc {
     /// Персонаж из листов кадров (Дм.1в): файл `*.rsprite` от папки сцены. С ним герой
     /// рисуется кадрами листов, а не фигурами (фигуры героя тогда лучше не писать).
     pub sprite: Option<String>,
+    /// Закрытые умения (Жн.3): `["dash", "double_jump"]` — их нет, пока в памяти игры
+    /// не появится `ability.<имя>` ([`abilities`]).
+    pub locked: Vec<String>,
 }
 
 impl Default for PlayerDesc {
@@ -1380,6 +1388,7 @@ impl Default for PlayerDesc {
             hp: 5,
             anim: None,
             sprite: None,
+            locked: Vec::new(),
         }
     }
 }
@@ -1413,6 +1422,7 @@ impl PlayerDesc {
         if self.air_jumps > 5 {
             return Err(format!("air_jumps {} — нужно от 0 до 5", self.air_jumps));
         }
+        abilities::check(&self.locked)?;
         if !(1..=100).contains(&self.hp) {
             return Err(format!("hp {} — нужно от 1 до 100", self.hp));
         }
@@ -1516,6 +1526,7 @@ impl NodeDesc {
             key: false,
             coin: false,
             heal: 0,
+            remember: None,
             spring: None,
             parallax: None,
             crumble: None,
@@ -1673,6 +1684,14 @@ impl NodeDesc {
         }
         if self.heal > 0 && (self.key || self.coin || self.door.is_some()) {
             return Err("heal — без key, coin и door у того же предмета".into());
+        }
+        if let Some(r) = &self.remember {
+            if r.trim().is_empty() {
+                return Err("remember — пустое имя записи".into());
+            }
+            if self.key || self.coin || self.heal > 0 {
+                return Err("remember — без key, coin и heal у того же предмета".into());
+            }
         }
         if let Some(h) = self.spring {
             if !(h.is_finite() && (0.3..=5.0).contains(&h)) {
@@ -3428,6 +3447,7 @@ impl SceneWatcher {
     }
 }
 
+pub mod abilities;
 mod assets;
 pub mod bridge;
 

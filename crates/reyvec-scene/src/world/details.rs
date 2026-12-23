@@ -24,7 +24,7 @@ const SHAKE: f64 = 0.012;
 const SHAKE_RATE: f64 = 70.0;
 
 /// Ключ, который герой подбирает касанием: прямоугольник касания в координатах предмета.
-#[derive(Component, Clone, Copy, Debug)]
+#[derive(Component, Clone, Debug)]
 pub(super) struct KeyItem {
     pub(super) center: [f64; 2],
     pub(super) half: [f64; 2],
@@ -32,6 +32,8 @@ pub(super) struct KeyItem {
     pub(super) coin: bool,
     /// Сердце (Дм.8у): сколько здоровья прибавляет; 0 — не сердце.
     pub(super) heal: u32,
+    /// Находка (Жн.3): какую запись поставить в памяти игры.
+    pub(super) remember: Option<std::sync::Arc<str>>,
 }
 
 /// Замок двери: открыть может только герой с ключом.
@@ -99,6 +101,7 @@ pub(super) fn keys_and_locks(
     mut players: Query<&mut Player>,
     keys: Keys,
     mut locks: Locks,
+    scripts: Res<ScriptRes>,
 ) {
     let step = events.step;
     for (e, k, g) in &keys {
@@ -136,7 +139,15 @@ pub(super) fn keys_and_locks(
                 events.list.push_back((step, GameEvent::Pickup { at }));
                 continue;
             }
-            p.keys += 1;
+            if let Some(name) = &k.remember {
+                reyvec_script::lock_progress(scripts.scripts.progress()).set(
+                    reyvec_script::Layer::Game,
+                    name,
+                    reyvec_script::Value::Bool(true),
+                );
+            } else {
+                p.keys += 1;
+            }
             // Звон и блёстки, но не монета (`Pickup` считается в монеты).
             events.list.push_back((
                 step,

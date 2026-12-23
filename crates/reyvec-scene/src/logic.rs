@@ -108,6 +108,8 @@ struct Shared {
     /// положенных в набор фигур идут обратно.
     mail: Mutex<crate::ShapeMail>,
     delivered: Mutex<Vec<(u64, reyvec_vector::ShapeId)>>,
+    /// Память игры (Жн.1): одна на все миры этого потока, каждый новый берёт её.
+    progress: reyvec_script::SharedProgress,
 }
 
 /// Поток логики сцены.
@@ -145,6 +147,7 @@ impl SceneLogic {
             debug_view: Mutex::new(None),
             mail: Mutex::new(crate::ShapeMail::default()),
             delivered: Mutex::new(Vec::new()),
+            progress: world.progress(),
         });
         let (tx, rx) = channel();
         let (reply_tx, reply_rx) = channel();
@@ -423,6 +426,11 @@ impl SceneLogic {
         self.shared.input.age_ms(stamp)
     }
 
+    /// Память игры (Жн.1): программа пишет и читает профиль игрока.
+    pub fn progress(&self) -> &reyvec_script::SharedProgress {
+        &self.shared.progress
+    }
+
     /// Сюжет текущего мира (папка `story/` проекта), если он есть: окно диалога и журнал
     /// игры читают его, ответы игрока пишут в [`reyvec_script::StoryHost::answer`].
     pub fn story(&self) -> Option<reyvec_script::SharedStory> {
@@ -536,6 +544,7 @@ fn run(
                     }
                     let old = world.take_all_shape_mail();
                     shared.mail.lock().expect("почта фигур").append(old);
+                    new.keep_progress_from(&world);
                     new.keep_story_from(&world);
                     *shared.story.lock().expect("сюжет") = new.story();
                     world = *new;
@@ -577,6 +586,8 @@ fn run(
                     changed = true;
                 }
                 Command::RestartStory(chapter) => {
+                    // Новая игра (Жн.1): память игры и забега с нуля, профиль остаётся.
+                    reyvec_script::lock_progress(&world.progress()).new_game();
                     if let Some(story) = world.story() {
                         let mut h = reyvec_script::lock_story(&story);
                         if let Err(e) = h.restart(chapter.as_deref()) {
@@ -594,6 +605,15 @@ fn run(
                 Command::LoadGame(mut new, save, reply) => {
                     match levels.restore(&save, &mut new) {
                         Ok(notes) => {
+                            // Память игры из сохранения — в общую память (профиль остаётся).
+                            let loaded = reyvec_script::lock_progress(&new.progress()).saved();
+                            {
+                                let host = world.progress();
+                                let mut p = reyvec_script::lock_progress(&host);
+                                p.game = loaded.game;
+                                p.run = loaded.run;
+                            }
+                            new.keep_progress_from(&world);
                             let old = world.take_all_shape_mail();
                             shared.mail.lock().expect("почта фигур").append(old);
                             *shared.story.lock().expect("сюжет") = new.story();
