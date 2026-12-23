@@ -1330,6 +1330,26 @@ pub struct SpotDesc {
     /// Предмет остаётся на месте, когда из него взяли `item` (сундук, полка). Без этого
     /// взятый предмет пропадает, как поднятый с пола.
     pub stays: bool,
+    /// «Использовать на» (Жн.6): какие предметы из руки здесь подходят. Есть список —
+    /// сигнал `Used` бывает только от подходящего предмета, без предмета в руке видно
+    /// `look` («Заперто»), с неподходящим — `wrong`.
+    pub uses: Vec<UseDesc>,
+    /// Что сказать, когда в руке не тот предмет. Пусто — «Это здесь не пригодится».
+    pub wrong: String,
+}
+
+/// Сочетание «предмет + место» (Жн.6).
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct UseDesc {
+    /// Имя строки таблицы `predmety`.
+    pub item: String,
+    /// Что сказать после действия: «Ключ подошёл».
+    pub say: String,
+    /// Предмет тратится: у игрока его на один меньше.
+    pub spend: bool,
+    /// Запись памяти игры, которая станет «да»: для преград (`flag("...")`) и скриптов.
+    pub flag: String,
 }
 
 /// Невидимый твёрдый прямоугольник с серединой `at` и размером `size`.
@@ -3567,6 +3587,8 @@ pub use game3d::Game3d;
 pub use level_game::Game;
 pub use loader::{LoadJob, LoadResult, Loaded, Loader};
 pub use logic::{STEP, SceneLogic, TIME_SCALE};
+/// Предметы проекта (Жн.2): вид строки и имена записей памяти, для окна «Вещи».
+pub use reyvec_data::items as reyvec_data_items;
 /// Игровые системы (этап 6): ввод и контроллер персонажа.
 pub use reyvec_game as game;
 /// Сюжет (Сю.7): общий сюжет мира, реплика на экране и ответы игрока.
@@ -3594,3 +3616,11 @@ mod tests_logic;
 mod tests_phys;
 #[cfg(test)]
 mod tests_saves;
+
+/// Предметы проекта (Жн.2, таблица `predmety`) для сцены в папке `scene_dir`: та же
+/// папка `data/`, которую найдёт мир. Нет таблицы — пусто. Для окна «Вещи» (Жн.6).
+pub fn project_items(scene_dir: &std::path::Path) -> Vec<reyvec_data::items::Item> {
+    world::find_data_dir(scene_dir)
+        .map(|d| reyvec_data::items::items(&reyvec_data::Data::load_dir(&d).0))
+        .unwrap_or_default()
+}

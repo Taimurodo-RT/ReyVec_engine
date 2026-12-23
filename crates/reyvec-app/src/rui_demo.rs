@@ -333,6 +333,36 @@ pub(crate) struct LevelData {
     pub total: GameTotal,
     /// Подсказка таблички, у которой стоит герой (Дм.8с, `game.hint.*`), с клавишами.
     pub hint: Option<String>,
+    /// Вещи игрока (Жн.6, `game.items.*`): предметы таблицы `predmety`, которые у него есть.
+    pub items: Vec<Thing>,
+}
+
+/// Вещь игрока (Жн.6): предмет из таблицы, сколько их и в руке ли он.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Thing {
+    pub id: String,
+    pub name: String,
+    pub about: String,
+    pub icon: String,
+    pub count: u32,
+    pub held: bool,
+}
+
+/// Вещи в экраны (Жн.6): `game.items` — сколько, `game.items.N.id`, `.name`, `.about`,
+/// `.icon`, `.count`, `.held`; `game.hand.shown` и `game.hand.name` — что в руке.
+fn show_things(s: &mut UiScreen, items: &[Thing]) {
+    s.set_count("game.items", items.len());
+    for (i, t) in items.iter().enumerate() {
+        s.set_text(&format!("game.items.{i}.id"), &t.id);
+        s.set_text(&format!("game.items.{i}.name"), &t.name);
+        s.set_text(&format!("game.items.{i}.about"), &t.about);
+        s.set_text(&format!("game.items.{i}.icon"), &t.icon);
+        s.set_number(&format!("game.items.{i}.count"), f64::from(t.count));
+        s.set_flag(&format!("game.items.{i}.held"), t.held);
+    }
+    let hand = items.iter().find(|t| t.held);
+    s.set_flag("game.hand.shown", hand.is_some());
+    s.set_text("game.hand.name", hand.map_or("", |t| t.name.as_str()));
 }
 
 /// Итог игры (Дм.8х): монеты [взято, всего] и время пройденных уровней. В сохранение
@@ -864,6 +894,8 @@ pub(crate) enum Request {
     StartChapter(String),
     /// Плитка «Витрины» (Жн): новая игра с этой сцены проекта (путь от его папки).
     StartScene(String),
+    /// `hold("klyuch")` (Жн.6): взять вещь в руку, ещё раз — убрать.
+    Hold(String),
     /// `game.spend(n)` из скрипта экрана (ЛЭ.3): потратить монеты героя.
     Spend(u32),
     /// Звук экрана (Вз.6): нажатие блока с `.sound(…)` или вход в состояние со звуком.
@@ -880,7 +912,7 @@ pub(crate) enum Request {
 }
 
 /// Экраны файла `ui/pause.rui`: их понимает [`crate::game_ui::GameUi`].
-const PAUSE_SCREENS: &[&str] = &["Pause", "Controls", "SaveGame", "LoadGame"];
+const PAUSE_SCREENS: &[&str] = &["Pause", "Controls", "SaveGame", "LoadGame", "Things"];
 
 /// Действия героя в `ui/pause.rui`: `bind(jump)`, данные `settings.controls.jump`.
 fn action_id(a: Action) -> &'static str {
@@ -904,7 +936,7 @@ const OPTION_IDS: &[&str] = &["aim", "camera"];
 /// Свои действия кнопок меню паузы и подсказка, как их писать.
 const PAUSE_ACTIONS: &str = "bind(jump), add_key(jump), next_option(aim), reset_controls(), \
                              save_story(), load_story(), save_slot(1), load_slot(1), main_menu(), \
-                             close(), quit()";
+                             hold(вещь), close(), quit()";
 
 pub(crate) struct RuiDemo {
     dir: PathBuf,
@@ -1208,6 +1240,11 @@ impl RuiDemo {
             }
             // Новая игра с другой сцены проекта (плитки «Витрины», Жн): путь от папки
             // проекта, только вниз по папкам.
+            "hold" => {
+                if let Some(Value::Text(id)) = args.first() {
+                    self.requests.push(Request::Hold(id.clone()));
+                }
+            }
             "start_scene" => {
                 let Some(Value::Text(path)) = args.first() else {
                     return true;
@@ -2032,6 +2069,14 @@ impl RuiDemo {
                     self.cycle_theme();
                     continue;
                 }
+                // Вещь в руку (Жн.6), экран «Вещи».
+                "hold" => {
+                    let id = a.args.first().map(|v| script_text(&to_script(v)));
+                    if let Some(id) = id.filter(|t| !t.is_empty()) {
+                        self.requests.push(Request::Hold(id));
+                    }
+                    continue;
+                }
                 "bind" | "add_key" => {
                     let Some(action) = Action::ALL.into_iter().find(|x| action_id(*x) == arg)
                     else {
@@ -2549,6 +2594,10 @@ impl RuiDemo {
             s.set_number("game.boss.hp_max", f64::from(boss.hp_max.max(1)));
             s.set_flag("game.travel", self.curtain);
             show_plates(s, &self.plates);
+            show_things(s, &self.level.items);
+        }
+        if let Some(s) = self.pause.host.as_mut().map(ScreenHost::ui_mut) {
+            show_things(s, &self.level.items);
         }
         let story_on = match self.talk.take() {
             Some(slots) => {
@@ -4356,6 +4405,7 @@ mod tests {
             finished: false,
             boss: None,
             hint: None,
+            items: Vec::new(),
             time: 65.4,
             total: GameTotal::default(),
         });
@@ -4502,6 +4552,69 @@ mod tests {
             .filter(|q| matches!(q.kind, reyvec_ui::QuadKind::Image { .. }))
             .count();
         assert!(icons >= 3, "значки кнопок паузы: {icons}");
+    }
+
+    /// Вещи игрока (Жн.6): в паузе демо кнопка «Вещи», только когда что-то есть; на
+    /// экране «Вещи» кнопка на каждую, щелчок — `Request::Hold`, видно, что в руке.
+    #[test]
+    fn demo_pause_shows_things_and_holds_one() {
+        let mut demo = RuiDemo::new();
+        demo.set_project(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../games/demo"));
+        demo.pause_open = true;
+        let names = |demo: &mut RuiDemo| -> Vec<String> {
+            pause_buttons(demo).into_iter().map(|b| b.0).collect()
+        };
+        let mut p = pause_data();
+        for _ in 0..3 {
+            demo.frame([1920.0, 1080.0], None, sound_now(), Some(&p));
+        }
+        assert!(
+            !names(&mut demo).contains(&"Вещи".to_owned()),
+            "вещей нет — кнопки нет"
+        );
+        let level = LevelData {
+            items: vec![
+                Thing {
+                    id: "pero".into(),
+                    name: "Перо".into(),
+                    count: 1,
+                    ..Thing::default()
+                },
+                Thing {
+                    id: "klyuch".into(),
+                    name: "Ключ".into(),
+                    count: 2,
+                    held: true,
+                    ..Thing::default()
+                },
+            ],
+            ..LevelData::default()
+        };
+        demo.set_level(level);
+        demo.frame([1920.0, 1080.0], None, sound_now(), Some(&p));
+        assert!(names(&mut demo).contains(&"Вещи".to_owned()));
+        p.screen = "Things";
+        for _ in 0..3 {
+            demo.frame([1920.0, 1080.0], None, sound_now(), Some(&p));
+        }
+        let s = demo.pause.host.as_mut().map(ScreenHost::ui_mut).unwrap();
+        assert_eq!(s.current(), "Things");
+        assert!(s.problem().is_none(), "{:?}", s.problem());
+        let buttons = names(&mut demo);
+        assert!(buttons.contains(&"Перо × 1".to_owned()), "{buttons:?}");
+        assert!(buttons.contains(&"Ключ × 2".to_owned()), "{buttons:?}");
+        demo.take_requests();
+        demo.pause_key(MenuAction::Down);
+        demo.pause_key(MenuAction::Select);
+        assert!(
+            demo.take_requests().contains(&Request::Hold("pero".into())),
+            "первая кнопка — перо в руку"
+        );
+        let s = demo.pause.host.as_ref().map(ScreenHost::ui).unwrap();
+        assert!(
+            matches!(s.data().get("game.hand.name"), Some(Value::Text(t)) if t == "Ключ"),
+            "что в руке"
+        );
     }
 
     /// Разговор демо (Дм.5): свой экран у проекта, с портретом говорящего; ответы
@@ -4765,6 +4878,7 @@ mod tests {
             }),
             time: 65.0,
             hint: Some("Прыжок — пробел".into()),
+            items: Vec::new(),
             ..LevelData::default()
         });
         demo.bag = vec![("меч".into(), 1), ("хлеб".into(), 3)];

@@ -119,6 +119,21 @@ impl Progress {
         self.layer_mut(layer).insert(name.to_owned(), value);
     }
 
+    /// Стереть запись (как `set(имя, nil)` в скрипте).
+    pub fn remove(&mut self, layer: Layer, name: &str) {
+        self.layer_mut(layer).remove(name);
+    }
+
+    /// Число записи памяти игры: нет записи или не число — 0, «да» — 1.
+    pub fn number(&self, name: &str) -> f64 {
+        match self.game.get(name) {
+            Some(Value::Int(n)) => *n as f64,
+            Some(Value::Float(n)) => *n,
+            Some(Value::Bool(true)) => 1.0,
+            _ => 0.0,
+        }
+    }
+
     /// Прибавить к числу (нет записи — от нуля). Не число — ошибка словами.
     pub fn add(&mut self, layer: Layer, name: &str, by: f64) -> Result<Value, String> {
         let now = match self.layer(layer).get(name) {

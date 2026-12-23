@@ -4503,14 +4503,22 @@ fn showcase_storeroom_needs_the_found_abilities() {
     assert!(!shelf(false), "кристалл взят без прыжка в воздухе");
     assert!(shelf(true), "прыжком в воздухе на уступ не попасть");
 
-    // Решётка у двери (Жн.4): без ключа герой на уступе упирается в неё, с ключом — нет.
+    // Решётка у двери (Жн.4, Жн.6): герой на уступе упирается в неё; ключ в руке и
+    // клавиша «взять» у решётки — решётки нет.
     let gate = |key: bool| {
         let mut w = open("kladovaya-1.rscene", &[]);
         if key {
-            reyvec_script::lock_progress(&w.progress()).set(
+            let memory = w.progress();
+            let mut m = reyvec_script::lock_progress(&memory);
+            m.set(
                 reyvec_script::Layer::Game,
                 "item.klyuch_sklad",
                 reyvec_script::Value::Int(1),
+            );
+            m.set(
+                reyvec_script::Layer::Game,
+                "hand",
+                reyvec_script::Value::Text("klyuch_sklad".into()),
             );
         }
         let hero = w.find("герой").unwrap();
@@ -4519,6 +4527,10 @@ fn showcase_storeroom_needs_the_found_abilities() {
             .unwrap()
             .body = reyvec_game::Body::new([2.2, 0.25]);
         let t = steps(&mut w, 0, 20);
+        w.set_input(InputFrame::new(&[Action::Right], &[]));
+        let t = steps(&mut w, t, 40);
+        w.set_input(InputFrame::new(&[Action::Right], &[Action::Grab]));
+        let t = steps(&mut w, t, 1);
         w.set_input(InputFrame::new(&[Action::Right], &[]));
         steps(&mut w, t, 40);
         let bars = w.find("решётка").unwrap();
@@ -4750,4 +4762,87 @@ fn spot_shows_a_prompt_and_acts_by_the_take_key() {
     ))
     .expect_err("Used без spot — ошибка");
     assert!(e.to_string().contains("spot"), "{e}");
+}
+
+/// Жн.6: «использовать на» — место с `uses` действует только от подходящего предмета в
+/// руке: без него `look`, с чужим — `wrong`, с нужным — `say`, отметка и трата.
+#[test]
+fn spot_uses_only_the_right_item_from_the_hand() {
+    use reyvec_game::{Action, InputFrame};
+    use reyvec_script::{Layer, Value};
+    let dir = std::env::temp_dir().join(format!("reyvec-uses-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("data")).unwrap();
+    std::fs::write(
+        dir.join("data/predmety.rtable"),
+        r#"(format: "reyvec-table", version: 1, title: "Предметы",
+    columns: [(id: "name", title: "Название", kind: Text, required: true)],
+    rows: [
+        (id: "klyuch", values: {"name": "Ключ"}),
+        (id: "yabloko", values: {"name": "Яблоко"}),
+    ],
+)"#,
+    )
+    .unwrap();
+    let text = minimal(
+        r##"nodes: [
+    (name: "пол", solids: [(at: (0.0, -0.9), size: (6.0, 0.2))]),
+    (name: "герой", at: (0.0, -0.7), player: (size: (0.1, 0.2)),
+        shapes: [Rect(at: (0.0, 0.0), size: (0.1, 0.2), color: "#fff")]),
+    (name: "замок", at: (0.1, -0.7), touch: (0.4, 0.4),
+        spot: (verb: "открыть", look: "Заперто", wrong: "Не подходит",
+            uses: [(item: "klyuch", say: "Открыто", spend: true, flag: "zamok")]),
+        shapes: [Rect(at: (0.0, 0.0), size: (0.2, 0.15), color: "#888")]),
+    (name: "дверца", at: (1.5, -0.5), barrier: "flag(\"zamok\")",
+        solids: [(at: (0.0, 0.0), size: (0.1, 0.6))],
+        shapes: [Rect(at: (0.0, 0.0), size: (0.1, 0.6), color: "#666")]),
+]"##,
+    );
+    let file = SceneFile::parse_in(&text, Some(&dir)).unwrap();
+    let mut w = SceneWorld::new(&file, &mut library(), &mut ShapeCache::new()).unwrap();
+    let press = |w: &mut SceneWorld, t: usize| {
+        w.set_input(InputFrame::new(&[], &[Action::Grab]));
+        let t = steps(w, t, 1);
+        w.set_input(InputFrame::new(&[], &[]));
+        steps(w, t, 3)
+    };
+    let memory = w.progress();
+    let set =
+        |name: &str, v: Value| reyvec_script::lock_progress(&memory).set(Layer::Game, name, v);
+    let t = steps(&mut w, 0, 5);
+    let t = press(&mut w, t);
+    assert_eq!(
+        w.snapshot().hint.as_deref(),
+        Some("Заперто"),
+        "в руке пусто"
+    );
+    set("item.yabloko", Value::Int(1));
+    set("item.klyuch", Value::Int(1));
+    set("hand", Value::Text("yabloko".into()));
+    let t = press(&mut w, t);
+    assert_eq!(w.snapshot().hint.as_deref(), Some("Не подходит"));
+    set("hand", Value::Text("klyuch".into()));
+    let t = press(&mut w, t);
+    assert_eq!(w.snapshot().hint.as_deref(), Some("Открыто"));
+    {
+        let m = reyvec_script::lock_progress(&memory);
+        assert_eq!(m.game.get("item.klyuch"), None, "ключ потрачен");
+        assert_eq!(m.game.get("hand"), None, "рука пуста");
+        assert_eq!(m.game["zamok"], Value::Bool(true));
+    }
+    steps(&mut w, t, 15);
+    let e = w.find("дверца").unwrap();
+    assert!(
+        w.world_mut().get::<crate::world::Hidden>(e).is_some(),
+        "дверца пропала"
+    );
+    // Предмет из uses, которого нет в таблице, — ошибка файла.
+    let bad = text.replace("item: \"klyuch\"", "item: \"klyuch2\"");
+    let file = SceneFile::parse_in(&bad, Some(&dir)).unwrap();
+    let e = SceneWorld::new(&file, &mut library(), &mut ShapeCache::new())
+        .err()
+        .map(|e| e.to_string())
+        .unwrap();
+    assert!(e.contains("klyuch2"), "{e}");
+    let _ = std::fs::remove_dir_all(&dir);
 }

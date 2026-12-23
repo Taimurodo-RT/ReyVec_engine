@@ -347,7 +347,8 @@ impl Spawner<'_> {
                 e.insert(super::details::Lock { center, half });
             }
         }
-        if let Some(id) = &n.item {
+        let used = n.spot.iter().flat_map(|s| s.uses.iter().map(|u| &u.item));
+        for id in n.item.iter().chain(used) {
             let items = self.world.resource::<super::live::Items>();
             if !items.0.contains_key(id) {
                 let mut known: Vec<&str> = items.0.keys().map(String::as_str).collect();
