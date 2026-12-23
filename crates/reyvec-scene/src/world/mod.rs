@@ -427,7 +427,11 @@ impl SceneWorld {
         let old = reyvec_script::lock_story(&old);
         let mut new = reyvec_script::lock_story(&new);
         match old.save().and_then(|text| new.story.restore(&text)) {
-            Ok(state) => new.state = state,
+            Ok(mut state) => {
+                // Разговор переходит целиком ниже, а не местом из сохранения.
+                state.talk = None;
+                new.state = state;
+            }
             Err(e) => tracing::warn!("сюжет при смене мира: {e}"),
         }
         if old.busy() {

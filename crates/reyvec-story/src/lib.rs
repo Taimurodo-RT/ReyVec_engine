@@ -46,7 +46,7 @@ pub use format::{
     Actor, Character, Dialog, LineSettings, Location, Node, Quest, SceneEvent, Shot, Spot, Value,
     VarsFile, View,
 };
-pub use play::{Generated, Shown, ShownChoice, Step, Talk};
+pub use play::{Generated, Resume, Shown, ShownChoice, Step, Talk};
 pub use quest::{QuestState, Status};
 
 /// Пример сюжета «кузнец и руда» (папка `story/` в корне репозитория), для тестов.
@@ -160,6 +160,10 @@ pub struct State {
     pub endings: BTreeSet<String>,
     /// Какие реплики игрок уже видел (МС.6): ключи реплик, для «пропустить прочитанное».
     pub read: BTreeSet<String>,
+    /// Разговор, на реплике которого сохранились (Нв.3б): после загрузки он идёт с неё.
+    /// Есть только в тексте сохранения, в игре — `None`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub talk: Option<Resume>,
 }
 
 impl Story {
@@ -357,6 +361,11 @@ impl Story {
         state.talked = saved.talked;
         state.endings = saved.endings;
         state.read = saved.read;
+        state.talk = saved.talk.filter(|r| {
+            self.dialogs
+                .get(&r.dialog)
+                .is_some_and(|d| d.node(&r.node).is_some())
+        });
         // Память — только тех, кто ещё есть в сюжете.
         for (npc, m) in saved.memory {
             if self.characters.contains_key(&npc) {

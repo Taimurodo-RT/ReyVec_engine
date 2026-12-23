@@ -234,16 +234,32 @@ impl StoryHost {
         true
     }
 
-    /// Сохранение сюжета (RON). Идущий разговор не сохраняется: после загрузки его
-    /// можно начать заново.
+    /// Сохранение сюжета (RON). Разговор с репликой на экране сохраняется местом
+    /// ([`reyvec_story::Resume`], Нв.3б); пауза, живой разговор и шаги между репликами — нет.
     pub fn save(&self) -> Result<String, String> {
-        self.story.save(&self.state)
+        let talk = match (&self.talk, &self.screen) {
+            (Some(t), Some(Screen::Line(_))) if self.live.is_none() => t.resume(),
+            _ => None,
+        };
+        if talk.is_none() {
+            return self.story.save(&self.state);
+        }
+        let mut state = self.state.clone();
+        state.talk = talk;
+        self.story.save(&state)
     }
 
-    /// Загрузить сохранение: разговор обрывается, состояние — из текста.
+    /// Загрузить сохранение: идущий разговор обрывается, состояние — из текста. Если
+    /// сохранились на реплике (Нв.3б), разговор начинается снова с неё.
     pub fn load(&mut self, text: &str) -> Result<(), String> {
         self.state = self.story.restore(text)?;
         self.stop();
+        if let Some(r) = self.state.talk.take() {
+            match self.story.resume(&r) {
+                Ok(t) => self.talk = Some(t),
+                Err(e) => keep(&mut self.problems, format!("сохранение: {e}")),
+            }
+        }
         Ok(())
     }
 
@@ -1003,6 +1019,38 @@ mod tests {
         assert_eq!(line(&h).0, "Чего надо, чужак? Я кузнец, если что.");
         assert!(!h.step_back());
         assert_ne!(mech(&h), reyvec_story::Status::Active, "выбор отменён");
+    }
+
+    /// Нв.3б: сохранились на выборе — после загрузки тот же выбор на экране.
+    #[test]
+    fn a_save_in_the_middle_of_a_talk_comes_back_to_the_same_line() {
+        let (_s, host) = scripts();
+        let mut h = lock(&host);
+        assert!(h.talk("kuznec.privet").unwrap());
+        h.advance(0.016);
+        h.answer = Some(Answer::Next);
+        h.advance(0.016);
+        assert_eq!(line(&h), ("Что тебе нужно?".to_owned(), 2));
+        let saved = h.save().unwrap();
+        assert!(saved.contains("talk:"), "{saved}");
+
+        let (story, _) = Story::from_texts(reyvec_story::EXAMPLE);
+        let mut other = StoryHost::new(story);
+        other.load(&saved).unwrap();
+        assert!(other.busy() && other.state.talk.is_none());
+        other.advance(0.016);
+        assert_eq!(line(&other), ("Что тебе нужно?".to_owned(), 2));
+        assert!(line_read(&other), "реплика уже прочитана");
+        other.answer = Some(Answer::Choose(0));
+        other.advance(0.016);
+        assert!(line(&other).0.starts_with("Меч?"));
+        // Без разговора сохранение прежнее.
+        other.stop();
+        assert!(!other.save().unwrap().contains("talk:"));
+    }
+
+    fn line_read(h: &StoryHost) -> bool {
+        matches!(&h.screen, Some(Screen::Line(s)) if s.read)
     }
 
     /// Карточка «Скрипт» зовёт функцию из файла скрипта, «Подождать» держит паузу.
