@@ -44,6 +44,31 @@ game.saves[].number: число     // номер ячейки с 1
 game.saves[].picture: текст    // картинка кадра (полный путь, пусто — нет)
 game.saves[].text: текст       // реплика или уровень
 game.saves[].when: текст       // когда сохранились
+game.extras.on: да/нет         // у игры есть новелла: «Дополнительно» (Нв.5)
+game.extras.pictures: список   // фоны карточек «Сцена» (галерея)
+game.extras.pictures[].name: текст     // имя файла без папки
+game.extras.pictures[].open: да/нет    // игрок видел её в какой-нибудь игре
+game.extras.pictures[].number: число   // номер с 1
+game.extras.pictures[].picture: текст  // полный путь (пусто — закрыта)
+game.extras.endings: список    // концовки истории
+game.extras.endings[].name: текст
+game.extras.endings[].open: да/нет
+game.extras.endings[].number: число
+game.extras.endings[].picture: текст
+game.extras.chapters: список   // главы: диалоги с карточкой «Сцена»
+game.extras.chapters[].name: текст
+game.extras.chapters[].open: да/нет
+game.extras.chapters[].number: число
+game.extras.chapters[].picture: текст
+game.extras.music: список      // музыка карточек «Сцена»
+game.extras.music[].name: текст
+game.extras.music[].open: да/нет
+game.extras.music[].number: число
+game.extras.music[].picture: текст
+game.extras.music[].playing: да/нет    // этот трек играет
+game.extras.playing: да/нет    // комната музыки что-то играет
+game.extras.endings_open: число        // сколько концовок открыто
+game.extras.view: текст        // картинка галереи на весь экран (пусто — нет)
 game.finished: да/нет          // игра пройдена
 game.travel: да/нет            // идёт переход между уровнями (занавес)
 game.menu: да/нет              // пауза открыта из главного меню

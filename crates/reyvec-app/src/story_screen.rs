@@ -24,6 +24,10 @@ const AUTO_PER_LETTER: Duration = Duration::from_millis(45);
 #[derive(Default)]
 pub(crate) struct StoryScreen {
     stage: Stage,
+    /// Что игрок открыл за все игры (Нв.5): фоны, музыка, концовки, главы.
+    unlocked: reyvec_story::extras::Unlocked,
+    /// С прошлого [`Self::take_unlocked`] открылось новое.
+    unlocked_new: bool,
     /// Что сюжет показывал в прошлый раз: по смене видно новую реплику.
     last: Option<Screen>,
     /// Игрок уже ответил на то, что на экране; сюжет ответ ещё не забрал.
@@ -152,6 +156,20 @@ impl StoryScreen {
         self.auto_base.unwrap_or(AUTO_BASE)
     }
 
+    /// Открытое прошлых игр (Нв.5) из файла.
+    pub(crate) fn set_unlocked(&mut self, u: reyvec_story::extras::Unlocked) {
+        self.unlocked = u;
+    }
+
+    /// Открылось новое — что открыто теперь (записать в файл).
+    pub(crate) fn take_unlocked(&mut self) -> Option<reyvec_story::extras::Unlocked> {
+        std::mem::take(&mut self.unlocked_new).then(|| self.unlocked.clone())
+    }
+
+    pub(crate) fn unlocked(&self) -> &reyvec_story::extras::Unlocked {
+        &self.unlocked
+    }
+
     /// Игра говорит, звучит ли ещё голос реплики (Зв.5): «Авто» его дослушивает.
     pub(crate) fn set_voice_playing(&mut self, on: bool) {
         self.voice_on = on;
@@ -184,6 +202,7 @@ impl StoryScreen {
         self.stage
             .set_project(h.story.dir.as_deref().and_then(std::path::Path::parent));
         let shot = h.talk.as_ref().and_then(|t| t.shot.as_ref());
+        self.unlocked_new |= self.unlocked.take(&h.state, shot);
         if self.stage.shot() != shot {
             self.stage.set_shot(shot);
         }

@@ -23,6 +23,7 @@ pub mod chapter;
 pub mod check;
 pub mod cond;
 pub mod endings;
+pub mod extras;
 pub mod format;
 pub mod life;
 pub mod memory;

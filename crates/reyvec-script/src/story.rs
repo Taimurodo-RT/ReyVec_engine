@@ -263,6 +263,22 @@ impl StoryHost {
         Ok(())
     }
 
+    /// Новая игра (Нв.5): сюжет с начала — переменные, задания, память персонажей.
+    /// Что игрок прочитал и выбирал и язык остаются: это память игрока. С `chapter` сразу
+    /// начинается этот диалог («Выбор главы»).
+    pub fn restart(&mut self, chapter: Option<&str>) -> Result<(), String> {
+        self.stop();
+        let mut state = self.story.new_state();
+        state.read = std::mem::take(&mut self.state.read);
+        state.chosen = std::mem::take(&mut self.state.chosen);
+        state.lang = std::mem::take(&mut self.state.lang);
+        self.state = state;
+        match chapter {
+            Some(d) => self.talk(d).map(|_| ()),
+            None => Ok(()),
+        }
+    }
+
     /// Оборвать разговор (загрузка, смена сцены).
     pub fn stop(&mut self) {
         self.live = None;
@@ -981,6 +997,29 @@ mod tests {
         assert_eq!(other.state, h.state);
         assert!(other.state.talked.contains("kuznec.privet"));
         assert!(other.load("(vars: 5)").is_err());
+    }
+
+    /// Нв.5: новая игра — сюжет с начала, прочитанное остаётся; с главой — она идёт.
+    #[test]
+    fn restart_begins_the_story_again_and_can_open_a_chapter() {
+        let (_s, host) = scripts();
+        let mut h = lock(&host);
+        assert!(h.talk("kuznec.privet").unwrap());
+        h.advance(0.016);
+        h.answer = Some(Answer::Next);
+        h.advance(0.016);
+        h.answer = Some(Answer::Choose(0));
+        h.advance(0.016);
+        let (read, chosen) = (h.state.read.clone(), h.state.chosen.clone());
+        assert!(!chosen.is_empty());
+        h.restart(None).unwrap();
+        assert!(!h.busy());
+        assert_eq!(h.state.chosen, chosen, "что выбирал, игрок помнит");
+        assert_eq!(h.state.read, read, "прочитанное помнит игрок");
+        assert!(h.state.talked.is_empty());
+        h.restart(Some("kuznec.privet")).unwrap();
+        assert!(h.busy());
+        assert!(h.restart(Some("netu")).is_err());
     }
 
     /// Откат (Нв.3): прошлая реплика снова на экране, выбор и его задание отменены,

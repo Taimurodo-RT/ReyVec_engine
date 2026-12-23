@@ -79,6 +79,14 @@ pub(crate) fn read_all(dir: &Path) -> Vec<SlotInfo> {
 
 /// Строка и картинка ячейки рядом с её сохранением. Картинки нет — прежняя убирается,
 /// чтобы ячейка не показывала чужой кадр.
+/// Записать текстовый файл, создав папку.
+pub(crate) fn write_text(path: &Path, text: &str) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(path, text)
+}
+
 pub(crate) fn write_extras(dir: &Path, n: usize, text: &str, thumb: Option<&[u8]>) {
     if let Err(e) = std::fs::create_dir_all(dir) {
         tracing::warn!("ячейка {n}: {e}");
