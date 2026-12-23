@@ -36,6 +36,8 @@ pub(super) struct KeyItem {
     pub(super) remember: Option<std::sync::Arc<str>>,
     /// Предмет таблицы `predmety` (Жн.2).
     pub(super) item: Option<std::sync::Arc<str>>,
+    /// Берётся только действием «Места» (Жн.5), не касанием.
+    pub(super) by_hand: bool,
 }
 
 /// Замок двери: открыть может только герой с ключом.
@@ -82,7 +84,12 @@ impl Crumble {
 type Keys<'w, 's> = Query<
     'w,
     's,
-    (Entity, &'static KeyItem, &'static GlobalPlacement),
+    (
+        Entity,
+        &'static KeyItem,
+        &'static GlobalPlacement,
+        Option<&'static signals::Spot>,
+    ),
     (Without<Hidden>, Without<Player>),
 >;
 type Locks<'w, 's> = Query<
@@ -107,20 +114,33 @@ pub(super) fn keys_and_locks(
     items: Res<super::live::Items>,
 ) {
     let step = events.step;
-    for (e, k, g) in &keys {
+    for (e, k, g, spot) in &keys {
         if g.hidden {
             continue;
         }
         let area = props::area_in(g, k.center, k.half);
-        if let Some(mut p) = players
-            .iter_mut()
-            .find(|p| p.body.bounds(&p.tuning).overlaps(&area))
-        {
+        let found = if k.by_hand {
+            // Взять у «Места» (Жн.5): в этом шаге нажали «взять» рядом.
+            match spot.is_some_and(|s| s.take_now) {
+                true => players.iter_mut().find(|p| p.controlled),
+                false => None,
+            }
+        } else {
+            players
+                .iter_mut()
+                .find(|p| p.body.bounds(&p.tuning).overlaps(&area))
+        };
+        if let Some(mut p) = found {
             if k.heal > 0 && p.health.hp >= p.health.max {
                 // Здоровье полное: сердце лежит дальше, ещё пригодится.
                 continue;
             }
-            commands.entity(e).insert((Hidden, Dynamic));
+            if spot.is_some_and(|s| s.stays) {
+                // Сундук остаётся, взят только предмет из него.
+                commands.entity(e).remove::<KeyItem>();
+            } else {
+                commands.entity(e).insert((Hidden, Dynamic));
+            }
             let c = area.center();
             let at = [c[0] as f32, c[1] as f32];
             if k.heal > 0 {

@@ -463,6 +463,11 @@ pub struct NodeDesc {
     /// `"can(\"dash\")"`, `"flag(\"rychag\") and kuznec.znakom"`.
     #[serde(default)]
     pub barrier: Option<String>,
+    /// Место (Жн.5): герой подходит — видна подсказка «E — открыть сундук», нажал —
+    /// действие: сигнал `Used` проводам и сюжету, текст «смотреть», а предмет `item`
+    /// берётся только так, не касанием.
+    #[serde(default)]
+    pub spot: Option<SpotDesc>,
     /// Батут (Дм.8ц): герой, вставший на твёрдое предмета сверху, взлетает на столько
     /// единиц (0,3–5), нажат прыжок или нет.
     #[serde(default)]
@@ -1309,6 +1314,24 @@ impl AttackDesc {
     }
 }
 
+/// Место (Жн.5): что игрок может сделать с предметом, подойдя к нему.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct SpotDesc {
+    /// Как назвать предмет в подсказке: «сундук». Пусто — имя предмета.
+    pub name: String,
+    /// Что с ним сделать: «открыть», «прочитать». Пусто — «взять» у предмета с `item`,
+    /// иначе «осмотреть».
+    pub verb: String,
+    /// Текст, который виден после действия несколько секунд: «Пусто. Только пыль».
+    pub look: String,
+    /// Действие одно на всю игру: после него подсказки больше нет.
+    pub once: bool,
+    /// Предмет остаётся на месте, когда из него взяли `item` (сундук, полка). Без этого
+    /// взятый предмет пропадает, как поднятый с пола.
+    pub stays: bool,
+}
+
 /// Невидимый твёрдый прямоугольник с серединой `at` и размером `size`.
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1539,6 +1562,7 @@ impl NodeDesc {
             remember: None,
             item: None,
             barrier: None,
+            spot: None,
             spring: None,
             parallax: None,
             crumble: None,
@@ -1790,6 +1814,7 @@ impl NodeDesc {
                 Signal::Taken => self.body.is_some(),
                 Signal::Flooded | Signal::Drained => self.sensor.is_some(),
                 Signal::Touched => true,
+                Signal::Used => self.spot.is_some(),
             };
             if !has {
                 let what = match w.on {
@@ -1802,6 +1827,7 @@ impl NodeDesc {
                     Signal::Opened | Signal::Closed => "door",
                     Signal::Taken => "body",
                     Signal::Flooded | Signal::Drained => "sensor",
+                    Signal::Used => "spot",
                     _ => "timer",
                 };
                 return Err(format!(

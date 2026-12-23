@@ -36,6 +36,7 @@ pub(crate) fn signal_title(s: Signal) -> &'static str {
         Signal::Taken => "взяли",
         Signal::Flooded => "залило водой",
         Signal::Drained => "вода ушла",
+        Signal::Used => "сделали действие места",
     }
 }
 
@@ -47,6 +48,9 @@ fn own_signals(n: &NodeDesc) -> Vec<Signal> {
     }
     if n.zone.is_some() {
         out.extend([Signal::Entered, Signal::Left]);
+    }
+    if n.spot.is_some() {
+        out.push(Signal::Used);
     }
     if n.timer.is_some() {
         out.push(Signal::Timer);

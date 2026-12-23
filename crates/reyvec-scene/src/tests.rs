@@ -4600,6 +4600,9 @@ fn item_from_the_table_opens_the_barrier() {
         shapes: [Circle(at: (0.0, 0.0), r: 0.04, color: "#fc0")]),
     (name: "сапоги", at: (-1.5, -0.7), item: "sapogi",
         shapes: [Circle(at: (0.0, 0.0), r: 0.04, color: "#0cf")]),
+    (name: "сундук", at: (-3.0, -0.7), item: "klyuch", touch: (0.3, 0.3),
+        spot: (verb: "открыть", stays: true),
+        shapes: [Rect(at: (0.0, 0.0), size: (0.2, 0.15), color: "#8a6a40")]),
     (name: "решётка", at: (3.0, -0.5), barrier: "has(\"klyuch\")",
         solids: [(at: (0.0, 0.0), size: (0.1, 0.6))],
         shapes: [Rect(at: (0.0, 0.0), size: (0.1, 0.6), color: "#888")]),
@@ -4637,8 +4640,35 @@ fn item_from_the_table_opens_the_barrier() {
             "умение из строки"
         );
     }
-    steps(&mut w, t, 15);
+    let t = steps(&mut w, t, 15);
     assert!(hidden(&mut w, "решётка"), "с ключом преграда пропала");
+
+    // Сундук (Жн.5, `stays`): касанием не открыть, клавишей «взять» — ключ, сундук стоит,
+    // второй раз ничего не даёт.
+    let count =
+        |w: &SceneWorld| reyvec_script::lock_progress(&w.progress()).game["item.klyuch"].clone();
+    put(&mut w, -3.0);
+    let mut t = steps(&mut w, t, 5);
+    assert_eq!(
+        count(&w),
+        reyvec_script::Value::Int(1),
+        "касанием не открыт"
+    );
+    for _ in 0..2 {
+        w.set_input(reyvec_game::InputFrame::new(
+            &[],
+            &[reyvec_game::Action::Grab],
+        ));
+        t = steps(&mut w, t, 1);
+        w.set_input(reyvec_game::InputFrame::new(&[], &[]));
+        t = steps(&mut w, t, 3);
+    }
+    assert_eq!(
+        count(&w),
+        reyvec_script::Value::Int(2),
+        "из сундука один ключ"
+    );
+    assert!(!hidden(&mut w, "сундук"), "сундук стоит");
 
     // Нет строки в таблице и ошибка в условии — ошибки файла словами.
     let e = open(&text.replace("item: \"klyuch\"", "item: \"klyuch2\""))
@@ -4650,4 +4680,74 @@ fn item_from_the_table_opens_the_barrier() {
         .unwrap();
     assert!(e.contains("barrier"), "{e}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Жн.5: «Место» — подсказка «{взять} — открыть сундук», по «взять» сигнал `Used`
+/// проводам, текст «смотреть», а предмет у места берётся только клавишей, не касанием.
+#[test]
+fn spot_shows_a_prompt_and_acts_by_the_take_key() {
+    use reyvec_game::{Action, InputFrame};
+    let text = minimal(
+        r##"nodes: [
+    (name: "пол", solids: [(at: (0.0, -0.9), size: (6.0, 0.2))]),
+    (name: "герой", at: (0.0, -0.7), player: (size: (0.1, 0.2)),
+        shapes: [Rect(at: (0.0, 0.0), size: (0.1, 0.2), color: "#fff")]),
+    (name: "сундук", at: (0.1, -0.7), touch: (0.4, 0.4),
+        spot: (verb: "открыть", look: "Внутри монетка", once: true),
+        wires: [(on: Used, to: "монетка", do: Show)],
+        shapes: [Rect(at: (0.0, 0.0), size: (0.2, 0.15), color: "#8a6a40")]),
+    (name: "монетка", at: (2.0, 0.5), props: {"hidden": true}, coin: true,
+        shapes: [Circle(at: (0.0, 0.0), r: 0.03, color: "#fc0")]),
+    (name: "орех", at: (-2.0, -0.7), touch: (0.4, 0.4), spot: (name: "орех"),
+        shapes: [Circle(at: (0.0, 0.0), r: 0.03, color: "#a60")]),
+]"##,
+    );
+    let mut w = world(&text);
+    let press = |w: &mut SceneWorld, t: usize| {
+        w.set_input(InputFrame::new(&[], &[Action::Grab]));
+        let t = steps(w, t, 1);
+        w.set_input(InputFrame::new(&[], &[]));
+        steps(w, t, 3)
+    };
+    let hidden = |w: &mut SceneWorld, name: &str| {
+        let e = w.find(name).unwrap();
+        w.world_mut().get::<crate::world::Hidden>(e).is_some()
+    };
+    let t = steps(&mut w, 0, 5);
+    assert_eq!(
+        w.snapshot().hint.as_deref(),
+        Some("{взять} — открыть сундук")
+    );
+    let t = press(&mut w, t);
+    assert!(!hidden(&mut w, "монетка"), "провод Used показал монетку");
+    assert_eq!(w.snapshot().hint.as_deref(), Some("Внутри монетка"));
+    let t = steps(&mut w, t, 300);
+    assert_eq!(
+        w.snapshot().hint,
+        None,
+        "сундук один раз: подсказки больше нет"
+    );
+
+    // Орех — предмет «Места»: касанием не берётся, клавишей — берётся.
+    let hero = w.find("герой").unwrap();
+    w.world_mut()
+        .get_mut::<crate::world::Player>(hero)
+        .unwrap()
+        .body = reyvec_game::Body::new([-2.0, -0.7]);
+    let t = steps(&mut w, t, 10);
+    assert!(!hidden(&mut w, "орех"), "касанием не взят");
+    assert_eq!(
+        w.snapshot().hint.as_deref(),
+        Some("{взять} — осмотреть орех")
+    );
+    press(&mut w, t);
+    assert!(!hidden(&mut w, "орех"), "без item место не прячется");
+
+    // У места с item по клавише предмет берётся; провод Used — только у предмета с spot.
+    let e = SceneFile::parse(&text.replace(
+        "(name: \"монетка\", at: (2.0, 0.5), props: {\"hidden\": true}, coin: true,",
+        "(name: \"монетка\", at: (2.0, 0.5), props: {\"hidden\": true}, coin: true, wires: [(on: Used, to: \"орех\", do: Hide)],",
+    ))
+    .expect_err("Used без spot — ошибка");
+    assert!(e.to_string().contains("spot"), "{e}");
 }

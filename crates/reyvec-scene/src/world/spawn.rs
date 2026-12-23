@@ -299,6 +299,12 @@ impl Spawner<'_> {
                 .entity_mut(me)
                 .insert(super::signals::Hint(text.clone()));
         }
+        if let Some(s) = &n.spot {
+            let spot = super::signals::Spot::of(s, n, center, half);
+            self.world
+                .entity_mut(me)
+                .insert((super::signals::Hint(spot.prompt()), spot));
+        }
         if let Some(dialog) = &n.talk {
             self.world
                 .entity_mut(me)
@@ -375,6 +381,7 @@ impl Spawner<'_> {
             let (coin, heal) = (n.coin, n.heal);
             let remember = n.remember.as_deref().map(std::sync::Arc::from);
             let item = n.item.as_deref().map(std::sync::Arc::from);
+            let by_hand = n.spot.is_some();
             self.world.entity_mut(me).insert((
                 super::details::KeyItem {
                     center,
@@ -383,6 +390,7 @@ impl Spawner<'_> {
                     heal,
                     remember,
                     item,
+                    by_hand,
                 },
                 Dynamic,
             ));

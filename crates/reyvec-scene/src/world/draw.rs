@@ -50,6 +50,7 @@ type Hints<'w, 's> = Query<
         &'static super::signals::Hint,
         &'static TouchArea,
         &'static GlobalPlacement,
+        Option<&'static super::signals::Spot>,
     ),
     Without<Hidden>,
 >;
@@ -262,10 +263,14 @@ pub(super) fn collect(
             .collect(),
         hint: players.iter().max_by_key(|p| p.controlled).and_then(|p| {
             let body = p.body.bounds(&p.tuning);
-            hints.iter().find_map(|(h, area, g)| {
-                super::props::area_in(g, area.0, area.1)
-                    .overlaps(&body)
-                    .then(|| h.0.clone())
+            hints.iter().find_map(|(h, area, g, spot)| {
+                if !super::props::area_in(g, area.0, area.1).overlaps(&body) {
+                    return None;
+                }
+                match spot {
+                    Some(s) => s.text(time.0),
+                    None => Some(h.0.clone()),
+                }
             })
         }),
         coins: coins

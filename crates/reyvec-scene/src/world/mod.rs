@@ -289,6 +289,7 @@ impl SceneWorld {
             remember: None,
             item: None,
             barrier: None,
+            spot: None,
             spring: None,
             parallax: None,
             crumble: None,
