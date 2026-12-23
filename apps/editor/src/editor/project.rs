@@ -437,6 +437,14 @@ mod tests {
         );
         assert!(dir.join("assets/pictures/opushka.png").is_file());
         assert!(dir.join("story/characters/lesnik/obychno.png").is_file());
+        assert!(
+            dir.join("story/characters/lesnik/obychno.glaza.png")
+                .is_file()
+        );
+        assert!(
+            dir.join("story/characters/lesnik/obychno.rot.png")
+                .is_file()
+        );
         let (story, problems) = reyvec_story::Story::load_dir(&dir.join("story"));
         assert!(problems.is_empty(), "{problems:?}");
         assert_eq!(story.characters.len(), 2);
