@@ -56,6 +56,8 @@ screen Say {
                         .when(choice.seen) { .color(var(muted)) }
                 }
                 Row(spacing: 6, align: center) {
+                    Button("Назад", icon: "undo-2") { story_back() }.class(small)
+                        .when(story.back == false) { .opacity(0.4) }
                     Button("История", icon: "clock") { story_history() }.class(small)
                     Button("Пропуск", icon: "fast-forward") { story_skip() }.class(small)
                         .when(story.skip) { .color(var(ember)) }

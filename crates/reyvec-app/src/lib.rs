@@ -28,6 +28,7 @@ mod desktop;
 mod logging;
 mod panel;
 mod rui_demo;
+mod save_slots;
 mod scenario;
 pub mod snapshot;
 mod sound;

@@ -166,7 +166,13 @@ pub fn run_with(
     let mut audio = reyvec_audio::Audio::new(true);
     let (sound_keeper, saved) = crate::sound::SoundKeeper::open(
         crate::controls::controls_path().with_file_name("player.ron"),
-        crate::sound::SoundFile::of(&audio.stats(), 1.0, crate::story_screen::TYPE_SPEED, false),
+        crate::sound::SoundFile::of(
+            &audio.stats(),
+            1.0,
+            crate::story_screen::TYPE_SPEED,
+            false,
+            (false, crate::story_screen::AUTO_BASE.as_secs_f32()),
+        ),
     );
     if let Some(saved) = saved {
         saved.apply(&mut audio);
@@ -217,6 +223,8 @@ pub fn run_with(
         travel_done: None,
         new_game: false,
         load_game: false,
+        load_slot: None,
+        save_slot: None,
         loading_coins: None,
         scene_file_label: None,
         space_watcher: None,
@@ -231,6 +239,7 @@ pub fn run_with(
             let mut ui = crate::rui_demo::RuiDemo::new();
             if let Some(saved) = saved {
                 ui.set_player_look(saved.ui_scale, saved.text_speed, saved.speech);
+                ui.set_story_prefs(saved.skip_all, saved.auto_delay);
             }
             if let Some(dir) = &project_dir {
                 ui.set_project(dir);
@@ -240,6 +249,9 @@ pub fn run_with(
             } else if let Some(name) = &main_menu {
                 ui.set_main_menu(name);
                 ui.set_saved(save_path.is_file());
+                if let Some(dir) = save_path.parent() {
+                    ui.set_saves(crate::save_slots::read_all(dir));
+                }
             }
             ui
         },
@@ -363,6 +375,10 @@ struct App {
     new_game: bool,
     /// «Продолжить» главного меню с сохранения (Пр.5): загрузит начало кадра.
     load_game: bool,
+    /// Ячейку сохранения (Нв.3в) загрузить в следующем кадре.
+    load_slot: Option<usize>,
+    /// Сохранить игру в эту ячейку в следующем кадре.
+    save_slot: Option<usize>,
     /// Монеты из сохранения игры, пока оно загружается.
     loading_coins: Option<u32>,
     scene_file_label: Option<String>,
@@ -903,6 +919,15 @@ impl App {
             self.hero_dead = false;
             self.load_game();
         }
+        if let Some(n) = self.save_slot.take() {
+            self.save_slot(n);
+        }
+        if let Some(n) = self.load_slot.take() {
+            self.hero_dead = false;
+            let path = game_save_path(self.config.game_name.as_deref());
+            let dir = path.parent().unwrap_or(std::path::Path::new(""));
+            self.load_game_from(&crate::save_slots::save_path(dir, n));
+        }
         // «С флажка» (Дм.5): есть сохранение — загрузить его, нет — герой уже в начале
         // уровня (мир поднял его сам), просто идём дальше.
         if std::mem::take(&mut self.load_checkpoint) {
@@ -1273,6 +1298,10 @@ impl App {
                     };
                     if text.starts_with("игра сохранена") {
                         self.rui_demo.set_saved(true);
+                        let path = game_save_path(self.config.game_name.as_deref());
+                        if let Some(dir) = path.parent() {
+                            self.rui_demo.set_saves(crate::save_slots::read_all(dir));
+                        }
                     }
                     self.game_ui.toast(short, false);
                     tracing::info!("{text}");
@@ -1479,6 +1508,8 @@ impl App {
                 crate::rui_demo::Request::StorySay(t) => self.game_ui.story_say(&t),
                 crate::rui_demo::Request::NewGame => self.new_game = true,
                 crate::rui_demo::Request::LoadGame => self.load_game = true,
+                crate::rui_demo::Request::SaveSlot(n) => self.save_slot = Some(n),
+                crate::rui_demo::Request::LoadSlot(n) => self.load_slot = Some(n),
                 crate::rui_demo::Request::NextLevel => self.level_go = self.level_done.is_some(),
                 crate::rui_demo::Request::LoadCheckpoint => self.load_checkpoint = true,
             }
@@ -1488,6 +1519,8 @@ impl App {
         // Клавиши действий для `{key=…}` в текстах экранов (ТК.5).
         self.rui_demo.set_key_names(self.game_ui.key_names());
         self.game_ui.set_text_speed(self.rui_demo.text_speed());
+        let (skip_all, auto_delay) = self.rui_demo.story_prefs();
+        self.game_ui.set_story_prefs(skip_all, auto_delay);
         let stats = self.audio.stats();
         self.sound_keeper.watch(
             crate::sound::SoundFile::of(
@@ -1495,6 +1528,7 @@ impl App {
                 self.rui_demo.ui_scale(),
                 self.rui_demo.text_speed(),
                 self.rui_demo.speech(),
+                self.rui_demo.story_prefs(),
             ),
             Instant::now(),
         );
@@ -2095,12 +2129,42 @@ impl App {
         }
     }
 
+    /// Сохранить игру в ячейку `n` (Нв.3в): то же, что F5, в свой файл, рядом строка
+    /// реплики (или имя уровня) и картинка кадра новеллы.
+    fn save_slot(&mut self, n: usize) {
+        let Some(logic) = self.game.logic() else {
+            return;
+        };
+        let path = game_save_path(self.config.game_name.as_deref());
+        let dir = path
+            .parent()
+            .unwrap_or(std::path::Path::new(""))
+            .to_path_buf();
+        let (line, background, people) = self.game_ui.story_for_slot();
+        let text = if line.is_empty() {
+            self.level_name.clone()
+        } else {
+            line
+        };
+        let people = [people[0].as_str(), people[1].as_str(), people[2].as_str()];
+        let thumb = crate::save_slots::thumb(&background, people);
+        crate::save_slots::write_extras(&dir, n, &text, thumb.as_deref());
+        self.save_reply =
+            Some(logic.save_game(&crate::save_slots::save_path(&dir, n), self.game_ui.coins()));
+    }
+
     /// F9 в игре с проектом и «Продолжить» главного меню (Пр.5): загрузить всю игру —
     /// открыть уровень, на котором сохранились, и положить сохранение поверх.
     fn load_game(&mut self) {
+        let path = game_save_path(self.config.game_name.as_deref());
+        self.load_game_from(&path);
+    }
+
+    /// Загрузить всю игру из файла `path` (F9, «Продолжить», ячейка Нв.3в).
+    fn load_game_from(&mut self, path: &std::path::Path) {
         // «Продолжить»: уровень начинается заново по времени и показывает название.
         self.level_time = 0.0;
-        let path = game_save_path(self.config.game_name.as_deref());
+        let path = path.to_path_buf();
         let save = std::fs::read_to_string(&path)
             .map_err(|_| "Сохранения игры ещё нет".to_owned())
             .and_then(|text| {

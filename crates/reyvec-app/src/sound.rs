@@ -94,6 +94,10 @@ pub(crate) struct SoundFile {
     pub text_speed: f32,
     /// Озвучка текста для незрячих (ТК.10).
     pub speech: bool,
+    /// «Пропуск» листает и непрочитанное (Нв.3г).
+    pub skip_all: bool,
+    /// Сколько секунд «Авто» держит реплику, кроме времени на буквы (Нв.3г).
+    pub auto_delay: f32,
 }
 
 impl Default for SoundFile {
@@ -106,6 +110,8 @@ impl Default for SoundFile {
             ui_scale: 1.0,
             text_speed: crate::story_screen::TYPE_SPEED,
             speech: false,
+            skip_all: false,
+            auto_delay: crate::story_screen::AUTO_BASE.as_secs_f32(),
         }
     }
 }
@@ -117,6 +123,7 @@ impl SoundFile {
         ui_scale: f32,
         text_speed: f32,
         speech: bool,
+        (skip_all, auto_delay): (bool, f32),
     ) -> Self {
         Self {
             volume: stats.volume,
@@ -126,6 +133,8 @@ impl SoundFile {
             ui_scale,
             text_speed,
             speech,
+            skip_all,
+            auto_delay,
         }
     }
 
@@ -386,6 +395,9 @@ mod tests {
             ui_scale: 1.25,
             text_speed: 0.0,
             speech: true,
+            // Нв.3г: настройки новеллы — там же.
+            skip_all: true,
+            auto_delay: 2.5,
             ..quiet
         };
         assert!(!keeper.watch(slow, t + SAVE_AFTER * 4));

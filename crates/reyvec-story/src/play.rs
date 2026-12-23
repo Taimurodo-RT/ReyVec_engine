@@ -33,6 +33,16 @@ enum Pending {
     Ended,
 }
 
+/// Где стоит разговор в сохранении (Нв.3б): диалог, карточка реплики на экране и кадр
+/// новеллы. Загрузка начинает разговор с этой карточки — реплика показывается снова.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Resume {
+    pub dialog: String,
+    pub node: String,
+    #[serde(default)]
+    pub shot: Option<Shot>,
+}
+
 /// Что показать или сделать.
 // Шаг бывает раз на реплику, не в каждом кадре: коробка для `Shown` ничего не даст.
 #[allow(clippy::large_enum_variant)]
@@ -90,6 +100,19 @@ pub struct ShownChoice {
 }
 
 impl Talk {
+    /// Где стоит разговор, если на экране его реплика (для сохранения).
+    pub fn resume(&self) -> Option<Resume> {
+        let shows_line = match &self.pending {
+            Pending::Then(_) | Pending::Choices(_) => true,
+            Pending::Start | Pending::Ended => false,
+        };
+        shows_line.then(|| Resume {
+            dialog: self.dialog.clone(),
+            node: self.node.clone(),
+            shot: self.shot.clone(),
+        })
+    }
+
     /// Ждёт ли разговор выбора игрока.
     pub fn waiting(&self) -> bool {
         matches!(self.pending, Pending::Choices(_))
@@ -133,6 +156,26 @@ impl Story {
             shown: None,
             error: None,
             shot: None,
+        })
+    }
+
+    /// Разговор из сохранения: с карточки `resume.node`, с его кадром.
+    pub fn resume(&self, resume: &Resume) -> Result<Talk, String> {
+        let d = self
+            .dialogs
+            .get(&resume.dialog)
+            .ok_or(format!("нет диалога «{}»", resume.dialog))?;
+        d.node(&resume.node).ok_or(format!(
+            "в диалоге «{}» нет карточки «{}»",
+            resume.dialog, resume.node
+        ))?;
+        Ok(Talk {
+            dialog: resume.dialog.clone(),
+            node: resume.node.clone(),
+            pending: Pending::Start,
+            shown: None,
+            error: None,
+            shot: resume.shot.clone(),
         })
     }
 

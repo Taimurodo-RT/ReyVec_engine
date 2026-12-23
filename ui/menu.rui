@@ -6,10 +6,12 @@
 //   start_game()    — новая игра: первая сцена проекта с начала, монеты с нуля
 //   continue_game() — вернуться в начатую игру (из паузы сюда ведёт «В главное меню»);
 //                     до начала игры — загрузить сохранение (Пр.5)
+//   load_slot(n)    — загрузить ячейку сохранения n (Нв.3в); пустая ячейка — ничего
 // Данные, которые даёт игра:
 //   game.name    — имя игры из project.ron
 //   game.started — игра уже начата, game.saved — есть сохранение игры;
 //   game.can_continue — одно из двух: тогда видна кнопка «Продолжить»
+//   game.saves   — ячейки сохранений (список): used, number, picture, text, when
 // Настройки — те же, что в примере ui/demo.rui: settings.audio.*, settings.ui.scale.
 
 head {
@@ -26,6 +28,7 @@ screen Main {
         Rect().height(12)
         Button(tr("menu.continue")) { continue_game() }.visible(game.can_continue)
         Button(tr("menu.new_game")) { start_game() }
+        Button(tr("menu.load")) { open(Load) }
         Button(tr("menu.settings")) { open(Settings) }
         Button(tr("menu.quit")) { quit() }.class(danger)
     }
@@ -77,6 +80,18 @@ screen Settings {
             Spacer()
             Slider($settings.text.speed, from: 0, to: 120, step: 10).width(160)
         }
+        // Новелла (Нв.3г): пауза «Авто» перед следующей репликой и «Пропуск»
+        // непрочитанного (без него «Пропуск» гаснет на новой реплике).
+        Row(spacing: 16, align: center) {
+            Text(tr("settings.auto_delay", n: settings.text.auto_delay))
+            Spacer()
+            Slider($settings.text.auto_delay, from: 0.5, to: 4, step: 0.5).width(160)
+        }
+        Row(spacing: 16, align: center) {
+            Text(tr("settings.skip_all"))
+            Spacer()
+            Toggle($settings.text.skip_all)
+        }
         // Озвучка текста для незрячих (ТК.10): голос читает кнопку под мышью или
         // фокусом и реплики диалогов.
         Row(spacing: 16, align: center) {
@@ -91,6 +106,37 @@ screen Settings {
             Toggle($settings.audio.music)
         }
         Button(tr("settings.back")) { back() }
+    }
+    .class(menu, panel)
+}.tier(menu)
+
+// Загрузка ячейки сохранения (Нв.3в): картинка кадра, строка и когда.
+screen Load {
+    Rect().size(100%, 100%).background(#10141C)
+
+    Column(align: stretch) {
+        Text(tr("saves.load_title")).class(title)
+        for slot in game.saves {
+            Row(spacing: 14, align: center) {
+                Rect() {
+                    Rect().size(100%, 100%).background(image("\(slot.picture)", fit: cover))
+                }
+                .size(160, 90).radius(8).background(#0B0E14)
+                Column(spacing: 4) {
+                    Text("\(slot.number). \(slot.text)").visible(slot.used)
+                    Text("\(slot.number). —").class(hint).visible(slot.used == false)
+                    Text("\(slot.when)").class(hint)
+                }
+                .width(340)
+                Spacer()
+                Button(tr("saves.load")) { load_slot(slot.number) }
+                    .when(slot.used == false) { .opacity(0.4) }
+            }
+        }
+        Row(spacing: 12, align: center) {
+            Spacer()
+            Button(tr("saves.back")) { back() }
+        }
     }
     .class(menu, panel)
 }.tier(menu)

@@ -82,6 +82,20 @@ pub struct StoryHost {
     /// Виды блоков персонажей из `data/bloki` (Бл.1): вид → поля. `None` — данных нет,
     /// блоки отдаются как записаны.
     pub block_kinds: Option<std::collections::BTreeMap<String, Vec<reyvec_data::Column>>>,
+    /// Откат назад (Нв.3): сюжет и разговор в миг показа каждой реплики этого
+    /// разговора, последняя — та, что на экране. Событие для игры или карточка «Скрипт»
+    /// тронули мир — откатиться за них нельзя, список начинается заново.
+    back: Vec<Back>,
+}
+
+/// Сколько реплик назад можно откатиться.
+pub const BACK_MAX: usize = 100;
+
+/// Миг показа реплики для отката.
+struct Back {
+    state: State,
+    talk: Talk,
+    shown: Shown,
 }
 
 /// Сколько последних событий и ошибок сюжета хранить.
@@ -170,19 +184,82 @@ impl StoryHost {
         self.screen = None;
         self.answer = None;
         self.wait = 0.0;
+        self.back.clear();
         Ok(true)
     }
 
-    /// Сохранение сюжета (RON). Идущий разговор не сохраняется: после загрузки его
-    /// можно начать заново.
-    pub fn save(&self) -> Result<String, String> {
-        self.story.save(&self.state)
+    /// Новый мир того же проекта (Нв.3): начатый разговор, то, что на экране, и откат
+    /// назад — из прошлого сюжета.
+    pub fn continue_talk(&mut self, old: &StoryHost) {
+        self.talk.clone_from(&old.talk);
+        self.screen.clone_from(&old.screen);
+        self.back = old
+            .back
+            .iter()
+            .map(|b| Back {
+                state: b.state.clone(),
+                talk: b.talk.clone(),
+                shown: b.shown.clone(),
+            })
+            .collect();
     }
 
-    /// Загрузить сохранение: разговор обрывается, состояние — из текста.
+    /// Можно ли откатиться на реплику назад.
+    pub fn can_step_back(&self) -> bool {
+        self.back.len() > 1 && self.live.is_none() && self.waits()
+    }
+
+    /// Откат на реплику назад (Нв.3): сюжет и разговор — как в миг показа прошлой
+    /// реплики, она снова на экране. Что игрок уже прочитал, выбирал и до каких
+    /// концовок дошёл, остаётся: это память игрока, а не мира. `false` — некуда.
+    pub fn step_back(&mut self) -> bool {
+        if !self.can_step_back() {
+            return false;
+        }
+        self.back.pop();
+        let Some(b) = self.back.last() else {
+            return false;
+        };
+        let mut state = b.state.clone();
+        state.read.clone_from(&self.state.read);
+        state.chosen.clone_from(&self.state.chosen);
+        state.endings.clone_from(&self.state.endings);
+        state.lang.clone_from(&self.state.lang);
+        state.time = self.state.time;
+        self.state = state;
+        self.talk = Some(b.talk.clone());
+        self.screen = Some(Screen::Line(b.shown.clone()));
+        self.answer = None;
+        self.wait = 0.0;
+        true
+    }
+
+    /// Сохранение сюжета (RON). Разговор с репликой на экране сохраняется местом
+    /// ([`reyvec_story::Resume`], Нв.3б); пауза, живой разговор и шаги между репликами — нет.
+    pub fn save(&self) -> Result<String, String> {
+        let talk = match (&self.talk, &self.screen) {
+            (Some(t), Some(Screen::Line(_))) if self.live.is_none() => t.resume(),
+            _ => None,
+        };
+        if talk.is_none() {
+            return self.story.save(&self.state);
+        }
+        let mut state = self.state.clone();
+        state.talk = talk;
+        self.story.save(&state)
+    }
+
+    /// Загрузить сохранение: идущий разговор обрывается, состояние — из текста. Если
+    /// сохранились на реплике (Нв.3б), разговор начинается снова с неё.
     pub fn load(&mut self, text: &str) -> Result<(), String> {
         self.state = self.story.restore(text)?;
         self.stop();
+        if let Some(r) = self.state.talk.take() {
+            match self.story.resume(&r) {
+                Ok(t) => self.talk = Some(t),
+                Err(e) => keep(&mut self.problems, format!("сохранение: {e}")),
+            }
+        }
         Ok(())
     }
 
@@ -194,6 +271,7 @@ impl StoryHost {
         self.screen = None;
         self.answer = None;
         self.wait = 0.0;
+        self.back.clear();
     }
 
     /// Ведёт разговор на шаг логики `dt` секунд: берёт ответ игрока, идёт по карточкам до
@@ -211,6 +289,7 @@ impl StoryHost {
             problems,
             distances,
             heard,
+            back,
             ..
         } = self;
         // Время игры идёт и без разговора: слабые факты памяти забываются.
@@ -284,16 +363,28 @@ impl StoryHost {
         for _ in 0..64 {
             match story.step(t, state) {
                 Step::Line(s) => {
+                    back.push(Back {
+                        state: state.clone(),
+                        talk: t.clone(),
+                        shown: s.clone(),
+                    });
+                    if back.len() > BACK_MAX {
+                        back.remove(0);
+                    }
                     *screen = Some(Screen::Line(s));
                     return None;
                 }
                 Step::Event { name, args } => {
+                    back.clear();
                     let args: Vec<String> = args.iter().map(Value::show).collect();
                     let text = format!("{name}({})", args.join(", "));
                     tracing::info!("событие сюжета: {text}");
                     keep(events, text);
                 }
-                Step::Run { func, args } => return Some((func, args)),
+                Step::Run { func, args } => {
+                    back.clear();
+                    return Some((func, args));
+                }
                 Step::Wait { seconds: Some(s) } => {
                     *wait = s;
                     if s > 0.0 {
@@ -310,6 +401,7 @@ impl StoryHost {
                     }
                     *talk = None;
                     *screen = None;
+                    back.clear();
                     return None;
                 }
             }
@@ -889,6 +981,76 @@ mod tests {
         assert_eq!(other.state, h.state);
         assert!(other.state.talked.contains("kuznec.privet"));
         assert!(other.load("(vars: 5)").is_err());
+    }
+
+    /// Откат (Нв.3): прошлая реплика снова на экране, выбор и его задание отменены,
+    /// а прочитанное игрок помнит.
+    #[test]
+    fn step_back_returns_the_last_line_and_undoes_the_choice() {
+        let (_s, host) = scripts();
+        let mut h = lock(&host);
+        assert!(h.talk("kuznec.privet").unwrap());
+        h.advance(0.016);
+        assert!(!h.can_step_back(), "на первой реплике некуда");
+        h.answer = Some(Answer::Next);
+        h.advance(0.016);
+        h.answer = Some(Answer::Choose(0));
+        h.advance(0.016);
+        assert!(line(&h).0.starts_with("Меч?"));
+        let read = h.state.read.clone();
+        let mech = |h: &StoryHost| h.story.quest_state(&h.state, "mech").status;
+        let active = mech(&h);
+        // Новый мир того же проекта («Новая игра», сохранили сцену) откат не теряет.
+        let (story, _) = Story::from_texts(reyvec_story::EXAMPLE);
+        let mut next = StoryHost::new(story);
+        next.state = h.state.clone();
+        next.continue_talk(&h);
+        *h = next;
+
+        assert!(h.step_back());
+        assert_eq!(line(&h), ("Что тебе нужно?".to_owned(), 2));
+        assert_eq!(h.state.read, read, "прочитанное остаётся");
+        // Ответ на вернувшуюся реплику ведёт тем же путём.
+        h.answer = Some(Answer::Choose(0));
+        h.advance(0.016);
+        assert!(line(&h).0.starts_with("Меч?"));
+        assert_eq!(mech(&h), active);
+        assert!(h.step_back() && h.step_back());
+        assert_eq!(line(&h).0, "Чего надо, чужак? Я кузнец, если что.");
+        assert!(!h.step_back());
+        assert_ne!(mech(&h), reyvec_story::Status::Active, "выбор отменён");
+    }
+
+    /// Нв.3б: сохранились на выборе — после загрузки тот же выбор на экране.
+    #[test]
+    fn a_save_in_the_middle_of_a_talk_comes_back_to_the_same_line() {
+        let (_s, host) = scripts();
+        let mut h = lock(&host);
+        assert!(h.talk("kuznec.privet").unwrap());
+        h.advance(0.016);
+        h.answer = Some(Answer::Next);
+        h.advance(0.016);
+        assert_eq!(line(&h), ("Что тебе нужно?".to_owned(), 2));
+        let saved = h.save().unwrap();
+        assert!(saved.contains("talk:"), "{saved}");
+
+        let (story, _) = Story::from_texts(reyvec_story::EXAMPLE);
+        let mut other = StoryHost::new(story);
+        other.load(&saved).unwrap();
+        assert!(other.busy() && other.state.talk.is_none());
+        other.advance(0.016);
+        assert_eq!(line(&other), ("Что тебе нужно?".to_owned(), 2));
+        assert!(line_read(&other), "реплика уже прочитана");
+        other.answer = Some(Answer::Choose(0));
+        other.advance(0.016);
+        assert!(line(&other).0.starts_with("Меч?"));
+        // Без разговора сохранение прежнее.
+        other.stop();
+        assert!(!other.save().unwrap().contains("talk:"));
+    }
+
+    fn line_read(h: &StoryHost) -> bool {
+        matches!(&h.screen, Some(Screen::Line(s)) if s.read)
     }
 
     /// Карточка «Скрипт» зовёт функцию из файла скрипта, «Подождать» держит паузу.

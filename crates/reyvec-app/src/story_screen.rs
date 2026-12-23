@@ -6,8 +6,9 @@
 //! ведёт [`Stage`] — модель «что на экране» из `reyvec-story` (МС.1): текущая реплика,
 //! ждёт ли она игрока, история. Сами ключи перечислены в `reyvec_story::bridge::KEYS`.
 //!
-//! «Пропуск» отвечает «дальше» сам, пока не встретит выбор; «Авто» — тоже сам, но дав
-//! время прочитать. Оба выключаются, когда разговор кончился.
+//! «Пропуск» отвечает «дальше» сам, пока не встретит выбор (а в игре и непрочитанную
+//! реплику, Нв.3); «Авто» — тоже сам, но дав время прочитать. Оба выключаются, когда
+//! разговор кончился. «Назад» (колесо вверх) откатывает на прошлую реплику.
 
 use std::time::{Duration, Instant};
 
@@ -15,8 +16,9 @@ use reyvec_scene::story::quest::{JournalEntry, Status};
 use reyvec_scene::{Answer, Heard, Screen, SharedStory, lock_story};
 use reyvec_story::bridge::{Action, Slot, Stage};
 
-/// «Авто»: сколько держать реплику — столько и ещё столько же за каждую букву.
-const AUTO_BASE: Duration = Duration::from_millis(1200);
+/// «Авто»: сколько держать реплику — столько и ещё столько же за каждую букву. Первое
+/// игрок меняет в «Настройках» (Нв.3г), это — как было до них.
+pub(crate) const AUTO_BASE: Duration = Duration::from_millis(1200);
 const AUTO_PER_LETTER: Duration = Duration::from_millis(45);
 
 #[derive(Default)]
@@ -30,6 +32,15 @@ pub(crate) struct StoryScreen {
     pause: bool,
     skip: bool,
     auto: bool,
+    /// «Пропуск» листает только прочитанное (Нв.3): на новой реплике он гаснет.
+    skip_read_only: bool,
+    /// «Авто» держит реплику столько и ещё по [`AUTO_PER_LETTER`] на букву; `None` —
+    /// [`AUTO_BASE`].
+    auto_base: Option<Duration>,
+    /// Сюжет может откатиться на реплику назад, и игрок попросил отката: следующую
+    /// реплику на экране показать как вернувшуюся.
+    can_back: bool,
+    backed: bool,
     /// Когда показана нынешняя реплика (для «Авто»).
     since: Option<Instant>,
     /// Что герой слышит от персонажей, говорящих между собой (Сю.12).
@@ -98,6 +109,18 @@ impl StoryScreen {
         (self.voice.0, &self.voice.1)
     }
 
+    /// Текст ключа `story.*` сейчас (пусто — нет такого или он не текст).
+    pub(crate) fn text_of(&self, key: &str) -> String {
+        self.stage
+            .slots()
+            .into_iter()
+            .find_map(|(p, v)| match v {
+                Slot::Text(t) if p == key => Some(t),
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+
     /// Музыка кадра новеллы (Нв.1): файл от папки проекта; пусто — играет своя музыка
     /// уровня.
     pub(crate) fn music(&self) -> &str {
@@ -108,6 +131,7 @@ impl StoryScreen {
     pub(crate) fn typing() -> Self {
         let mut talk = Self::default();
         talk.set_type_speed(TYPE_SPEED);
+        talk.skip_read_only = true;
         talk
     }
 
@@ -115,6 +139,17 @@ impl StoryScreen {
     pub(crate) fn set_type_speed(&mut self, letters_per_second: f32) {
         self.type_speed = letters_per_second.max(0.0);
         self.stage.set_speed(self.type_speed);
+    }
+
+    /// Настройки новеллы игрока (Нв.3г): «Пропуск» листает и непрочитанное (`skip_all`),
+    /// «Авто» держит реплику `auto_seconds` и ещё немного на каждую букву.
+    pub(crate) fn set_prefs(&mut self, skip_all: bool, auto_seconds: f32) {
+        self.skip_read_only = !skip_all;
+        self.auto_base = Some(Duration::from_secs_f32(auto_seconds.clamp(0.0, 10.0)));
+    }
+
+    fn auto_base(&self) -> Duration {
+        self.auto_base.unwrap_or(AUTO_BASE)
     }
 
     /// Игра говорит, звучит ли ещё голос реплики (Зв.5): «Авто» его дослушивает.
@@ -143,6 +178,7 @@ impl StoryScreen {
         };
         self.problem = h.problems.last().cloned().unwrap_or_default();
         self.live = h.live();
+        self.can_back = h.can_step_back();
         // Кадр визуальной новеллы (Нв.1): что задала последняя карточка «Сцена», и папка
         // проекта, от которой считаются картинки фона и портретов.
         self.stage
@@ -174,7 +210,12 @@ impl StoryScreen {
             match &h.screen {
                 Some(Screen::Line(shown)) => {
                     self.pause = false;
-                    self.stage.show(shown);
+                    if std::mem::take(&mut self.backed) {
+                        self.stage.back_to(shown);
+                    } else {
+                        self.stage.show(shown);
+                    }
+
                     let file = shown.settings.voice.clone().unwrap_or_default();
                     if !(file.is_empty() && self.voice.1.is_empty()) {
                         self.voice = (self.voice.0 + 1, file);
@@ -200,6 +241,11 @@ impl StoryScreen {
         // «Пропуск» и «Авто» отвечают сами, выбор всегда за игроком.
         let waits = h.screen.is_some() && !self.answered && h.answer.is_none();
         let choices = matches!(&h.screen, Some(Screen::Line(s)) if !s.choices.is_empty());
+        // «Пропуск» прочитанного (Нв.3) гаснет на новой реплике.
+        if self.skip && self.skip_read_only && matches!(&h.screen, Some(Screen::Line(s)) if !s.read)
+        {
+            self.skip = false;
+        }
         if (self.stage.typing() || self.stage.paused()) && self.skip {
             // «Пропуск» не ждёт печати.
             self.stage.finish_all();
@@ -212,7 +258,7 @@ impl StoryScreen {
         // `{w}` (ТК.6): «Авто» после времени на чтение печатает дальше сам.
         if self.auto && self.stage.paused() {
             if let Some(since) = self.since
-                && now.duration_since(since) >= AUTO_BASE
+                && now.duration_since(since) >= self.auto_base()
             {
                 self.stage.go_on();
                 self.since = Some(now);
@@ -232,7 +278,7 @@ impl StoryScreen {
                 _ if busy => false,
                 (Some(Screen::Line(s)), Some(since)) => {
                     let letters = s.text.chars().count() as u32;
-                    now.duration_since(since) >= AUTO_BASE + AUTO_PER_LETTER * letters
+                    now.duration_since(since) >= self.auto_base() + AUTO_PER_LETTER * letters
                 }
                 _ => true,
             };
@@ -311,6 +357,14 @@ impl StoryScreen {
                 self.since = Some(Instant::now());
                 return true;
             }
+            Action::Back => {
+                if !h.step_back() {
+                    return false;
+                }
+                (self.skip, self.auto) = (false, false);
+                self.backed = true;
+                return true;
+            }
             // Историю открывает сам экран (у него свой экран History), журнал — игра.
             Action::History | Action::Journal => return false,
         }
@@ -337,6 +391,7 @@ impl StoryScreen {
         slots.push(("story.skip".to_owned(), Slot::Flag(self.skip)));
         slots.push(("story.live".to_owned(), Slot::Flag(self.live)));
         slots.push(("story.auto".to_owned(), Slot::Flag(self.auto)));
+        slots.push(("story.back".to_owned(), Slot::Flag(self.can_back)));
         let text = |s: &str| Slot::Text(s.to_owned());
         slots.push(("story.problem".to_owned(), text(&self.problem)));
         slots.push(("story.heard".to_owned(), Slot::Count(self.heard.len())));
@@ -645,6 +700,85 @@ mod tests {
         }
         s.sync(&h);
         assert!(!s.talking() && !flag(&s, "story.auto"));
+    }
+
+    /// Нв.3: «Назад» возвращает прошлую реплику, история теряет то, что было после неё.
+    #[test]
+    fn back_returns_the_last_line_and_trims_the_history() {
+        let h = host();
+        let mut s = StoryScreen::default();
+        s.sync(&h);
+        assert!(!flag(&s, "story.back"), "на первой реплике некуда");
+        assert!(!s.act(&h, Action::Back));
+        assert!(s.act(&h, Action::Next));
+        step(&h);
+        s.sync(&h);
+        assert!(s.act(&h, Action::Choose(0)));
+        step(&h);
+        s.sync(&h);
+        assert!(text(&s, "story.say.text").starts_with("Меч?"));
+        assert!(flag(&s, "story.back"));
+        assert_eq!(slot(&s, "story.history"), Some(Slot::Count(4)));
+        assert!(s.act(&h, Action::Back));
+        s.sync(&h);
+        assert_eq!(text(&s, "story.say.text"), "Что тебе нужно?");
+        assert_eq!(slot(&s, "story.choices"), Some(Slot::Count(2)));
+        assert_eq!(slot(&s, "story.history"), Some(Slot::Count(2)));
+        // Выбор снова за игроком.
+        assert!(s.act(&h, Action::Choose(1)));
+        step(&h);
+        s.sync(&h);
+        assert!(!text(&s, "story.say.text").starts_with("Меч?"));
+    }
+
+    /// Нв.3: в игре «Пропуск» листает только прочитанное.
+    #[test]
+    fn skip_in_the_game_stops_at_an_unread_line() {
+        let h = host();
+        let mut s = StoryScreen::typing();
+        s.sync(&h);
+        assert!(s.act(&h, Action::Skip));
+        for _ in 0..4 {
+            s.sync(&h);
+            step(&h);
+        }
+        s.sync(&h);
+        assert!(!flag(&s, "story.skip"), "новая реплика — пропуск погас");
+        assert_eq!(
+            text(&s, "story.say.text"),
+            "Чего надо, чужак? Я кузнец, если что."
+        );
+    }
+
+    /// Нв.3г: «Пропускать и непрочитанное» листает новые реплики, пауза «Авто» — своя.
+    #[test]
+    fn prefs_let_skip_read_new_lines_and_change_the_auto_pause() {
+        let h = host();
+        let mut s = StoryScreen::typing();
+        s.set_prefs(true, 3.0);
+        s.sync(&h);
+        assert!(s.act(&h, Action::Skip));
+        for _ in 0..4 {
+            s.sync(&h);
+            step(&h);
+        }
+        s.sync(&h);
+        assert_eq!(
+            text(&s, "story.say.text"),
+            "Что тебе нужно?",
+            "дошёл до выбора"
+        );
+        assert!(s.act(&h, Action::Choose(0)));
+        step(&h);
+        let t0 = Instant::now();
+        s.sync_at(&h, t0);
+        assert!(s.act(&h, Action::Auto));
+        s.since = Some(t0);
+        s.stage.finish_all();
+        s.sync_at(&h, t0 + AUTO_BASE + AUTO_PER_LETTER * 40);
+        assert!(flag(&s, "story.say.waiting"), "пауза «Авто» теперь 3 с");
+        s.sync_at(&h, t0 + Duration::from_secs(6));
+        assert!(!flag(&s, "story.say.waiting"), "прошло — дальше само");
     }
 
     #[test]

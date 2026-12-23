@@ -10,6 +10,7 @@
 //                      camera — какой кнопкой мыши двигать камеру
 //   reset_controls() — всё управление как было по умолчанию
 //   save_story(), load_story() — сохранить и загрузить сюжет
+//   save_slot(n), load_slot(n) — сохранить игру в ячейку n (с 1) и загрузить её (Нв.3в)
 //   close()          — вернуться в игру
 //   main_menu()      — в главное меню (Пр.4); кнопка видна, когда оно есть (game.menu)
 // Действия: left, right, up, down, jump, dash, attack, grab, switch.
@@ -17,6 +18,9 @@
 // Данные, которые даёт игра:
 //   game.story.on       — у сцены есть сюжет (true или false)
 //   game.story.note     — что вышло с сохранением сюжета, game.story.bad — если ошибка
+//   game.saves          — ячейки сохранений (список): у каждой used (занята), number
+//                         (номер с 1), picture (картинка кадра), text (реплика или
+//                         уровень), when («5 мин назад», «вчера», дата)
 //   settings.controls.jump        — клавиши действия текстом («Пробел  /  W»)
 //   settings.controls.jump_count  — сколько их у действия
 //   settings.controls.jump_wait   — игра ждёт клавишу для этого действия
@@ -39,8 +43,13 @@ screen Pause {
         Rect().height(4)
         Button(tr("pause.resume")) { close() }
         Button(tr("pause.controls")) { open(Controls) }
+        Button(tr("pause.save_game")) { open(SaveGame) }.visible(game.menu)
+        Button(tr("pause.load_game")) { open(LoadGame) }.visible(game.menu)
+        // В игре с главным меню сюжет сохраняется вместе с игрой — в ячейках выше.
         Button(tr("pause.save_story")) { save_story() }.visible(game.story.on)
+            .when(game.menu) { .visible(false) }
         Button(tr("pause.load_story")) { load_story() }.visible(game.story.on)
+            .when(game.menu) { .visible(false) }
         Button(tr("pause.main_menu")) { main_menu() }.visible(game.menu)
         Button(tr("pause.quit")) { quit() }.class(danger)
         Text("\(game.story.note)").class(note)
@@ -182,6 +191,63 @@ screen Controls {
             Button(tr("controls.reset")) { reset_controls() }
             Spacer()
             Button(tr("controls.back")) { back() }
+        }
+    }
+    .class(menu, panel)
+}.tier(menu)
+
+// Ячейка сохранения (Нв.3в): картинка кадра, строка и когда; кнопку ставит экран.
+piece SaveCell(slot) {
+    Row(spacing: 14, align: center) {
+        Rect() {
+            Rect().size(100%, 100%).background(image("\(slot.picture)", fit: cover))
+        }
+        .size(160, 90).radius(var(radius)).background(#0B0E14)
+        Column(spacing: 4) {
+            Text("\(slot.number). \(slot.text)").class(slot_text).visible(slot.used)
+            Text("\(slot.number). —").class(slot_text, empty).visible(slot.used == false)
+            Text("\(slot.when)").class(hint)
+        }
+        .width(400)
+    }
+}
+
+screen SaveGame {
+    Rect().size(100%, 100%).background(#00000096)
+
+    Column(align: stretch) {
+        Text(tr("saves.save_title")).class(title)
+        for slot in game.saves {
+            Row(spacing: 14, align: center) {
+                SaveCell(slot)
+                Spacer()
+                Button(tr("saves.save")) { save_slot(slot.number) }
+            }
+        }
+        Row(spacing: 12, align: center) {
+            Spacer()
+            Button(tr("saves.back")) { back() }
+        }
+    }
+    .class(menu, panel)
+}.tier(menu)
+
+screen LoadGame {
+    Rect().size(100%, 100%).background(#00000096)
+
+    Column(align: stretch) {
+        Text(tr("saves.load_title")).class(title)
+        for slot in game.saves {
+            Row(spacing: 14, align: center) {
+                SaveCell(slot)
+                Spacer()
+                Button(tr("saves.load")) { load_slot(slot.number) }
+                    .when(slot.used == false) { .opacity(0.4) }
+            }
+        }
+        Row(spacing: 12, align: center) {
+            Spacer()
+            Button(tr("saves.back")) { back() }
         }
     }
     .class(menu, panel)

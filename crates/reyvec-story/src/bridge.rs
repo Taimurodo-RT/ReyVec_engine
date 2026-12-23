@@ -99,6 +99,11 @@ pub const KEYS: &[Key] = &[
     key("story.skip", Kind::Flag, "Пропуск включён"),
     key("story.auto", Kind::Flag, "Авто включено"),
     key(
+        "story.back",
+        Kind::Flag,
+        "Можно откатиться на реплику назад (колесо мыши вверх или story_back)",
+    ),
+    key(
         "story.live",
         Kind::Flag,
         "Идёт живой разговор (Рч.2): персонаж отвечает сам, можно писать свою реплику",
@@ -254,17 +259,20 @@ pub enum Action {
     History,
     /// Открыть или закрыть журнал заданий.
     Journal,
+    /// Откат на реплику назад (Нв.3).
+    Back,
 }
 
 impl Action {
     /// Имена действий в экране: `Button("Далее") { story_next }`.
-    pub const NAMES: [&'static str; 6] = [
+    pub const NAMES: [&'static str; 7] = [
         "story_next",
         "story_choose",
         "story_skip",
         "story_auto",
         "story_history",
         "story_journal",
+        "story_back",
     ];
 
     /// Действие по имени; `story_choose` берёт номер варианта из `arg`.
@@ -282,6 +290,7 @@ impl Action {
             "story_auto" => Action::Auto,
             "story_history" => Action::History,
             "story_journal" => Action::Journal,
+            "story_back" => Action::Back,
             _ => return None,
         })
     }
@@ -294,6 +303,7 @@ impl Action {
             Action::Auto => Self::NAMES[3],
             Action::History => Self::NAMES[4],
             Action::Journal => Self::NAMES[5],
+            Action::Back => Self::NAMES[6],
         }
     }
 }
@@ -656,6 +666,19 @@ impl Stage {
     /// Роль экрана для текущей реплики.
     pub fn role(&self) -> Option<Role> {
         self.line.as_ref().map(|l| Role::of_line(&l.settings))
+    }
+
+    /// Откат (Нв.3): сюжет вернул на экран прошлую реплику. История теряет всё, что
+    /// было после неё (и её саму: [`Stage::show`] положит её снова).
+    pub fn back_to(&mut self, shown: &Shown) {
+        if let Some(i) = self
+            .history
+            .iter()
+            .rposition(|s| !s.chosen && s.who == shown.who && s.text == shown.text)
+        {
+            self.history.truncate(i);
+        }
+        self.show(shown);
     }
 
     fn push(&mut self, said: Said) {

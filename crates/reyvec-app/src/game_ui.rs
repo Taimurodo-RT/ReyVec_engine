@@ -47,6 +47,9 @@ enum Menu {
     Closed,
     Main,
     Controls,
+    /// Ячейки сохранений (Нв.3в): только экраном `ui/pause.rui`, у старого меню их нет.
+    SaveGame,
+    LoadGame,
 }
 
 /// Ждём клавишу для действия: заменить его клавиши или добавить ещё одну.
@@ -250,6 +253,24 @@ impl GameUi {
     }
 
     /// Музыка сцены новеллы (Нв.1), пока идёт разговор с кадром; пусто — нет своей.
+    /// Для ячейки сохранения (Нв.3в): реплика на экране и кадр новеллы — фон и портреты
+    /// слева, в середине, справа (полные пути; пусто — нет).
+    pub(crate) fn story_for_slot(&self) -> (String, String, [String; 3]) {
+        if self.host.is_none() || !self.talk.talking() {
+            return Default::default();
+        }
+        let t = |k: &str| self.talk.text_of(k);
+        (
+            t("story.say.text"),
+            t("story.scene.picture"),
+            [
+                t("story.scene.left.picture"),
+                t("story.scene.center.picture"),
+                t("story.scene.right.picture"),
+            ],
+        )
+    }
+
     pub(crate) fn story_music(&self) -> &str {
         if self.host.is_some() {
             self.talk.music()
@@ -305,7 +326,7 @@ impl GameUi {
         self.menu = match self.menu {
             Menu::Closed => Menu::Main,
             Menu::Main => Menu::Closed,
-            Menu::Controls => Menu::Main,
+            Menu::Controls | Menu::SaveGame | Menu::LoadGame => Menu::Main,
         };
         self.selected = 0;
         self.capture = None;
@@ -318,6 +339,7 @@ impl GameUi {
             Menu::Main => self.main_rows().len(),
             // Действия, настройки поведения, «По умолчанию», «Назад».
             Menu::Controls => Action::ALL.len() + OPTIONS.len() + 2,
+            Menu::SaveGame | Menu::LoadGame => 0,
         }
     }
 
@@ -356,6 +378,7 @@ impl GameUi {
                 }
                 Some(MainRow::Quit) | None => self.quit = true,
             },
+            Menu::SaveGame | Menu::LoadGame => {}
             Menu::Controls => {
                 let actions = Action::ALL.len();
                 if row < actions {
@@ -555,6 +578,8 @@ impl GameUi {
             Menu::Closed => None,
             Menu::Main => Some("Pause"),
             Menu::Controls => Some("Controls"),
+            Menu::SaveGame => Some("SaveGame"),
+            Menu::LoadGame => Some("LoadGame"),
         }
     }
 
@@ -564,6 +589,8 @@ impl GameUi {
         let menu = match name {
             "Pause" => Menu::Main,
             "Controls" => Menu::Controls,
+            "SaveGame" => Menu::SaveGame,
+            "LoadGame" => Menu::LoadGame,
             _ => return,
         };
         if self.menu_open() && menu != self.menu {
@@ -622,6 +649,11 @@ impl GameUi {
     }
 
     /// Скорость печати реплик по буквам (ТК.6) — из «Настроек» игрока.
+    /// Настройки новеллы из «Настроек» (Нв.3г): пропускать и непрочитанное, пауза «Авто».
+    pub(crate) fn set_story_prefs(&mut self, skip_all: bool, auto_seconds: f32) {
+        self.talk.set_prefs(skip_all, auto_seconds);
+    }
+
     pub(crate) fn set_text_speed(&mut self, letters_per_second: f32) {
         self.talk.set_type_speed(letters_per_second);
     }
@@ -714,7 +746,7 @@ impl GameUi {
             .collapsible(false)
             .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| match self.menu {
-                Menu::Main | Menu::Closed => self.main_menu(ui),
+                Menu::Main | Menu::Closed | Menu::SaveGame | Menu::LoadGame => self.main_menu(ui),
                 Menu::Controls => self.controls_menu(ui),
             });
     }

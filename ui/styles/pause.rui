@@ -43,6 +43,14 @@ style Pause {
 style Controls {
     Column.menu { .width(760).enter(right, 0.25) }
 }
+style SaveGame {
+    Column.menu { .width(760).enter(right, 0.25) }
+}
+style LoadGame {
+    Column.menu { .width(760).enter(right, 0.25) }
+}
+style slot_text { .text_size(18) }
+style empty { .color(var(muted)) }
 
 // Кнопка геймпада в подсказке (И.12): кружок с буквой цвета кнопки Xbox.
 style pad { .text_size(16).padding(2, 8).radius(12).color(#FFFFFF) }
