@@ -27,6 +27,10 @@ pub struct ProjectFile {
     /// Правило игры (Дм.8д): пока идёт разговор, мир стоит — враги, снаряды, платформы
     /// и скрипты ждут, пока игрок дочитает. Нет в файле — мир идёт, как раньше.
     pub talk_pauses_world: bool,
+    /// Визуальная новелла (Нв.6): имя первого диалога. Тогда «Новая игра» начинает его
+    /// сама, без скрипта сцены, а когда сюжет кончился — снова главное меню. Нет в
+    /// файле — обычная игра.
+    pub novel: Option<String>,
     /// Приложение (витрина UI): вместо уровня и главного меню сразу открывается экран,
     /// окно своего размера. Нет в файле — обычная игра.
     pub app: Option<AppFile>,
@@ -100,6 +104,8 @@ pub struct Project {
     pub first: Option<(PathBuf, SceneKind)>,
     /// Разговор останавливает мир ([`ProjectFile::talk_pauses_world`]).
     pub talk_pauses_world: bool,
+    /// Первый диалог новеллы ([`ProjectFile::novel`]).
+    pub novel: Option<String>,
     /// Проект — приложение: открывается сразу экран ([`ProjectFile::app`]).
     pub app: Option<ProjectApp>,
 }
@@ -142,6 +148,12 @@ impl Project {
             name,
             first,
             talk_pauses_world: file.talk_pauses_world,
+            novel: file
+                .novel
+                .as_deref()
+                .map(str::trim)
+                .filter(|n| !n.is_empty())
+                .map(str::to_owned),
             app,
         })
     }

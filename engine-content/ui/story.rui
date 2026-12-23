@@ -25,6 +25,7 @@
 //   story.say.picture    — полный путь портрета говорящего с настроением реплики
 //   story.scene.on       — идёт сцена визуальной новеллы (была карточка «Сцена»)
 //   story.scene.picture  — полный путь картинки фона, story.scene.fade — затемнение, секунды
+//   story.scene.live     — фон — живая сцена .rscene (Нв.6): мир виден за кадром
 //   story.scene.old_picture, .old_alpha — старый фон, растворяющийся поверх нового (Нв.4)
 //   story.scene.dark, .flash — затемнение и вспышка сейчас (0…1), .shake_x, .shake_y —
 //   сдвиг тряски, .zoom — приближение; .left.alpha, .left.x (и у center, right) —
@@ -61,6 +62,7 @@ piece Scene() {
         // и приближается; поверх — затемнение и вспышка.
         Rect() {
             Rect().size(100%, 100%).background(image("\(story.scene.picture)", fit: cover))
+                .when(story.scene.live) { .opacity(0) }
             Rect().size(100%, 100%).background(image("\(story.scene.old_picture)", fit: cover))
                 .opacity(story.scene.old_alpha)
             Rect().size(34%, 92%).anchor(bottom_left)
@@ -74,6 +76,7 @@ piece Scene() {
                 .opacity(story.scene.right.alpha).offset(x: story.scene.right.x)
         }
         .size(100%, 100%)
+        .background(#00000000)
         .scale(story.scene.zoom > 0.1 ? (story.scene.zoom < 5 ? story.scene.zoom : 1) : 1)
         .offset(x: story.scene.shake_x, y: story.scene.shake_y)
         Rect().size(100%, 100%).background(#000000).opacity(story.scene.dark)
@@ -82,6 +85,8 @@ piece Scene() {
     .size(100%, 100%)
     .anchor(center)
     .background(#000000)
+    // Живой фон (Нв.6): за кадром идёт сцена, подложка её не закрывает.
+    .when(story.scene.live) { .background(#00000000) }
     .opacity(story.scene.on ? 1 : 0)
     .transition(opacity, 0.4)
 }

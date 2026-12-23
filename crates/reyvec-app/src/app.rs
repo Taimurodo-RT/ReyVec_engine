@@ -79,6 +79,9 @@ pub struct AppConfig {
     /// Разговор останавливает мир (Дм.8д, правило проекта `talk_pauses_world`): пока на
     /// экране разговор, логика сцены на паузе, как под меню.
     pub talk_pauses_world: bool,
+    /// Новелла (Нв.6, `novel` в project.ron): первый диалог. «Новая игра» начинает его,
+    /// конец сюжета открывает главное меню.
+    pub novel: Option<String>,
     /// Проект — приложение (витрина UI): сразу его экран, окно своего размера, мира нет.
     pub app: Option<reyvec_files::project::ProjectApp>,
     /// Сценарий (файл с шагами и папка для итогов): игра играет сама и закрывается.
@@ -223,6 +226,8 @@ pub fn run_with(
         travel_done: None,
         new_game: false,
         new_chapter: None,
+        novel_busy: false,
+        live_scene: None,
         extras_fresh: false,
         load_game: false,
         load_slot: None,
@@ -386,6 +391,10 @@ struct App {
     new_game: bool,
     /// «Выбор главы» (Нв.5): новая игра сразу с этого диалога.
     new_chapter: Option<String>,
+    /// Новелла (Нв.6): в прошлом кадре шёл разговор.
+    novel_busy: bool,
+    /// Живой фон, который уже открыт миром (Нв.6).
+    live_scene: Option<String>,
     /// «Дополнительно» в главном меню показывает свежее (Нв.5): сбрасывается, когда меню
     /// закрыто или открылось новое.
     extras_fresh: bool,
@@ -919,6 +928,23 @@ impl App {
         for action in actions {
             self.apply(action);
         }
+        // Живой фон кадра (Нв.6): сцена из карточки «Сцена» становится миром за кадром.
+        // Сюжет новый мир берёт с собой (`keep_story_from`).
+        let live = self.game_ui.story_live_scene().map(str::to_owned);
+        if live != self.live_scene {
+            if let Some(rel) = &live
+                && let Some(dir) = &self.config.project_dir
+            {
+                let path = dir.join(rel);
+                if path.is_file() {
+                    tracing::info!("живой фон: {}", path.display());
+                    self.open_scene_file(path);
+                } else {
+                    tracing::warn!("живой фон: сцены {} нет", path.display());
+                }
+            }
+            self.live_scene = live;
+        }
         // Герой вошёл в дверь на другой лист уровня (С.7г): открываем его файл, лист в
         // кадре встаёт на новое место.
         if let Some(path) = self.game.enter_wanted_sheet() {
@@ -931,9 +957,15 @@ impl App {
         if std::mem::take(&mut self.new_game) {
             self.start_new_game();
             // Сюжет с начала (Нв.5): раньше «Новая игра» продолжала начатую главу.
+            // У новеллы (Нв.6) — сразу её первый диалог, без скрипта сцены.
+            let chapter = self
+                .new_chapter
+                .take()
+                .or_else(|| self.config.novel.clone());
             if let Some(logic) = self.game.logic() {
-                logic.restart_story(self.new_chapter.take().as_deref());
+                logic.restart_story(chapter.as_deref());
             }
+            self.live_scene = None;
         }
         // Открытое за все игры (Нв.5): новое — в файл рядом с сохранениями.
         if let Some(open) = self.game_ui.take_unlocked() {
@@ -1144,6 +1176,15 @@ impl App {
             self.rui_demo.open_main_menu();
         }
         self.menu_seen = menu;
+        // Новелла (Нв.6): сюжет кончился — главное меню, игру можно начать заново.
+        if self.config.novel.is_some() {
+            let busy = self.game_ui.story_busy();
+            if self.novel_busy && !busy && !self.rui_demo.main_menu_shown() {
+                self.rui_demo.end_game();
+            }
+            self.novel_busy = busy;
+        }
+
         // Музыка кадра новеллы (Нв.1) звучит вместо музыки уровня, пока кадр на экране;
         // в главном меню — трек комнаты музыки (Нв.5), если его включили.
         let scene_music = self

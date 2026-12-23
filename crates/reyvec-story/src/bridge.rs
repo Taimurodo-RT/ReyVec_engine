@@ -194,6 +194,11 @@ pub const KEYS: &[Key] = &[
         "Переход затемнением, секунды",
     ),
     key(
+        "story.scene.live",
+        Kind::Flag,
+        "Фон — живая сцена .rscene (Нв.6): мир виден за кадром, подложка прозрачна",
+    ),
+    key(
         "story.scene.old_picture",
         Kind::Text,
         "Старый фон, который растворяется поверх нового (Нв.4)",
@@ -833,13 +838,19 @@ impl Stage {
             Slot::Flag(self.shot.is_some() || look.shot.is_some()),
         );
         put("story.scene.background", text(&shot.background));
-        put(
-            "story.scene.picture",
-            text(&self.project_file(&seen.background)),
-        );
+        // Живой фон (Нв.6): сцена идёт миром за кадром, картинки нет.
+        let picture = |bg: &str| {
+            if crate::format::is_live(bg) {
+                String::new()
+            } else {
+                self.project_file(bg)
+            }
+        };
+        put("story.scene.live", Slot::Flag(seen.live().is_some()));
+        put("story.scene.picture", text(&picture(&seen.background)));
         put(
             "story.scene.old_picture",
-            text(&self.project_file(&look.old_background)),
+            text(&picture(&look.old_background)),
         );
         let num = |v: f32| Slot::Number(f64::from(v));
         put("story.scene.old_alpha", num(look.old_alpha));
@@ -1079,6 +1090,24 @@ mod tests {
             "{typed}Темнеет.",
             "проявилось — печатаем"
         );
+    }
+
+    /// Нв.6: фон-сцена — флаг `live`, картинки нет; обычный фон — картинка, флага нет.
+    #[test]
+    fn live_background_is_a_scene_not_a_picture() {
+        let mut stage = Stage::new();
+        stage.set_project(Some(std::path::Path::new("proekt")));
+        let shot = Shot::parse_line("фон=scenes/les.rscene слева=asya").unwrap();
+        assert_eq!(shot.live(), Some("scenes/les.rscene"));
+        stage.set_shot(Some(&shot));
+        let s = stage.slots();
+        assert_eq!(slot(&s, "story.scene.live"), &Slot::Flag(true));
+        assert_eq!(slot(&s, "story.scene.picture"), &Slot::Text(String::new()));
+        stage.set_shot(Some(&Shot::parse_line("фон=les.png").unwrap()));
+        stage.finish_staging();
+        let s = stage.slots();
+        assert_eq!(slot(&s, "story.scene.live"), &Slot::Flag(false));
+        assert_ne!(slot(&s, "story.scene.picture"), &Slot::Text(String::new()));
     }
 
     #[test]

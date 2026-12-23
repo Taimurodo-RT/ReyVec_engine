@@ -381,6 +381,11 @@ pub struct Shot {
     pub zoom: f32,
 }
 
+/// Путь фона — сцена, а не картинка (Нв.6).
+pub fn is_live(background: &str) -> bool {
+    background.trim().to_lowercase().ends_with(".rscene")
+}
+
 fn is_zero(v: &f32) -> bool {
     *v == 0.0
 }
@@ -438,6 +443,12 @@ fn spot_key(spot: Spot) -> &'static str {
 }
 
 impl Shot {
+    /// Живой фон (Нв.6): вместо картинки — сцена `.rscene` проекта, игра открывает её
+    /// миром за кадром.
+    pub fn live(&self) -> Option<&str> {
+        is_live(&self.background).then_some(self.background.as_str())
+    }
+
     pub fn actor(&self, spot: Spot) -> Option<&Actor> {
         match spot {
             Spot::Left => self.left.as_ref(),

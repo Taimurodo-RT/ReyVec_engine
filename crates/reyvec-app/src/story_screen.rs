@@ -156,6 +156,11 @@ impl StoryScreen {
         self.auto_base.unwrap_or(AUTO_BASE)
     }
 
+    /// Живой фон кадра (Нв.6): сцена `.rscene` от папки проекта, `None` — картинка.
+    pub(crate) fn live_scene(&self) -> Option<&str> {
+        self.stage.shot().and_then(reyvec_story::Shot::live)
+    }
+
     /// Открытое прошлых игр (Нв.5) из файла.
     pub(crate) fn set_unlocked(&mut self, u: reyvec_story::extras::Unlocked) {
         self.unlocked = u;

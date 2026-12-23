@@ -1245,6 +1245,13 @@ impl RuiDemo {
         true
     }
 
+    /// Сюжет новеллы кончился (Нв.6): главное меню, «Продолжить» — только с сохранения.
+    pub(crate) fn end_game(&mut self) {
+        if self.open_main_menu() {
+            self.game_started = false;
+        }
+    }
+
     /// Что интерфейс попросил у игры с прошлого кадра.
     pub(crate) fn take_requests(&mut self) -> Vec<Request> {
         // Звуки экранов (Вз.6): со всех, что показаны.
@@ -4891,6 +4898,7 @@ mod tests {
             text("story.scene.center.picture", ""),
             text("story.scene.right.picture", ""),
             text("story.scene.old_picture", ""),
+            ("story.scene.live".to_owned(), Slot::Flag(false)),
         ];
         // Постановка (Нв.4): переходы кончились, все стоят на местах.
         for (k, v) in [

@@ -271,6 +271,18 @@ impl GameUi {
         )
     }
 
+    /// Живой фон кадра новеллы (Нв.6): сцена от папки проекта.
+    pub(crate) fn story_live_scene(&self) -> Option<&str> {
+        self.host.as_ref().and(self.talk.live_scene())
+    }
+
+    /// Идёт ли разговор сюжета (Нв.6: его конец у новеллы открывает главное меню).
+    pub(crate) fn story_busy(&self) -> bool {
+        self.host
+            .as_ref()
+            .is_some_and(|h| reyvec_script::lock_story(h).busy())
+    }
+
     /// Открытое прошлых игр (Нв.5) из файла.
     pub(crate) fn set_unlocked(&mut self, u: reyvec_story::extras::Unlocked) {
         self.talk.set_unlocked(u);
