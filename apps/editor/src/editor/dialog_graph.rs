@@ -2684,6 +2684,7 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         for dir in [
             root.join("../../games/demo/story"),
+            root.join("../../games/novella/story"),
             root.join("tests/syuzhet-proba/story"),
         ] {
             let (s, problems) = Story::load_dir(&dir);
