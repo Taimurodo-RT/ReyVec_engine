@@ -1561,7 +1561,18 @@ impl RuiDemo {
                     return false;
                 }
                 WindowEvent::MouseWheel { delta, .. } => {
-                    return screen.wheel(wheel_lines(*delta)) || screen.pointer_over();
+                    let lines = wheel_lines(*delta);
+                    if screen.wheel(lines) {
+                        return true;
+                    }
+                    // Колесо вверх мимо списков — откат на реплику назад (Нв.3).
+                    if lines < 0.0
+                        && matches!(screen.data().get("story.back"), Some(Value::Name(n)) if n == "true")
+                    {
+                        self.requests.push(Request::Story(StoryAction::Back));
+                        return true;
+                    }
+                    return screen.pointer_over();
                 }
                 WindowEvent::MouseInput {
                     state,
@@ -4467,6 +4478,7 @@ mod tests {
             ("story.say.waiting".to_owned(), Slot::Flag(true)),
             ("story.skip".to_owned(), Slot::Flag(false)),
             ("story.auto".to_owned(), Slot::Flag(false)),
+            ("story.back".to_owned(), Slot::Flag(false)),
             ("story.choices".to_owned(), Slot::Count(choices.len())),
             text("story.problem", ""),
             ("story.heard".to_owned(), Slot::Count(0)),
@@ -4576,7 +4588,10 @@ mod tests {
         demo.set_story(Some(talk(&[])));
         assert_eq!(demo.frame([1920.0, 1080.0], None, sound(), None).len(), 1);
         let names: Vec<String> = story_buttons(&mut demo).into_iter().map(|b| b.0).collect();
-        assert_eq!(names, ["История", "Журнал", "Пропуск", "Авто", "Дальше"]);
+        assert_eq!(
+            names,
+            ["Назад", "История", "Журнал", "Пропуск", "Авто", "Дальше"]
+        );
         story_click(&mut demo, "Дальше");
         story_click(&mut demo, "Пропуск");
         story_click(&mut demo, "Авто");
@@ -4598,6 +4613,7 @@ mod tests {
             [
                 "1. Мне нужен меч.",
                 "2. Просто смотрю.",
+                "Назад",
                 "История",
                 "Журнал",
                 "Пропуск",

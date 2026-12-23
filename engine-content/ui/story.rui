@@ -12,6 +12,7 @@
 //   story.history        — что уже сказано: .count, .0.name, .0.text,
 //                          .0.chosen — это выбор игрока
 //   story.skip, story.auto — включены «Пропуск» и «Авто»
+//   story.back — можно откатиться на реплику назад (story_back, колесо мыши вверх)
 //   story.live           — идёт живой разговор: персонаж отвечает сам (Рч.2)
 //   story.input          — строка ввода живого разговора (поле TextField($story.input))
 //   story.problem        — последняя ошибка разговора (пусто — ошибок нет)
@@ -136,6 +137,8 @@ screen Say {
                 }
             }
             Row(spacing: 10, align: center) {
+                Button("Назад") { story_back() }
+                    .when(story.back == false) { .opacity(0.4) }
                 Button("История") { story_history() }
                 Button("Журнал") { story_journal() }
                 Button("Пропуск") { story_skip() }

@@ -431,8 +431,7 @@ impl SceneWorld {
             Err(e) => tracing::warn!("сюжет при смене мира: {e}"),
         }
         if old.busy() {
-            new.talk = old.talk.clone();
-            new.screen = old.screen.clone();
+            new.continue_talk(&old);
         }
     }
 

@@ -6,8 +6,9 @@
 //! ведёт [`Stage`] — модель «что на экране» из `reyvec-story` (МС.1): текущая реплика,
 //! ждёт ли она игрока, история. Сами ключи перечислены в `reyvec_story::bridge::KEYS`.
 //!
-//! «Пропуск» отвечает «дальше» сам, пока не встретит выбор; «Авто» — тоже сам, но дав
-//! время прочитать. Оба выключаются, когда разговор кончился.
+//! «Пропуск» отвечает «дальше» сам, пока не встретит выбор (а в игре и непрочитанную
+//! реплику, Нв.3); «Авто» — тоже сам, но дав время прочитать. Оба выключаются, когда
+//! разговор кончился. «Назад» (колесо вверх) откатывает на прошлую реплику.
 
 use std::time::{Duration, Instant};
 
@@ -30,6 +31,12 @@ pub(crate) struct StoryScreen {
     pause: bool,
     skip: bool,
     auto: bool,
+    /// «Пропуск» листает только прочитанное (Нв.3): на новой реплике он гаснет.
+    skip_read_only: bool,
+    /// Сюжет может откатиться на реплику назад, и игрок попросил отката: следующую
+    /// реплику на экране показать как вернувшуюся.
+    can_back: bool,
+    backed: bool,
     /// Когда показана нынешняя реплика (для «Авто»).
     since: Option<Instant>,
     /// Что герой слышит от персонажей, говорящих между собой (Сю.12).
@@ -108,6 +115,7 @@ impl StoryScreen {
     pub(crate) fn typing() -> Self {
         let mut talk = Self::default();
         talk.set_type_speed(TYPE_SPEED);
+        talk.skip_read_only = true;
         talk
     }
 
@@ -143,6 +151,7 @@ impl StoryScreen {
         };
         self.problem = h.problems.last().cloned().unwrap_or_default();
         self.live = h.live();
+        self.can_back = h.can_step_back();
         // Кадр визуальной новеллы (Нв.1): что задала последняя карточка «Сцена», и папка
         // проекта, от которой считаются картинки фона и портретов.
         self.stage
@@ -174,7 +183,12 @@ impl StoryScreen {
             match &h.screen {
                 Some(Screen::Line(shown)) => {
                     self.pause = false;
-                    self.stage.show(shown);
+                    if std::mem::take(&mut self.backed) {
+                        self.stage.back_to(shown);
+                    } else {
+                        self.stage.show(shown);
+                    }
+
                     let file = shown.settings.voice.clone().unwrap_or_default();
                     if !(file.is_empty() && self.voice.1.is_empty()) {
                         self.voice = (self.voice.0 + 1, file);
@@ -200,6 +214,11 @@ impl StoryScreen {
         // «Пропуск» и «Авто» отвечают сами, выбор всегда за игроком.
         let waits = h.screen.is_some() && !self.answered && h.answer.is_none();
         let choices = matches!(&h.screen, Some(Screen::Line(s)) if !s.choices.is_empty());
+        // «Пропуск» прочитанного (Нв.3) гаснет на новой реплике.
+        if self.skip && self.skip_read_only && matches!(&h.screen, Some(Screen::Line(s)) if !s.read)
+        {
+            self.skip = false;
+        }
         if (self.stage.typing() || self.stage.paused()) && self.skip {
             // «Пропуск» не ждёт печати.
             self.stage.finish_all();
@@ -311,6 +330,14 @@ impl StoryScreen {
                 self.since = Some(Instant::now());
                 return true;
             }
+            Action::Back => {
+                if !h.step_back() {
+                    return false;
+                }
+                (self.skip, self.auto) = (false, false);
+                self.backed = true;
+                return true;
+            }
             // Историю открывает сам экран (у него свой экран History), журнал — игра.
             Action::History | Action::Journal => return false,
         }
@@ -337,6 +364,7 @@ impl StoryScreen {
         slots.push(("story.skip".to_owned(), Slot::Flag(self.skip)));
         slots.push(("story.live".to_owned(), Slot::Flag(self.live)));
         slots.push(("story.auto".to_owned(), Slot::Flag(self.auto)));
+        slots.push(("story.back".to_owned(), Slot::Flag(self.can_back)));
         let text = |s: &str| Slot::Text(s.to_owned());
         slots.push(("story.problem".to_owned(), text(&self.problem)));
         slots.push(("story.heard".to_owned(), Slot::Count(self.heard.len())));
@@ -645,6 +673,54 @@ mod tests {
         }
         s.sync(&h);
         assert!(!s.talking() && !flag(&s, "story.auto"));
+    }
+
+    /// Нв.3: «Назад» возвращает прошлую реплику, история теряет то, что было после неё.
+    #[test]
+    fn back_returns_the_last_line_and_trims_the_history() {
+        let h = host();
+        let mut s = StoryScreen::default();
+        s.sync(&h);
+        assert!(!flag(&s, "story.back"), "на первой реплике некуда");
+        assert!(!s.act(&h, Action::Back));
+        assert!(s.act(&h, Action::Next));
+        step(&h);
+        s.sync(&h);
+        assert!(s.act(&h, Action::Choose(0)));
+        step(&h);
+        s.sync(&h);
+        assert!(text(&s, "story.say.text").starts_with("Меч?"));
+        assert!(flag(&s, "story.back"));
+        assert_eq!(slot(&s, "story.history"), Some(Slot::Count(4)));
+        assert!(s.act(&h, Action::Back));
+        s.sync(&h);
+        assert_eq!(text(&s, "story.say.text"), "Что тебе нужно?");
+        assert_eq!(slot(&s, "story.choices"), Some(Slot::Count(2)));
+        assert_eq!(slot(&s, "story.history"), Some(Slot::Count(2)));
+        // Выбор снова за игроком.
+        assert!(s.act(&h, Action::Choose(1)));
+        step(&h);
+        s.sync(&h);
+        assert!(!text(&s, "story.say.text").starts_with("Меч?"));
+    }
+
+    /// Нв.3: в игре «Пропуск» листает только прочитанное.
+    #[test]
+    fn skip_in_the_game_stops_at_an_unread_line() {
+        let h = host();
+        let mut s = StoryScreen::typing();
+        s.sync(&h);
+        assert!(s.act(&h, Action::Skip));
+        for _ in 0..4 {
+            s.sync(&h);
+            step(&h);
+        }
+        s.sync(&h);
+        assert!(!flag(&s, "story.skip"), "новая реплика — пропуск погас");
+        assert_eq!(
+            text(&s, "story.say.text"),
+            "Чего надо, чужак? Я кузнец, если что."
+        );
     }
 
     #[test]
