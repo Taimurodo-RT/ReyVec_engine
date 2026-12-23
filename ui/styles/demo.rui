@@ -95,6 +95,9 @@ style Demo {
 style Settings {
     Column.menu { .width(480).enter(right, 0.3) }   // строкам с ползунком нужно место
 }
+style Load {
+    Column.menu { .width(760).enter(right, 0.3) }
+}
 style Inventory {
     Column.menu { .width(850).enter(right, 0.3) }   // шесть ячеек в ряд
 }

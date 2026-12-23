@@ -105,6 +105,18 @@ impl StoryScreen {
         (self.voice.0, &self.voice.1)
     }
 
+    /// Текст ключа `story.*` сейчас (пусто — нет такого или он не текст).
+    pub(crate) fn text_of(&self, key: &str) -> String {
+        self.stage
+            .slots()
+            .into_iter()
+            .find_map(|(p, v)| match v {
+                Slot::Text(t) if p == key => Some(t),
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+
     /// Музыка кадра новеллы (Нв.1): файл от папки проекта; пусто — играет своя музыка
     /// уровня.
     pub(crate) fn music(&self) -> &str {

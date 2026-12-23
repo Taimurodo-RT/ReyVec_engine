@@ -844,6 +844,10 @@ pub(crate) enum Request {
     NewGame,
     /// «Продолжить» главного меню с сохранения (Пр.5).
     LoadGame,
+    /// Сохранить игру в ячейку (с 1, Нв.3в): `save_slot(n)` меню паузы.
+    SaveSlot(usize),
+    /// Загрузить ячейку: `load_slot(n)` меню паузы или главного меню.
+    LoadSlot(usize),
     /// `game.spend(n)` из скрипта экрана (ЛЭ.3): потратить монеты героя.
     Spend(u32),
     /// Звук экрана (Вз.6): нажатие блока с `.sound(…)` или вход в состояние со звуком.
@@ -860,7 +864,7 @@ pub(crate) enum Request {
 }
 
 /// Экраны файла `ui/pause.rui`: их понимает [`crate::game_ui::GameUi`].
-const PAUSE_SCREENS: &[&str] = &["Pause", "Controls"];
+const PAUSE_SCREENS: &[&str] = &["Pause", "Controls", "SaveGame", "LoadGame"];
 
 /// Действия героя в `ui/pause.rui`: `bind(jump)`, данные `settings.controls.jump`.
 fn action_id(a: Action) -> &'static str {
@@ -883,7 +887,8 @@ const OPTION_IDS: &[&str] = &["aim", "camera"];
 
 /// Свои действия кнопок меню паузы и подсказка, как их писать.
 const PAUSE_ACTIONS: &str = "bind(jump), add_key(jump), next_option(aim), reset_controls(), \
-                             save_story(), load_story(), main_menu(), close(), quit()";
+                             save_story(), load_story(), save_slot(1), load_slot(1), main_menu(), \
+                             close(), quit()";
 
 pub(crate) struct RuiDemo {
     dir: PathBuf,
@@ -902,6 +907,8 @@ pub(crate) struct RuiDemo {
     game_started: bool,
     /// Есть файл сохранения игры (Пр.5): «Продолжить» видна и до начала игры.
     game_saved: bool,
+    /// Ячейки сохранений (Нв.3в) для ключей `game.saves`.
+    saves: Vec<crate::save_slots::SlotInfo>,
     hud: Page,
     /// Меню паузы (И.4в) и было ли оно видно в прошлом кадре.
     pause: Page,
@@ -974,6 +981,7 @@ impl RuiDemo {
             app: false,
             game_started: false,
             game_saved: false,
+            saves: Vec::new(),
             hud: Page::new("hud.rui", 2),
             pause: Page::new("pause.rui", 3),
             pause_open: false,
@@ -1097,6 +1105,11 @@ impl RuiDemo {
         self.game_saved = saved;
     }
 
+    /// Ячейки сохранений (Нв.3в): что показать в меню «Сохранить» и «Загрузить».
+    pub(crate) fn set_saves(&mut self, saves: Vec<crate::save_slots::SlotInfo>) {
+        self.saves = saves;
+    }
+
     /// Главное меню на экране: мир стоит, Esc паузу не открывает.
     pub(crate) fn main_menu_shown(&self) -> bool {
         self.main_menu.is_some() && self.shown
@@ -1109,11 +1122,20 @@ impl RuiDemo {
 
     /// Кнопки главного меню (Пр.4): `start_game()` и `continue_game()`. `false` — не они
     /// или главного меню нет.
-    fn menu_action(&mut self, name: &str) -> bool {
+    fn menu_action(&mut self, name: &str, args: &[Value]) -> bool {
         if self.main_menu.is_none() {
             return false;
         }
         match name {
+            // Ячейка сохранения (Нв.3в): загрузить, если в ней что-то есть.
+            "load_slot" => {
+                let n = slot_number(args);
+                if n.is_some_and(|n| self.saves.get(n - 1).is_some_and(|s| s.used)) {
+                    self.requests.push(Request::LoadSlot(n.unwrap_or(1)));
+                    self.game_started = true;
+                    self.shown = false;
+                }
+            }
             "start_game" => {
                 self.requests.push(Request::NewGame);
                 self.game_started = true;
@@ -1232,7 +1254,7 @@ impl RuiDemo {
                 }
                 continue;
             }
-            if self.menu_action(&a.name) {
+            if self.menu_action(&a.name, &a.args) {
                 continue;
             }
             let page = self.page_mut(world);
@@ -1933,6 +1955,24 @@ impl RuiDemo {
                 "reset_controls" => PauseCommand::ResetControls,
                 "save_story" => PauseCommand::SaveStory,
                 "load_story" => PauseCommand::LoadStory,
+                // Ячейки сохранений (Нв.3в): номер с 1 до `SLOTS`.
+                "save_slot" | "load_slot" => {
+                    let Some(n) = slot_number(&a.args) else {
+                        self.pause.show_text(&format!(
+                            "pause.rui, {}: {}(номер) — номер ячейки от 1 до {}",
+                            a.pos,
+                            a.name,
+                            crate::save_slots::SLOTS
+                        ));
+                        return;
+                    };
+                    if a.name == "save_slot" {
+                        self.requests.push(Request::SaveSlot(n));
+                    } else if self.saves.get(n - 1).is_some_and(|s| s.used) {
+                        self.requests.push(Request::LoadSlot(n));
+                    }
+                    continue;
+                }
                 other => {
                     self.pause.show_text(&format!(
                         "pause.rui, {}: такого действия у меню паузы нет: {other}(). Есть: {PAUSE_ACTIONS}",
@@ -2319,6 +2359,7 @@ impl RuiDemo {
                 s.set_flag("game.started", self.game_started);
                 s.set_flag("game.saved", self.game_saved);
                 s.set_flag("game.can_continue", self.game_started || self.game_saved);
+                show_saves(s, &self.saves);
             }
             show_bag(s, &self.bag);
         }
@@ -2389,6 +2430,7 @@ impl RuiDemo {
             && let Some(s) = self.pause.host.as_mut().map(ScreenHost::ui_mut)
         {
             show_pause(s, p, !self.pause_open);
+            show_saves(s, &self.saves);
             s.set_flag("game.menu", self.main_menu.is_some());
         }
         self.pause_open = pause.is_some();
@@ -2794,6 +2836,31 @@ fn texts(dir: &Path) -> Result<Texts, UiError> {
 }
 
 /// Щелчки колеса мыши, больше нуля — к концу списка (колесо на себя).
+/// Номер ячейки сохранения из аргумента кнопки: целое от 1 до `SLOTS`.
+fn slot_number(args: &[Value]) -> Option<usize> {
+    match args.first() {
+        Some(Value::Number(n))
+            if n.fract() == 0.0 && *n >= 1.0 && *n <= crate::save_slots::SLOTS as f32 =>
+        {
+            Some(*n as usize)
+        }
+        _ => None,
+    }
+}
+
+/// Ячейки сохранений в данные экрана: `game.saves` и у каждой `used`, `picture`,
+/// `text`, `when`, `number`.
+fn show_saves(s: &mut UiScreen, saves: &[crate::save_slots::SlotInfo]) {
+    s.set_count("game.saves", saves.len());
+    for (i, slot) in saves.iter().enumerate() {
+        s.set_flag(&format!("game.saves.{i}.used"), slot.used);
+        s.set_text(&format!("game.saves.{i}.picture"), &slot.picture);
+        s.set_text(&format!("game.saves.{i}.text"), &slot.text);
+        s.set_text(&format!("game.saves.{i}.when"), &slot.when);
+        s.set_number(&format!("game.saves.{i}.number"), (i + 1) as f64);
+    }
+}
+
 fn wheel_lines(delta: winit::event::MouseScrollDelta) -> f32 {
     match delta {
         winit::event::MouseScrollDelta::LineDelta(_, y) => -y,
@@ -3823,7 +3890,7 @@ mod tests {
 
         // Без проекта этих кнопок нет: меню F3 остаётся примером.
         let mut plain = RuiDemo::new();
-        assert!(!plain.menu_action("start_game"));
+        assert!(!plain.menu_action("start_game", &[]));
     }
 
     /// МЭ.6: ввод идёт экранам сверху вниз по слоям. Главное меню — модальное и первое;
@@ -4220,6 +4287,53 @@ mod tests {
         assert_eq!(got[0], [0.0, 0.0, 1920.0, 1080.0]);
         assert!(got[1][3] >= 1079.0 && got[1][0] < 200.0, "{:?}", got[1]);
         assert!(got[2][3] >= 1079.0 && got[2][2] > 1720.0, "{:?}", got[2]);
+    }
+
+    /// Нв.3в: «Загрузить» главного меню показывает ячейки с картинкой кадра, кнопка
+    /// занятой ячейки просит игру загрузить её, пустой — ничего.
+    #[test]
+    fn main_menu_load_shows_slots_with_pictures() {
+        let mut demo = RuiDemo::new();
+        demo.set_main_menu("Проба");
+        let pic = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../games/demo/ui/portrets/kto.png")
+            .to_string_lossy()
+            .into_owned();
+        let mut saves = vec![crate::save_slots::SlotInfo::default(); crate::save_slots::SLOTS];
+        saves[1] = crate::save_slots::SlotInfo {
+            used: true,
+            picture: pic,
+            text: "Тише. Слышишь?".into(),
+            when: "только что".into(),
+        };
+        demo.set_saves(saves);
+        demo.frame([1920.0, 1080.0], None, sound(), None);
+        let s = demo.demo.host.as_mut().map(ScreenHost::ui_mut).unwrap();
+        s.open("Load");
+        let mut pictures = 0;
+        for _ in 0..3 {
+            s.advance(1.0);
+            let d = s.draw([1920.0, 1080.0]);
+            pictures = d
+                .quads
+                .iter()
+                .filter(|q| {
+                    matches!(q.kind, reyvec_ui::QuadKind::Image { image, .. }
+                        if d.images[image as usize].size[0] >= 64)
+                })
+                .count();
+        }
+        assert!(s.problem().is_none(), "{:?}", s.problem());
+        assert_eq!(pictures, 1, "картинка у занятой ячейки");
+        let load = |n: f32| UiAction {
+            name: "load_slot".into(),
+            args: vec![Value::Number(n)],
+            pos: Default::default(),
+        };
+        demo.run(&[load(1.0)], None);
+        assert!(demo.take_requests().is_empty(), "пустая ячейка");
+        demo.run(&[load(2.0)], None);
+        assert_eq!(demo.take_requests(), [Request::LoadSlot(2)]);
     }
 
     #[test]
