@@ -43,6 +43,13 @@ struct Obrazec {
 
 const OBRAZCY: &[Obrazec] = &[
     Obrazec {
+        title: "Предметы",
+        hint: "Ключи, оружие, награды, умения: их берёт деталь «item» уровня",
+        id: "predmety",
+        folder: "",
+        text: include_str!("data_ui/obrazcy/predmety.rtable"),
+    },
+    Obrazec {
         title: "Еда",
         hint: "Лечит, сытость, цена, значок",
         id: "eda",
