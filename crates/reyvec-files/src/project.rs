@@ -261,6 +261,15 @@ mod tests {
         assert!(p.talk_pauses_world);
     }
 
+    /// Нв.10: демо-новелла начинает главу сама и лежит на пустой сцене.
+    #[test]
+    fn novella_project_starts_its_chapter() {
+        let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../games/novella"));
+        let p = Project::open(dir).unwrap();
+        assert_eq!(p.novel.as_deref(), Some("glava1"));
+        assert!(dir.join("scenes/novella.rscene").is_file());
+    }
+
     #[test]
     fn project_names_the_game_and_its_first_scene() {
         let dir = temp("named");

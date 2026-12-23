@@ -282,6 +282,25 @@ impl GameUi {
         self.talk.live_scene().map(str::to_owned)
     }
 
+    /// Язык сюжета вслед за языком интерфейса (Нв.10): реплики и варианты — из
+    /// `story/lang/<код>.rlang`, пусто — основной текст. Языка, которого у сюжета нет,
+    /// не ставим: реплики остаются основными.
+    pub(crate) fn set_story_lang(&mut self, code: &str) {
+        let Some(host) = self.host.as_ref() else {
+            return;
+        };
+        let mut h = reyvec_script::lock_story(host);
+        let want = if code.is_empty() || h.story.lang.contains_key(code) {
+            code
+        } else {
+            ""
+        };
+        if h.state.lang != want {
+            tracing::info!("сюжет: язык «{want}»");
+            h.state.lang = want.to_owned();
+        }
+    }
+
     /// Идёт ли разговор сюжета (Нв.6: его конец у новеллы открывает главное меню).
     pub(crate) fn story_busy(&self) -> bool {
         self.host
@@ -304,7 +323,9 @@ impl GameUi {
         &self,
     ) -> Option<(reyvec_story::extras::Extras, reyvec_story::extras::Unlocked)> {
         let h = self.host.as_ref()?;
-        let x = reyvec_story::extras::Extras::of(&reyvec_script::lock_story(h).story);
+        let h = reyvec_script::lock_story(h);
+        let mut x = reyvec_story::extras::Extras::of(&h.story);
+        x.translate(&h.story, &h.state);
         Some((x, self.talk.unlocked().clone()))
     }
 

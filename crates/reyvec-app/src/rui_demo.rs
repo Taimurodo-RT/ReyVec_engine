@@ -814,6 +814,18 @@ impl Page {
 pub(crate) type Layer<'a> = (&'a UiDraw, &'a GlyphAtlas, u64);
 type Draw<'a> = Option<Layer<'a>>;
 
+impl RuiDemo {
+    /// Язык сюжета для языка интерфейса (Нв.10): основной язык — пусто (тексты из
+    /// файлов диалогов), иначе код языка (`en`).
+    pub(crate) fn story_lang(&self) -> &str {
+        if self.choice.lang == MAIN_LANG {
+            ""
+        } else {
+            &self.choice.lang
+        }
+    }
+}
+
 /// Что игрок выбрал: сохраняется, когда файлы перечитываются.
 struct Choice {
     /// Тема, выбранная F4.
@@ -3016,7 +3028,14 @@ fn show_extras(
         "endings",
         x.endings
             .iter()
-            .map(|e| (e.clone(), u.endings.contains(e), String::new()))
+            .enumerate()
+            .map(|(i, e)| {
+                (
+                    x.ending_name(i).to_owned(),
+                    u.endings.contains(e),
+                    String::new(),
+                )
+            })
             .collect(),
     );
     list(
@@ -4568,6 +4587,7 @@ mod tests {
                     title: "Глава 2".into(),
                 },
             ],
+            ..Extras::default()
         };
         let mut u = Unlocked::default();
         u.pictures.insert(pic);

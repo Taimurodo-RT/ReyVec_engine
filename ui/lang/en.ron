@@ -83,5 +83,14 @@
         "controls.pad": "Gamepad: stick or d-pad to run, A to jump, X or trigger to dash, Y to attack. Gamepad buttons will be configurable later.",
         "controls.reset": "Defaults",
         "controls.back": "Back",
+        // Окно реплики сюжета (engine-content/ui/story.rui).
+        "talk.back": "Back",
+        "talk.history": "History",
+        "talk.journal": "Journal",
+        "talk.skip": "Skip",
+        "talk.auto": "Auto",
+        "talk.next": "Next",
+        "talk.close": "Close",
+        "talk.no_quests": "No quests yet.",
     },
 )

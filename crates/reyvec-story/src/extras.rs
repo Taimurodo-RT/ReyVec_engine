@@ -24,8 +24,11 @@ pub struct Extras {
     pub pictures: Vec<String>,
     /// Пути музыки так же.
     pub music: Vec<String>,
-    /// Названия концовок.
+    /// Названия концовок (по ним открытое помнится в [`Unlocked`]).
     pub endings: Vec<String>,
+    /// Названия концовок на экране, по порядку `endings` (Нв.10: на языке игрока,
+    /// [`Extras::translate`]). Пусто — как `endings`.
+    pub ending_names: Vec<String>,
     pub chapters: Vec<Chapter>,
 }
 
@@ -67,6 +70,29 @@ impl Extras {
             .map(|e| e.title)
             .collect();
         out
+    }
+
+    /// Названия на языке игрока (Нв.10): концовка — ключ перевода `ending.<название>`,
+    /// глава — `chapter.<диалог>`; нет перевода — как в файлах.
+    pub fn translate(&mut self, story: &Story, state: &State) {
+        self.ending_names = self
+            .endings
+            .iter()
+            .map(|e| story.text(&format!("ending.{e}"), e, state).to_owned())
+            .collect();
+        for c in &mut self.chapters {
+            c.title = story
+                .text(&format!("chapter.{}", c.dialog), &c.title, state)
+                .to_owned();
+        }
+    }
+
+    /// Название концовки `i` на экране.
+    pub fn ending_name(&self, i: usize) -> &str {
+        self.ending_names
+            .get(i)
+            .or_else(|| self.endings.get(i))
+            .map_or("", String::as_str)
     }
 
     /// Есть ли что показывать: история новеллы (с карточками «Сцена» или концовками).

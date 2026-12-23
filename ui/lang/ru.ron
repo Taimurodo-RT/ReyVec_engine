@@ -87,5 +87,14 @@
         "controls.pad": "Геймпад: стик или крестовина — бег, A — прыжок, X или курок — рывок, Y — удар. Кнопки геймпада настроятся позже.",
         "controls.reset": "По умолчанию",
         "controls.back": "Назад",
+        // Окно реплики сюжета (engine-content/ui/story.rui).
+        "talk.back": "Назад",
+        "talk.history": "История",
+        "talk.journal": "Журнал",
+        "talk.skip": "Пропуск",
+        "talk.auto": "Авто",
+        "talk.next": "Дальше",
+        "talk.close": "Закрыть",
+        "talk.no_quests": "Заданий пока нет.",
     },
 )
