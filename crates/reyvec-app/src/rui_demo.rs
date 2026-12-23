@@ -953,6 +953,9 @@ pub(crate) struct RuiDemo {
     text_speed: f32,
     /// Озвучка текста для незрячих (ТК.10) из «Настроек».
     speech: bool,
+    /// Настройки новеллы (Нв.3г): «Пропуск» и непрочитанного, пауза «Авто», секунд.
+    skip_all: bool,
+    auto_delay: f32,
 }
 
 /// Экран, которому предлагается ввод (МЭ.6): меню F3 или главное меню, экраны в мире,
@@ -1010,6 +1013,8 @@ impl RuiDemo {
             player_name: String::new(),
             text_speed: crate::story_screen::TYPE_SPEED,
             speech: false,
+            skip_all: false,
+            auto_delay: crate::story_screen::AUTO_BASE.as_secs_f32(),
         };
         demo.demo.load(&demo.dir, &demo.choice);
         demo.hud.load(&demo.dir, &demo.choice);
@@ -1223,6 +1228,11 @@ impl RuiDemo {
                     ("settings.ui.scale", Value::Number(v)) => self.ui_scale = *v,
                     // Скорость печати реплик (ТК.6).
                     ("settings.text.speed", Value::Number(v)) => self.text_speed = v.max(0.0),
+                    // Новелла (Нв.3г): «Пропуск» и непрочитанного, пауза «Авто».
+                    ("settings.text.skip_all", Value::Name(on)) => self.skip_all = on == "true",
+                    ("settings.text.auto_delay", Value::Number(v)) => {
+                        self.auto_delay = v.clamp(0.0, 10.0);
+                    }
                     // Озвучка текста (ТК.10).
                     ("settings.text.voice", Value::Name(on)) => {
                         self.speech = on == "true";
@@ -2307,6 +2317,17 @@ impl RuiDemo {
         self.speech
     }
 
+    /// Настройки новеллы (Нв.3г): «Пропуск» и непрочитанного, пауза «Авто», секунд.
+    pub(crate) fn story_prefs(&self) -> (bool, f32) {
+        (self.skip_all, self.auto_delay)
+    }
+
+    /// Настройки новеллы из файла прошлого запуска.
+    pub(crate) fn set_story_prefs(&mut self, skip_all: bool, auto_delay: f32) {
+        self.skip_all = skip_all;
+        self.auto_delay = auto_delay.clamp(0.0, 10.0);
+    }
+
     pub(crate) fn set_key_names(&mut self, names: std::collections::BTreeMap<String, String>) {
         self.key_names = names;
     }
@@ -2353,6 +2374,8 @@ impl RuiDemo {
             s.set_number("settings.ui.scale", f64::from(self.ui_scale));
             s.set_number("settings.text.speed", f64::from(self.text_speed));
             s.set_flag("settings.text.voice", self.speech);
+            s.set_flag("settings.text.skip_all", self.skip_all);
+            s.set_number("settings.text.auto_delay", f64::from(self.auto_delay));
             s.set_text("settings.player.name", &self.player_name);
             if let Some(name) = &self.main_menu {
                 s.set_text("game.name", name);

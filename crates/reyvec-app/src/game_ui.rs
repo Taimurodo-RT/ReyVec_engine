@@ -649,6 +649,11 @@ impl GameUi {
     }
 
     /// Скорость печати реплик по буквам (ТК.6) — из «Настроек» игрока.
+    /// Настройки новеллы из «Настроек» (Нв.3г): пропускать и непрочитанное, пауза «Авто».
+    pub(crate) fn set_story_prefs(&mut self, skip_all: bool, auto_seconds: f32) {
+        self.talk.set_prefs(skip_all, auto_seconds);
+    }
+
     pub(crate) fn set_text_speed(&mut self, letters_per_second: f32) {
         self.talk.set_type_speed(letters_per_second);
     }

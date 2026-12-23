@@ -16,8 +16,9 @@ use reyvec_scene::story::quest::{JournalEntry, Status};
 use reyvec_scene::{Answer, Heard, Screen, SharedStory, lock_story};
 use reyvec_story::bridge::{Action, Slot, Stage};
 
-/// «Авто»: сколько держать реплику — столько и ещё столько же за каждую букву.
-const AUTO_BASE: Duration = Duration::from_millis(1200);
+/// «Авто»: сколько держать реплику — столько и ещё столько же за каждую букву. Первое
+/// игрок меняет в «Настройках» (Нв.3г), это — как было до них.
+pub(crate) const AUTO_BASE: Duration = Duration::from_millis(1200);
 const AUTO_PER_LETTER: Duration = Duration::from_millis(45);
 
 #[derive(Default)]
@@ -33,6 +34,9 @@ pub(crate) struct StoryScreen {
     auto: bool,
     /// «Пропуск» листает только прочитанное (Нв.3): на новой реплике он гаснет.
     skip_read_only: bool,
+    /// «Авто» держит реплику столько и ещё по [`AUTO_PER_LETTER`] на букву; `None` —
+    /// [`AUTO_BASE`].
+    auto_base: Option<Duration>,
     /// Сюжет может откатиться на реплику назад, и игрок попросил отката: следующую
     /// реплику на экране показать как вернувшуюся.
     can_back: bool,
@@ -135,6 +139,17 @@ impl StoryScreen {
     pub(crate) fn set_type_speed(&mut self, letters_per_second: f32) {
         self.type_speed = letters_per_second.max(0.0);
         self.stage.set_speed(self.type_speed);
+    }
+
+    /// Настройки новеллы игрока (Нв.3г): «Пропуск» листает и непрочитанное (`skip_all`),
+    /// «Авто» держит реплику `auto_seconds` и ещё немного на каждую букву.
+    pub(crate) fn set_prefs(&mut self, skip_all: bool, auto_seconds: f32) {
+        self.skip_read_only = !skip_all;
+        self.auto_base = Some(Duration::from_secs_f32(auto_seconds.clamp(0.0, 10.0)));
+    }
+
+    fn auto_base(&self) -> Duration {
+        self.auto_base.unwrap_or(AUTO_BASE)
     }
 
     /// Игра говорит, звучит ли ещё голос реплики (Зв.5): «Авто» его дослушивает.
@@ -243,7 +258,7 @@ impl StoryScreen {
         // `{w}` (ТК.6): «Авто» после времени на чтение печатает дальше сам.
         if self.auto && self.stage.paused() {
             if let Some(since) = self.since
-                && now.duration_since(since) >= AUTO_BASE
+                && now.duration_since(since) >= self.auto_base()
             {
                 self.stage.go_on();
                 self.since = Some(now);
@@ -263,7 +278,7 @@ impl StoryScreen {
                 _ if busy => false,
                 (Some(Screen::Line(s)), Some(since)) => {
                     let letters = s.text.chars().count() as u32;
-                    now.duration_since(since) >= AUTO_BASE + AUTO_PER_LETTER * letters
+                    now.duration_since(since) >= self.auto_base() + AUTO_PER_LETTER * letters
                 }
                 _ => true,
             };
@@ -733,6 +748,37 @@ mod tests {
             text(&s, "story.say.text"),
             "Чего надо, чужак? Я кузнец, если что."
         );
+    }
+
+    /// Нв.3г: «Пропускать и непрочитанное» листает новые реплики, пауза «Авто» — своя.
+    #[test]
+    fn prefs_let_skip_read_new_lines_and_change_the_auto_pause() {
+        let h = host();
+        let mut s = StoryScreen::typing();
+        s.set_prefs(true, 3.0);
+        s.sync(&h);
+        assert!(s.act(&h, Action::Skip));
+        for _ in 0..4 {
+            s.sync(&h);
+            step(&h);
+        }
+        s.sync(&h);
+        assert_eq!(
+            text(&s, "story.say.text"),
+            "Что тебе нужно?",
+            "дошёл до выбора"
+        );
+        assert!(s.act(&h, Action::Choose(0)));
+        step(&h);
+        let t0 = Instant::now();
+        s.sync_at(&h, t0);
+        assert!(s.act(&h, Action::Auto));
+        s.since = Some(t0);
+        s.stage.finish_all();
+        s.sync_at(&h, t0 + AUTO_BASE + AUTO_PER_LETTER * 40);
+        assert!(flag(&s, "story.say.waiting"), "пауза «Авто» теперь 3 с");
+        s.sync_at(&h, t0 + Duration::from_secs(6));
+        assert!(!flag(&s, "story.say.waiting"), "прошло — дальше само");
     }
 
     #[test]

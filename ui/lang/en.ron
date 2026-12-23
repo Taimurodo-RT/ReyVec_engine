@@ -29,6 +29,8 @@
         "settings.ui_scale": "Interface size: {n}%",
         "settings.text_speed": "Text speed: {n} letters/s",
         "settings.read_aloud": "Read text aloud",
+        "settings.auto_delay": "Auto pause: {n} s",
+        "settings.skip_all": "Skip unread text too",
         "settings.back": "Back",
         "menu.quit": "Quit",
         "hud.stamina": "Stamina",

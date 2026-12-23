@@ -80,6 +80,18 @@ screen Settings {
             Spacer()
             Slider($settings.text.speed, from: 0, to: 120, step: 10).width(160)
         }
+        // Новелла (Нв.3г): пауза «Авто» перед следующей репликой и «Пропуск»
+        // непрочитанного (без него «Пропуск» гаснет на новой реплике).
+        Row(spacing: 16, align: center) {
+            Text(tr("settings.auto_delay", n: settings.text.auto_delay))
+            Spacer()
+            Slider($settings.text.auto_delay, from: 0.5, to: 4, step: 0.5).width(160)
+        }
+        Row(spacing: 16, align: center) {
+            Text(tr("settings.skip_all"))
+            Spacer()
+            Toggle($settings.text.skip_all)
+        }
         // Озвучка текста для незрячих (ТК.10): голос читает кнопку под мышью или
         // фокусом и реплики диалогов.
         Row(spacing: 16, align: center) {

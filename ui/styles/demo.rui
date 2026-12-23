@@ -93,7 +93,7 @@ style Demo {
     Column.menu { .width(420).enter(bottom, 0.3) }
 }
 style Settings {
-    Column.menu { .width(480).enter(right, 0.3) }   // строкам с ползунком нужно место
+    Column.menu { .width(620).enter(right, 0.3) }   // строкам с ползунком нужно место
 }
 style Load {
     Column.menu { .width(760).enter(right, 0.3) }

@@ -76,6 +76,8 @@ settings.audio.music: да/нет     // музыка включена
 settings.ui.scale: число         // масштаб интерфейса
 settings.text.speed: число       // скорость печати текста
 settings.text.voice: да/нет      // озвучка интерфейса
+settings.text.skip_all: да/нет   // «Пропуск» листает и непрочитанное (Нв.3г)
+settings.text.auto_delay: число  // пауза «Авто» перед следующей репликой, секунд
 settings.player.name: текст      // имя игрока
 settings.controls.*: текст       // клавиши действия или выбранный вариант настройки
 settings.controls.*_count: число // сколько клавиш у действия
