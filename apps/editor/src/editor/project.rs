@@ -190,8 +190,20 @@ pub(crate) fn create(parent: &Path, name: &str, template: Template) -> Result<Pa
             first_scene: Some(format!("scenes/{FIRST_SCENE}")),
             engine: env!("CARGO_PKG_VERSION").to_owned(),
         };
-        let text = ron::ser::to_string_pretty(&file, ron::ser::PrettyConfig::default())
+        let mut text = ron::ser::to_string_pretty(&file, ron::ser::PrettyConfig::default())
             .map_err(std::io::Error::other)?;
+        // Новелла (Нв.6): «Новая игра» начинает первую главу сама.
+        if template == Template::Novel
+            && let Some(end) = text.rfind(')')
+        {
+            text.insert_str(
+                end,
+                &format!(
+                    "    // Новелла: «Новая игра» начинает этот диалог.\n    novel: \"{}\",\n",
+                    super::novel_template::FIRST_DIALOG
+                ),
+            );
+        }
         crate::editor::disk::write(
             dir.join(FILE),
             format!("// Проект ReyVec. Имя и первую сцену можно поменять здесь.\n{text}\n"),
@@ -411,15 +423,28 @@ mod tests {
     }
 
     #[test]
-    fn a_novel_project_has_a_scene_script_story_and_pictures() {
+    fn a_novel_project_has_a_scene_story_and_pictures() {
         let parent = tmp("novel");
         let dir = create(&parent, "Новелла", Template::Novel).unwrap();
         let scene = first_scene(&dir).unwrap();
         let file = SceneFile::parse(&std::fs::read_to_string(&scene).unwrap()).unwrap();
         assert!(file.nodes.iter().all(|n| n.player.is_none()), "героя нет");
-        assert!(dir.join("scenes/scripts/novella.luau").is_file());
+        let project = reyvec_files::project::Project::open(&dir).unwrap();
+        assert_eq!(
+            project.novel.as_deref(),
+            Some("glava1"),
+            "«Новая игра» начинает главу"
+        );
         assert!(dir.join("assets/pictures/opushka.png").is_file());
         assert!(dir.join("story/characters/lesnik/obychno.png").is_file());
+        assert!(
+            dir.join("story/characters/lesnik/obychno.glaza.png")
+                .is_file()
+        );
+        assert!(
+            dir.join("story/characters/lesnik/obychno.rot.png")
+                .is_file()
+        );
         let (story, problems) = reyvec_story::Story::load_dir(&dir.join("story"));
         assert!(problems.is_empty(), "{problems:?}");
         assert_eq!(story.characters.len(), 2);

@@ -100,6 +100,7 @@ pub(crate) enum Kind {
     Generate,
     Run,
     Wait,
+    Play,
     Check,
     Random,
     Chance,
@@ -111,11 +112,12 @@ pub(crate) enum Kind {
     Ending,
 }
 
-pub(crate) const KINDS: [Kind; 13] = [
+pub(crate) const KINDS: [Kind; 14] = [
     Kind::Line,
     Kind::Generate,
     Kind::Run,
     Kind::Wait,
+    Kind::Play,
     Kind::Check,
     Kind::Random,
     Kind::Chance,
@@ -134,6 +136,7 @@ impl Kind {
             Node::Generate { .. } => Kind::Generate,
             Node::Run { .. } => Kind::Run,
             Node::Wait { .. } => Kind::Wait,
+            Node::Play { .. } => Kind::Play,
             Node::Check { .. } => Kind::Check,
             Node::Random { .. } => Kind::Random,
             Node::Chance { .. } => Kind::Chance,
@@ -152,6 +155,7 @@ impl Kind {
             Kind::Generate => "Сгенерировать",
             Kind::Run => "Выполнить",
             Kind::Wait => "Пауза",
+            Kind::Play => "Игра",
             Kind::Check => "Развилка",
             Kind::Random => "Наугад",
             Kind::Chance => "Процент",
@@ -172,6 +176,7 @@ impl Kind {
             }
             Kind::Run => "Позвать функцию скрипта Luau",
             Kind::Wait => "Подождать секунды или нажатия",
+            Kind::Play => "Игровая вставка: сцена проекта, сюжет ждёт story.resume() из её скрипта",
             Kind::Check => "Развилка по условию: да или нет",
             Kind::Random => "Пойти по одной из стрелок наугад",
             Kind::Chance => "С заданной вероятностью — «да», иначе «нет»",
@@ -191,6 +196,7 @@ impl Kind {
             Kind::Generate => "sparkles",
             Kind::Run => "code",
             Kind::Wait => "hourglass",
+            Kind::Play => "gamepad-2",
             Kind::Check => "split",
             Kind::Random => "shuffle",
             Kind::Chance => "percent",
@@ -208,7 +214,7 @@ impl Kind {
             Kind::Line | Kind::Generate | Kind::Run | Kind::Wait => RED,
             Kind::Check | Kind::Random | Kind::Chance | Kind::Jump => GREEN,
             Kind::Set => BLUE,
-            Kind::Event | Kind::Scene => PURPLE,
+            Kind::Event | Kind::Scene | Kind::Play => PURPLE,
             Kind::End | Kind::Ending => GRAY,
         }
     }
@@ -221,6 +227,7 @@ impl Kind {
             Kind::Jump => Base::Subgraph,
             Kind::Run
             | Kind::Wait
+            | Kind::Play
             | Kind::Set
             | Kind::Event
             | Kind::Scene
@@ -235,6 +242,7 @@ impl Kind {
             Kind::Generate => "zhivaya",
             Kind::Run => "vypolnit",
             Kind::Wait => "pauza",
+            Kind::Play => "igra",
             Kind::Check => "razvilka",
             Kind::Random => "naugad",
             Kind::Chance => "procent",
@@ -289,6 +297,12 @@ impl Kind {
                 id,
                 at,
                 shot: reyvec_story::Shot::default(),
+                next: String::new(),
+            },
+            Kind::Play => Node::Play {
+                id,
+                at,
+                scene: String::new(),
                 next: String::new(),
             },
             Kind::Check => Node::Check {
@@ -2003,6 +2017,22 @@ fn card_body(ui: &mut Ui, n: &mut Node, around: &Around) -> bool {
             });
         }
         Node::Scene { shot, .. } => changed |= scene_body(ui, shot, around),
+        Node::Play { scene, .. } => {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("сцена").color(MUTED));
+                changed |= ui
+                    .add(
+                        crate::editor::widgets::line(scene)
+                            .hint_text("scenes/….rscene")
+                            .desired_width(f32::INFINITY)
+                            .margin(PAD_FIELD),
+                    )
+                    .changed();
+            });
+            ui.label(
+                RichText::new("Вернуться в сюжет: story.resume() в скрипте сцены").color(MUTED),
+            );
+        }
         Node::Jump { dialog, node, .. } => {
             crate::editor::widgets::combo("jump")
                 .width(ui.available_width())
@@ -2315,6 +2345,7 @@ fn set_id(n: &mut Node, new: String) {
         | Node::Random { id, .. }
         | Node::Chance { id, .. }
         | Node::Wait { id, .. }
+        | Node::Play { id, .. }
         | Node::Scene { id, .. }
         | Node::End { id, .. } => *id = new,
     }
@@ -2353,6 +2384,7 @@ fn node_at(n: &Node) -> (f32, f32) {
         | Node::Random { at, .. }
         | Node::Chance { at, .. }
         | Node::Wait { at, .. }
+        | Node::Play { at, .. }
         | Node::Scene { at, .. }
         | Node::End { at, .. } => *at,
     }
@@ -2370,6 +2402,7 @@ fn at_mut(n: &mut Node) -> &mut (f32, f32) {
         | Node::Random { at, .. }
         | Node::Chance { at, .. }
         | Node::Wait { at, .. }
+        | Node::Play { at, .. }
         | Node::Scene { at, .. }
         | Node::End { at, .. } => at,
     }
@@ -2387,6 +2420,7 @@ fn ports(n: &Node) -> Vec<Port> {
         | Node::Event { .. }
         | Node::Run { .. }
         | Node::Wait { .. }
+        | Node::Play { .. }
         | Node::Scene { .. } => vec![Port::Next],
         Node::Check { .. } | Node::Chance { .. } => vec![Port::Yes, Port::No],
         Node::Random { next, .. } => (0..next.len()).map(Port::Rand).collect(),
@@ -2404,6 +2438,7 @@ fn target(n: &Node, p: Port) -> &str {
             | Node::Event { next, .. }
             | Node::Run { next, .. }
             | Node::Wait { next, .. }
+            | Node::Play { next, .. }
             | Node::Scene { next, .. },
             Port::Next,
         ) => next,
@@ -2428,6 +2463,7 @@ fn set_target(n: &mut Node, p: Port, to: String) {
             | Node::Event { next, .. }
             | Node::Run { next, .. }
             | Node::Wait { next, .. }
+            | Node::Play { next, .. }
             | Node::Scene { next, .. },
             Port::Next,
         ) => *next = to,

@@ -864,6 +864,7 @@ pub(crate) fn run(player: bool) -> ExitCode {
         maximized: args.maximized,
         player,
         talk_pauses_world: project.as_ref().is_some_and(|p| p.talk_pauses_world),
+        novel: project.as_ref().and_then(|p| p.novel.clone()),
         app,
         scenario: args.scenario.as_ref().map(|file| {
             let out = args.out.as_deref().unwrap_or("snapshots/scenario");

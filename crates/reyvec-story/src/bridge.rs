@@ -194,6 +194,11 @@ pub const KEYS: &[Key] = &[
         "Переход затемнением, секунды",
     ),
     key(
+        "story.scene.live",
+        Kind::Flag,
+        "Фон — живая сцена .rscene (Нв.6): мир виден за кадром, подложка прозрачна",
+    ),
+    key(
         "story.scene.old_picture",
         Kind::Text,
         "Старый фон, который растворяется поверх нового (Нв.4)",
@@ -254,6 +259,11 @@ pub const KEYS: &[Key] = &[
         Kind::Number,
         "Сдвиг того, кто слева, по ширине, пикселей: своё место и въезд",
     ),
+    key(
+        "story.scene.left.breath",
+        Kind::Number,
+        "Насколько тот, кто слева, приподнят дыханием, пикселей вверх (Нв.7)",
+    ),
     key("story.scene.center.who", Kind::Text, "Кто стоит в центре"),
     key(
         "story.scene.center.mood",
@@ -280,6 +290,11 @@ pub const KEYS: &[Key] = &[
         Kind::Number,
         "Сдвиг того, кто в центре, по ширине, пикселей: своё место и въезд",
     ),
+    key(
+        "story.scene.center.breath",
+        Kind::Number,
+        "Насколько тот, кто в центре, приподнят дыханием, пикселей вверх (Нв.7)",
+    ),
     key("story.scene.right.who", Kind::Text, "Кто стоит справа"),
     key(
         "story.scene.right.mood",
@@ -305,6 +320,11 @@ pub const KEYS: &[Key] = &[
         "story.scene.right.x",
         Kind::Number,
         "Сдвиг того, кто справа, по ширине, пикселей: своё место и въезд",
+    ),
+    key(
+        "story.scene.right.breath",
+        Kind::Number,
+        "Насколько тот, кто справа, приподнят дыханием, пикселей вверх (Нв.7)",
     ),
 ];
 
@@ -516,6 +536,10 @@ pub struct Stage {
     /// Отрезок реплики между нажатиями `{w}` и секунды от его начала.
     seg: usize,
     time: f32,
+    /// Часы живых портретов (Нв.7): дыхание и моргание, секунды кадра.
+    alive: f32,
+    /// Картинки жизни портретов (`<портрет>` и вид → файл или пусто): диск смотрим раз.
+    variants: std::cell::RefCell<std::collections::HashMap<(String, &'static str), String>>,
 }
 
 impl Stage {
@@ -571,6 +595,7 @@ impl Stage {
     /// Прошло `seconds`: печать идёт дальше.
     pub fn tick(&mut self, seconds: f32) {
         self.staging.tick(seconds);
+        self.alive += seconds.max(0.0);
         // В затемнении (Нв.4) реплика не печатается: начнёт, когда кадр проявится.
         if self.typing() && !self.staging.fading() {
             self.time = (self.time + seconds.max(0.0)).min(self.timeline.end_of(self.seg));
@@ -706,6 +731,22 @@ impl Stage {
             .unwrap_or_default()
     }
 
+    /// Картинка жизни портрета `face` (Нв.7: `glaza`, `rot`), или пустая строка.
+    fn variant(&self, face: &str, kind: &'static str) -> String {
+        if face.is_empty() {
+            return String::new();
+        }
+        self.variants
+            .borrow_mut()
+            .entry((face.to_owned(), kind))
+            .or_insert_with(|| {
+                crate::alive::variant(std::path::Path::new(face), kind)
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            })
+            .clone()
+    }
+
     /// Полный путь файла проекта `rel`, или пустая строка.
     fn project_file(&self, rel: &str) -> String {
         match &self.project {
@@ -833,13 +874,19 @@ impl Stage {
             Slot::Flag(self.shot.is_some() || look.shot.is_some()),
         );
         put("story.scene.background", text(&shot.background));
-        put(
-            "story.scene.picture",
-            text(&self.project_file(&seen.background)),
-        );
+        // Живой фон (Нв.6): сцена идёт миром за кадром, картинки нет.
+        let picture = |bg: &str| {
+            if crate::format::is_live(bg) {
+                String::new()
+            } else {
+                self.project_file(bg)
+            }
+        };
+        put("story.scene.live", Slot::Flag(seen.live().is_some()));
+        put("story.scene.picture", text(&picture(&seen.background)));
         put(
             "story.scene.old_picture",
-            text(&self.project_file(&look.old_background)),
+            text(&picture(&look.old_background)),
         );
         let num = |v: f32| Slot::Number(f64::from(v));
         put("story.scene.old_alpha", num(look.old_alpha));
@@ -873,9 +920,29 @@ impl Stage {
                 Some(a) => a.mood.as_str(),
                 None => "",
             };
+            // Живой портрет (Нв.7): говорящий шевелит губами, пока печатается реплика,
+            // остальные моргают; все дышат.
+            let face = self.face(who, mood);
+            let talking = speaking && self.typing() && crate::alive::mouth_open(self.time);
+            let kind = if talking {
+                Some(crate::alive::MOUTH)
+            } else if crate::alive::blinking(self.alive, i) {
+                Some(crate::alive::BLINK)
+            } else {
+                None
+            };
+            let picture = kind
+                .map(|k| self.variant(&face, k))
+                .filter(|v| !v.is_empty())
+                .unwrap_or(face);
+            put(&format!("story.scene.{n}.picture"), text(&picture));
             put(
-                &format!("story.scene.{n}.picture"),
-                text(&self.face(who, mood)),
+                &format!("story.scene.{n}.breath"),
+                num(if who.is_empty() {
+                    0.0
+                } else {
+                    crate::alive::breath(self.alive, i)
+                }),
             );
             put(&format!("story.scene.{n}.speaking"), Slot::Flag(speaking));
         }
@@ -1079,6 +1146,83 @@ mod tests {
             "{typed}Темнеет.",
             "проявилось — печатаем"
         );
+    }
+
+    /// Нв.6: фон-сцена — флаг `live`, картинки нет; обычный фон — картинка, флага нет.
+    #[test]
+    fn live_background_is_a_scene_not_a_picture() {
+        let mut stage = Stage::new();
+        stage.set_project(Some(std::path::Path::new("proekt")));
+        let shot = Shot::parse_line("фон=scenes/les.rscene слева=asya").unwrap();
+        assert_eq!(shot.live(), Some("scenes/les.rscene"));
+        stage.set_shot(Some(&shot));
+        let s = stage.slots();
+        assert_eq!(slot(&s, "story.scene.live"), &Slot::Flag(true));
+        assert_eq!(slot(&s, "story.scene.picture"), &Slot::Text(String::new()));
+        stage.set_shot(Some(&Shot::parse_line("фон=les.png").unwrap()));
+        stage.finish_staging();
+        let s = stage.slots();
+        assert_eq!(slot(&s, "story.scene.live"), &Slot::Flag(false));
+        assert_ne!(slot(&s, "story.scene.picture"), &Slot::Text(String::new()));
+    }
+
+    /// Нв.7: говорящий открывает рот, пока печатается реплика; молчащий моргает; оба
+    /// дышат. Картинки «глаза» и «рот» — рядом с портретом, настроениями не считаются.
+    #[test]
+    fn portraits_blink_breathe_and_talk_while_the_line_types() {
+        let dir = std::env::temp_dir().join(format!("reyvec-story-alive-{}", std::process::id()));
+        let faces = dir.join("story/characters/kuznec");
+        let other = dir.join("story/characters/master");
+        std::fs::create_dir_all(&faces).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        for f in ["obychno.png", "obychno.rot.png", "obychno.glaza.png"] {
+            std::fs::write(faces.join(f), b"png").unwrap();
+        }
+        for f in ["obychno.png", "obychno.glaza.png"] {
+            std::fs::write(other.join(f), b"png").unwrap();
+        }
+        let moods = crate::portraits::moods(&dir.join("story"), "kuznec");
+        assert_eq!(moods.len(), 1, "«глаза» и «рот» — не настроения: {moods:?}");
+        let mut stage = Stage::new();
+        stage.set_project(Some(&dir));
+        stage.set_speed(20.0);
+        stage.set_shot(Some(
+            &Shot::parse_line("слева=kuznec справа=master").unwrap(),
+        ));
+        stage.finish_staging();
+        stage.show(&line("Долгая-долгая реплика кузнеца про подковы.", &[]));
+        let pic = |stage: &Stage, k: &str| match slot(&stage.slots(), k) {
+            Slot::Text(t) => t.replace('\\', "/"),
+            other => panic!("{other:?}"),
+        };
+        let mut talk = 0;
+        let mut blink = 0;
+        let mut rises = Vec::new();
+        for _ in 0..240 {
+            stage.tick(1.0 / 60.0 * 2.0);
+            let left = pic(&stage, "story.scene.left.picture");
+            if stage.typing() && left.ends_with("obychno.rot.png") {
+                talk += 1;
+            }
+            if pic(&stage, "story.scene.right.picture").ends_with("obychno.glaza.png") {
+                blink += 1;
+            }
+            if let Slot::Number(n) = slot(&stage.slots(), "story.scene.left.breath") {
+                rises.push(*n);
+            }
+        }
+        assert!(talk > 5, "кузнец говорит: рот открывается ({talk})");
+        assert!(blink > 0, "мастер моргнул за 8 секунд ({blink})");
+        let (lo, hi) = rises
+            .iter()
+            .fold((f64::MAX, f64::MIN), |(l, h), v| (l.min(*v), h.max(*v)));
+        assert!(hi - lo > 1.0, "дышит: {lo}..{hi}");
+        stage.finish_typing();
+        assert!(
+            !pic(&stage, "story.scene.left.picture").ends_with("rot.png"),
+            "допечатал — рот закрыт"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

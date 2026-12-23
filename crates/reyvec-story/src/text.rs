@@ -166,6 +166,12 @@ pub fn to_text(d: &Dialog) -> String {
                     out.push_str(&format!("перейти {dialog}#{node}\n"));
                 }
             }
+            Node::Play {
+                scene, next: nx, ..
+            } => {
+                out.push_str(&format!("игра {scene}\n"));
+                next(&mut out, nx);
+            }
             Node::Scene { shot, next: nx, .. } => {
                 let line = shot.to_line();
                 if line.is_empty() {
@@ -392,6 +398,18 @@ fn parse_card(id: &str, body: &[(usize, &str)]) -> Result<Node, TextError> {
                 args,
                 next,
             }
+        });
+    }
+    if word("игра") {
+        let scene = first["игра".len()..].trim().to_string();
+        if scene.is_empty() {
+            return Err(err(first_line, "игра scenes/имя.rscene"));
+        }
+        return only(Node::Play {
+            id: id.clone(),
+            at,
+            scene,
+            next,
         });
     }
     if word("сцена") {
@@ -778,6 +796,7 @@ fn node_at(n: &Node) -> (f32, f32) {
         | Node::Random { at, .. }
         | Node::Chance { at, .. }
         | Node::Wait { at, .. }
+        | Node::Play { at, .. }
         | Node::Scene { at, .. }
         | Node::End { at, .. } => *at,
     }
@@ -795,6 +814,7 @@ fn set_at(n: &mut Node, to: (f32, f32)) {
         | Node::Random { at, .. }
         | Node::Chance { at, .. }
         | Node::Wait { at, .. }
+        | Node::Play { at, .. }
         | Node::Scene { at, .. }
         | Node::End { at, .. } => *at = to,
     }

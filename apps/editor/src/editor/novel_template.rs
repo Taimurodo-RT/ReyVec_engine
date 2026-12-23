@@ -1,6 +1,6 @@
-//! Заготовка проекта «Визуальная новелла» (Нв.2): без героя и уровня. Игра сразу идёт
-//! по сюжету: сцена с одним пустым предметом, его поведение начинает главу, а когда
-//! глава кончилась, открывает главное меню. Кадр (фон и персонажи) задают карточки
+//! Заготовка проекта «Визуальная новелла» (Нв.2, Нв.6): без героя и уровня. «Новая
+//! игра» начинает главу (строка `novel` в `project.ron`), а когда глава кончилась,
+//! снова открывается главное меню. Кадр (фон и персонажи) задают карточки
 //! «Сцена» в «Сюжете», рисует его стандартный экран разговора движка.
 //!
 //! Картинки заготовки рисуются здесь же: фон — опушка леса, персонажи — силуэты своего
@@ -8,36 +8,21 @@
 
 use std::path::Path;
 
-/// Первая сцена: пустой тёмный лист и предмет «новелла» с поведением.
+/// Первая сцена: пустой тёмный лист. Главу начинает сама игра (Нв.6: `novel` в
+/// `project.ron`), когда игрок нажал «Новая игра»; кончилась — снова главное меню.
 pub(crate) const SCENE: &str = r##"(
-    // Сцена новеллы. Героя и уровня нет: предмет «новелла» начинает главу из «Сюжета»
-    // (scenes/scripts/novella.luau). Кадр рисуют карточки «Сцена» в диалоге.
+    // Сцена новеллы. Героя и уровня нет: главу из «Сюжета» начинает «Новая игра»
+    // (строка novel в project.ron). Кадр рисуют карточки «Сцена» в диалоге; фоном
+    // может быть и другая сцена (.rscene) — тогда за кадром идёт живой мир.
     format: "reyvec-scene",
     version: 1,
     ambient: "#101014",
-    nodes: [
-        (
-            name: "новелла",
-            at: (0.0, 0.0),
-            script: "scripts/novella.luau",
-        ),
-    ],
+    nodes: [],
 )
 "##;
 
-/// Поведение предмета «новелла».
-pub(crate) const SCRIPT: &str = r#"-- Новелла (Нв.2): начать главу один раз, а когда она кончилась, открыть главное меню.
--- Другая глава — поменяй имя диалога в строке story.talk. Если разговор уже идёт
--- (глава началась, пока было открыто меню), он и есть начатая глава.
-function update(me, hero, dt)
-    if not me.started then
-        me.started = story.talk("glava1") or story.busy()
-    elseif not me.done and not story.busy() then
-        me.done = true
-        scene.menu()
-    end
-end
-"#;
+/// Первая глава новеллы: её начинает «Новая игра».
+pub(crate) const FIRST_DIALOG: &str = "glava1";
 
 /// Переменные сюжета.
 const VARS: &str = r#"// Переменные новеллы: что история помнит о выборах игрока.
@@ -105,7 +90,6 @@ pub(crate) fn write(dir: &Path) -> std::io::Result<()> {
         }
         crate::editor::disk::write(path, text)
     };
-    write("scenes/scripts/novella.luau", SCRIPT)?;
     write("story/vars.rvars", VARS)?;
     write("story/dialogs/glava1.rdlg", DIALOG)?;
     for (id, name, color, about) in CHARACTERS {
@@ -117,7 +101,14 @@ pub(crate) fn write(dir: &Path) -> std::io::Result<()> {
         )?;
         let faces = dir.join("story/characters").join(id);
         std::fs::create_dir_all(&faces)?;
-        crate::editor::disk::write(faces.join("obychno.png"), png(&figure(rgb(color))))?;
+        // Живой портрет (Нв.7): рядом картинки «глаза закрыты» и «рот открыт».
+        for (file, face) in [
+            ("obychno.png", Face::Usual),
+            ("obychno.glaza.png", Face::Blink),
+            ("obychno.rot.png", Face::Talk),
+        ] {
+            crate::editor::disk::write(faces.join(file), png(&figure(rgb(color), face)))?;
+        }
     }
     crate::editor::disk::write(dir.join("assets/pictures/opushka.png"), png(&forest()))?;
     Ok(())
@@ -195,7 +186,15 @@ fn forest() -> Picture {
 }
 
 /// Силуэт персонажа в рост цвета `c` на прозрачном, 300×600.
-fn figure(c: [u8; 3]) -> Picture {
+/// Какой портрет рисовать: обычный, с закрытыми глазами или с открытым ртом.
+#[derive(Clone, Copy, PartialEq)]
+enum Face {
+    Usual,
+    Blink,
+    Talk,
+}
+
+fn figure(c: [u8; 3], face: Face) -> Picture {
     let mut p = Picture::new(300, 600);
     let body = [c[0], c[1], c[2], 255];
     let dark = [c[0] / 2, c[1] / 2, c[2] / 2, 255];
@@ -209,10 +208,23 @@ fn figure(c: [u8; 3]) -> Picture {
     p.fill(skin, |x, y| {
         (x - 150.0).powi(2) + (y - 150.0).powi(2) < 72.0 * 72.0
     });
-    p.fill(dark, |x, y| {
-        (x - 128.0).powi(2) + (y - 150.0).powi(2) < 49.0
-            || (x - 172.0).powi(2) + (y - 150.0).powi(2) < 49.0
-    });
+    if face == Face::Blink {
+        // Закрытые глаза — две черты.
+        p.fill(dark, |x, y| {
+            (y - 152.0).abs() < 2.5 && ((x - 128.0).abs() < 9.0 || (x - 172.0).abs() < 9.0)
+        });
+    } else {
+        p.fill(dark, |x, y| {
+            (x - 128.0).powi(2) + (y - 150.0).powi(2) < 49.0
+                || (x - 172.0).powi(2) + (y - 150.0).powi(2) < 49.0
+        });
+    }
+    if face == Face::Talk {
+        // Открытый рот — тёмный овал под глазами.
+        p.fill(dark, |x, y| {
+            ((x - 150.0) / 14.0).powi(2) + ((y - 188.0) / 9.0).powi(2) < 1.0
+        });
+    }
     p
 }
 
@@ -259,7 +271,7 @@ mod tests {
     #[test]
     fn pictures_are_png_of_their_size() {
         let forest = png(&forest());
-        let face = png(&figure(rgb("#7FA86A")));
+        let face = png(&figure(rgb("#7FA86A"), Face::Usual));
         let size = |b: &[u8]| {
             let d = png::Decoder::new(std::io::Cursor::new(b.to_vec()));
             let r = d.read_info().unwrap();
@@ -268,7 +280,7 @@ mod tests {
         assert_eq!(size(&forest), (960, 540));
         assert_eq!(size(&face), (300, 600));
         // У силуэта прозрачный угол и непрозрачная середина.
-        let f = figure([0, 0, 0]);
+        let f = figure([0, 0, 0], Face::Usual);
         assert_eq!(f.px[3], 0);
         let mid = ((300 * 400 + 150) * 4 + 3) as usize;
         assert_eq!(f.px[mid], 255);

@@ -147,6 +147,10 @@ impl StoryUi {
             self.chapter_text_view(ui);
             return;
         }
+        if self.storyboard.is_some() {
+            self.storyboard_view(ui);
+            return;
+        }
         let folders = self.subdirs.get("dialogs").cloned().unwrap_or_default();
         let full = columns(&self.story, &folders, &self.board);
         let cols = self.lens_columns(&full);
@@ -192,6 +196,7 @@ impl StoryUi {
                                 CardAct::Edited(id) => changed = Some(id),
                                 CardAct::Play(id) => play = Some(id),
                                 CardAct::Text(ch) => text = Some(ch),
+                                CardAct::Storyboard(ch) => self.open_storyboard(&ch),
                             }
                         }
                         if self.board_summary.as_deref() == Some(col.chapter.as_str())
@@ -319,6 +324,15 @@ impl StoryUi {
                 .clicked()
                 {
                     act = Some(CardAct::Text(col.chapter.clone()));
+                }
+                if super::icon_only(
+                    ui,
+                    "clapperboard",
+                    "Раскадровка: все кадры новеллы главы лентой",
+                )
+                .clicked()
+                {
+                    act = Some(CardAct::Storyboard(col.chapter.clone()));
                 }
                 if let Some(first) = col.scenes.first()
                     && super::icon_only(
@@ -637,6 +651,8 @@ enum CardAct {
     Play(String),
     /// Открыть главу одним текстом (Сю.33).
     Text(String),
+    /// Открыть раскадровку главы (Нв.9).
+    Storyboard(String),
 }
 
 #[cfg(test)]

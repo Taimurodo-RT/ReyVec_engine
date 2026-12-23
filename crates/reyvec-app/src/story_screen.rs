@@ -156,6 +156,11 @@ impl StoryScreen {
         self.auto_base.unwrap_or(AUTO_BASE)
     }
 
+    /// Живой фон кадра (Нв.6): сцена `.rscene` от папки проекта, `None` — картинка.
+    pub(crate) fn live_scene(&self) -> Option<&str> {
+        self.stage.shot().and_then(reyvec_story::Shot::live)
+    }
+
     /// Открытое прошлых игр (Нв.5) из файла.
     pub(crate) fn set_unlocked(&mut self, u: reyvec_story::extras::Unlocked) {
         self.unlocked = u;
@@ -206,7 +211,8 @@ impl StoryScreen {
         if self.stage.shot() != shot {
             self.stage.set_shot(shot);
         }
-        if !h.busy() {
+        // Игровая вставка (Нв.8): окно новеллы прячется, как без разговора.
+        if !h.busy() || h.play.is_some() {
             if self.stage.talking() || self.pause {
                 self.stage.end();
             }

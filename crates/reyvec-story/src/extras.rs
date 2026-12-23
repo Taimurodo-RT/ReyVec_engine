@@ -39,7 +39,11 @@ impl Extras {
             for n in &d.nodes {
                 if let Node::Scene { shot, .. } = n {
                     novel = true;
-                    if !shot.background.is_empty() && pictures.insert(shot.background.clone()) {
+                    // Живой фон (сцена) в галерею не идёт: смотреть его не на чем.
+                    if !shot.background.is_empty()
+                        && shot.live().is_none()
+                        && pictures.insert(shot.background.clone())
+                    {
                         out.pictures.push(shot.background.clone());
                     }
                     if !shot.music.is_empty() && music.insert(shot.music.clone()) {
@@ -97,7 +101,7 @@ impl Unlocked {
             new |= self.chapters.insert(d.clone());
         }
         if let Some(s) = shot {
-            if !s.background.is_empty() {
+            if !s.background.is_empty() && s.live().is_none() {
                 new |= self.pictures.insert(s.background.clone());
             }
             if !s.music.is_empty() {

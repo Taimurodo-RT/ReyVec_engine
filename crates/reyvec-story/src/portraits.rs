@@ -36,6 +36,10 @@ pub fn moods(story: &Path, id: &str) -> Vec<Mood> {
         .filter(|p| p.is_file() && is_picture(p))
         .filter_map(|p| {
             let name = p.file_stem()?.to_string_lossy().into_owned();
+            // `zloy.glaza.png` — не настроение, а жизнь портрета `zloy` (Нв.7).
+            if name.contains('.') {
+                return None;
+            }
             Some(Mood { name, file: p })
         })
         .collect();

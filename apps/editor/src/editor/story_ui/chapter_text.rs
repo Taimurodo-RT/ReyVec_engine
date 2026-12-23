@@ -25,7 +25,7 @@ pub(super) struct ChapterTyped {
 
 impl StoryUi {
     /// Сцены главы по порядку доски.
-    fn chapter_scenes(&self, chapter: &str) -> Vec<String> {
+    pub(super) fn chapter_scenes(&self, chapter: &str) -> Vec<String> {
         let folders = self.subdirs.get("dialogs").cloned().unwrap_or_default();
         columns(&self.story, &folders, &self.board)
             .into_iter()

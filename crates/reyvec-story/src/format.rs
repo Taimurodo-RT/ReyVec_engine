@@ -326,6 +326,16 @@ pub enum Node {
         seconds: Option<f32>,
         next: String,
     },
+    /// Игровая вставка (Нв.8): открыть сцену проекта `scene` (`scenes/les-1.rscene`) и дать
+    /// игроку поиграть. Окно новеллы прячется, сюжет ждёт, пока скрипт сцены не позовёт
+    /// `story.resume()`, и идёт в `next`.
+    Play {
+        id: String,
+        #[serde(default)]
+        at: At,
+        scene: String,
+        next: String,
+    },
     /// Кадр визуальной новеллы (Сю.24): фон, кто стоит слева, в центре, справа, музыка.
     /// Тихая карточка: игрок видит кадр со следующей репликой.
     Scene {
@@ -379,6 +389,11 @@ pub struct Shot {
     /// Приближение кадра: 1.3 — на 30 % крупнее; 0 и 1 — как есть (Нв.4).
     #[serde(skip_serializing_if = "is_zero")]
     pub zoom: f32,
+}
+
+/// Путь фона — сцена, а не картинка (Нв.6).
+pub fn is_live(background: &str) -> bool {
+    background.trim().to_lowercase().ends_with(".rscene")
 }
 
 fn is_zero(v: &f32) -> bool {
@@ -438,6 +453,12 @@ fn spot_key(spot: Spot) -> &'static str {
 }
 
 impl Shot {
+    /// Живой фон (Нв.6): вместо картинки — сцена `.rscene` проекта, игра открывает её
+    /// миром за кадром.
+    pub fn live(&self) -> Option<&str> {
+        is_live(&self.background).then_some(self.background.as_str())
+    }
+
     pub fn actor(&self, spot: Spot) -> Option<&Actor> {
         match spot {
             Spot::Left => self.left.as_ref(),
@@ -570,6 +591,7 @@ impl Node {
             | Node::Random { id, .. }
             | Node::Chance { id, .. }
             | Node::Wait { id, .. }
+            | Node::Play { id, .. }
             | Node::Scene { id, .. }
             | Node::End { id, .. } => id,
         }
@@ -597,6 +619,7 @@ impl Node {
             | Node::Event { next, .. }
             | Node::Run { next, .. }
             | Node::Wait { next, .. }
+            | Node::Play { next, .. }
             | Node::Scene { next, .. } => vec![next],
             Node::Random { next, .. } => next.iter().map(String::as_str).collect(),
             Node::Jump { .. } | Node::End { .. } => Vec::new(),

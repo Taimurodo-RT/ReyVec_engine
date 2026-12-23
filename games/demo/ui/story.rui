@@ -23,19 +23,24 @@ piece Scene() {
         // и приближается; поверх — затемнение и вспышка.
         Rect() {
             Rect().size(100%, 100%).background(image("\(story.scene.picture)", fit: cover))
+                .when(story.scene.live) { .opacity(0) }
             Rect().size(100%, 100%).background(image("\(story.scene.old_picture)", fit: cover))
                 .opacity(story.scene.old_alpha)
             Rect().size(34%, 92%).anchor(bottom_left)
                 .background(image("\(story.scene.left.picture)", fit: stand))
-                .opacity(story.scene.left.alpha).offset(x: story.scene.left.x)
+                .opacity(story.scene.left.alpha)
+                .offset(x: story.scene.left.x, y: 0 - story.scene.left.breath)
             Rect().size(34%, 92%).anchor(bottom)
                 .background(image("\(story.scene.center.picture)", fit: stand))
-                .opacity(story.scene.center.alpha).offset(x: story.scene.center.x)
+                .opacity(story.scene.center.alpha)
+                .offset(x: story.scene.center.x, y: 0 - story.scene.center.breath)
             Rect().size(34%, 92%).anchor(bottom_right)
                 .background(image("\(story.scene.right.picture)", fit: stand))
-                .opacity(story.scene.right.alpha).offset(x: story.scene.right.x)
+                .opacity(story.scene.right.alpha)
+                .offset(x: story.scene.right.x, y: 0 - story.scene.right.breath)
         }
         .size(100%, 100%)
+        .background(#00000000)
         .scale(story.scene.zoom > 0.1 ? (story.scene.zoom < 5 ? story.scene.zoom : 1) : 1)
         .offset(x: story.scene.shake_x, y: story.scene.shake_y)
         Rect().size(100%, 100%).background(#000000).opacity(story.scene.dark)
@@ -44,6 +49,8 @@ piece Scene() {
     .size(100%, 100%)
     .anchor(center)
     .background(#000000)
+    // Живой фон (Нв.6): за кадром идёт сцена, подложка её не закрывает.
+    .when(story.scene.live) { .background(#00000000) }
     .opacity(story.scene.on ? 1 : 0)
     .transition(opacity, 0.4)
 }

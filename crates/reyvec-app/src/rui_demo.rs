@@ -1245,6 +1245,13 @@ impl RuiDemo {
         true
     }
 
+    /// Сюжет новеллы кончился (Нв.6): главное меню, «Продолжить» — только с сохранения.
+    pub(crate) fn end_game(&mut self) {
+        if self.open_main_menu() {
+            self.game_started = false;
+        }
+    }
+
     /// Что интерфейс попросил у игры с прошлого кадра.
     pub(crate) fn take_requests(&mut self) -> Vec<Request> {
         // Звуки экранов (Вз.6): со всех, что показаны.
@@ -4483,10 +4490,11 @@ mod tests {
         demo.frame([1920.0, 1080.0], None, sound(), None);
         let got = pictures(&mut demo);
         assert_eq!(got.len(), 3, "фон и двое: {got:?}");
-        // Фон — на весь экран, персонажи стоят на нижнем краю: слева и справа.
+        // Фон — на весь экран, персонажи стоят на нижнем краю: слева и справа; дыхание
+        // (Нв.7) приподнимает их на пару точек (в данных слева 2, справа 1).
         assert_eq!(got[0], [0.0, 0.0, 1920.0, 1080.0]);
-        assert!(got[1][3] >= 1079.0 && got[1][0] < 200.0, "{:?}", got[1]);
-        assert!(got[2][3] >= 1079.0 && got[2][2] > 1720.0, "{:?}", got[2]);
+        assert!(got[1][3] == 1078.0 && got[1][0] < 200.0, "{:?}", got[1]);
+        assert!(got[2][3] == 1079.0 && got[2][2] > 1720.0, "{:?}", got[2]);
     }
 
     /// Нв.3в: «Загрузить» главного меню показывает ячейки с картинкой кадра, кнопка
@@ -4891,6 +4899,7 @@ mod tests {
             text("story.scene.center.picture", ""),
             text("story.scene.right.picture", ""),
             text("story.scene.old_picture", ""),
+            ("story.scene.live".to_owned(), Slot::Flag(false)),
         ];
         // Постановка (Нв.4): переходы кончились, все стоят на местах.
         for (k, v) in [
@@ -4906,6 +4915,10 @@ mod tests {
             ("center.x", 0.0),
             ("right.alpha", 1.0),
             ("right.x", 0.0),
+            // Живые портреты (Нв.7): дыхание приподнимает на пару точек.
+            ("left.breath", 2.0),
+            ("center.breath", 0.0),
+            ("right.breath", 1.0),
         ] {
             out.push((format!("story.scene.{k}"), Slot::Number(v)));
         }
