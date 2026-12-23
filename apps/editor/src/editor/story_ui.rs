@@ -46,6 +46,7 @@ mod quest;
 mod rightbar;
 mod schema;
 mod split;
+mod storyboard;
 mod summary;
 mod switcher;
 mod tree;
@@ -281,6 +282,8 @@ pub(crate) struct StoryUi {
     board_summary: Option<String>,
     /// Глава, открытая одним текстом (Сю.33).
     chapter_typed: Option<chapter_text::ChapterTyped>,
+    /// Глава, открытая раскадровкой (Нв.9).
+    storyboard: Option<String>,
     /// Линза (Сю.28): через какую главу или персонажа смотреть, и её набор заметок.
     lens: Option<lens::Lens>,
     lens_set: Option<BTreeSet<Item>>,
@@ -407,6 +410,7 @@ impl Default for StoryUi {
             board_sel: None,
             board_summary: None,
             chapter_typed: None,
+            storyboard: None,
             lens: None,
             lens_set: None,
             lens_at: 0.0,
@@ -2527,6 +2531,7 @@ fn node_kind(n: &Node) -> &'static str {
         Node::Random { .. } => "наугад",
         Node::Chance { .. } => "процент",
         Node::Wait { .. } => "пауза",
+        Node::Play { .. } => "игра",
         Node::Scene { .. } => "сцена",
         Node::End { ending, .. } if !ending.is_empty() => "концовка",
         Node::End { .. } => "конец",

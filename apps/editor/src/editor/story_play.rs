@@ -396,6 +396,9 @@ impl Player {
                     Some(s) => format!("Пауза {s} с"),
                     None => "Пауза до нажатия".into(),
                 })),
+                Step::Play { scene } => self.log.push(Entry::Note(format!(
+                    "Игровая вставка: {scene} — в проигрывателе пропускается, сюжет идёт дальше"
+                ))),
                 Step::End => {
                     self.stage.end();
                     if let Some(e) = talk.error.take() {

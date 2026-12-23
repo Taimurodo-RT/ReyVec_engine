@@ -487,6 +487,13 @@ impl StoryUi {
                     ui.horizontal_wrapped(|ui| muted(ui, &format!("… пауза {t}")));
                     arrow(ui, "дальше", next, &mut jump_to);
                 }
+                Node::Play { scene, next, .. } => {
+                    ui.horizontal_wrapped(|ui| {
+                        mark(ui, "gamepad-2", MUTED);
+                        muted(ui, &format!("игра: {scene}"));
+                    });
+                    arrow(ui, "дальше", next, &mut jump_to);
+                }
                 Node::Scene { shot, next, .. } => {
                     ui.horizontal_wrapped(|ui| {
                         mark(ui, "clapperboard", MUTED);
