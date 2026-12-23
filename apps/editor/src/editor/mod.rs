@@ -63,6 +63,7 @@ mod menu;
 mod model_params;
 mod node_canvas;
 mod notes;
+mod novel_template;
 mod project_check;
 pub(crate) mod scenario;
 mod select;

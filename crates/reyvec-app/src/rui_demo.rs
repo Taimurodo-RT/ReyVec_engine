@@ -1136,7 +1136,7 @@ impl RuiDemo {
 
     /// В главное меню (Пр.4, Дм.5): пауза закрывается, мир стоит уже за меню. `false` —
     /// у игры без проекта главного меню нет.
-    fn open_main_menu(&mut self) -> bool {
+    pub(crate) fn open_main_menu(&mut self) -> bool {
         if self.main_menu.is_none() {
             return false;
         }

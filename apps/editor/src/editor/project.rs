@@ -154,6 +154,8 @@ pub(crate) enum Template {
     Empty,
     /// Пол, ступеньки, лампа и герой: можно сразу нажать F5 и бегать.
     Hero,
+    /// Визуальная новелла (Нв.2): без героя и уровня, сразу глава из «Сюжета».
+    Novel,
 }
 
 /// Имя первой сцены нового проекта.
@@ -177,8 +179,12 @@ pub(crate) fn create(parent: &Path, name: &str, template: Template) -> Result<Pa
         let scene = match template {
             Template::Empty => super::files::NEW_SCENE,
             Template::Hero => HERO_SCENE,
+            Template::Novel => super::novel_template::SCENE,
         };
         crate::editor::disk::write(dir.join("scenes").join(FIRST_SCENE), scene)?;
+        if template == Template::Novel {
+            super::novel_template::write(&dir)?;
+        }
         let file = ProjectFile {
             name: name.to_owned(),
             first_scene: Some(format!("scenes/{FIRST_SCENE}")),
@@ -402,6 +408,22 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn a_novel_project_has_a_scene_script_story_and_pictures() {
+        let parent = tmp("novel");
+        let dir = create(&parent, "Новелла", Template::Novel).unwrap();
+        let scene = first_scene(&dir).unwrap();
+        let file = SceneFile::parse(&std::fs::read_to_string(&scene).unwrap()).unwrap();
+        assert!(file.nodes.iter().all(|n| n.player.is_none()), "героя нет");
+        assert!(dir.join("scenes/scripts/novella.luau").is_file());
+        assert!(dir.join("assets/pictures/opushka.png").is_file());
+        assert!(dir.join("story/characters/lesnik/obychno.png").is_file());
+        let (story, problems) = reyvec_story::Story::load_dir(&dir.join("story"));
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(story.characters.len(), 2);
+        let _ = std::fs::remove_dir_all(&parent);
     }
 
     #[test]

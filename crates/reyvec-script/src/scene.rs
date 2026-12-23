@@ -93,6 +93,8 @@ pub enum SceneCommand {
     Music { file: Option<String> },
     /// Тряска камеры: размах и длительность.
     Shake { power: f64, time: f64 },
+    /// Открыть главное меню игры (Нв.2): глава новеллы кончилась.
+    Menu,
     /// Земля (10.7): выкопать круг (`matter` — `None`) или заполнить его веществом
     /// (`"earth"`, `"stone"`, `"sand"`).
     Dig {
@@ -678,6 +680,14 @@ pub(crate) fn install(lua: &Lua, view: &SharedView) -> mlua::Result<()> {
             lock(&v).commands.push(SceneCommand::Music {
                 file: file.filter(|f| !f.trim().is_empty()),
             });
+            Ok(())
+        })?,
+    )?;
+    let v = Arc::clone(view);
+    scene.set(
+        "menu",
+        lua.create_function(move |_, ()| {
+            lock(&v).commands.push(SceneCommand::Menu);
             Ok(())
         })?,
     )?;
