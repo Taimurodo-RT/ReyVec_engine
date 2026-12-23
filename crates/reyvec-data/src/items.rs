@@ -1,0 +1,125 @@
+//! Предметы игры как данные проекта (Жн.2, `docs/roadmap/zhanry.md`).
+//!
+//! Таблица с именем [`ITEMS`] (файл `data/predmety.rtable` или в любой папке `data/`) —
+//! все предметы игры: ключи, оружие, награды, расходники, умения. Её столбцы с особыми
+//! именами движок понимает сам:
+//!
+//! - `name` — название для людей (обязательно);
+//! - `vid` — вид: [`KINDS`] (`klyuch`, `oruzhie`, `nagrada`, `rashodnik`, `umenie`,
+//!   `osoboe`);
+//! - `znachok` — картинка (путь в проекте), `opisanie` — описание;
+//! - `umenie` — какое умение героя даёт находка (`dash`, `double_jump`…, Жн.3).
+//!
+//! Остальные столбцы — свои у игры (`uron`, `skorost`, `razbros`), скрипты читают их как
+//! любую таблицу: `data.predmety.mech.uron`. Предмет лежит в мире деталью `item: "<имя
+//! строки>"`, выдаётся скриптом (`progress.add("item.<имя>")`) или сюжетом.
+
+use crate::{Data, Value};
+
+/// Имя таблицы предметов.
+pub const ITEMS: &str = "predmety";
+
+/// Виды предметов (столбец `vid`): имя в файле и название для людей.
+pub const KINDS: &[(&str, &str)] = &[
+    ("klyuch", "ключ"),
+    ("oruzhie", "оружие"),
+    ("nagrada", "награда"),
+    ("rashodnik", "расходник"),
+    ("umenie", "умение"),
+    ("osoboe", "особое"),
+];
+
+/// Предмет из таблицы.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Item {
+    /// Имя строки: `klyuch_sklad`.
+    pub id: String,
+    /// Название для людей.
+    pub name: String,
+    /// Вид из [`KINDS`]; пусто — не указан.
+    pub kind: String,
+    /// Картинка: путь в проекте.
+    pub icon: String,
+    pub about: String,
+    /// Умение героя, которое даёт находка (Жн.3); пусто — никакое.
+    pub ability: String,
+}
+
+/// Имя записи в памяти игры (Жн.1), где лежит, сколько у игрока этого предмета.
+pub fn memory_key(id: &str) -> String {
+    format!("item.{id}")
+}
+
+/// Все предметы проекта по порядку строк; таблицы нет — пусто.
+pub fn items(data: &Data) -> Vec<Item> {
+    let Some(table) = data.tables.get(ITEMS) else {
+        return Vec::new();
+    };
+    let text = |v: &std::collections::BTreeMap<String, Value>, key: &str| -> String {
+        v.get(key)
+            .and_then(Value::as_text)
+            .unwrap_or_default()
+            .trim()
+            .to_owned()
+    };
+    table
+        .rows
+        .iter()
+        .map(|row| {
+            let v = table.resolved(row);
+            Item {
+                id: row.id.clone(),
+                name: text(&v, "name"),
+                kind: text(&v, "vid"),
+                icon: text(&v, "znachok"),
+                about: text(&v, "opisanie"),
+                ability: text(&v, "umenie"),
+            }
+        })
+        .collect()
+}
+
+/// Предмет по имени строки.
+pub fn item(data: &Data, id: &str) -> Option<Item> {
+    items(data).into_iter().find(|i| i.id == id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TABLE: &str = r#"(
+    format: "reyvec-table",
+    version: 1,
+    title: "Предметы",
+    columns: [
+        (id: "name", title: "Название", kind: Text, required: true),
+        (id: "vid", title: "Вид", kind: Choice(["klyuch", "oruzhie", "nagrada", "rashodnik", "umenie", "osoboe"])),
+        (id: "znachok", title: "Значок", kind: Asset),
+        (id: "umenie", title: "Умение", kind: Text),
+        (id: "uron", title: "Урон", kind: Int(min: 0)),
+    ],
+    rows: [
+        (id: "pero", values: {"name": "Перо", "vid": "umenie", "umenie": "double_jump"}),
+        (id: "mech", values: {"name": "Меч", "vid": "oruzhie", "uron": 3}),
+        (id: "mech_ogon", base: "mech", values: {"name": "Огненный меч", "uron": 5}),
+    ],
+)"#;
+
+    #[test]
+    fn items_come_from_the_table_with_bases() {
+        let (data, problems) = Data::from_texts(&[("predmety.rtable", TABLE)]);
+        assert!(problems.is_empty(), "{problems:?}");
+        let all = items(&data);
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[0].ability, "double_jump");
+        let fire = item(&data, "mech_ogon").unwrap();
+        assert_eq!(
+            (fire.name.as_str(), fire.kind.as_str()),
+            ("Огненный меч", "oruzhie")
+        );
+        assert!(item(&data, "net").is_none());
+        assert!(items(&Data::default()).is_empty());
+        assert_eq!(memory_key("pero"), "item.pero");
+    }
+}

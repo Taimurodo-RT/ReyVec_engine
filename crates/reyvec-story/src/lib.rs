@@ -167,6 +167,10 @@ pub struct State {
     /// Есть только в тексте сохранения, в игре — `None`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub talk: Option<Resume>,
+    /// Память игры (Жн.1, `progress` скриптов) для условий (Жн.4): её кладёт игра перед
+    /// шагом сюжета. В сохранение сюжета не пишется — у неё своё место.
+    #[serde(skip)]
+    pub game: BTreeMap<String, Value>,
 }
 
 impl Story {

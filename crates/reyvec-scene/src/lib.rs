@@ -453,6 +453,16 @@ pub struct NodeDesc {
     /// `"found.map"` — просто отметка для скриптов и условий.
     #[serde(default)]
     pub remember: Option<String>,
+    /// Предмет из таблицы «Данных» `predmety` (Жн.2): герой касается — предмет прячется,
+    /// у игрока его на один больше (`item.<имя>` в памяти игры); если у строки есть
+    /// `umenie`, открывается и умение.
+    #[serde(default)]
+    pub item: Option<String>,
+    /// Преграда (Жн.4): предмет стоит (виден и твёрд), пока условие не выполнено, потом
+    /// пропадает и больше не встаёт. Условие — как в сюжете: `"has(\"klyuch\")"`,
+    /// `"can(\"dash\")"`, `"flag(\"rychag\") and kuznec.znakom"`.
+    #[serde(default)]
+    pub barrier: Option<String>,
     /// Батут (Дм.8ц): герой, вставший на твёрдое предмета сверху, взлетает на столько
     /// единиц (0,3–5), нажат прыжок или нет.
     #[serde(default)]
@@ -1527,6 +1537,8 @@ impl NodeDesc {
             coin: false,
             heal: 0,
             remember: None,
+            item: None,
+            barrier: None,
             spring: None,
             parallax: None,
             crumble: None,
@@ -1689,9 +1701,14 @@ impl NodeDesc {
             if r.trim().is_empty() {
                 return Err("remember — пустое имя записи".into());
             }
-            if self.key || self.coin || self.heal > 0 {
-                return Err("remember — без key, coin и heal у того же предмета".into());
+            if self.key || self.coin || self.heal > 0 || self.item.is_some() {
+                return Err("remember — без key, coin, heal и item у того же предмета".into());
             }
+        }
+        if let Some(i) = &self.item
+            && (i.trim().is_empty() || self.key || self.coin || self.heal > 0)
+        {
+            return Err("item — имя строки таблицы predmety, без key, coin и heal".into());
         }
         if let Some(h) = self.spring {
             if !(h.is_finite() && (0.3..=5.0).contains(&h)) {

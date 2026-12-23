@@ -109,12 +109,30 @@ pub(super) struct LiveFiles {
 }
 
 /// Читает таблицы папки и кладёт их скриптам.
-pub(crate) fn load_data(scripts: &mut reyvec_script::Scripts, dir: &Path) {
+pub(crate) fn load_data(scripts: &mut reyvec_script::Scripts, dir: &Path) -> Items {
     let (data, problems) = reyvec_data::Data::load_dir(dir);
     for p in &problems {
         tracing::warn!("данные: {} {}: {}", p.file, p.place, p.text);
     }
     scripts.set_data(&data);
+    Items::of(&data)
+}
+
+/// Предметы проекта (Жн.2): таблица `predmety` из «Данных» по именам строк.
+#[derive(bevy_ecs::prelude::Resource, Clone, Default)]
+pub(crate) struct Items(
+    pub(crate) std::sync::Arc<std::collections::BTreeMap<String, reyvec_data::items::Item>>,
+);
+
+impl Items {
+    pub(crate) fn of(data: &reyvec_data::Data) -> Self {
+        Self(std::sync::Arc::new(
+            reyvec_data::items::items(data)
+                .into_iter()
+                .map(|i| (i.id.clone(), i))
+                .collect(),
+        ))
+    }
 }
 
 /// Читает сюжет папки: сюжет и имена предметов, чьи сигналы он слушает (9.14).
@@ -145,6 +163,7 @@ pub(super) fn live_files(
     mut live: ResMut<LiveFiles>,
     mut res: ResMut<ScriptRes>,
     mut ears: ResMut<StoryEars>,
+    mut items: ResMut<Items>,
 ) {
     let live = &mut *live;
     if live.data.is_none() && live.story.is_none() {
@@ -162,7 +181,7 @@ pub(super) fn live_files(
             "таблицы «Данные» поменялись: перечитываю {}",
             w.dir().display()
         );
-        load_data(&mut res.scripts, w.dir());
+        *items = load_data(&mut res.scripts, w.dir());
         live.reloads += 1;
     }
     if let Some(w) = live.story.as_mut()

@@ -89,6 +89,8 @@ pub struct StoryHost {
     /// Игровая вставка (Нв.8): сцена, в которой игрок сейчас играет, пока разговор ждёт
     /// `story.resume()`.
     pub play: Option<String>,
+    /// Память игры (Жн.1): условия сюжета видят её (`has`, `can`, `flag`, Жн.4).
+    pub progress: Option<crate::SharedProgress>,
 }
 
 /// Сколько реплик назад можно откатиться.
@@ -177,10 +179,21 @@ impl StoryHost {
     }
 
     /// Начать разговор. `Ok(false)` — уже идёт другой.
+    /// Память игры — в состояние сюжета, для условий (Жн.4).
+    pub fn sync_game(&mut self) {
+        if let Some(p) = &self.progress {
+            let p = crate::lock_progress(p);
+            if self.state.game != p.game {
+                self.state.game.clone_from(&p.game);
+            }
+        }
+    }
+
     pub fn talk(&mut self, dialog: &str) -> Result<bool, String> {
         if self.busy() {
             return Ok(false);
         }
+        self.sync_game();
         let t = self.story.talk(dialog)?;
         self.state.talked.insert(dialog.to_string());
         self.talk = Some(t);
@@ -299,6 +312,9 @@ impl StoryHost {
     /// реплики, паузы или конца. Возвращает функцию скрипта, которую позвала карточка
     /// «Скрипт»: её надо позвать без замка на сюжете и снова вызвать `advance(0)`.
     pub fn advance(&mut self, dt: f32) -> Option<(String, Vec<Value>)> {
+        if self.busy() {
+            self.sync_game();
+        }
         let Self {
             story,
             state,

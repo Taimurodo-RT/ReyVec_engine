@@ -3,25 +3,14 @@
 //! Герой в файле сцены описан со всеми умениями, а `locked: ["dash", "double_jump"]`
 //! говорит, какие из них закрыты, пока игрок их не найдёт. Открытое умение — запись
 //! `ability.<имя> = true` в памяти игры (`progress`, Жн.1): её ставит скрипт
-//! (`progress.set("ability.dash", true)`) или подобранный предмет с
+//! (`hero:give("dash")` или `progress.set("ability.dash", true)`) или подобранный предмет с
 //! `remember: "ability.dash"`. Память идёт по уровням и в сохранении, поэтому найденное
 //! умение остаётся и на других уровнях.
 
 use reyvec_game::Tuning;
 use reyvec_script::{Layer, Progress, Value};
 
-/// Умения, которые можно закрыть: имя в файле и название для людей.
-pub const ABILITIES: &[(&str, &str)] = &[
-    ("dash", "рывок"),
-    ("double_jump", "прыжок в воздухе"),
-    ("wall_jump", "прыжок от стены"),
-    ("ledge", "цепляться за край"),
-];
-
-/// Имя записи в памяти игры, которая открывает умение `name`.
-pub fn memory_key(name: &str) -> String {
-    format!("ability.{name}")
-}
+pub use reyvec_script::progress::{ABILITIES, ability_key as memory_key};
 
 /// Открыто ли умение: в памяти игры `ability.<имя>` — да.
 pub fn unlocked(progress: &Progress, name: &str) -> bool {

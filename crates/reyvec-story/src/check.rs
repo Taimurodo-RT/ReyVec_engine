@@ -230,6 +230,10 @@ fn check_vars(story: &Story, out: &mut Vec<Problem>) {
             ("quest", "заданиями (quest.<задание>.state)"),
             ("memory", "памятью персонажей (memory.<персонаж>.<факт>)"),
             ("relation", "отношениями (relation.<персонаж>.<к кому>)"),
+            ("has", "условием «есть предмет» (has(\"ключ\"))"),
+            ("can", "условием «есть умение» (can(\"dash\"))"),
+            ("flag", "условием «отметка в памяти игры» (flag(\"имя\"))"),
+            ("count", "числом из памяти игры (count(\"имя\"))"),
         ] {
             if name == taken || name.starts_with(&format!("{taken}.")) {
                 out.push(Problem::error(

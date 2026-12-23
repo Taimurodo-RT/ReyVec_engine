@@ -4503,6 +4503,33 @@ fn showcase_storeroom_needs_the_found_abilities() {
     assert!(!shelf(false), "кристалл взят без прыжка в воздухе");
     assert!(shelf(true), "прыжком в воздухе на уступ не попасть");
 
+    // Решётка у двери (Жн.4): без ключа герой на уступе упирается в неё, с ключом — нет.
+    let gate = |key: bool| {
+        let mut w = open("kladovaya-1.rscene", &[]);
+        if key {
+            reyvec_script::lock_progress(&w.progress()).set(
+                reyvec_script::Layer::Game,
+                "item.klyuch_sklad",
+                reyvec_script::Value::Int(1),
+            );
+        }
+        let hero = w.find("герой").unwrap();
+        w.world_mut()
+            .get_mut::<crate::world::Player>(hero)
+            .unwrap()
+            .body = reyvec_game::Body::new([2.2, 0.25]);
+        let t = steps(&mut w, 0, 20);
+        w.set_input(InputFrame::new(&[Action::Right], &[]));
+        steps(&mut w, t, 40);
+        let bars = w.find("решётка").unwrap();
+        let gone = w.world_mut().get::<crate::world::Hidden>(bars).is_some();
+        (gone, hero_at(&mut w)[0])
+    };
+    let (gone, x) = gate(false);
+    assert!(!gone && x < 2.75, "без ключа решётка пропустила: x = {x}");
+    let (gone, x) = gate(true);
+    assert!(gone && x > 2.75, "с ключом решётка не открылась: x = {x}");
+
     // Кладовая 2: разбег к яме, прыжок у края, в воздухе рывок.
     let pit = |dash: bool| {
         let memory: &[&str] = if dash {
@@ -4540,4 +4567,87 @@ fn showcase_storeroom_needs_the_found_abilities() {
         with[0] > 0.8 && with[1] > -0.8,
         "рывком яму не перелететь: {with:?}"
     );
+}
+
+/// Жн.2, Жн.4: предмет из таблицы `predmety` подбирается в память игры (`item.<имя>`,
+/// умение строки — тоже), преграда с условием `has("klyuch")` стоит, пока ключа нет.
+#[test]
+fn item_from_the_table_opens_the_barrier() {
+    let dir = std::env::temp_dir().join(format!("reyvec-items-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("data")).unwrap();
+    std::fs::write(
+        dir.join("data/predmety.rtable"),
+        r#"(format: "reyvec-table", version: 1, title: "Предметы",
+    columns: [
+        (id: "name", title: "Название", kind: Text, required: true),
+        (id: "vid", title: "Вид", kind: Choice(["klyuch", "umenie"])),
+        (id: "umenie", title: "Умение", kind: Text),
+    ],
+    rows: [
+        (id: "klyuch", values: {"name": "Ключ", "vid": "klyuch"}),
+        (id: "sapogi", values: {"name": "Сапоги", "vid": "umenie", "umenie": "wall_jump"}),
+    ],
+)"#,
+    )
+    .unwrap();
+    let text = minimal(
+        r##"nodes: [
+    (name: "пол", solids: [(at: (0.0, -0.9), size: (8.0, 0.2))]),
+    (name: "герой", at: (0.0, -0.7), player: (size: (0.1, 0.2)),
+        shapes: [Rect(at: (0.0, 0.0), size: (0.1, 0.2), color: "#fff")]),
+    (name: "ключ", at: (1.5, -0.7), item: "klyuch",
+        shapes: [Circle(at: (0.0, 0.0), r: 0.04, color: "#fc0")]),
+    (name: "сапоги", at: (-1.5, -0.7), item: "sapogi",
+        shapes: [Circle(at: (0.0, 0.0), r: 0.04, color: "#0cf")]),
+    (name: "решётка", at: (3.0, -0.5), barrier: "has(\"klyuch\")",
+        solids: [(at: (0.0, 0.0), size: (0.1, 0.6))],
+        shapes: [Rect(at: (0.0, 0.0), size: (0.1, 0.6), color: "#888")]),
+]"##,
+    );
+    let open = |text: &str| -> Result<SceneWorld, String> {
+        let file = SceneFile::parse_in(text, Some(&dir)).map_err(|e| e.to_string())?;
+        SceneWorld::new(&file, &mut library(), &mut ShapeCache::new()).map_err(|e| e.to_string())
+    };
+    let mut w = open(&text).unwrap();
+    let hidden = |w: &mut SceneWorld, name: &str| {
+        let e = w.find(name).unwrap();
+        w.world_mut().get::<crate::world::Hidden>(e).is_some()
+    };
+    let put = |w: &mut SceneWorld, x: f64| {
+        let hero = w.find("герой").unwrap();
+        w.world_mut()
+            .get_mut::<crate::world::Player>(hero)
+            .unwrap()
+            .body = reyvec_game::Body::new([x, -0.7]);
+    };
+    let t = steps(&mut w, 0, 30);
+    assert!(!hidden(&mut w, "решётка"), "без ключа преграда стоит");
+    put(&mut w, -1.5);
+    let t = steps(&mut w, t, 3);
+    put(&mut w, 1.5);
+    let t = steps(&mut w, t, 3);
+    assert!(hidden(&mut w, "ключ") && hidden(&mut w, "сапоги"));
+    {
+        let host = w.progress();
+        let m = reyvec_script::lock_progress(&host);
+        assert_eq!(m.game["item.klyuch"], reyvec_script::Value::Int(1));
+        assert!(
+            crate::abilities::unlocked(&m, "wall_jump"),
+            "умение из строки"
+        );
+    }
+    steps(&mut w, t, 15);
+    assert!(hidden(&mut w, "решётка"), "с ключом преграда пропала");
+
+    // Нет строки в таблице и ошибка в условии — ошибки файла словами.
+    let e = open(&text.replace("item: \"klyuch\"", "item: \"klyuch2\""))
+        .err()
+        .unwrap();
+    assert!(e.contains("klyuch2") && e.contains("sapogi"), "{e}");
+    let e = open(&text.replace("has(\\\"klyuch\\\")", "has("))
+        .err()
+        .unwrap();
+    assert!(e.contains("barrier"), "{e}");
+    let _ = std::fs::remove_dir_all(&dir);
 }

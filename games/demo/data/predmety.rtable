@@ -1,0 +1,20 @@
+// Предметы демо (Жн.2): находки «Кладовой» в витрине. Деталь item: "<имя строки>" в
+// уровне берёт предмет отсюда; что у игрока, лежит в памяти игры (item.<имя>).
+(
+    format: "reyvec-table",
+    version: 1,
+    title: "Предметы",
+    note: "Находки витрины. umenie — какое умение героя открывает находка.",
+    columns: [
+        (id: "name", title: "Название", kind: Text, required: true),
+        (id: "vid", title: "Вид", kind: Choice(["klyuch", "oruzhie", "nagrada", "rashodnik", "umenie", "osoboe"])),
+        (id: "znachok", title: "Значок", kind: Asset),
+        (id: "opisanie", title: "Описание", kind: Text),
+        (id: "umenie", title: "Умение героя", kind: Text, note: "dash, double_jump, wall_jump или ledge"),
+    ],
+    rows: [
+        (id: "pero", values: {"name": "Перо", "vid": "umenie", "opisanie": "Лёгкое: можно прыгнуть ещё раз в воздухе", "umenie": "double_jump"}),
+        (id: "kristall", values: {"name": "Кристалл", "vid": "umenie", "opisanie": "Рывок вперёд: Shift или X", "umenie": "dash"}),
+        (id: "klyuch_sklad", values: {"name": "Ключ от склада", "vid": "klyuch", "opisanie": "Открывает решётку у двери"}),
+    ],
+)
