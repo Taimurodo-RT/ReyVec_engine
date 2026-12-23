@@ -47,6 +47,7 @@ trap {
 $Actions = @(
     @{ Group = "run"; Title = "Песочница"; Hint = "Сцены движка, всё новое видно здесь"; Bat = "run.bat"; Args = ""; Needs = "reyvec-sandbox.exe"; Lock = $true },
     @{ Group = "run"; Title = "Демо-игра"; Hint = "Платформер «Лес и мастерская» с меню"; Bat = "run.bat"; Args = "--project games\demo"; Needs = "reyvec-sandbox.exe"; Lock = $true },
+    @{ Group = "run"; Title = "Демо-новелла"; Hint = "«Лесная тропа»: два пути, две концовки, язык в настройках"; Bat = "run.bat"; Args = "--project games\novella"; Needs = "reyvec-sandbox.exe"; Lock = $true },
     @{ Group = "run"; Title = "Витрина"; Hint = "Приложение из папки games\vitrina"; Bat = "run.bat"; Args = "--project games\vitrina"; Needs = "reyvec-sandbox.exe"; Lock = $true },
     @{ Group = "run"; Title = "Редактор"; Hint = "Редактор движка"; Bat = "tools\editor.bat"; Args = ""; Needs = "reyvec-editor.exe"; Lock = $true },
     @{ Group = "run"; Title = "IsoClay"; Hint = "Редактор 3D-моделей"; Bat = "tools\isoclay.bat"; Args = ""; Needs = "isoclay.exe"; Lock = $true },

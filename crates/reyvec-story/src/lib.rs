@@ -405,6 +405,13 @@ impl Story {
             .map_or(main, String::as_str)
     }
 
+    /// Имя персонажа `who` на языке состояния (Нв.10): ключ перевода `character.<who>`,
+    /// нет перевода — имя из файла персонажа.
+    pub fn character_name(&self, who: &str, main: &str, state: &State) -> String {
+        self.text(&format!("character.{who}"), main, state)
+            .to_owned()
+    }
+
     /// Файл, из которого пришёл диалог.
     pub fn dialog_file(&self, id: &str) -> &str {
         self.files

@@ -1,0 +1,8 @@
+(
+    format: "reyvec-character",
+    version: 1,
+    id: "geroinya",
+    name: "Ася",
+    color: "#6A9AD0",
+    about: "Заблудилась в лесу, ищет дорогу в деревню.",
+)

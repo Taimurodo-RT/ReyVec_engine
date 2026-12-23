@@ -86,5 +86,14 @@
         "controls.pad": "ゲームパッド: スティックか十字キーで走る、A でジャンプ、X かトリガーでダッシュ、Y で攻撃。ボタンの設定はあとで。",
         "controls.reset": "初期設定",
         "controls.back": "戻る",
+        // Окно реплики сюжета (engine-content/ui/story.rui).
+        "talk.back": "戻る",
+        "talk.history": "リスト",
+        "talk.journal": "タスク",
+        "talk.skip": "スキップ",
+        "talk.auto": "AUTO",
+        "talk.next": "前へ",
+        "talk.close": "戻る",
+        "talk.no_quests": "タスクなし",
     },
 )

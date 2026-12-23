@@ -1,0 +1,9 @@
+// Что история помнит о выборах игрока.
+(
+    format: "reyvec-story-vars",
+    version: 1,
+    vars: {
+        "tropa": "",
+        "vezhliva": false,
+    },
+)

@@ -117,9 +117,9 @@ screen Say {
     // Журнал заданий: клавиша J или кнопка «Журнал».
     if story.journal == true {
         Column(spacing: 8, align: stretch) {
-            Text("Журнал").text_size(24).color(var(text))
+            Text(tr("talk.journal")).text_size(24).color(var(text))
             if story.quests.count == 0 {
-                Text("Заданий пока нет.").text_size(18).color(var(muted))
+                Text(tr("talk.no_quests")).text_size(18).color(var(muted))
             }
             for quest in story.quests {
                 Column(spacing: 2, align: start) {
@@ -134,7 +134,7 @@ screen Say {
                     }
                 }
             }
-            Button("Закрыть") { story_journal() }
+            Button(tr("talk.close")) { story_journal() }
         }
         .width(360)
         .padding(16)
@@ -164,16 +164,16 @@ screen Say {
                 }
             }
             Row(spacing: 10, align: center) {
-                Button("Назад") { story_back() }
+                Button(tr("talk.back")) { story_back() }
                     .when(story.back == false) { .opacity(0.4) }
-                Button("История") { story_history() }
-                Button("Журнал") { story_journal() }
-                Button("Пропуск") { story_skip() }
+                Button(tr("talk.history")) { story_history() }
+                Button(tr("talk.journal")) { story_journal() }
+                Button(tr("talk.skip")) { story_skip() }
                     .when(story.skip) { .border(var(accent), 2) }
-                Button("Авто") { story_auto() }
+                Button(tr("talk.auto")) { story_auto() }
                     .when(story.auto) { .border(var(accent), 2) }
                 Spacer()
-                Button("Дальше") { story_next() }
+                Button(tr("talk.next")) { story_next() }
                     .visible(story.choices.count == 0)
                     .when(story.say.waiting == false) { .opacity(0.4) }
             }
@@ -181,7 +181,7 @@ screen Say {
             Text("\(story.problem)").text_size(14).color(var(danger))
                 .visible(story.problem != "")
         }
-        .width(760)
+        .width(960)
         .padding(18)
         .background(var(panel))
         .radius(var(radius))
@@ -194,7 +194,7 @@ screen History {
     Rect().size(100%, 100%).background(#00000096)
 
     Column(spacing: 10, align: stretch) {
-        Text("История").text_size(24).color(var(text))
+        Text(tr("talk.history")).text_size(24).color(var(text))
         Scroll {
             Column(spacing: 6, align: stretch) {
                 for said in story.history {
@@ -210,7 +210,7 @@ screen History {
             }
         }
         .height(420)
-        Button("Закрыть") { story_history() }
+        Button(tr("talk.close")) { story_history() }
     }
     .width(760)
     .padding(18)

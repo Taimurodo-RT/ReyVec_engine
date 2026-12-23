@@ -1,0 +1,8 @@
+(
+    format: "reyvec-character",
+    version: 1,
+    id: "sova",
+    name: "Сова",
+    color: "#B08A5A",
+    about: "Живёт на старой ели у опушки. Всё видит и всё помнит.",
+)

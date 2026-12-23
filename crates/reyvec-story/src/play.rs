@@ -284,7 +284,10 @@ impl Story {
                 }
                 let read = !state.read.insert(line_key.clone());
                 let shown = Shown {
-                    name: ch.map_or_else(|| who.clone(), |c| c.name.clone()),
+                    name: ch.map_or_else(
+                        || who.clone(),
+                        |c| self.character_name(&who, &c.name, state),
+                    ),
                     color: ch.map(|c| c.color.clone()).unwrap_or_default(),
                     text: fill(self.text(&line_key, &text, state), state),
                     read,
@@ -359,7 +362,10 @@ impl Story {
                 let seen_before = !state.read.insert(line_key.clone());
                 let read = seen_before && matches!(generated, Generated::Fallback(_));
                 let shown = Shown {
-                    name: ch.map_or_else(|| who.clone(), |c| c.name.clone()),
+                    name: ch.map_or_else(
+                        || who.clone(),
+                        |c| self.character_name(&who, &c.name, state),
+                    ),
                     color: ch.map(|c| c.color.clone()).unwrap_or_default(),
                     text,
                     read,

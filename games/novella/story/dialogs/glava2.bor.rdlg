@@ -1,0 +1,23 @@
+// Глава 2б. Бор: короткая тёмная дорога со светлячками.
+(
+    format: "reyvec-dialog",
+    version: 1,
+    id: "glava2.bor",
+    title: "Глава 2. Старый бор",
+    with: ["geroinya", "sova"],
+    about: "Ася идёт через бор, светлячки и сова выводят её к деревне",
+    nodes: [
+        Scene(id: "kadr1", at: (0, 0), shot: (background: "assets/pictures/bor.png", left: (who: "geroinya"), fade: 1.5), next: "temno"),
+        Line(id: "temno", at: (390, 0), who: "geroinya", text: "Как темно... И сколько огоньков между стволами.", next: "kadr2"),
+        Scene(id: "kadr2", at: (780, 0), shot: (background: "assets/pictures/bor.png", left: (who: "geroinya"), right: (who: "sova"), zoom: 1.1), next: "svetlyachki"),
+        Line(id: "svetlyachki", at: (1170, 0), who: "sova", text: "Светлячки водят по бору тех, кто не боится. Иди за самым ярким.", choices: [
+            (text: "Иду за огоньком.", next: "za_ogonkom"),
+            (text: "Мне страшно. Проводи меня.", next: "provodi"),
+        ]),
+        Line(id: "za_ogonkom", at: (1560, -450), who: "geroinya", text: "Ну, огонёк, веди!", next: "kadr_dom"),
+        Line(id: "provodi", at: (1560, 450), who: "sova", text: "Уху. Держись рядом, я вижу в темноте.", next: "kadr_dom"),
+        Scene(id: "kadr_dom", at: (1950, 0), shot: (background: "assets/pictures/bor.png", center: (who: "geroinya"), flash: 0.6), next: "ogni"),
+        Line(id: "ogni", at: (2340, 0), who: "geroinya", text: "Огни деревни! Спасибо тебе, лес.", next: "konec"),
+        End(id: "konec", at: (2730, 0), ending: "Огни старого бора"),
+    ],
+)

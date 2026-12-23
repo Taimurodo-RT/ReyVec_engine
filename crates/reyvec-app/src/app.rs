@@ -228,6 +228,7 @@ pub fn run_with(
         new_chapter: None,
         novel_busy: false,
         live_scene: None,
+        story_lang: String::new(),
         extras_fresh: false,
         load_game: false,
         load_slot: None,
@@ -395,6 +396,9 @@ struct App {
     novel_busy: bool,
     /// Живой фон, который уже открыт миром (Нв.6).
     live_scene: Option<String>,
+    /// Язык сюжета, отданный в прошлом кадре (Нв.10): сменился — главное меню заново
+    /// получает «Дополнительно» (экраны с новым языком читаются заново).
+    story_lang: String,
     /// «Дополнительно» в главном меню показывает свежее (Нв.5): сбрасывается, когда меню
     /// закрыто или открылось новое.
     extras_fresh: bool,
@@ -975,6 +979,12 @@ impl App {
             }
             self.extras_fresh = false;
         }
+        // Язык сюжета — за языком интерфейса (Нв.10).
+        if self.rui_demo.story_lang() != self.story_lang {
+            self.story_lang = self.rui_demo.story_lang().to_owned();
+            self.extras_fresh = false;
+        }
+        self.game_ui.set_story_lang(&self.story_lang);
         if !self.rui_demo.main_menu_shown() {
             self.extras_fresh = false;
         } else if !self.extras_fresh {

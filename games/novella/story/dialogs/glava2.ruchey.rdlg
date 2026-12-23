@@ -1,0 +1,20 @@
+// Глава 2а. Ручей: долгая светлая дорога к мельнице.
+(
+    format: "reyvec-dialog",
+    version: 1,
+    id: "glava2.ruchey",
+    title: "Глава 2. Ручей",
+    with: ["geroinya", "lesnik"],
+    about: "Ася идёт вдоль ручья и к рассвету выходит к мельнице",
+    nodes: [
+        Scene(id: "kadr1", at: (0, 0), shot: (background: "assets/pictures/ruchey.png", right: (who: "geroinya"), dissolve: 1.5), next: "voda"),
+        Line(id: "voda", at: (390, 0), who: "geroinya", text: "Вода шумит, как будто подсказывает дорогу.", next: "proverka"),
+        Check(id: "proverka", at: (780, 0), when: "vezhliva", yes: "kadr_lesnik", no: "odna"),
+        Scene(id: "kadr_lesnik", at: (1170, -450), shot: (background: "assets/pictures/ruchey.png", left: (who: "lesnik"), right: (who: "geroinya")), next: "provozhu"),
+        Line(id: "provozhu", at: (1560, -450), who: "lesnik", text: "Вежливых я провожаю. Пойдём, до мельницы недалеко.", next: "kadr_melnica"),
+        Line(id: "odna", at: (1170, 450), who: "geroinya", text: "Одна так одна. Главное — не сворачивать.", next: "kadr_melnica"),
+        Scene(id: "kadr_melnica", at: (1950, 0), shot: (background: "assets/pictures/melnica.png", center: (who: "geroinya"), fade: 2.0), next: "rassvet"),
+        Line(id: "rassvet", at: (2340, 0), who: "geroinya", text: "Рассвет! А за мельницей — крыши деревни.", next: "konec"),
+        End(id: "konec", at: (2730, 0), ending: "Мельница на рассвете"),
+    ],
+)
