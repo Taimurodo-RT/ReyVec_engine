@@ -1,6 +1,7 @@
 // Главное меню демо «Лес и мастерская» (Дм.5). Заменяет общее ui/menu.rui только для
 // этого проекта. Кнопки и данные те же:
 //   start_game()    — новая игра с первого уровня
+//   start_scene("…") — новая игра с другой сцены проекта (плитки «Витрины», Жн)
 //   continue_game() — вернуться в начатую игру или загрузить сохранение
 //   game.name, game.can_continue — имя игры и «есть что продолжить»
 // Вид: тёмный лес на весь экран, слева колонка с названием и кнопками со значками.
@@ -20,6 +21,7 @@ screen Main {
             .class(menu_button, main)
             .visible(game.can_continue)
         Button(tr("menu.new_game"), icon: "sparkles") { start_game() }.class(menu_button)
+        Button("Витрина", icon: "layout-grid") { open(Showcase) }.class(menu_button)
         Button(tr("menu.settings"), icon: "settings") { open(Settings) }.class(menu_button)
         Button("Авторы", icon: "scroll-text") { open(Credits) }.class(menu_button)
         Button(tr("menu.quit"), icon: "log-out") { quit() }.class(menu_button, quiet)
@@ -86,6 +88,33 @@ screen Settings {
     .class(window)
     .width(620)
     .anchor(center)
+    .enter(right, 0.3)
+}.tier(menu)
+
+// Витрина (Жн, docs/roadmap/zhanry.md): короткие технические демо возможностей
+// движка, по одной на группу пунктов общего плана. Каждая плитка — новая игра со своей
+// сцены. Новые демо добавляются сюда по мере готовности пунктов.
+screen Showcase {
+    Rect().size(100%, 100%).class(backdrop)
+
+    Column(align: stretch) {
+        Text("Витрина").class(window_title)
+        Text("Короткие демо того, что умеет движок").class(tagline)
+        Button("Платформер «Лес и мастерская»", icon: "trees") { start_game() }
+            .class(menu_button)
+        Text("Четыре уровня: враги, ключи, монеты, флажки, разговоры").class(corner)
+        Button("Кладовая: находки и память", icon: "package") {
+            start_scene("scenes/vitrina/kladovaya-1.rscene")
+        }
+            .class(menu_button)
+        Text("Умения по находкам и память игры через уровни. Лампы — сколько раз заходили")
+            .class(corner)
+        Button(tr("settings.back"), icon: "arrow-left") { back() }.class(menu_button)
+    }
+    .class(window)
+    .width(760)
+    .anchor(center)
+    .spacing(8)
     .enter(right, 0.3)
 }.tier(menu)
 

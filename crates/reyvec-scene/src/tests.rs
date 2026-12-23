@@ -4358,3 +4358,186 @@ fn demo_press_hurts_only_under_it() {
     let (hp, max) = hp_after(press.at.0 - 0.4);
     assert_eq!(hp, max, "пресс ударил стоящего рядом");
 }
+
+/// Жн.3: закрытый прыжок в воздухе не работает, пока герой не подберёт находку с
+/// `remember: "ability.double_jump"`; найденное помнит новый мир той же игры и
+/// сохранение (Жн.1), а «Новая игра» забывает.
+#[test]
+fn found_ability_opens_and_is_remembered() {
+    use reyvec_game::{Action, InputFrame};
+    let text = minimal(
+        r##"nodes: [
+    (name: "пол", solids: [(at: (0.0, -0.9), size: (8.0, 0.2))]),
+    (name: "герой", at: (0.0, -0.7),
+        player: (size: (0.1, 0.2), air_jumps: 1, locked: ["double_jump"]),
+        shapes: [Rect(at: (0.0, 0.0), size: (0.1, 0.2), color: "#fff")]),
+    (name: "перо", at: (2.5, -0.7), remember: "ability.double_jump",
+        shapes: [Circle(at: (0.0, 0.0), r: 0.04, color: "#fc0")]),
+]"##,
+    );
+    // Прыжок, в верхней точке — второй; самая большая высота героя.
+    let peak = |w: &mut SceneWorld, mut t: usize| -> (f64, usize) {
+        t = steps(w, t, 40);
+        let mut top = f64::MIN;
+        w.set_input(InputFrame::new(&[], &[Action::Jump]));
+        t = steps(w, t, 1);
+        w.set_input(InputFrame::new(&[Action::Jump], &[]));
+        for _ in 0..18 {
+            t = steps(w, t, 1);
+            top = top.max(w.player_body().unwrap().pos[1]);
+        }
+        w.set_input(InputFrame::new(&[], &[Action::Jump]));
+        t = steps(w, t, 1);
+        w.set_input(InputFrame::new(&[Action::Jump], &[]));
+        for _ in 0..60 {
+            t = steps(w, t, 1);
+            top = top.max(w.player_body().unwrap().pos[1]);
+        }
+        w.set_input(InputFrame::new(&[], &[]));
+        (top, steps(w, t, 60))
+    };
+    let mut w = world(&text);
+    let (closed, t) = peak(&mut w, 0);
+    let feather = w.find("перо").unwrap();
+    assert!(w.world_mut().get::<crate::world::Hidden>(feather).is_none());
+    // Герой у находки: она прячется, в памяти — умение.
+    let hero = w.find("герой").unwrap();
+    w.world_mut()
+        .get_mut::<crate::world::Player>(hero)
+        .unwrap()
+        .body = reyvec_game::Body::new([2.5, -0.7]);
+    let t = steps(&mut w, t, 3);
+    assert!(w.world_mut().get::<crate::world::Hidden>(feather).is_some());
+    assert!(crate::abilities::unlocked(
+        &reyvec_script::lock_progress(&w.progress()),
+        "double_jump"
+    ));
+    let (open, _) = peak(&mut w, t);
+    assert!(
+        open > closed + 0.15,
+        "второй прыжок не поднял: {closed:.3} → {open:.3}"
+    );
+
+    // Новый мир той же игры (другой уровень): та же память.
+    let mut next = world(&text);
+    next.keep_progress_from(&w);
+    assert!(std::sync::Arc::ptr_eq(&next.progress(), &w.progress()));
+    let (again, _) = peak(&mut next, 0);
+    assert!(again > closed + 0.15, "новый уровень забыл умение");
+
+    // Сохранение несёт память; мир без неё её не придумывает.
+    let saved = w.save();
+    assert!(
+        saved
+            .progress
+            .as_deref()
+            .unwrap()
+            .contains("ability.double_jump")
+    );
+    let mut loaded = world(&text);
+    loaded.load(&saved).unwrap();
+    assert!(crate::abilities::unlocked(
+        &reyvec_script::lock_progress(&loaded.progress()),
+        "double_jump"
+    ));
+    assert!(world(&text).save().progress.is_none());
+
+    // Неизвестное умение — ошибка файла словами.
+    let bad = text.replace("locked: [\"double_jump\"]", "locked: [\"fly\"]");
+    let e = SceneFile::parse(&bad).unwrap_err().to_string();
+    assert!(e.contains("fly"), "{e}");
+}
+
+/// Витрина, Кладовая (Жн.1, Жн.3): уступ с кристаллом берётся только прыжком в воздухе,
+/// яма второй комнаты — только рывком в прыжке. Умения открывает память игры.
+#[test]
+fn showcase_storeroom_needs_the_found_abilities() {
+    use reyvec_game::{Action, InputFrame};
+    let dir = std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../games/demo/scenes/vitrina"
+    ));
+    let open = |name: &str, memory: &[&str]| {
+        let text = std::fs::read_to_string(dir.join(name)).unwrap();
+        let file = SceneFile::parse_in(&text, Some(dir)).unwrap();
+        let w = SceneWorld::new(&file, &mut library(), &mut ShapeCache::new()).unwrap();
+        for key in memory {
+            reyvec_script::lock_progress(&w.progress()).set(
+                reyvec_script::Layer::Game,
+                key,
+                reyvec_script::Value::Bool(true),
+            );
+        }
+        w
+    };
+    let put = |w: &mut SceneWorld, x: f64| {
+        let hero = w.find("герой").unwrap();
+        w.world_mut()
+            .get_mut::<crate::world::Player>(hero)
+            .unwrap()
+            .body = reyvec_game::Body::new([x, -0.64]);
+    };
+    let hero_at = |w: &mut SceneWorld| w.player_body().unwrap().pos;
+
+    // Кладовая 1: разбег к уступу, прыжок, (второй прыжок), держим вправо.
+    let shelf = |double: bool| {
+        let mut w = open(
+            "kladovaya-1.rscene",
+            &["ability.double_jump"][..usize::from(double)],
+        );
+        put(&mut w, 1.2);
+        let mut t = steps(&mut w, 0, 20);
+        w.set_input(InputFrame::new(&[Action::Right], &[Action::Jump]));
+        t = steps(&mut w, t, 1);
+        w.set_input(InputFrame::new(&[Action::Jump, Action::Right], &[]));
+        t = steps(&mut w, t, 20);
+        w.set_input(InputFrame::new(&[Action::Right], &[Action::Jump]));
+        t = steps(&mut w, t, 1);
+        w.set_input(InputFrame::new(&[Action::Jump, Action::Right], &[]));
+        t = steps(&mut w, t, 40);
+        w.set_input(InputFrame::new(&[], &[]));
+        steps(&mut w, t, 30);
+        let crystal = w.find("кристалл").unwrap();
+        w.world_mut().get::<crate::world::Hidden>(crystal).is_some()
+    };
+    assert!(!shelf(false), "кристалл взят без прыжка в воздухе");
+    assert!(shelf(true), "прыжком в воздухе на уступ не попасть");
+
+    // Кладовая 2: разбег к яме, прыжок у края, в воздухе рывок.
+    let pit = |dash: bool| {
+        let memory: &[&str] = if dash {
+            &["ability.dash", "ability.double_jump"]
+        } else {
+            &["ability.double_jump"]
+        };
+        let mut w = open("kladovaya-2.rscene", memory);
+        put(&mut w, -2.0);
+        let mut t = steps(&mut w, 0, 20);
+        w.set_input(InputFrame::new(&[Action::Right], &[]));
+        while hero_at(&mut w)[0] < -0.38 && t < 400 {
+            t = steps(&mut w, t, 1);
+        }
+        w.set_input(InputFrame::new(&[Action::Right], &[Action::Jump]));
+        t = steps(&mut w, t, 1);
+        w.set_input(InputFrame::new(&[Action::Jump, Action::Right], &[]));
+        t = steps(&mut w, t, 6);
+        w.set_input(InputFrame::new(&[Action::Right], &[Action::Dash]));
+        t = steps(&mut w, t, 1);
+        w.set_input(InputFrame::new(&[Action::Right], &[]));
+        t = steps(&mut w, t, 60);
+        let at = hero_at(&mut w);
+        w.set_input(InputFrame::new(&[], &[]));
+        steps(&mut w, t, 1);
+        at
+    };
+    let without = pit(false);
+    assert!(
+        without[0] < 0.8 || without[1] < -0.8,
+        "яму перепрыгнули без рывка: {without:?}"
+    );
+    let with = pit(true);
+    assert!(
+        with[0] > 0.8 && with[1] > -0.8,
+        "рывком яму не перелететь: {with:?}"
+    );
+}

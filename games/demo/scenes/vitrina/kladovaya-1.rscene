@@ -1,0 +1,119 @@
+// Витрина (Жн.1, Жн.3), Кладовая 1: память игры и умения героя.
+// У героя закрыты прыжок в воздухе и рывок (`locked`). Перо (`remember: "ability.double_jump"`)
+// открывает прыжок в воздухе, кристалл на уступе — рывок. Записи живут в памяти игры
+// (`progress`): во второй комнате герой их помнит. Лампы на стене — профиль игрока
+// (`profile`, скрипт ../../scripts/vitrina-lampy.luau): сколько раз заходили, столько горит.
+// Запуск: главное меню демо → «Витрина» → «Кладовая».
+(
+    format: "reyvec-scene",
+    version: 1,
+    title: "Кладовая: находки",
+    background: Plain,
+    ambient: "#3a3240",
+    lights: [
+        Point(at: (-2.0, 0.9), color: "#ffd9a0", power: 1.3, reach: 4.0, size: 0.06),
+        Point(at: (2.0, 0.9), color: "#ffd9a0", power: 1.3, reach: 4.0, size: 0.06),
+    ],
+    nodes: [
+        (
+            name: "фон: доски",
+            depth: -6.0,
+            shadow: false,
+            shapes: [
+                Rect(at: (0.0, 0.2), size: (7.6, 3.0), color: "#2a221c"),
+                Rect(at: (-2.4, 0.2), size: (0.06, 3.0), color: "#231d18"),
+                Rect(at: (-1.2, 0.2), size: (0.06, 3.0), color: "#231d18"),
+                Rect(at: (0.0, 0.2), size: (0.06, 3.0), color: "#231d18"),
+                Rect(at: (1.2, 0.2), size: (0.06, 3.0), color: "#231d18"),
+                Rect(at: (2.4, 0.2), size: (0.06, 3.0), color: "#231d18"),
+            ],
+        ),
+        (
+            name: "стены",
+            solids: [
+                (at: (0.0, -1.08), size: (7.6, 0.6)),
+                (at: (-4.2, 0.0), size: (1.6, 3.0)),
+                (at: (4.2, 0.0), size: (1.6, 3.0)),
+                (at: (0.0, 1.25), size: (10.0, 0.4)),
+            ],
+            shapes: [
+                Rect(at: (0.0, -1.08), size: (7.6, 0.6), color: "#4a3a2c"),
+                Rect(at: (0.0, -0.8), size: (7.6, 0.04), color: "#6a5238"),
+                Rect(at: (-4.2, 0.0), size: (1.6, 3.0), color: "#241c16"),
+                Rect(at: (4.2, 0.0), size: (1.6, 3.0), color: "#241c16"),
+                Rect(at: (0.0, 1.25), size: (10.0, 0.4), color: "#241c16"),
+            ],
+        ),
+        (
+            name: "герой",
+            at: (-2.9, -0.64),
+            depth: 3,
+            shadow: true,
+            // Все умения есть, но рывок и прыжок в воздухе закрыты, пока их не найдут (Жн.3).
+            player: (size: (0.14, 0.28), speed: 1.6, jump: 0.6, jump_time: 0.36, air_jumps: 1, hp: 5, dash_speed: 5.0, dash_time: 0.3,
+                locked: ["double_jump", "dash"], sprite: "../../geroy/geroy.rsprite"),
+        ),
+        (
+            name: "табличка: перо",
+            at: (-2.3, -0.56),
+            depth: -1,
+            touch: (0.7, 0.6),
+            hint: "Кладовая. Найденное помнит память игры: перо даёт прыжок в воздухе",
+            shapes: [
+                Rect(at: (0.0, -0.12), size: (0.04, 0.22), color: "#5a4028"),
+                Rect(at: (0.0, 0.02), size: (0.3, 0.16), corner: 0.02, color: "#8a6a40"),
+                Rect(at: (-0.02, 0.05), size: (0.2, 0.02), color: "#5a4028"),
+                Rect(at: (0.02, -0.01), size: (0.18, 0.02), color: "#5a4028"),
+            ],
+        ),
+        (name: "перо", at: (-1.4, -0.6), depth: 2, remember: "ability.double_jump", touch: (0.16, 0.16),
+            bob: (by: (0.0, 0.03), period: 1.6),
+            shapes: [Circle(at: (0.0, 0.0), r: 0.05, color: "#9fd8ff"), Circle(at: (0.0, 0.0), r: 0.025, color: "#ffffff")],
+            lights: [Point(at: (0.0, 0.0), color: "#a0d8ff", power: 0.6, reach: 0.8, size: 0.02)]),
+        (
+            name: "табличка: уступ",
+            at: (0.9, -0.56),
+            depth: -1,
+            touch: (0.7, 0.6),
+            hint: "Наверх — прыгни ещё раз в воздухе. Кристалл наверху даёт рывок",
+            shapes: [
+                Rect(at: (0.0, -0.12), size: (0.04, 0.22), color: "#5a4028"),
+                Rect(at: (0.0, 0.02), size: (0.3, 0.16), corner: 0.02, color: "#8a6a40"),
+                Rect(at: (-0.02, 0.05), size: (0.2, 0.02), color: "#5a4028"),
+                Rect(at: (0.02, -0.01), size: (0.18, 0.02), color: "#5a4028"),
+            ],
+        ),
+        (
+            name: "уступ",
+            solids: [(at: (2.7, -0.4), size: (1.4, 0.76))],
+            shapes: [
+                Rect(at: (2.7, -0.4), size: (1.4, 0.76), color: "#5a4632"),
+                Rect(at: (2.7, -0.04), size: (1.4, 0.04), color: "#7a6044"),
+            ],
+        ),
+        (name: "кристалл", at: (2.3, 0.12), depth: 2, remember: "ability.dash", touch: (0.16, 0.16),
+            bob: (by: (0.0, 0.03), period: 1.6),
+            shapes: [Circle(at: (0.0, 0.0), r: 0.05, color: "#ff9adf"), Circle(at: (0.0, 0.0), r: 0.025, color: "#ffffff")],
+            lights: [Point(at: (0.0, 0.0), color: "#ff9ad8", power: 0.6, reach: 0.8, size: 0.02)]),
+        (
+            name: "дверь дальше",
+            at: (3.05, 0.28),
+            exit: (to: "scenes/vitrina/kladovaya-2.rscene", point: "вход", size: (0.3, 0.6)),
+            shapes: [
+                Rect(at: (0.0, 0.0), size: (0.34, 0.6), corner: 0.04, color: "#8a6a40"),
+                Rect(at: (0.0, -0.02), size: (0.26, 0.52), corner: 0.03, color: "#15171c"),
+            ],
+            lights: [Point(at: (0.0, 0.1), color: "#ffb060", power: 1.0, reach: 1.2, size: 0.03)],
+        ),
+        (name: "лампы", behaviours: [(file: "../../scripts/vitrina-lampy.luau")]),
+        (name: "лампа 1", at: (-2.6, 0.55), depth: -2, props: {"hidden": true},
+            shapes: [Rect(at: (0.0, 0.08), size: (0.01, 0.16), color: "#222"), Circle(at: (0.0, 0.0), r: 0.045, color: "#ffe9a8")],
+            lights: [Point(at: (0.0, 0.0), color: "#ffe0a0", power: 0.7, reach: 1.0, size: 0.02)]),
+        (name: "лампа 2", at: (-2.2, 0.55), depth: -2, props: {"hidden": true},
+            shapes: [Rect(at: (0.0, 0.08), size: (0.01, 0.16), color: "#222"), Circle(at: (0.0, 0.0), r: 0.045, color: "#ffe9a8")],
+            lights: [Point(at: (0.0, 0.0), color: "#ffe0a0", power: 0.7, reach: 1.0, size: 0.02)]),
+        (name: "лампа 3", at: (-1.8, 0.55), depth: -2, props: {"hidden": true},
+            shapes: [Rect(at: (0.0, 0.08), size: (0.01, 0.16), color: "#222"), Circle(at: (0.0, 0.0), r: 0.045, color: "#ffe9a8")],
+            lights: [Point(at: (0.0, 0.0), color: "#ffe0a0", power: 0.7, reach: 1.0, size: 0.02)]),
+    ],
+)
