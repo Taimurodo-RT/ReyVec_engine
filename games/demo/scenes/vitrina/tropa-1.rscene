@@ -1,0 +1,152 @@
+// Витрина (Жн.12, Жн.14), «Тропа по щелчку»: комната, как в квесте. Герой ходит
+// туда, куда щёлкнули мышью (`player: (view: Click)`), по полу `walk` в обход стола и
+// бочек: путь идёт по их углам (поиск пути по области с дырами). Дальше от зрителя —
+// меньше (`walk.near`, `walk.far`). Щелчок по «Месту» (сундук, лампа) — герой подходит
+// и делает его действие сам. Кто ниже в кадре, тот впереди: глубина того, кто ходит, —
+// −10·y, неподвижным предметам она записана так же, по нижнему краю.
+// Кот ходит за героем сам (`steer`, `Follow`, Жн.13) и тоже
+// обходит стол. Дверь справа в глубине — выход.
+// Запуск: главное меню демо → «Витрина» → «Тропа по щелчку».
+(
+    format: "reyvec-scene",
+    version: 1,
+    title: "Тропа по щелчку",
+    background: Plain,
+    ambient: "#4a4f58",
+    walk: (
+        area: [(-1.65, -0.92), (1.65, -0.92), (1.25, -0.22), (-1.25, -0.22)],
+        holes: [
+            [(-0.55, -0.62), (0.15, -0.62), (0.15, -0.46), (-0.55, -0.46)],
+            [(0.7, -0.4), (0.95, -0.4), (0.95, -0.25), (0.7, -0.25)],
+        ],
+        margin: 0.08,
+        near: (-0.92, 1.25),
+        far: (-0.22, 0.75),
+    ),
+    lights: [
+        Point(at: (-0.9, 0.7), color: "#ffe2b0", power: 1.2, reach: 3.0, size: 0.06),
+        Point(at: (1.2, 0.5), color: "#ffd8a0", power: 0.8, reach: 2.0, size: 0.05),
+    ],
+    nodes: [
+        (
+            name: "стена",
+            depth: -6.0,
+            shadow: false,
+            shapes: [
+                Rect(at: (0.0, 0.45), size: (8.0, 1.6), color: "#3a3430"),
+                Rect(at: (0.0, -0.3), size: (8.0, 0.06), color: "#2a2420"),
+                Rect(at: (-0.9, 0.35), size: (0.5, 0.42), corner: 0.02, color: "#24364a"),
+                Rect(at: (-0.9, 0.35), size: (0.04, 0.42), color: "#3a3430"),
+                Rect(at: (-0.9, 0.35), size: (0.5, 0.04), color: "#3a3430"),
+            ],
+        ),
+        (
+            name: "пол",
+            depth: -5.0,
+            shadow: false,
+            shapes: [
+                Rect(at: (0.0, -0.65), size: (8.0, 0.8), color: "#5a4a3c"),
+                Rect(at: (0.0, -0.45), size: (8.0, 0.01), color: "#4e4034"),
+                Rect(at: (0.0, -0.65), size: (8.0, 0.01), color: "#4e4034"),
+                Rect(at: (0.0, -0.85), size: (8.0, 0.01), color: "#4e4034"),
+            ],
+        ),
+        (
+            name: "стены по бокам",
+            depth: -3,
+            shadow: false,
+            shapes: [
+                Rect(at: (-2.4, -0.1), size: (1.4, 2.4), color: "#2a2420"),
+                Rect(at: (2.4, -0.1), size: (1.4, 2.4), color: "#2a2420"),
+            ],
+        ),
+        (
+            name: "края",
+            solids: [
+                (at: (0.0, -1.2), size: (6.0, 0.4)),
+                (at: (0.0, 0.0), size: (6.0, 0.3)),
+                (at: (-2.3, -0.5), size: (0.6, 1.4)),
+                (at: (2.3, -0.5), size: (0.6, 1.4)),
+            ],
+        ),
+        (
+            name: "стол",
+            depth: 5.4,
+            shapes: [
+                Rect(at: (-0.2, -0.42), size: (0.74, 0.05), corner: 0.01, color: "#7a5a3a"),
+                Rect(at: (-0.5, -0.55), size: (0.04, 0.22), color: "#5a4028"),
+                Rect(at: (0.1, -0.55), size: (0.04, 0.22), color: "#5a4028"),
+                Circle(at: (-0.3, -0.36), r: 0.04, color: "#c8a060"),
+            ],
+        ),
+        (
+            name: "бочки",
+            depth: 3.4,
+            shapes: [
+                Rect(at: (0.77, -0.24), size: (0.14, 0.2), corner: 0.03, color: "#6a4a2c"),
+                Rect(at: (0.89, -0.24), size: (0.14, 0.2), corner: 0.03, color: "#7a5434"),
+            ],
+        ),
+        (
+            name: "герой",
+            at: (-0.7, -0.75),
+            depth: 3,
+            shadow: false,
+            player: (size: (0.14, 0.28), speed: 1.1, accel: 8.0, decel: 10.0, hp: 5,
+                view: Click, dash_time: 0.0, sprite: "../../geroy/geroy.rsprite"),
+        ),
+        (
+            name: "кот",
+            at: (-0.95, -0.82),
+            depth: 2,
+            steer: (speed: 0.9, act: Follow(to: "герой", near: 0.3)),
+            shapes: [
+                Rect(at: (0.0, 0.0), size: (0.16, 0.08), corner: 0.04, color: "#d08a40"),
+                Circle(at: (0.08, 0.05), r: 0.045, color: "#d89a50"),
+                Rect(at: (0.065, 0.095), size: (0.02, 0.03), angle: 15, color: "#d08a40"),
+                Rect(at: (0.1, 0.095), size: (0.02, 0.03), angle: -15, color: "#d08a40"),
+                Rect(at: (-0.1, 0.04), size: (0.02, 0.1), angle: 30, corner: 0.01, color: "#c07a30"),
+            ],
+        ),
+        (
+            name: "сундук",
+            at: (-1.0, -0.38),
+            depth: 4.5,
+            touch: (0.5, 0.4),
+            spot: (verb: "открыть", look: "Внутри старая карта и записка: «Дверь в глубине»", once: true),
+            shapes: [
+                Rect(at: (0.0, 0.0), size: (0.24, 0.14), corner: 0.02, color: "#7a5434"),
+                Rect(at: (0.0, 0.06), size: (0.26, 0.04), corner: 0.02, color: "#8a6440"),
+                Rect(at: (0.0, 0.0), size: (0.04, 0.05), color: "#d0b060"),
+            ],
+        ),
+        (
+            name: "лампа",
+            at: (1.35, -0.55),
+            depth: 6.7,
+            touch: (0.4, 0.5),
+            spot: (verb: "зажечь", look: "Лампа загорелась", once: true),
+            wires: [(on: Used, to: "свет лампы", do: Show)],
+            shapes: [
+                Rect(at: (0.0, -0.12), size: (0.03, 0.24), color: "#4a505a"),
+                Circle(at: (0.0, 0.03), r: 0.05, color: "#d8c890"),
+            ],
+        ),
+        (
+            name: "свет лампы",
+            at: (1.35, -0.52),
+            props: {"hidden": true},
+            lights: [Point(at: (0.0, 0.0), color: "#ffcc70", power: 1.4, reach: 1.4, size: 0.04)],
+        ),
+        (
+            name: "дверь",
+            at: (1.1, -0.05),
+            depth: -4,
+            exit: (finish: true, size: (0.3, 0.4)),
+            shapes: [
+                Rect(at: (0.0, 0.1), size: (0.3, 0.5), corner: 0.03, color: "#6a5030"),
+                Rect(at: (0.0, 0.08), size: (0.24, 0.44), corner: 0.02, color: "#1a1410"),
+            ],
+        ),
+    ],
+)

@@ -72,13 +72,16 @@ type GameRes<'w> = (
 pub(super) fn collect(
     shapes: Query<(&VectorShape, &GlobalPlacement)>,
     (pictures, sprites): (Pictures, Sprites),
-    lights: Query<(&LightSource, &GlobalPlacement)>,
+    (lights, beams): (
+        Query<(&LightSource, &GlobalPlacement)>,
+        Option<Res<super::beams::BeamLights>>,
+    ),
     objects: Query<(&SdfShape, &GlobalPlacement)>,
     settings: Res<Settings>,
     time: Res<SceneTime>,
     players: Query<&Player>,
     (targets, talkers, coins, hints): (Targets, Talkers, Coins, Hints),
-    solids: Res<Solids>,
+    (solids, camera): (Res<Solids>, Res<super::walking::SceneCamera>),
     press: Res<LastPress>,
     combat: Res<Combat>,
     (events, sounds, (travel, menu), music, images, shots): GameRes,
@@ -197,6 +200,11 @@ pub(super) fn collect(
         .iter()
         .filter(|(_, g)| !g.hidden)
         .map(|(l, g)| (l.order, place_light(&l.light, g)))
+        .chain(
+            beams
+                .iter()
+                .flat_map(|b| b.0.iter().map(|l| (u32::MAX, *l))),
+        )
         .collect();
     lit.sort_by_key(|(o, _)| *o);
     let mut sdf: Vec<(u32, SceneObject)> = objects
@@ -242,6 +250,7 @@ pub(super) fn collect(
                 god: p.god,
                 keys: p.keys,
             }),
+        camera: camera.0.clone(),
         targets: targets.iter().map(|(t, _)| target_view(t)).collect(),
         boss: targets
             .iter()

@@ -68,6 +68,11 @@ pub struct Fighter {
     left: f64,
     /// Куда бьёт (1 — вправо, -1 — влево): берётся в начале удара.
     dir: f64,
+    /// Направление удара на плоскости (Жн.16): длина 1, берётся в начале удара.
+    aim_dir: [f64; 2],
+    /// Куда целится герой (Жн.16: мышь, стик, ближайший враг); `None` — по взгляду
+    /// (`facing`), как в платформере.
+    pub aim: Option<[f64; 2]>,
     /// Кого задел этот удар (номера целей).
     hit: Vec<u64>,
     queued: f64,
@@ -81,6 +86,8 @@ impl Default for Fighter {
             phase: Phase::Ready,
             left: 0.0,
             dir: 1.0,
+            aim_dir: [1.0, 0.0],
+            aim: None,
             hit: Vec::new(),
             queued: 0.0,
             swings: 0,
@@ -122,7 +129,19 @@ impl Fighter {
         if started {
             self.phase = Phase::Windup;
             self.left = t.windup.max(1e-9);
-            self.dir = if facing < 0.0 { -1.0 } else { 1.0 };
+            let side = if facing < 0.0 { -1.0 } else { 1.0 };
+            self.aim_dir = self
+                .aim
+                .and_then(|a| {
+                    let l = a[0].hypot(a[1]);
+                    (l > 1e-9).then(|| [a[0] / l, a[1] / l])
+                })
+                .unwrap_or([side, 0.0]);
+            self.dir = if self.aim_dir[0].abs() > 1e-6 {
+                self.aim_dir[0].signum()
+            } else {
+                side
+            };
             self.hit.clear();
             self.queued = 0.0;
             self.swings += 1;
@@ -135,9 +154,19 @@ impl Fighter {
     /// `half` — место и половины размера героя.
     pub fn hitbox(&self, t: &AttackTuning, pos: [f64; 2], half: [f64; 2]) -> Option<Aabb> {
         (self.phase == Phase::Active).then(|| {
+            // Вдоль направления удара — длина `reach[0]`, поперёк — ширина `reach[1]`.
+            let d = self.aim_dir;
+            let size = if d[0].abs() >= d[1].abs() {
+                t.reach
+            } else {
+                [t.reach[1], t.reach[0]]
+            };
             Aabb::around(
-                [pos[0] + self.dir * (half[0] + t.reach[0] * 0.5), pos[1]],
-                [t.reach[0] * 0.5, t.reach[1] * 0.5],
+                [
+                    pos[0] + d[0] * (half[0] + t.reach[0] * 0.5),
+                    pos[1] + d[1] * (half[1] + t.reach[0] * 0.5),
+                ],
+                [size[0] * 0.5, size[1] * 0.5],
             )
         })
     }
@@ -154,6 +183,11 @@ impl Fighter {
     /// Куда направлен текущий удар.
     pub fn dir(&self) -> f64 {
         self.dir
+    }
+
+    /// Направление текущего удара на плоскости (длина 1, Жн.16).
+    pub fn aim_dir(&self) -> [f64; 2] {
+        self.aim_dir
     }
 
     /// Идёт ли удар (любая фаза, кроме готовности).
@@ -407,6 +441,28 @@ mod tests {
     use super::*;
 
     const TOL: f64 = 3.0 * crate::space::SKIN;
+
+    /// Жн.16: удар по прицелу — хитбокс вверху, вдоль прицела длина удара.
+    #[test]
+    fn strike_follows_the_aim() {
+        let t = AttackTuning::default();
+        let mut f = Fighter {
+            aim: Some([0.0, 2.0]),
+            ..Fighter::default()
+        };
+        f.step(&t, true, true, -1.0, DT);
+        for _ in 0..4 {
+            f.step(&t, false, true, -1.0, DT);
+        }
+        let b = f.hitbox(&t, [0.0, 0.0], [0.1, 0.2]).expect("бьёт");
+        assert!(
+            b.min[1] >= 0.2 - 1e-9 && b.center()[0].abs() < 1e-9,
+            "{b:?}"
+        );
+        assert!((b.max[1] - b.min[1] - t.reach[0]).abs() < 1e-9);
+        assert_eq!(f.aim_dir(), [0.0, 1.0]);
+        assert_eq!(f.dir(), -1.0, "по x — куда смотрит");
+    }
 
     /// Дм.8е: `respawn` 0 — разбитый остаётся разбитым, сколько ни жди.
     #[test]

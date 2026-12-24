@@ -18,6 +18,13 @@ pub(super) fn switch_hero(players: &mut Query<(Entity, &mut Player, &mut Placeme
 }
 
 /// Персонаж игрока и манекены: шаги контроллера за время с прошлого шага логики, удар
+/// «Место» с местом в мире: для щелчка по нему (Жн.14).
+type SpotItem = (
+    Entity,
+    &'static super::signals::Spot,
+    &'static GlobalPlacement,
+);
+
 /// и попадания (6.5). Во время стоп-кадра тела стоят, а свечение и тряска идут.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn play(
@@ -34,6 +41,12 @@ pub(super) fn play(
     scripts: Res<ScriptRes>,
     mut zones: Query<(&mut Zone, &GlobalPlacement)>,
     water: Res<super::water::WaterRes>,
+    (walk, mut click_use, spots, mut shots): (
+        Res<super::walking::WalkRes>,
+        ResMut<super::walking::ClickUse>,
+        Query<SpotItem>,
+        ResMut<super::shots::Shots>,
+    ),
 ) {
     phys.dt = 0.0;
     phys.presses.clear();
@@ -148,6 +161,31 @@ pub(super) fn play(
         let mut landing = 0.0f64;
         // Ввод — только управляемому (9.13б); остальные стоят.
         let mine = p.controlled;
+        let view = p.view;
+        // Герой по щелчку (Жн.14): щелчок — путь, клавиши движения путь сбрасывают.
+        if mine && view == crate::HeroView::Click {
+            if presses.attack
+                && let Some(at) = input.aim()
+            {
+                let spot = spots
+                    .iter()
+                    .filter(|(_, s, g)| !g.hidden && s.ready())
+                    .find(|(_, s, g)| {
+                        let b = super::props::area_in(g, s.center, s.half);
+                        (b.min[0]..=b.max[0]).contains(&at[0])
+                            && (b.min[1]..=b.max[1]).contains(&at[1])
+                    })
+                    .map(|(e, s, g)| {
+                        let c = g.affine * reyvec_vector::Point::new(s.center[0], s.center[1]);
+                        (e, [c.x, c.y])
+                    });
+                super::walking::click(p, at, walk.area.as_deref(), spot);
+            }
+            if input.x().abs() > 0.1 || input.held(Action::Up) || input.held(Action::Down) {
+                p.path.clear();
+                p.goal_spot = None;
+            }
+        }
         for i in 0..steps {
             // Нажатие — только на первом из нескольких шагов.
             let first = i == 0 && mine;
@@ -173,7 +211,28 @@ pub(super) fn play(
             let swim = water
                 .sample(feet_in)
                 .filter(|s| p.body.deep_in(&tuning, f64::from(s.surface)));
-            let ev = match swim {
+            let ev = match swim.filter(|_| view == crate::HeroView::Side) {
+                _ if view != crate::HeroView::Side => {
+                    // Сверху и по щелчку (Жн.14): без тяжести.
+                    let (dir, arrived) = match view {
+                        _ if !mine => ([0.0, 0.0], false),
+                        crate::HeroView::Click => super::walking::click_dir(p),
+                        _ => {
+                            let y = f64::from(u8::from(input.held(Action::Up)))
+                                - f64::from(u8::from(input.held(Action::Down)));
+                            let x = if p.path.is_empty() { input.x() } else { 0.0 };
+                            ([x, y], false)
+                        }
+                    };
+                    if arrived {
+                        click_use.0 = true;
+                    }
+                    if dir[0].hypot(dir[1]) > 0.1 {
+                        let l = dir[0].hypot(dir[1]);
+                        p.look = [dir[0] / l, dir[1] / l];
+                    }
+                    p.body.walk(&tuning, dir, first && presses.dash, here, sdt)
+                }
                 Some(s) => {
                     let swim = reyvec_game::Swim {
                         surface: f64::from(s.surface),
@@ -203,6 +262,11 @@ pub(super) fn play(
                     .push_back((step, GameEvent::Jumped { at: feet }));
             }
             if ev.dashed {
+                // Уворот (Жн.16): на время рывка и чуть дольше — неуязвим.
+                if p.dodge {
+                    let t = p.tuning.dash_time + 0.05;
+                    p.health.invulnerable = p.health.invulnerable.max(t);
+                }
                 let dir = p.body.facing as f32;
                 let at = [feet[0], p.body.pos[1] as f32];
                 events.list.push_back((step, GameEvent::Dashed { at, dir }));
@@ -217,9 +281,30 @@ pub(super) fn play(
             {
                 p.body.facing = (at[0] - p.body.pos[0]).signum();
             }
+            // Вид сверху (Жн.16): удар по прицелу — мышь, иначе ближайший враг впереди
+            // (захват цели), иначе куда шёл.
+            p.fighter.aim = (view == crate::HeroView::Top).then(|| {
+                let from = p.body.pos;
+                let mouse = presses.attack_at.or(input.aim()).filter(|_| presses.attack);
+                mouse
+                    .map(|m| [m[0] - from[0], m[1] - from[1]])
+                    .or_else(|| lock_on(from, p.look, targets.iter().map(|(_, t)| &t.dummy)))
+                    .unwrap_or(p.look)
+            });
             let swings = p.fighter.swings;
-            p.fighter
-                .step(&p.attack, first && presses.attack, can, p.body.facing, sdt);
+            // По щелчку щелчок — это ходьба, а не удар.
+            let attack = first && presses.attack && view != crate::HeroView::Click;
+            p.fighter.step(&p.attack, attack, can, p.body.facing, sdt);
+            if p.fighter.swings > swings && p.shot > 0.0 {
+                // Оружие стреляет (Жн.16): снаряд по направлению удара.
+                let d = p.fighter.aim_dir();
+                let half = p.tuning.half();
+                let at = [
+                    p.body.pos[0] + d[0] * (half[0] + 0.04),
+                    p.body.pos[1] + d[1] * (half[1] * 0.5),
+                ];
+                shots.hero(at, [d[0] * p.shot, d[1] * p.shot], p.attack.damage);
+            }
             if p.fighter.swings > swings {
                 let at = [p.body.pos[0] as f32, p.body.pos[1] as f32];
                 let dir = p.body.facing as f32;
@@ -237,7 +322,12 @@ pub(super) fn play(
                     .list
                     .push_back((step, GameEvent::Run { at: feet, dir }));
             }
-            if let Some(hitbox) = p.fighter.hitbox(&p.attack, p.body.pos, p.tuning.half()) {
+            let melee = p.shot <= 0.0;
+            if let Some(hitbox) = p
+                .fighter
+                .hitbox(&p.attack, p.body.pos, p.tuning.half())
+                .filter(|_| melee)
+            {
                 for (e, mut t) in &mut targets {
                     if t.dummy.alive()
                         && hitbox.overlaps(&t.dummy.bounds())
@@ -257,7 +347,15 @@ pub(super) fn play(
                             },
                         ));
                         let k = p.attack.knockback;
-                        let broken = t.dummy.hurt(p.attack.damage, [dir * k[0], k[1]]);
+                        // Сверху — отброс вдоль удара, без «вверх».
+                        let push = match view {
+                            crate::HeroView::Top => {
+                                let d = p.fighter.aim_dir();
+                                [d[0] * k[0], d[1] * k[0]]
+                            }
+                            _ => [dir * k[0], k[1]],
+                        };
+                        let broken = t.dummy.hurt(p.attack.damage, push);
                         let top = [b.center()[0] as f32, b.max[1] as f32 + 0.04];
                         events.list.push_back((
                             step,
@@ -332,6 +430,12 @@ pub(super) fn play(
             );
         }
         place.at = p.body.pos;
+        if view == crate::HeroView::Click
+            && let Some(s) = walk.scale_at(p.body.pos[1])
+        {
+            place.scale = s;
+            place.depth = super::walking::depth_at(p.body.pos[1]);
+        }
         place.flip = p.body.facing < 0.0;
         // Неуязвимый мигает.
         let inv = p.health.invulnerable;
@@ -402,6 +506,31 @@ pub(super) fn play(
     }
 }
 
+/// Захват цели (Жн.16): направление на ближайшего целого врага не дальше [`LOCK_RANGE`];
+/// сначала среди тех, кто не дальше 60° от взгляда `look`, иначе любого рядом.
+fn lock_on<'a>(
+    from: [f64; 2],
+    look: [f64; 2],
+    dummies: impl Iterator<Item = &'a reyvec_game::Dummy>,
+) -> Option<[f64; 2]> {
+    let near: Vec<[f64; 2]> = dummies
+        .filter(|d| d.alive())
+        .map(|d| [d.body.pos[0] - from[0], d.body.pos[1] - from[1]])
+        .filter(|v| v[0].hypot(v[1]) < LOCK_RANGE)
+        .collect();
+    let len = |v: &&[f64; 2]| v[0].hypot(v[1]);
+    let ahead = near
+        .iter()
+        .filter(|v| (v[0] * look[0] + v[1] * look[1]) >= 0.5 * len(v))
+        .min_by(|a, b| len(a).total_cmp(&len(b)));
+    ahead
+        .or_else(|| near.iter().min_by(|a, b| len(a).total_cmp(&len(b))))
+        .copied()
+}
+
+/// Как далеко видит захват цели.
+const LOCK_RANGE: f64 = 1.2;
+
 /// Где персонаж может оказаться за шаг логики `dt` (с запасом): тела физики дальше
 /// этого его шагу не нужны.
 fn near(bounds: Aabb, vel: [f64; 2], dt: f64) -> Aabb {
@@ -436,7 +565,13 @@ pub(super) fn hurt_hero(
         Hurt::Ignored => {}
         hurt => {
             let dir = if p.body.pos[0] >= from { 1.0 } else { -1.0 };
-            p.body.vel = [dir * HURT_PUSH[0], HURT_PUSH[1]];
+            // Сверху (Жн.14) «вверх» — это вглубь комнаты: отбрасывает только вбок.
+            let up = if p.view == crate::HeroView::Side {
+                HURT_PUSH[1]
+            } else {
+                0.0
+            };
+            p.body.vel = [dir * HURT_PUSH[0], up];
             p.body.on_ground = false;
             events.list.push_back((
                 step,

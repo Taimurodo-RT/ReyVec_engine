@@ -119,6 +119,9 @@ pub struct RayHit {
 /// Луч в мире столкновений: откуда, куда, как далеко.
 pub type RayFn = Box<dyn Fn([f64; 2], [f64; 2], f64) -> Option<RayHit> + Send>;
 
+/// Свет ламп в точке (`scene.light`, Жн.18).
+pub type LightFn = Box<dyn Fn([f64; 2]) -> f64 + Send>;
+
 /// Что нашёл луч в объёме (`scene.ray` с шестью или семью числами, С.6б).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Ray3Hit {
@@ -149,6 +152,8 @@ pub struct SceneView {
     pub sound_files: &'static [&'static str],
     /// Луч: ставит движок перед шагом скриптов.
     pub ray: Option<RayFn>,
+    /// Свет ламп в точке (Жн.18): ставит движок перед шагом скриптов.
+    pub light: Option<LightFn>,
     /// Луч в объёме (С.6б): ставит 3D-сцена на время шага своих скриптов.
     pub ray3: Option<Ray3Fn>,
     /// Скрипты объёма (С.6г): `scene.spawn` берёт место и скорость по трём осям.
@@ -308,6 +313,14 @@ pub(crate) fn install(lua: &Lua, view: &SharedView) -> mlua::Result<()> {
                 Some(it) => Ok(Lv::Table(item_table(lua, it)?)),
                 None => Ok(Lv::Nil),
             }
+        })?,
+    )?;
+    let v = Arc::clone(view);
+    scene.set(
+        "light",
+        lua.create_function(move |_, (x, y): (f64, f64)| {
+            let view = lock(&v);
+            Ok(view.light.as_ref().map_or(0.0, |f| f([x, y])))
         })?,
     )?;
     let v = Arc::clone(view);

@@ -131,6 +131,7 @@ pub(super) fn blocks(
     mut list: Query<(Entity, &mut Block, &mut Placement, &GlobalPlacement), Without<Hidden>>,
     combat: Res<Combat>,
     mut events: ResMut<Events>,
+    mut moved: ResMut<super::puzzle::MoveMark>,
 ) {
     if list.is_empty() || combat.hit_stop > 0.0 {
         return;
@@ -248,6 +249,8 @@ pub(super) fn blocks(
             continue;
         }
         start(b, &mut place, g, [dir * step, 0.0], b.desc.time);
+        // Толчок — ход задачки (Жн.11).
+        moved.0 = true;
         mark(&mut taken, e, to);
         let c = me.center();
         events.list.push_back((

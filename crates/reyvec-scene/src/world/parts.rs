@@ -260,6 +260,33 @@ pub struct Player {
     pub keys: u32,
     /// Закрытые умения (Жн.3): открываются записью в памяти игры.
     pub locked: Vec<String>,
+    /// Как ходит (Жн.14).
+    pub view: crate::HeroView,
+    /// Герой по щелчку: точки пути, которые ещё не пройдены, и «Место», которое надо
+    /// сделать, когда дойдёт.
+    pub path: Vec<[f64; 2]>,
+    pub goal_spot: Option<Entity>,
+    /// Уворот (Жн.16): рывок делает неуязвимым.
+    pub dodge: bool,
+    /// Куда шёл в последний раз (вид сверху): туда и бьёт без мыши и без цели рядом.
+    pub look: [f64; 2],
+    /// Скорость снаряда оружия (Жн.16); 0 — бьёт вблизи.
+    pub shot: f64,
+    /// Оружие, которое надо взять из таблицы предметов (с начала уровня).
+    pub arm: Option<String>,
+}
+
+impl Player {
+    /// Взял оружие (Жн.16): урон, длина удара, выстрел.
+    pub(crate) fn take_weapon(&mut self, w: reyvec_data::items::Weapon) {
+        if w.damage > 0 {
+            self.attack.damage = w.damage;
+        }
+        if w.reach > 0.0 {
+            self.attack.reach[0] = w.reach;
+        }
+        self.shot = w.shot;
+    }
 }
 
 /// Предмет со скриптом (6.9): его таблица `me` в скрипте, прямоугольник касания героя

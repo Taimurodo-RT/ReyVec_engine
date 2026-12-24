@@ -337,6 +337,16 @@ pub(crate) struct LevelData {
     pub items: Vec<Thing>,
     /// Карта мира (Жн.8).
     pub map: MapView,
+    /// Уровень-задачка (Жн.11): ходы, за сколько — три звезды, звёзды сейчас.
+    pub puzzle: Option<PuzzleView>,
+}
+
+/// Задачка уровня для экранов (Жн.11, `game.puzzle.*`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct PuzzleView {
+    pub moves: u32,
+    pub par: u32,
+    pub stars: u32,
 }
 
 /// Комната на карте (Жн.8), в точках экрана от середины окна карты (y вниз): `x`, `y` —
@@ -1036,6 +1046,8 @@ pub(crate) struct RuiDemo {
     game_saved: bool,
     /// Ячейки сохранений (Нв.3в) для ключей `game.saves`.
     saves: Vec<crate::save_slots::SlotInfo>,
+    /// Задачки для экрана выбора (Жн.11, `game.puzzles.*`).
+    puzzles: Vec<crate::puzzles::PuzzleCard>,
     /// «Дополнительно» главного меню (Нв.5): что есть в истории и что открыто.
     extras: Option<(reyvec_story::extras::Extras, reyvec_story::extras::Unlocked)>,
     /// Комната музыки играет этот трек (путь от папки проекта), пока меню на экране.
@@ -1121,6 +1133,7 @@ impl RuiDemo {
             game_started: false,
             game_saved: false,
             saves: Vec::new(),
+            puzzles: Vec::new(),
             hud: Page::new("hud.rui", 2),
             pause: Page::new("pause.rui", 3),
             pause_open: false,
@@ -1244,6 +1257,11 @@ impl RuiDemo {
     /// сразу и загружает его.
     pub(crate) fn set_saved(&mut self, saved: bool) {
         self.game_saved = saved;
+    }
+
+    /// Задачки для экрана выбора (Жн.11).
+    pub(crate) fn set_puzzles(&mut self, puzzles: Vec<crate::puzzles::PuzzleCard>) {
+        self.puzzles = puzzles;
     }
 
     /// Ячейки сохранений (Нв.3в): что показать в меню «Сохранить» и «Загрузить».
@@ -2621,6 +2639,14 @@ impl RuiDemo {
                 s.set_flag("game.saved", self.game_saved);
                 s.set_flag("game.can_continue", self.game_started || self.game_saved);
                 show_saves(s, &self.saves);
+                s.set_count("game.puzzles", self.puzzles.len());
+                for (i, p) in self.puzzles.iter().enumerate() {
+                    let k = |f: &str| format!("game.puzzles.{i}.{f}");
+                    s.set_text(&k("name"), &p.name);
+                    s.set_text(&k("scene"), &p.scene);
+                    s.set_number(&k("stars"), f64::from(p.stars));
+                    s.set_flag(&k("open"), p.open);
+                }
                 show_extras(
                     s,
                     self.extras.as_ref(),
@@ -2685,6 +2711,11 @@ impl RuiDemo {
             show_plates(s, &self.plates);
             show_things(s, &self.level.items);
             show_map(s, &self.level.map);
+            let p = self.level.puzzle.unwrap_or_default();
+            s.set_flag("game.puzzle.shown", self.level.puzzle.is_some());
+            s.set_number("game.puzzle.moves", f64::from(p.moves));
+            s.set_number("game.puzzle.par", f64::from(p.par));
+            s.set_number("game.puzzle.stars", f64::from(p.stars));
         }
         if let Some(s) = self.pause.host.as_mut().map(ScreenHost::ui_mut) {
             show_things(s, &self.level.items);
@@ -4501,6 +4532,7 @@ mod tests {
             hint: None,
             items: Vec::new(),
             map: MapView::default(),
+            puzzle: None,
             time: 65.4,
             total: GameTotal::default(),
         });
@@ -4858,6 +4890,34 @@ mod tests {
         assert!(got[2][3] == 1079.0 && got[2][2] > 1720.0, "{:?}", got[2]);
     }
 
+    /// Жн.11: экран выбора задачек демо — открытая задачка кнопкой, закрытая с замком.
+    #[test]
+    fn demo_puzzles_screen_locks_the_next_one() {
+        let mut demo = RuiDemo::new();
+        demo.set_main_menu("Демо");
+        demo.set_project(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../games/demo"));
+        let card = |name: &str, stars, open| crate::puzzles::PuzzleCard {
+            name: name.into(),
+            scene: format!("scenes/{name}.rscene"),
+            stars,
+            open,
+        };
+        demo.set_puzzles(vec![card("первая", 2, true), card("вторая", 0, false)]);
+        demo.frame([1920.0, 1080.0], None, sound(), None);
+        let s = demo.demo.host.as_mut().map(ScreenHost::ui_mut).unwrap();
+        s.open("Puzzles");
+        for _ in 0..3 {
+            s.advance(1.0);
+            s.draw([1920.0, 1080.0]);
+        }
+        assert!(s.problem().is_none(), "{:?}", s.problem());
+        let labels = s.labels();
+        let has = |t: &str, button: bool| labels.iter().any(|l| l.text == t && l.button == button);
+        assert!(has("первая", true), "{labels:?}");
+        assert!(!has("вторая", true), "{labels:?}");
+        assert!(has("вторая — сначала реши прошлую", false), "{labels:?}");
+    }
+
     /// Нв.3в: «Загрузить» главного меню показывает ячейки с картинкой кадра, кнопка
     /// занятой ячейки просит игру загрузить её, пустой — ничего.
     #[test]
@@ -5064,6 +5124,7 @@ mod tests {
             hint: Some("Прыжок — пробел".into()),
             items: Vec::new(),
             map: MapView::default(),
+            puzzle: None,
             ..LevelData::default()
         });
         demo.bag = vec![("меч".into(), 1), ("хлеб".into(), 3)];

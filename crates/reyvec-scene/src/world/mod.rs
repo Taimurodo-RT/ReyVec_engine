@@ -38,13 +38,17 @@ use crate::assets::{self, MorphTrack};
 
 mod phys;
 
+mod arena;
+mod beams;
 mod blocks;
 mod debug;
 mod details;
 mod draw;
 mod earth;
 pub(crate) mod live;
+mod puzzle;
 pub use earth::ShapeMail;
+mod lit;
 mod parts;
 mod physics;
 mod places;
@@ -55,13 +59,15 @@ mod save;
 mod script_api;
 mod scripts;
 mod sheet;
-mod shots;
+pub(crate) mod shots;
 pub(crate) mod signals;
 mod spawn;
 mod speak;
 mod sprites;
+mod steer;
 pub use sprites::HeroSprite;
 use sprites::{Images, sprite_frames};
+mod walking;
 mod water;
 
 use crate::{
@@ -166,6 +172,10 @@ impl SceneWorld {
         world.init_resource::<Logic>();
         world.init_resource::<signals::TravelWish>();
         world.init_resource::<signals::MenuWish>();
+        world.init_resource::<puzzle::MoveMark>();
+        if file.puzzle.is_some() {
+            world.init_resource::<puzzle::Puzzle>();
+        }
         world.init_resource::<signals::Mail>();
         world.insert_resource(LastStep(0.0));
         world.insert_resource(StoryClock(0.0));
@@ -293,6 +303,12 @@ impl SceneWorld {
             spot: None,
             block: None,
             station: None,
+            light_sensor: None,
+            beam: None,
+            mirror: None,
+            lens: None,
+            steer: None,
+            arena: None,
             spring: None,
             parallax: None,
             crumble: None,
@@ -311,12 +327,37 @@ impl SceneWorld {
             brain: true,
         };
         spawner.node(&root, None, "сцена")?;
-        if !file.water.is_empty() || spawner.scripted {
+        // Круг нужен и снарядам: стреляют скрипты врагов и оружие героя (Жн.16).
+        let hero = spawner
+            .world
+            .query::<&Player>()
+            .iter(spawner.world)
+            .next()
+            .is_some();
+        if !file.water.is_empty() || spawner.scripted || hero {
             spawner.units()?;
         }
         spawner.earth(&file.earth)?;
         let entities = spawner.entities;
+        let lights_asked = spawner.scripted;
         world.insert_resource(WaterRes::new(&file.water)?);
+        world.insert_resource(walking::WalkRes::of(file));
+        if let Some(seed) = file.autoplay {
+            world.insert_resource(crate::bots::Bot::new(seed));
+        }
+        world.insert_resource(walking::ClickUse::default());
+        world.insert_resource(walking::SceneCamera(
+            file.camera.as_ref().map(|c| std::sync::Arc::new(c.rig())),
+        ));
+        // Контуры фигур для света на процессоре (Жн.18): нужны датчикам света и скриптам.
+        let sensors = world
+            .query::<&lit::LightSensor>()
+            .iter(&world)
+            .next()
+            .is_some();
+        if lights_asked || sensors {
+            lit::Outlines::gather(&mut world, library);
+        }
         // Вода клеток не течёт сквозь землю (10.7).
         earth::water_walls(&mut world, None);
         {
@@ -367,6 +408,8 @@ impl SceneWorld {
                     details::barriers,
                     blocks::blocks,
                     blocks::turns,
+                    steer::steer,
+                    arena::arenas,
                     signals::left_station,
                 )
                     .chain(),
@@ -396,7 +439,25 @@ impl SceneWorld {
 
     /// Прогоняет системы мира: итоговые места и снимок.
     pub fn update(&mut self) {
+        self.autoplay();
+        self.puzzle_before();
         self.schedule.run(&mut self.world);
+        self.puzzle_after();
+    }
+
+    /// Автопрохождение (Жн.20): бот уровня решает за игрока, что нажать на этом шаге.
+    /// Только когда время сцены пошло вперёд: пересборка снимка на паузе бота не двигает.
+    fn autoplay(&mut self) {
+        let now = self.world.resource::<SceneTime>().0;
+        let Some(mut bot) = self.world.remove_resource::<crate::bots::Bot>() else {
+            return;
+        };
+        if bot.due(now)
+            && let Some(input) = bot.think(self)
+        {
+            self.world.resource_mut::<GameInput>().0 = input;
+        }
+        self.world.insert_resource(bot);
     }
 
     /// Прогоняет системы мира в момент `seconds` от начала сцены: движение предметов,

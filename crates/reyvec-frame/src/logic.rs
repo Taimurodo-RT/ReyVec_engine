@@ -41,10 +41,14 @@ pub enum Signal {
     Drained,
     /// Герой сделал действие «Места» (Жн.5): подошёл и нажал «взять».
     Used,
+    /// На датчик света упало достаточно света (Жн.18).
+    Lit,
+    /// Датчик света в тени (Жн.18).
+    Dark,
 }
 
 impl Signal {
-    pub const ALL: [Signal; 17] = [
+    pub const ALL: [Signal; 19] = [
         Self::Pressed,
         Self::Released,
         Self::Touched,
@@ -62,6 +66,8 @@ impl Signal {
         Self::Flooded,
         Self::Drained,
         Self::Used,
+        Self::Lit,
+        Self::Dark,
     ];
 
     /// Имя, как в файле сцены и в сюжете (`Pressed`).
@@ -84,6 +90,8 @@ impl Signal {
             Self::Flooded => "Flooded",
             Self::Drained => "Drained",
             Self::Used => "Used",
+            Self::Lit => "Lit",
+            Self::Dark => "Dark",
         }
     }
 

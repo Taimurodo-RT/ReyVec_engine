@@ -34,6 +34,10 @@ game.items[].count: число      // сколько у игрока
 game.items[].held: да/нет      // в руке
 game.hand.shown: да/нет        // в руке есть вещь
 game.hand.name: текст          // её название
+game.puzzle.shown: да/нет      // уровень-задачка (Жн.11)
+game.puzzle.moves: число       // ходов сделано
+game.puzzle.par: число         // за сколько ходов три звезды
+game.puzzle.stars: число       // звёзды сейчас (1–3)
 game.map.shown: да/нет         // уровень есть на карте мира (Жн.8)
 game.map.seen: число           // сколько комнат открыто
 game.map.rooms: список         // комнаты карты
@@ -74,6 +78,11 @@ game.name: текст               // название игры для глав
 game.started: да/нет           // игру уже начинали
 game.saved: да/нет             // есть сохранение
 game.can_continue: да/нет      // можно «Продолжить»
+game.puzzles: список           // задачки для экрана выбора (Жн.11)
+game.puzzles[].name: текст     // название
+game.puzzles[].scene: текст    // уровень (для start_scene)
+game.puzzles[].stars: число    // лучшие звёзды (0 — не решена)
+game.puzzles[].open: да/нет    // открыта (прошлая решена)
 game.saves: список             // ячейки сохранений (Нв.3в)
 game.saves[].used: да/нет      // ячейка занята
 game.saves[].number: число     // номер ячейки с 1

@@ -46,6 +46,8 @@ enum Command {
     Level(String),
     /// Хозяин показал просьбу о переходе и никуда не пошёл (Пр.6): забыть её.
     ForgetTravel,
+    /// Отменить ход задачки (Жн.11); `true` — все ходы, задачка с начала.
+    Undo(bool),
     /// Новая игра (Нв.5): сюжет с начала, с главой — сразу её диалог.
     RestartStory(Option<String>),
     /// Сохранить всю игру (Пр.5): путь, монеты, куда ответить.
@@ -186,6 +188,11 @@ impl SceneLogic {
     /// Забыть просьбу о переходе на другой уровень (Пр.6): см. [`SceneWorld::forget_travel`].
     pub fn forget_travel(&self) {
         let _ = self.commands.send(Command::ForgetTravel);
+    }
+
+    /// Отменить ход задачки (Жн.11): см. [`SceneWorld::undo`].
+    pub fn undo(&self, all: bool) {
+        let _ = self.commands.send(Command::Undo(all));
     }
 
     /// Новая игра (Нв.5): сюжет мира с начала (прочитанное игрок помнит), с `chapter` —
@@ -585,6 +592,7 @@ fn run(
                     world.forget_travel();
                     changed = true;
                 }
+                Command::Undo(all) => changed |= world.undo(all),
                 Command::RestartStory(chapter) => {
                     // Новая игра (Жн.1): память игры и забега с нуля, профиль остаётся.
                     reyvec_script::lock_progress(&world.progress()).new_game();

@@ -12,6 +12,7 @@
 //! - [`Collider`], [`Obstacle`]: твёрдое уровня и препятствия для частиц;
 //! - [`PhysicsStats`], [`ScriptInfo`], [`WaterInfo`], [`EarthInfo`]: счётчики для панели.
 
+mod camera;
 mod events;
 mod geom;
 mod input;
@@ -21,6 +22,7 @@ mod play;
 mod scene;
 mod stats;
 
+pub use camera::{CameraLook, CameraMode, CameraRig, CameraZone};
 pub use events::EventCursor;
 pub use geom::{Aabb, Collider, Obstacle, ObstacleShape};
 pub use input::{Action, GAME_ACTIONS};

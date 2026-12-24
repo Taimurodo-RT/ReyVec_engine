@@ -473,6 +473,45 @@ impl Spawner<'_> {
                 changed: None,
             });
         }
+        if let Some(d) = n.light_sensor {
+            self.world.entity_mut(me).insert(super::lit::LightSensor {
+                at: [d.at.0 as f32, d.at.1 as f32],
+                level: d.level.max(0.0),
+                lit: false,
+            });
+        }
+        if let Some(b) = n.beam {
+            self.world.entity_mut(me).insert(super::beams::Beam {
+                color: b.light(),
+                reach: b.reach.max(0.0),
+                glow: b.glow.max(0.01),
+            });
+        }
+        if let Some(m) = n.mirror {
+            self.world
+                .entity_mut(me)
+                .insert(super::beams::Mirror { half: m.size * 0.5 });
+        }
+        if let Some(l) = n.lens {
+            self.world.entity_mut(me).insert(super::beams::Lens {
+                half: l.size * 0.5,
+                bend: l.bend.to_radians(),
+            });
+        }
+        if let Some(a) = &n.arena {
+            self.world.entity_mut(me).insert(super::arena::Arena::of(a));
+        }
+        if let Some(s) = &n.steer {
+            self.world.entity_mut(me).insert((
+                super::steer::Steer {
+                    speed: s.speed.max(0.0),
+                    act: s.act.clone(),
+                    next: 0,
+                    angle: 0.0,
+                },
+                Dynamic,
+            ));
+        }
         if let Some(c) = n.checkpoint {
             self.world.entity_mut(me).insert(Checkpoint {
                 half: [c.size.0 * 0.5, c.size.1 * 0.5],
@@ -573,6 +612,13 @@ impl Spawner<'_> {
                     controlled,
                     keys: 0,
                     locked: p.locked.clone(),
+                    view: p.view,
+                    path: Vec::new(),
+                    goal_spot: None,
+                    dodge: p.dodge,
+                    look: [1.0, 0.0],
+                    shot: 0.0,
+                    arm: p.weapon.clone(),
                 },
                 Dynamic,
             ));

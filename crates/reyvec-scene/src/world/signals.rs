@@ -679,6 +679,10 @@ pub(super) fn signals(world: &mut World) {
         }
     }
 
+    // Датчики света (Жн.18): свет ламп в точке датчика против его порога.
+    super::beams::trace(world);
+    fired.extend(super::lit::light_sensors(world));
+
     // Датчики уровня воды (10.12): перемену заметил шаг воды.
     let mut q = world.query::<(Entity, &mut super::water::Sensor)>();
     for (e, mut s) in q.iter_mut(world) {
@@ -1004,7 +1008,7 @@ pub(crate) struct Spot {
     /// Поворот предмета при действии, градусов (Жн.7).
     pub(crate) turn: f64,
     /// Текст, видный после последнего действия (`look`, `say` или `wrong`).
-    pub(super) said: String,
+    pub(crate) said: String,
     /// Где герой должен стоять: прямоугольник касания предмета.
     pub(super) center: [f64; 2],
     pub(super) half: [f64; 2],
@@ -1149,7 +1153,7 @@ impl Spot {
     }
 
     /// Можно ли действовать сейчас.
-    fn ready(&self) -> bool {
+    pub(super) fn ready(&self) -> bool {
         !(self.once && self.used)
     }
 }
@@ -1163,7 +1167,9 @@ fn use_spots(world: &mut World) -> bool {
             s.take_now = false;
         }
     }
-    if !world.resource::<GameInput>().0.pressed(Action::Grab) {
+    // Герой по щелчку дошёл до «Места» (Жн.14) — как нажатая клавиша «взять».
+    let clicked = std::mem::take(&mut world.resource_mut::<super::walking::ClickUse>().0);
+    if !clicked && !world.resource::<GameInput>().0.pressed(Action::Grab) {
         return false;
     }
     let mut heroes = world.query::<&Player>();
@@ -1232,6 +1238,7 @@ fn use_spots(world: &mut World) -> bool {
     drop(memory);
     if fired {
         world.resource_mut::<Logic>().used.push(e);
+        world.resource_mut::<super::puzzle::MoveMark>().0 = true;
         rest(world, e);
         if turn != 0.0 {
             super::blocks::turn(world, e, turn);

@@ -4918,6 +4918,241 @@ fn block_moves_by_cells_falls_and_presses_a_plate() {
 /// Жн.7, витрина «Мастерская задачек 1»: первый ящик — в яму на плиту (ворота
 /// открылись), рычаг роняет второй ящик, его — к уступу, с него — наверх к выходу.
 /// Без ящика на уступ не запрыгнуть.
+/// Жн.15–17: «Арена сверху». Герой с палкой входит на арену — двери встают, выходит
+/// первая волна; герой бьёт слизней (захват цели сам наводит удар), волны кончаются —
+/// двери прячутся, видны три награды; взял лук — остальные пропали, лук стреляет.
+#[test]
+fn showcase_arena_closes_waves_and_gives_one_reward() {
+    use reyvec_game::{Action, InputFrame};
+    let dir = std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../games/demo/scenes/vitrina"
+    ));
+    let text = std::fs::read_to_string(dir.join("arena-1.rscene")).unwrap();
+    let file = SceneFile::parse_in(&text, Some(dir)).unwrap();
+    let mut w = SceneWorld::new(&file, &mut library(), &mut ShapeCache::new()).unwrap();
+    let hidden = |w: &mut SceneWorld, name: &str| {
+        let e = w.find(name).unwrap();
+        w.world_mut().get::<GlobalPlacement>(e).unwrap().hidden
+    };
+    let alive = |w: &mut SceneWorld, name: &str| {
+        let e = w.find(name).unwrap();
+        w.world_mut()
+            .get::<crate::world::Target>(e)
+            .unwrap()
+            .dummy
+            .alive()
+    };
+    let mut t = steps(&mut w, 0, 5);
+    assert!(hidden(&mut w, "дверь входа"));
+    assert!(!alive(&mut w, "слизень 1"), "волна ждёт");
+    // На арену: идём вправо по коридору.
+    w.debug(&crate::world::DebugCommand::Teleport([2.2, 0.0]))
+        .unwrap();
+    t = steps(&mut w, t, 3);
+    assert!(!hidden(&mut w, "дверь входа"), "двери встали");
+    assert!(alive(&mut w, "слизень 1") && !alive(&mut w, "слизень 3"));
+    // Бой: стоим и бьём; слизни идут сами, захват цели наводит удар. Герою не дадим
+    // погибнуть: бессмертие из консоли.
+    w.debug(&crate::world::DebugCommand::God(Some(true)))
+        .unwrap();
+    for i in 0..2400 {
+        let attack = i % 12 == 0;
+        let pressed: &[Action] = if attack { &[Action::Attack] } else { &[] };
+        w.set_input(InputFrame::new(&[], pressed));
+        t = steps(&mut w, t, 1);
+        if !hidden(&mut w, "награда: лук") {
+            break;
+        }
+    }
+    w.set_input(InputFrame::new(&[], &[]));
+    for i in 1..=5 {
+        assert!(
+            !alive(&mut w, &format!("слизень {i}")),
+            "слизень {i} побеждён"
+        );
+    }
+    t = steps(&mut w, t, 2);
+    assert!(
+        hidden(&mut w, "дверь входа") && hidden(&mut w, "дверь выхода"),
+        "двери открыты"
+    );
+    assert!(!hidden(&mut w, "награда: сердце"));
+    // Взял лук: прочие награды пропали.
+    w.debug(&crate::world::DebugCommand::Teleport([2.3, 1.0]))
+        .unwrap();
+    t = steps(&mut w, t, 4);
+    assert!(hidden(&mut w, "награда: лук"));
+    assert!(hidden(&mut w, "награда: сердце") && hidden(&mut w, "награда: монеты"));
+    let hero = w.find("герой").unwrap();
+    assert!(
+        w.world_mut()
+            .get::<crate::world::Player>(hero)
+            .unwrap()
+            .shot
+            > 0.0,
+        "лук стреляет"
+    );
+    // Шёл вниз — без мыши и без врагов выстрел летит вниз.
+    w.set_input(InputFrame::new(&[Action::Down], &[]));
+    t = steps(&mut w, t, 10);
+    w.set_input(InputFrame::new(&[], &[Action::Attack]));
+    t = steps(&mut w, t, 1);
+    w.set_input(InputFrame::new(&[], &[]));
+    t = steps(&mut w, t, 8);
+    let (n, vel) = w
+        .world_mut()
+        .resource::<crate::world::shots::Shots>()
+        .hero_shots();
+    assert_eq!(n, 1, "одна стрела");
+    let vel = vel.unwrap();
+    assert!(vel[1] < -3.0 && vel[0].abs() < 1e-6, "вниз: {vel:?}");
+    let _ = t;
+}
+
+/// Жн.12, Жн.14: «Тропа по щелчку». Щелчок за столом — герой обходит стол по пути и
+/// доходит; дальше от зрителя он меньше. Щелчок по сундуку — подходит и открывает сам.
+#[test]
+fn showcase_click_hero_walks_around_the_table_and_opens_the_chest() {
+    use reyvec_game::{Action, InputFrame};
+    let dir = std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../games/demo/scenes/vitrina"
+    ));
+    let text = std::fs::read_to_string(dir.join("tropa-1.rscene")).unwrap();
+    let file = SceneFile::parse_in(&text, Some(dir)).unwrap();
+    let mut w = SceneWorld::new(&file, &mut library(), &mut ShapeCache::new()).unwrap();
+    let click = |w: &mut SceneWorld, t: usize, at: [f64; 2]| {
+        w.set_input(InputFrame::new(&[], &[Action::Attack]).with_aim(at, &[]));
+        let t = steps(w, t, 1);
+        w.set_input(InputFrame::new(&[], &[]));
+        t
+    };
+    let mut t = steps(&mut w, 0, 10);
+    let start = w.player_body().unwrap().pos;
+    // За столом (стол — дыра в полу от −0,55 до 0,15 по x, от −0,62 до −0,46 по y).
+    t = click(&mut w, t, [-0.2, -0.35]);
+    let mut crossed = false;
+    for _ in 0..400 {
+        t = steps(&mut w, t, 1);
+        let p = w.player_body().unwrap().pos;
+        // Сквозь стол не шёл.
+        let in_table = p[0] > -0.5 && p[0] < 0.1 && p[1] > -0.6 && p[1] < -0.48;
+        crossed |= in_table;
+    }
+    let p = w.player_body().unwrap().pos;
+    assert!(!crossed, "прошёл сквозь стол");
+    assert!(
+        (p[0] + 0.2).abs() < 0.05 && (p[1] + 0.35).abs() < 0.05,
+        "дошёл: {p:?} (от {start:?})"
+    );
+    let hero = w.find("герой").unwrap();
+    let scale = w.world_mut().get::<crate::Placement>(hero).unwrap().scale;
+    assert!(scale < 1.0, "в глубине меньше: {scale}");
+    // Кот пришёл за героем (Жн.13) и стоит рядом.
+    let cat = w.find("кот").unwrap();
+    let c = w.world_mut().get::<crate::Placement>(cat).unwrap().at;
+    let d = (c[0] - p[0]).hypot(c[1] - p[1]);
+    assert!(d < 0.4, "кот рядом: {c:?} и {p:?}");
+    // Щелчок по сундуку: подошёл и открыл (сказал, что внутри).
+    t = click(&mut w, t, [-1.0, -0.38]);
+    steps(&mut w, t, 400);
+    let chest = w.find("сундук").unwrap();
+    let spot = w
+        .world_mut()
+        .get::<crate::world::signals::Spot>(chest)
+        .unwrap();
+    assert!(spot.said.contains("карта"), "{:?}", spot.said);
+}
+
+/// Жн.19: луч и зеркала витрины. Зеркало ребром — луч не доходит, ворота закрыты; три
+/// поворота «Местом» — луч через верхнее зеркало и линзу падает на датчик, ворота
+/// открыты; четвёртый — луч ушёл, закрыты.
+#[test]
+fn showcase_beam_reaches_the_sensor_after_three_turns() {
+    use reyvec_game::{Action, InputFrame};
+    let dir = std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../games/demo/scenes/vitrina"
+    ));
+    let text = std::fs::read_to_string(dir.join("masterskaya-4.rscene")).unwrap();
+    let file = SceneFile::parse_in(&text, Some(dir)).unwrap();
+    let mut w = SceneWorld::new(&file, &mut library(), &mut ShapeCache::new()).unwrap();
+    let open = |w: &mut SceneWorld| {
+        let e = w.find("ворота").unwrap();
+        w.world_mut().get::<crate::Door>(e).unwrap().want
+    };
+    let hero = w.find("герой").unwrap();
+    w.world_mut()
+        .get_mut::<crate::world::Player>(hero)
+        .unwrap()
+        .body = reyvec_game::Body::new([-0.7, -0.64]);
+    let mut t = steps(&mut w, 0, 30);
+    assert!(!open(&mut w), "зеркало ребром: луча на датчике нет");
+    for i in 0..4 {
+        w.set_input(InputFrame::new(&[], &[Action::Grab]));
+        t = steps(&mut w, t, 1);
+        w.set_input(InputFrame::new(&[], &[]));
+        t = steps(&mut w, t, 60);
+        assert_eq!(open(&mut w), i == 2, "поворот {}", i + 1);
+    }
+    assert_eq!(w.puzzle_moves(), Some(4));
+}
+
+/// Жн.18: датчик света витрины. Лампа светит на датчик — ворота закрыты; ящик с тенью
+/// у тумбы заслоняет датчик — ворота открываются, отодвинутый ящик (отмена хода) —
+/// снова светло и закрыто. Огонёк датчика горит, пока светло.
+#[test]
+fn showcase_light_sensor_opens_the_gate_in_shadow() {
+    use reyvec_game::{Action, InputFrame};
+    let dir = std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../games/demo/scenes/vitrina"
+    ));
+    let text = std::fs::read_to_string(dir.join("masterskaya-3.rscene")).unwrap();
+    let file = SceneFile::parse_in(&text, Some(dir)).unwrap();
+    let mut w = SceneWorld::new(&file, &mut library(), &mut ShapeCache::new()).unwrap();
+    let open = |w: &mut SceneWorld| {
+        let e = w.find("ворота").unwrap();
+        w.world_mut().get::<crate::Door>(e).unwrap().want
+    };
+    let shown = |w: &mut SceneWorld| {
+        let e = w.find("огонёк").unwrap();
+        w.world_mut().get::<crate::world::Hidden>(e).is_none()
+    };
+    let box_x = |w: &mut SceneWorld| {
+        let e = w.find("ящик").unwrap();
+        w.world_mut().get::<crate::Placement>(e).unwrap().at[0]
+    };
+    let mut t = steps(&mut w, 0, 20);
+    assert!(
+        !open(&mut w) && shown(&mut w),
+        "датчику светло: ворота закрыты"
+    );
+    // Толкаем ящик вправо, пока он не упрётся в тумбу.
+    for _ in 0..40 {
+        w.set_input(InputFrame::new(&[Action::Right], &[]));
+        t = steps(&mut w, t, 30);
+        if box_x(&mut w) > 0.45 {
+            break;
+        }
+    }
+    w.set_input(InputFrame::new(&[], &[]));
+    t = steps(&mut w, t, 60);
+    assert!((box_x(&mut w) - 0.5).abs() < 1e-6, "{}", box_x(&mut w));
+    assert!(open(&mut w), "ящик заслонил датчик: ворота открыты");
+    assert!(!shown(&mut w), "огонёк погас");
+    assert!(w.puzzle_moves().unwrap() >= 6);
+    // Отменили ход: ящик на клетку левее — тень всё ещё на датчике; ещё раз — светло.
+    w.undo(false);
+    steps(&mut w, t, 5);
+    w.undo(false);
+    w.undo(false);
+    steps(&mut w, t, 5);
+    assert!(box_x(&mut w) < 0.0, "{}", box_x(&mut w));
+    assert!(!open(&mut w) && shown(&mut w), "ящик ушёл — снова светло");
+}
+
 #[test]
 fn showcase_workshop_is_solved_with_the_crates() {
     use reyvec_game::{Action, InputFrame};
@@ -5090,4 +5325,56 @@ fn floor_room_hides_doors_without_neighbours() {
         );
         assert_eq!(world.get::<crate::Hidden>(e).is_some(), !open, "{name}");
     }
+}
+
+/// Задачка (Жн.11): толчок ящика — ход; отмена возвращает ящик и счёт.
+#[test]
+fn puzzle_counts_moves_and_undoes_them() {
+    use reyvec_game::{Action, InputFrame};
+    let dir = std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../games/demo/scenes/vitrina"
+    ));
+    let text = std::fs::read_to_string(dir.join("masterskaya-1.rscene")).unwrap();
+    let file = SceneFile::parse_in(&text, Some(dir)).unwrap();
+    assert_eq!(file.puzzle.as_ref().unwrap().stars(12), 3);
+    assert_eq!(file.puzzle.as_ref().unwrap().stars(18), 2);
+    assert_eq!(file.puzzle.as_ref().unwrap().stars(19), 1);
+    let mut w = SceneWorld::new(&file, &mut library(), &mut ShapeCache::new()).unwrap();
+    let at = |w: &mut SceneWorld| {
+        let e = w.find("ящик 1").unwrap();
+        w.world_mut().get::<crate::Placement>(e).unwrap().at
+    };
+    let start = at(&mut w);
+    let mut t = steps(&mut w, 0, 20);
+    assert_eq!(w.puzzle_moves(), Some(0));
+    w.set_input(InputFrame::new(&[Action::Right], &[]));
+    while at(&mut w)[0] < start[0] + 0.5 && t < 2000 {
+        t = steps(&mut w, t, 1);
+    }
+    w.set_input(InputFrame::new(&[], &[]));
+    let t = steps(&mut w, t, 30);
+    let moves = w.puzzle_moves().unwrap();
+    assert!(moves >= 2, "{moves}");
+    let moved = at(&mut w);
+    {
+        let shared = w.progress();
+        let m = reyvec_script::lock_progress(&shared);
+        assert_eq!(m.number(crate::PUZZLE_MOVES) as usize, moves);
+    }
+    assert!(w.undo(false));
+    let back = at(&mut w);
+    assert!(
+        (back[0] - (moved[0] - 0.3)).abs() < 1e-6,
+        "{back:?} {moved:?}"
+    );
+    assert_eq!(w.puzzle_moves(), Some(moves - 1));
+    assert!(w.undo(true));
+    assert!(!w.undo(false));
+    assert_eq!(at(&mut w), start);
+    steps(&mut w, t, 10);
+    assert_eq!(at(&mut w), start, "мир после отмен стоит");
+    let shared = w.progress();
+    let m = reyvec_script::lock_progress(&shared);
+    assert_eq!(m.number(crate::PUZZLE_MOVES), 0.0);
 }

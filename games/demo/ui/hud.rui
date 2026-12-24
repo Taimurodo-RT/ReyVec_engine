@@ -90,6 +90,16 @@ overlay Hud {
         .anchor(bottom_left, margin: 20)
     }
 
+    // Задачка (Жн.11): ходы сверху посередине и клавиши.
+    if game.puzzle.shown {
+        Column(align: center) {
+            Text("Ходов: \(game.puzzle.moves) · на три звезды: \(game.puzzle.par)").class(counter)
+            Text("R — сначала · Z — отменить ход").class(hint_text)
+        }
+            .anchor(top, margin: 20)
+            .visible(game.level.done == false)
+    }
+
     // Мини-карта (Жн.8): справа сверху, только открытые комнаты.
     if game.map.shown {
         Rect() {
@@ -165,6 +175,15 @@ overlay Hud {
             Row(spacing: 10, align: center) {
                 Icon("ph:clock").class(coin_icon).weight(fill)
                 Text("\(game.level.time_text)").class(counter)
+            }
+            // Задачка (Жн.11): звёзды за ходы.
+            if game.puzzle.shown {
+                Row(spacing: 6, align: center) {
+                    Icon("star").class(coin_icon).opacity(0.25).when(game.puzzle.stars >= 1) { .opacity(1) }
+                    Icon("star").class(coin_icon).opacity(0.25).when(game.puzzle.stars >= 2) { .opacity(1) }
+                    Icon("star").class(coin_icon).opacity(0.25).when(game.puzzle.stars >= 3) { .opacity(1) }
+                }
+                Text("Ходов: \(game.puzzle.moves), на три звезды — \(game.puzzle.par)").class(counter)
             }
             // Все монеты уровня собраны (Дм.8х).
             if game.level.coins_total > 0 {

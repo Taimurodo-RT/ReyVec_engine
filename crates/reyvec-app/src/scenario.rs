@@ -11,6 +11,7 @@
 //! щелчок Новая игра          кнопка или надпись целиком; «#2» — вторая такая сверху
 //! щелчок Прод*               «*» в конце — хватит начала надписи
 //! навести @640,360           точка окна
+//! щелчок сцена:-0.2,0.35      точка сцены (через камеру): щелчок герою «по щелчку»
 //! клавиша Пробел             нажать и отпустить
 //! держать → 1.5              держать столько секунд; несколько сразу — «→+Пробел»
 //! нажать →                   держать, пока не «отпустить →»
@@ -80,6 +81,9 @@ pub(crate) struct Seen {
     pub over: bool,
     /// Время видеокарты на кадр, мс.
     pub gpu_ms: Option<f64>,
+    /// Камера сцены и размер окна: центр, приближение, ширина и высота в точках.
+    /// Нужна, чтобы щёлкнуть в точку сцены (`щелчок сцена:x,y`).
+    pub camera: Option<([f64; 2], f64, [f64; 2])>,
 }
 
 /// Что окну сделать в этом кадре.
@@ -97,6 +101,8 @@ enum Target {
     /// Надпись и которая по счёту сверху (с нуля).
     Label(String, usize),
     Point([f32; 2]),
+    /// Точка сцены (Жн.14: щелчок герою «по щелчку»).
+    Scene([f64; 2]),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -137,6 +143,13 @@ struct Step {
 fn target(s: &str) -> Result<Target, String> {
     if s.is_empty() {
         return Err("не сказано, где: нужна надпись или @x,y".into());
+    }
+    if let Some(p) = s.strip_prefix("сцена:") {
+        let at = p
+            .split_once(',')
+            .and_then(|(x, y)| Some([f64::from(number(x)?), f64::from(number(y)?)]))
+            .ok_or(format!("точка сцены «{s}» пишется как сцена:-0.2,0.35"))?;
+        return Ok(Target::Scene(at));
     }
     if let Some(p) = s.strip_prefix('@') {
         let at = p
@@ -394,6 +407,12 @@ impl Scenario {
     fn locate(seen: &Seen, t: &Target) -> Result<[f32; 2], String> {
         match t {
             Target::Point(p) => Ok(*p),
+            Target::Scene(p) => {
+                let (c, zoom, [w, h]) = seen.camera.ok_or("камеры сцены нет")?;
+                // Обратно к `to_screen` и `Camera2D::to_scene`.
+                let s = [(p[0] - c[0]) * zoom, (p[1] - c[1]) * zoom];
+                Ok([((s[0] * h + w) * 0.5) as f32, ((h - s[1] * h) * 0.5) as f32])
+            }
             Target::Label(text, nth) => {
                 let all = Self::all(seen, text);
                 let l = all.get(*nth).ok_or_else(|| match all.len() {
@@ -905,6 +924,7 @@ mod tests {
             ("герой рост > 2", "герой x > 4"),
             ("снимок ../x", "не годится"),
             ("щелчок @1", "@640,360"),
+            ("щелчок сцена:1", "сцена:-0.2,0.35"),
             ("# пусто", "нет ни одного шага"),
         ] {
             let e = Scenario::new(text, Path::new(".")).err().unwrap();

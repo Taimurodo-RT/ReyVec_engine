@@ -854,6 +854,85 @@ impl Body {
         ev
     }
 
+    /// Шаг без силы тяжести (Жн.14): вид сверху и герой по щелчку. `dir` — куда идти
+    /// (длина до 1: стик, клавиши в восемь сторон или направление к точке пути), скорость
+    /// разгоняется к `dir · speed` так же, как бег на земле (`accel`, `decel`). Рывок
+    /// (`dash_speed`, `dash_time`) — в сторону движения, без ограничения «один в воздухе».
+    /// Стены упираются по каждой оси отдельно: вдоль стены можно скользить. Тело всегда
+    /// «на земле» (анимация бега и стойки как у платформера).
+    pub fn walk(
+        &mut self,
+        tuning: &Tuning,
+        dir: [f64; 2],
+        dash: bool,
+        space: &Space,
+        dt: f64,
+    ) -> StepEvents {
+        let mut ev = StepEvents::default();
+        if dt <= 0.0 {
+            return ev;
+        }
+        self.let_go();
+        self.climb = None;
+        self.on_ground = true;
+        self.ground = None;
+        self.on_platform = false;
+        self.wall = 0.0;
+        self.push_out(tuning, space);
+        let l = dir[0].hypot(dir[1]);
+        let dir = if l > 1.0 {
+            [dir[0] / l, dir[1] / l]
+        } else {
+            dir
+        };
+        if dir[0].abs() > 1e-3 {
+            self.facing = dir[0].signum();
+        }
+        if dash && !self.dashing && tuning.dash_speed > 0.0 && tuning.dash_time > 0.0 {
+            let l = dir[0].hypot(dir[1]);
+            let d = if l > 1e-6 {
+                [dir[0] / l, dir[1] / l]
+            } else {
+                [self.facing, 0.0]
+            };
+            self.dashing = true;
+            self.dash_left = tuning.dash_time;
+            self.vel = [d[0] * tuning.dash_speed, d[1] * tuning.dash_speed];
+            ev.dashed = true;
+        }
+        if self.dashing {
+            self.dash_left -= dt;
+            if self.dash_left <= 0.0 {
+                self.dashing = false;
+            }
+        } else {
+            for (axis, d) in dir.iter().enumerate() {
+                let want = d * tuning.speed;
+                let rate = if want.abs() > 1e-9 {
+                    tuning.accel
+                } else {
+                    tuning.decel
+                };
+                let dv = want - self.vel[axis];
+                self.vel[axis] += dv.clamp(-rate * dt, rate * dt);
+            }
+        }
+        let f = Filter::default().slopes(true);
+        for axis in 0..2 {
+            let d = self.vel[axis] * dt;
+            if d == 0.0 {
+                continue;
+            }
+            let (moved, hit) = space.sweep(self.bounds(tuning), axis, d, &f);
+            self.pos[axis] += moved;
+            if hit.is_some() {
+                self.vel[axis] = 0.0;
+                ev.hit_wall = true;
+            }
+        }
+        ev
+    }
+
     fn let_go(&mut self) {
         self.hanging = 0.0;
         self.ledge = None;
@@ -1089,6 +1168,38 @@ mod tests {
                 b.step(t, intent, &space, DT);
             }
         }
+    }
+
+    /// Жн.14: без тяжести — идёт в восемь сторон, не падает, вдоль стены скользит.
+    #[test]
+    fn walks_without_gravity_and_slides_along_walls() {
+        let t = Tuning::default();
+        let wall = vec![Collider::solid(Aabb {
+            min: [1.0, -5.0],
+            max: [2.0, 5.0],
+        })];
+        let space = Space::of(&wall);
+        let mut b = Body::new([0.0, 0.0]);
+        for _ in 0..60 {
+            b.walk(&t, [0.0, 1.0], false, &space, DT);
+        }
+        assert!(
+            b.pos[0].abs() < 1e-9 && b.pos[1] > 0.5 * t.speed,
+            "{:?}",
+            b.pos
+        );
+        assert!(b.on_ground);
+        let y = b.pos[1];
+        for _ in 0..120 {
+            b.walk(&t, [0.7, -0.7], false, &space, DT);
+        }
+        let right = 1.0 - t.half()[0];
+        assert!(
+            (b.pos[0] - right).abs() < TOL,
+            "упёрся в стену: {:?}",
+            b.pos
+        );
+        assert!(b.pos[1] < y - 0.5, "и скользит вниз вдоль неё: {:?}", b.pos);
     }
 
     #[test]

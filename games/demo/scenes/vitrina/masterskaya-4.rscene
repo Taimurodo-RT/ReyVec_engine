@@ -1,0 +1,167 @@
+// Витрина (Жн.19), Мастерская задачек 4: луч и зеркала. Излучатель на стене слева
+// (`beam`) светит красным лучом вправо. Зеркало у пола (`mirror`) поворачивается
+// «Местом» (`turn: 45`, клавиша C) на 45° за раз: стоит ребром — луч бьёт обратно,
+// «\» — в пол, плашмя — мимо, «/» — вверх. Сверху неподвижное зеркало шлёт луч
+// вправо, линза (`lens`, `bend: -90`) поворачивает его вниз, на датчик света.
+// Пока луч на датчике — ворота открыты (`Lit` → `Open`). Три поворота — три звезды.
+// Запуск: главное меню демо → «Витрина» → «Мастерская задачек» → «Луч и зеркала».
+(
+    format: "reyvec-scene",
+    version: 1,
+    title: "Мастерская: луч и зеркала",
+    puzzle: (id: "masterskaya-4", par: 3),
+    background: Plain,
+    ambient: "#454b56",
+    lights: [
+        Point(at: (2.5, 0.2), color: "#80c0ff", power: 0.6, reach: 1.0, size: 0.04),
+        Point(at: (-2.4, 0.9), color: "#ffe2b0", power: 0.6, reach: 1.6, size: 0.05),
+    ],
+    nodes: [
+        (
+            name: "фон: стена",
+            depth: -6.0,
+            shadow: false,
+            shapes: [
+                Rect(at: (0.0, 0.2), size: (7.6, 3.0), color: "#262b33"),
+                Rect(at: (0.0, -0.3), size: (7.6, 0.04), color: "#2e343d"),
+                Rect(at: (0.0, 0.4), size: (7.6, 0.04), color: "#2e343d"),
+            ],
+        ),
+        (
+            name: "стены",
+            solids: [
+                (at: (0.0, -1.08), size: (7.6, 0.6)),
+                (at: (-4.2, 0.0), size: (1.6, 3.0)),
+                (at: (4.2, 0.0), size: (1.6, 3.0)),
+                (at: (0.0, 1.25), size: (10.0, 0.4)),
+            ],
+            shapes: [
+                Rect(at: (0.0, -1.08), size: (7.6, 0.6), color: "#3e4550"),
+                Rect(at: (0.0, -0.8), size: (7.6, 0.04), color: "#59616e"),
+                Rect(at: (-4.2, 0.0), size: (1.6, 3.0), color: "#1d2128"),
+                Rect(at: (4.2, 0.0), size: (1.6, 3.0), color: "#1d2128"),
+                Rect(at: (0.0, 1.25), size: (10.0, 0.4), color: "#1d2128"),
+            ],
+        ),
+        (
+            name: "герой",
+            at: (-2.6, -0.64),
+            depth: 3,
+            shadow: true,
+            // Прыжок ниже уступа, зацепиться за край нельзя: наверх — только с ящика.
+            player: (size: (0.14, 0.28), speed: 1.4, jump: 0.42, jump_time: 0.32, air_jumps: 0, ledge: false,
+                wall_jump: 0.0, hp: 5, dash_time: 0.0, sprite: "../../geroy/geroy.rsprite"),
+        ),
+        (
+            name: "табличка",
+            at: (-2.0, -0.56),
+            depth: -1,
+            touch: (0.7, 0.6),
+            hint: "Поворачивай зеркало (C), пока луч не дойдёт до датчика",
+            shapes: [
+                Rect(at: (0.0, -0.12), size: (0.04, 0.22), color: "#4a505a"),
+                Rect(at: (0.0, 0.02), size: (0.3, 0.16), corner: 0.02, color: "#7a8494"),
+                Rect(at: (-0.02, 0.05), size: (0.2, 0.02), color: "#4a505a"),
+            ],
+        ),
+        (
+            name: "излучатель",
+            at: (-3.32, -0.45),
+            depth: 1,
+            beam: (color: "#ff5a48", power: 2.0, glow: 0.1),
+            shapes: [
+                Rect(at: (0.0, 0.0), size: (0.16, 0.12), corner: 0.02, color: "#59616e"),
+                Rect(at: (0.08, 0.0), size: (0.03, 0.05), color: "#ff8070"),
+            ],
+        ),
+        (
+            name: "зеркало",
+            at: (-0.6, -0.45),
+            angle: 90,
+            depth: 2,
+            mirror: (size: 0.22),
+            touch: (0.5, 0.6),
+            spot: (verb: "повернуть", turn: 45),
+            shapes: [
+                Rect(at: (0.0, 0.0), size: (0.24, 0.03), corner: 0.01, color: "#c8e4ff"),
+                Rect(at: (0.0, -0.025), size: (0.24, 0.02), color: "#5a616c"),
+            ],
+        ),
+        (
+            name: "основание зеркала",
+            at: (-0.6, -0.72),
+            depth: 0,
+            shapes: [
+                Rect(at: (0.0, 0.0), size: (0.12, 0.12), corner: 0.02, color: "#5a616c"),
+                Rect(at: (0.0, 0.11), size: (0.03, 0.12), color: "#7a8494"),
+            ],
+        ),
+        (
+            name: "зеркало сверху",
+            at: (-0.6, 0.6),
+            angle: 45,
+            depth: 2,
+            mirror: (size: 0.24),
+            shapes: [Rect(at: (0.0, 0.0), size: (0.26, 0.03), corner: 0.01, color: "#c8e4ff")],
+        ),
+        (
+            name: "линза",
+            at: (1.0, 0.6),
+            angle: 90,
+            depth: 2,
+            opacity: 0.6,
+            lens: (size: 0.24, bend: -90),
+            shapes: [Rect(at: (0.0, 0.0), size: (0.26, 0.06), corner: 0.03, color: "#a0f0e0")],
+        ),
+        (
+            name: "датчик",
+            at: (1.0, -0.2),
+            depth: 1,
+            light_sensor: (level: 0.2),
+            wires: [
+                (on: Lit, to: "ворота", do: Open),
+                (on: Dark, to: "ворота", do: Close),
+                (on: Lit, to: "огонёк", do: Show),
+                (on: Dark, to: "огонёк", do: Hide),
+            ],
+            shapes: [
+                Rect(at: (0.0, -0.01), size: (0.1, 0.06), corner: 0.02, color: "#3a4048"),
+                Circle(at: (0.0, 0.0), r: 0.025, color: "#20242a"),
+            ],
+        ),
+        (
+            name: "огонёк",
+            at: (1.0, -0.2),
+            depth: 2,
+            shapes: [Circle(at: (0.0, 0.0), r: 0.018, color: "#ffd060")],
+        ),
+        (
+            name: "стойка датчика",
+            at: (1.0, -0.5),
+            depth: -1,
+            shapes: [Rect(at: (0.0, 0.0), size: (0.03, 0.56), color: "#4a505a")],
+        ),
+        (
+            name: "ворота",
+            at: (1.6, -0.48),
+            depth: 1,
+            door: (by: (0.0, 0.6), time: 0.6),
+            solids: [(at: (0.0, 0.0), size: (0.08, 0.6))],
+            shapes: [
+                Rect(at: (0.0, 0.28), size: (0.12, 0.04), color: "#6a6a72"),
+                Rect(at: (-0.03, 0.0), size: (0.02, 0.56), color: "#8a8a94"),
+                Rect(at: (0.03, 0.0), size: (0.02, 0.56), color: "#8a8a94"),
+            ],
+        ),
+        (
+            name: "дверь дальше",
+            at: (2.5, -0.48),
+            exit: (finish: true, size: (0.3, 0.6)),
+            shapes: [
+                Rect(at: (0.0, 0.0), size: (0.34, 0.6), corner: 0.04, color: "#7a8494"),
+                Rect(at: (0.0, -0.02), size: (0.26, 0.52), corner: 0.03, color: "#15171c"),
+            ],
+            lights: [Point(at: (0.0, 0.1), color: "#80c0ff", power: 1.0, reach: 1.2, size: 0.03)],
+        ),
+    ],
+)

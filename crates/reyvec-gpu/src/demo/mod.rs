@@ -1135,6 +1135,8 @@ pub(crate) struct Demo {
     follow: bool,
     /// Время прошлого кадра, когда камера шла за персонажем.
     follow_time: Option<f32>,
+    /// Куда смотрит камера сцены по ходу героя (Жн.15).
+    camera_look: reyvec_frame::CameraLook,
     /// Сдвиг камеры от тряски в этом кадре (6.5): перед следующим кадром снимается.
     shake_offset: [f64; 2],
     /// Проход «2.5D-вид уровня» (Д.4б): уровень из файла объёмом.
@@ -1310,6 +1312,7 @@ impl Demo {
             loading: crate::demo_load::DemoLoading::default(),
             follow: true,
             follow_time: None,
+            camera_look: reyvec_frame::CameraLook::default(),
             shake_offset: [0.0, 0.0],
             blob_buffers,
             event_cursor: Default::default(),
