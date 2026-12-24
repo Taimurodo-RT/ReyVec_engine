@@ -5062,7 +5062,7 @@ fn station_heals_opens_and_saves() {
     steps(&mut w, t, 60);
     let shared = w.progress();
     let m = reyvec_script::lock_progress(&shared);
-    assert!(m.game.get(crate::STATION_HERE).is_none());
+    assert!(!m.game.contains_key(crate::STATION_HERE));
     assert!(
         m.number(&crate::station_key("У входа")) > 0.0,
         "станция остаётся открытой"
