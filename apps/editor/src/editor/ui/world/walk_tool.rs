@@ -75,7 +75,12 @@ pub(crate) fn rect(a: [f64; 2], b: [f64; 2]) -> Vec<[f64; 2]> {
     let (x0, x1) = (a[0].min(b[0]), a[0].max(b[0]));
     let (y0, y1) = (a[1].min(b[1]), a[1].max(b[1]));
     let r = |v: f64| (v * 1000.0).round() / 1000.0;
-    vec![[r(x0), r(y0)], [r(x1), r(y0)], [r(x1), r(y1)], [r(x0), r(y1)]]
+    vec![
+        [r(x0), r(y0)],
+        [r(x1), r(y0)],
+        [r(x1), r(y1)],
+        [r(x0), r(y1)],
+    ]
 }
 
 /// Новый прямоугольник: без пола — пол, с полом — преграда.
@@ -153,7 +158,14 @@ fn hit_edge(w: &WalkDesc, view: &View, m: Pos2) -> Option<(Poly, usize, [f64; 2]
             let q = a + ab * t;
             (q.distance(m) <= GRAB).then(|| {
                 let s = view.to_scene(q);
-                (p, i, [(s[0] * 1000.0).round() / 1000.0, (s[1] * 1000.0).round() / 1000.0])
+                (
+                    p,
+                    i,
+                    [
+                        (s[0] * 1000.0).round() / 1000.0,
+                        (s[1] * 1000.0).round() / 1000.0,
+                    ],
+                )
             })
         })
     })
@@ -173,7 +185,12 @@ impl EditorUi {
         let base = file.walk.clone().unwrap_or_default();
         let mut w = base.clone();
         let pointer = response.hover_pos();
-        let snap = |p: [f64; 2]| [(p[0] * 1000.0).round() / 1000.0, (p[1] * 1000.0).round() / 1000.0];
+        let snap = |p: [f64; 2]| {
+            [
+                (p[0] * 1000.0).round() / 1000.0,
+                (p[1] * 1000.0).round() / 1000.0,
+            ]
+        };
 
         // Правки мышью.
         let mut changed = false;
@@ -187,8 +204,10 @@ impl EditorUi {
             });
         }
         let released = response.drag_stopped_by(egui::PointerButton::Primary);
-        if let (Some(drag), Some(m)) = (self.world.walk_drag.clone(), response.interact_pointer_pos())
-        {
+        if let (Some(drag), Some(m)) = (
+            self.world.walk_drag.clone(),
+            response.interact_pointer_pos(),
+        ) {
             let at = snap(view.to_scene(m));
             match drag {
                 Drag::Point(p, i) => {
@@ -262,7 +281,10 @@ impl EditorUi {
                 col.gamma_multiply(0.12),
                 Stroke::NONE,
             ));
-            painter.add(egui::Shape::closed_line(pts.clone(), Stroke::new(LINE_FOCUS, col)));
+            painter.add(egui::Shape::closed_line(
+                pts.clone(),
+                Stroke::new(LINE_FOCUS, col),
+            ));
             for (i, q) in pts.iter().enumerate() {
                 let r = if hot == Some((p, i)) { 6.0 } else { 4.0 };
                 painter.circle(*q, r, Color32::WHITE, Stroke::new(LINE, col));
