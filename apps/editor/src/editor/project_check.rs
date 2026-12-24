@@ -14,7 +14,8 @@ use reyvec_ui::UiScreen;
 pub(crate) struct Finding {
     /// Ошибка (не заработает) или предупреждение (похоже, задумано не так).
     pub warning: bool,
-    /// Раздел: «Уровни», «Модели», «Скрипты», «Экраны», «Сюжет», «Данные», «Ссылки», «Версии».
+    /// Раздел: «Уровни», «Модели», «Скрипты», «Экраны», «Сюжет», «Данные», «Прохождение»,
+    /// «Ссылки», «Версии».
     pub area: &'static str,
     /// Файл (путь от папки проекта, через «/») и, если известна, строка.
     pub file: String,
@@ -186,6 +187,18 @@ pub(crate) fn check(project: &Path) -> Vec<Finding> {
         }
     }
 
+    // Прохождение (Жн.21): дойти ли до каждого уровня и до финиша, чего ждут проходы,
+    // дойти ли по полу до «Мест», есть ли записанные прохождения.
+    for n in reyvec_scene::passage::check(project) {
+        let file = if n.file.is_empty() {
+            "project.ron".to_owned()
+        } else {
+            n.file
+        };
+        let link = Link::file(project.join(&file));
+        add(n.warning, "Прохождение", file, n.text, Some(link));
+    }
+
     // Ссылки на файлы, которых нет.
     for (p, line, s) in super::project_files::broken_refs(project) {
         add(
@@ -265,5 +278,18 @@ mod tests {
             super::super::link::At::Line(_)
         ));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Жн.21: у демо раздел «Прохождение» видит запертую кладовую ходов.
+    #[test]
+    fn demo_shows_the_passage_checks() {
+        let demo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../games/demo");
+        let found = check(&demo);
+        assert!(
+            found
+                .iter()
+                .any(|f| f.area == "Прохождение" && f.text.contains("klyuch_hody")),
+            "{found:#?}"
+        );
     }
 }
