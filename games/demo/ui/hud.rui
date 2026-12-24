@@ -90,6 +90,27 @@ overlay Hud {
         .anchor(bottom_left, margin: 20)
     }
 
+    // Мини-карта (Жн.8): справа сверху, только открытые комнаты.
+    if game.map.shown {
+        Rect() {
+            for room in game.map.rooms {
+                Rect()
+                    .size(room.mw - 2, room.mh - 2)
+                    .anchor(center)
+                    .offset(x: room.mx, y: room.my)
+                    .background(#2A3A30C0)
+                    .visible(room.seen)
+                    .when(room.here) { .background(#3E5A44E0) }
+            }
+            Rect().size(6, 6).radius(3).anchor(center)
+                .offset(x: game.map.hero.mx, y: game.map.hero.my)
+                .background(var(accent))
+        }
+        .size(210, 120)
+        .class(hud)
+        .anchor(top_right, margin: 20)
+    }
+
     // Подсказка таблички (Дм.8с): внизу посередине, пока герой стоит у таблички.
     // Клавиши в тексте игра уже подставила из настроек управления.
     if game.hint.shown {

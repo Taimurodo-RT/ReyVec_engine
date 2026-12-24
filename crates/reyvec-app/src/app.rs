@@ -232,6 +232,7 @@ pub fn run_with(
         story_lang: String::new(),
         extras_fresh: false,
         items: None,
+        world_map: None,
         // Профиль игрока (Жн.1): переживает новую игру и загрузку.
         profile: std::fs::read_to_string(save_path.with_file_name(PROFILE_FILE))
             .ok()
@@ -420,6 +421,8 @@ struct App {
     /// Предметы проекта (Жн.2) для окна «Вещи» (Жн.6): читаются при первой нужде и
     /// заново на «Новой игре».
     items: Option<Vec<reyvec_scene::reyvec_data_items::Item>>,
+    /// Карта мира проекта (Жн.8): строится при первой нужде.
+    world_map: Option<reyvec_scene::world_map::WorldMap>,
     /// «Продолжить» главного меню с сохранения (Пр.5): загрузит начало кадра.
     load_game: bool,
     /// Ячейку сохранения (Нв.3в) загрузить в следующем кадре.
@@ -1734,6 +1737,17 @@ impl App {
                 things(&self.game, &mut self.items, &self.config)
             } else {
                 Vec::new()
+            },
+            map: if in_game {
+                map_view(
+                    &self.game,
+                    &mut self.world_map,
+                    &self.config,
+                    self.scene_watcher.as_ref().map(|w| w.path()),
+                    renderer.file_player().map(|p| p.at),
+                )
+            } else {
+                crate::rui_demo::MapView::default()
             },
             boss: boss_data(renderer.file_boss(), |at| {
                 renderer
@@ -3626,6 +3640,83 @@ fn space_file_name(path: &std::path::Path) -> String {
         _ => return stem,
     };
     known.to_owned()
+}
+
+/// Окно карты и мини-карта (Жн.8), в точках: куда вписываются все комнаты.
+const MAP_BOX: [f64; 2] = [640.0, 340.0];
+const MINI_BOX: [f64; 2] = [200.0, 110.0];
+
+/// Карта мира (Жн.8): комнаты проекта, открытые — из памяти игры. Комната, где сейчас
+/// герой, отмечается открытой.
+fn map_view(
+    game: &crate::GameHost,
+    map: &mut Option<reyvec_scene::world_map::WorldMap>,
+    config: &AppConfig,
+    scene: Option<&std::path::Path>,
+    hero: Option<[f32; 2]>,
+) -> crate::rui_demo::MapView {
+    use reyvec_scene::world_map;
+    let (Some(logic), Some(scene)) = (game.logic(), scene) else {
+        return Default::default();
+    };
+    let Some(dir) = config
+        .project_dir
+        .clone()
+        .or_else(|| config.scene_file.as_ref()?.parent().map(Into::into))
+    else {
+        return Default::default();
+    };
+    let map = map.get_or_insert_with(|| world_map::world_map(&dir));
+    let Some([lo, hi]) = map.extent() else {
+        return Default::default();
+    };
+    let path = world_map::relative(&dir, scene);
+    let here = map.room(&path);
+    let progress = logic.progress().clone();
+    let mut memory = reyvec_script::lock_progress(&progress);
+    if here.is_some() && memory.number(&world_map::seen_key(&path)) <= 0.0 {
+        memory.set(
+            reyvec_script::Layer::Game,
+            &world_map::seen_key(&path),
+            reyvec_script::Value::Bool(true),
+        );
+    }
+    let size = [(hi[0] - lo[0]).max(1e-6), (hi[1] - lo[1]).max(1e-6)];
+    let fit = |b: [f64; 2]| (b[0] / size[0]).min(b[1] / size[1]);
+    let (big, small) = (fit(MAP_BOX), fit(MINI_BOX));
+    let mid = [(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5];
+    // Точка карты — в точки от середины окна, y вниз.
+    let px = |p: [f64; 2], k: f64| [(p[0] - mid[0]) * k, (mid[1] - p[1]) * k];
+    let rooms: Vec<crate::rui_demo::MapCell> = map
+        .rooms
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let c = [r.at[0] + r.size[0] * 0.5, r.at[1] + r.size[1] * 0.5];
+            let cell = |k: f64| {
+                let p = px(c, k);
+                [p[0], p[1], r.size[0] * k, r.size[1] * k]
+            };
+            crate::rui_demo::MapCell {
+                name: r.name.clone(),
+                at: cell(big),
+                mini: cell(small),
+                seen: memory.number(&world_map::seen_key(&r.path)) > 0.0,
+                here: Some(i) == here,
+            }
+        })
+        .collect();
+    let at = here
+        .zip(hero)
+        .map(|(i, p)| map.rooms[i].point([f64::from(p[0]), f64::from(p[1])]))
+        .unwrap_or(mid);
+    crate::rui_demo::MapView {
+        seen: rooms.iter().filter(|r| r.seen).count(),
+        rooms,
+        hero: px(at, big),
+        mini_hero: px(at, small),
+        here: here.is_some(),
+    }
 }
 
 /// Вещи игрока (Жн.6): предметы таблицы проекта, которых в памяти игры больше нуля.

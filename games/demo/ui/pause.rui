@@ -18,6 +18,8 @@ screen Pause {
         Button(tr("pause.controls"), icon: "gamepad-2") { open(Controls) }
         // Вещи игрока (Жн.6): только когда у него что-то есть.
         Button("Вещи", icon: "backpack") { open(Things) }.visible(game.items.count > 0)
+        // Карта мира (Жн.8): только в уровне, который есть на карте.
+        Button("Карта", icon: "map") { open(Map) }.visible(game.map.shown)
         Button(tr("pause.save_story"), icon: "save") { save_story() }.visible(game.story.on)
         Button(tr("pause.load_story"), icon: "folder-open") { load_story() }.visible(game.story.on)
         Button(tr("pause.main_menu"), icon: "house") { main_menu() }.visible(game.menu)
@@ -56,6 +58,38 @@ screen Things {
                 .when(item.held) { .color(var(accent)) }
         }
         Text("В руке: \(game.hand.name)").class(note).visible(game.hand.shown)
+        Button("Назад", icon: "arrow-left") { back() }
+    }
+    .class(menu, panel)
+}.tier(menu)
+
+// Карта мира (Жн.8): комнаты уровней с полем `map`, открытые — где герой уже был.
+// Неоткрытые — в тумане, нынешняя подсвечена, точка — герой.
+screen Map {
+    Rect().size(100%, 100%).background(#06100AB0)
+
+    Column(align: stretch) {
+        Text("Карта").class(title)
+        Text("Открыто комнат: \(game.map.seen) из \(game.map.rooms.count)").class(note)
+        Rect() {
+            for room in game.map.rooms {
+                Rect() {
+                    Text("\(room.name)").class(note).anchor(center).visible(room.seen)
+                    Text("?").class(note).anchor(center).visible(room.seen == false)
+                }
+                    .size(room.w - 4, room.h - 4)
+                    .anchor(center)
+                    .offset(x: room.x, y: room.y)
+                    .background(#2A3A30)
+                    .border(#5C7A66, 1)
+                    .when(room.seen == false) { .background(#141A16).border(#26302A, 1) }
+                    .when(room.here) { .background(#3E5A44).border(var(accent), 2) }
+            }
+            Rect().size(12, 12).radius(6).anchor(center)
+                .offset(x: game.map.hero.x, y: game.map.hero.y)
+                .background(var(accent))
+        }
+            .size(660, 360)
         Button("Назад", icon: "arrow-left") { back() }
     }
     .class(menu, panel)

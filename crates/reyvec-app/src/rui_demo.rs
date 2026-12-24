@@ -335,6 +335,55 @@ pub(crate) struct LevelData {
     pub hint: Option<String>,
     /// Вещи игрока (Жн.6, `game.items.*`): предметы таблицы `predmety`, которые у него есть.
     pub items: Vec<Thing>,
+    /// Карта мира (Жн.8).
+    pub map: MapView,
+}
+
+/// Комната на карте (Жн.8), в точках экрана от середины окна карты (y вниз): `x`, `y` —
+/// середина, `w`, `h` — размер; `m…` — то же для мини-карты.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct MapCell {
+    pub name: String,
+    pub at: [f64; 4],
+    pub mini: [f64; 4],
+    pub seen: bool,
+    pub here: bool,
+}
+
+/// Карта мира для экранов (Жн.8): комнаты и где герой.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct MapView {
+    pub rooms: Vec<MapCell>,
+    pub hero: [f64; 2],
+    pub mini_hero: [f64; 2],
+    /// Герой в комнате карты.
+    pub here: bool,
+    pub seen: usize,
+}
+
+/// Карта в экраны (Жн.8): `game.map.rooms` (`.name`, `.x`, `.y`, `.w`, `.h`, `.mx`, `.my`,
+/// `.mw`, `.mh`, `.seen`, `.here`), `game.map.hero.x/.y/.mx/.my`, `game.map.shown`,
+/// `game.map.seen` — сколько открыто.
+fn show_map(s: &mut UiScreen, map: &MapView) {
+    s.set_count("game.map.rooms", map.rooms.len());
+    for (i, r) in map.rooms.iter().enumerate() {
+        let k = |f: &str| format!("game.map.rooms.{i}.{f}");
+        s.set_text(&k("name"), &r.name);
+        for (f, v) in ["x", "y", "w", "h"].iter().zip(r.at) {
+            s.set_number(&k(f), v);
+        }
+        for (f, v) in ["mx", "my", "mw", "mh"].iter().zip(r.mini) {
+            s.set_number(&k(f), v);
+        }
+        s.set_flag(&k("seen"), r.seen);
+        s.set_flag(&k("here"), r.here);
+    }
+    s.set_number("game.map.hero.x", map.hero[0]);
+    s.set_number("game.map.hero.y", map.hero[1]);
+    s.set_number("game.map.hero.mx", map.mini_hero[0]);
+    s.set_number("game.map.hero.my", map.mini_hero[1]);
+    s.set_flag("game.map.shown", map.here);
+    s.set_number("game.map.seen", map.seen as f64);
 }
 
 /// Вещь игрока (Жн.6): предмет из таблицы, сколько их и в руке ли он.
@@ -912,7 +961,7 @@ pub(crate) enum Request {
 }
 
 /// Экраны файла `ui/pause.rui`: их понимает [`crate::game_ui::GameUi`].
-const PAUSE_SCREENS: &[&str] = &["Pause", "Controls", "SaveGame", "LoadGame", "Things"];
+const PAUSE_SCREENS: &[&str] = &["Pause", "Controls", "SaveGame", "LoadGame", "Things", "Map"];
 
 /// Действия героя в `ui/pause.rui`: `bind(jump)`, данные `settings.controls.jump`.
 fn action_id(a: Action) -> &'static str {
@@ -2595,9 +2644,11 @@ impl RuiDemo {
             s.set_flag("game.travel", self.curtain);
             show_plates(s, &self.plates);
             show_things(s, &self.level.items);
+            show_map(s, &self.level.map);
         }
         if let Some(s) = self.pause.host.as_mut().map(ScreenHost::ui_mut) {
             show_things(s, &self.level.items);
+            show_map(s, &self.level.map);
         }
         let story_on = match self.talk.take() {
             Some(slots) => {
@@ -4406,6 +4457,7 @@ mod tests {
             boss: None,
             hint: None,
             items: Vec::new(),
+            map: MapView::default(),
             time: 65.4,
             total: GameTotal::default(),
         });
@@ -4615,6 +4667,68 @@ mod tests {
             matches!(s.data().get("game.hand.name"), Some(Value::Text(t)) if t == "Ключ"),
             "что в руке"
         );
+    }
+
+    /// Карта мира (Жн.8): кнопка «Карта» в паузе демо — только в комнате карты; экран
+    /// `Map` читается без ошибок и рисует по прямоугольнику на комнату и точку героя.
+    #[test]
+    fn demo_pause_map_draws_the_rooms() {
+        let mut demo = RuiDemo::new();
+        demo.set_project(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../games/demo"));
+        demo.pause_open = true;
+        let names = |demo: &mut RuiDemo| -> Vec<String> {
+            pause_buttons(demo).into_iter().map(|b| b.0).collect()
+        };
+        let mut p = pause_data();
+        for _ in 0..3 {
+            demo.frame([1920.0, 1080.0], None, sound_now(), Some(&p));
+        }
+        assert!(!names(&mut demo).contains(&"Карта".to_owned()));
+        let cell = |x: f64, seen: bool, here: bool| MapCell {
+            name: format!("комната {x}"),
+            at: [x, 0.0, 200.0, 100.0],
+            mini: [x / 3.0, 0.0, 60.0, 30.0],
+            seen,
+            here,
+        };
+        demo.set_level(LevelData {
+            map: MapView {
+                rooms: vec![
+                    cell(-200.0, true, false),
+                    cell(0.0, true, true),
+                    cell(200.0, false, false),
+                ],
+                hero: [10.0, 5.0],
+                mini_hero: [3.0, 1.0],
+                here: true,
+                seen: 2,
+            },
+            ..LevelData::default()
+        });
+        demo.frame([1920.0, 1080.0], None, sound_now(), Some(&p));
+        assert!(names(&mut demo).contains(&"Карта".to_owned()));
+        p.screen = "Map";
+        for _ in 0..3 {
+            demo.frame([1920.0, 1080.0], None, sound_now(), Some(&p));
+        }
+        let s = demo.pause.host.as_mut().map(ScreenHost::ui_mut).unwrap();
+        assert_eq!(s.current(), "Map");
+        assert!(s.problem().is_none(), "{:?}", s.problem());
+        for _ in 0..3 {
+            s.advance(1.0);
+        }
+        s.draw([1920.0, 1080.0]);
+        let labels = s.labels();
+        let texts: Vec<&str> = labels.iter().map(|t| t.text.as_str()).collect();
+        assert!(
+            texts.contains(&"комната 0"),
+            "{:?}",
+            labels.iter().map(|l| (&l.text, l.rect)).collect::<Vec<_>>()
+        );
+        assert!(texts.contains(&"?"), "неоткрытая — в тумане: {texts:?}");
+        assert!(!texts.contains(&"комната 200"), "{texts:?}");
+        let hud = demo.hud.host.as_mut().map(ScreenHost::ui_mut).unwrap();
+        assert!(hud.problem().is_none(), "{:?}", hud.problem());
     }
 
     /// Разговор демо (Дм.5): свой экран у проекта, с портретом говорящего; ответы
@@ -4879,6 +4993,7 @@ mod tests {
             time: 65.0,
             hint: Some("Прыжок — пробел".into()),
             items: Vec::new(),
+            map: MapView::default(),
             ..LevelData::default()
         });
         demo.bag = vec![("меч".into(), 1), ("хлеб".into(), 3)];

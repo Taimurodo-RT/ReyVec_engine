@@ -55,6 +55,10 @@ style Pause {
 style Controls {
     Column.menu { .width(760).enter(right, 0.25) }
 }
+// Карта (Жн.8) — широкое окно, въезжает справа.
+style Map {
+    Column.menu { .width(720).enter(right, 0.25) }
+}
 
 // Кнопка геймпада в подсказке (И.12): кружок с буквой цвета кнопки Xbox.
 style pad { .text_size(16).padding(2, 8).radius(12).color(#FFFFFF) }

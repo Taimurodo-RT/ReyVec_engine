@@ -153,6 +153,10 @@ pub struct SceneFile {
     /// (`game.level.name`). Без поля — имя файла.
     #[serde(default)]
     pub title: Option<String>,
+    /// Место уровня на карте мира (Жн.8): `map: (at: (0, 0), size: (2, 1))` — в клетках
+    /// карты, y вверх. Уровни с `map` — комнаты карты, выходы между ними — связи.
+    #[serde(default)]
+    pub map: Option<MapDesc>,
     /// Музыка уровня (Зв.3): файл WAV или OGG, путь от папки сцены
     /// (`music: "sounds/yard.ogg"`). Играет по кругу; при переходе на уровень с другой
     /// музыкой одна плавно сменяет другую. Без поля — встроенная музыка.
@@ -1344,6 +1348,28 @@ pub struct SpotDesc {
     /// Повернуть предмет (Жн.7) на столько градусов при каждом действии: рычаг, вентиль,
     /// зеркало. Больше 0 — против часовой.
     pub turn: f64,
+}
+
+/// Место комнаты на карте мира (Жн.8).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct MapDesc {
+    /// Левый нижний угол комнаты, в клетках карты.
+    pub at: P,
+    /// Ширина и высота, в клетках.
+    pub size: P,
+    /// Как подписать комнату на карте. Пусто — `title` уровня.
+    pub name: String,
+}
+
+impl Default for MapDesc {
+    fn default() -> Self {
+        Self {
+            at: (0.0, 0.0),
+            size: (1.0, 1.0),
+            name: String::new(),
+        }
+    }
 }
 
 /// Ящик по клеткам (Жн.7).
@@ -3615,6 +3641,7 @@ mod tiles;
 pub mod upgrade;
 mod world;
 mod world_file;
+pub mod world_map;
 pub use game_save::{GAME_SAVE_FORMAT, GAME_SAVE_VERSION, GameSave, Levels};
 pub use game2d::{Accepted, Game2d, PlayInput, PlayScript, PlayStep, SceneLoadTime};
 pub use game3d::Game3d;
