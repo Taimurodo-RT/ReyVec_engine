@@ -119,6 +119,44 @@ pub struct ObjectEntry {
     /// мир новое такое же тело. Нужны `name` и `body`. Сам образец в мире не виден.
     #[serde(default)]
     pub spawn: Option<Spawn3Entry>,
+    /// Враг или NPC объёма (Жн.26): ходит сам по сетке навигации, в обход ящиков и
+    /// стен. `(act: Follow, speed: 1.4, keep: 1.2, sees: 8.0)` — идёт к герою, когда тот
+    /// ближе `sees` м, и встаёт в `keep` м от него; `Patrol` — обходит точки `points`;
+    /// `Flee` — убегает от героя.
+    #[serde(default)]
+    pub npc: Option<Npc3Entry>,
+}
+
+/// Что делает враг или NPC объёма (Жн.26), как деталь `steer` листа.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+pub enum Npc3Act {
+    #[default]
+    Follow,
+    Patrol,
+    Flee,
+}
+
+/// Враг или NPC объёма (Жн.26).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Npc3Entry {
+    pub act: Npc3Act,
+    pub speed: f32,
+    pub keep: f32,
+    pub sees: f32,
+    pub points: Vec<[f32; 3]>,
+}
+
+impl Default for Npc3Entry {
+    fn default() -> Self {
+        Self {
+            act: Npc3Act::Follow,
+            speed: 1.4,
+            keep: 1.2,
+            sees: 8.0,
+            points: Vec::new(),
+        }
+    }
 }
 
 /// Запас тел образца (С.6г): одновременно живёт не больше `max` (дальше скрипт берёт
@@ -694,6 +732,8 @@ pub struct CameraEntry {
 /// смотрит (`height`, м). Колесо мыши приближает от `near` до `far`. `climb` — до
 /// уступа какой высоты над ногами герой дотягивается и влезает (Жн.24, 0 — не лазает).
 /// Предмет с меткой `"лестница"` (коробка) — лестница: у неё «вперёд» ведёт вверх.
+/// `limbs` — руки и ноги отдельными предметами (Жн.25): на ходу качаются, в прыжке и
+/// на уступе встают в позу; тело `body` на ходу чуть подпрыгивает.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Hero3Entry {
@@ -704,6 +744,36 @@ pub struct Hero3Entry {
     pub near: f32,
     pub far: f32,
     pub climb: f32,
+    pub limbs: Vec<Limb3Entry>,
+}
+
+/// Рука или нога героя 3D (Жн.25): предмет `body` в тех же координатах, что тело
+/// героя (ноги в нуле, лицом к +Z), качается вокруг оси X через `pivot` (плечо,
+/// бедро): на ходу на `swing` градусов вперёд-назад со сдвигом `phase` (доля шага:
+/// у левой ноги 0, у правой 0.5, руки наоборот), в воздухе стоит на `jump`, на
+/// уступе и лестнице — на `climb` градусов.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Limb3Entry {
+    pub body: String,
+    pub pivot: [f32; 3],
+    pub swing: f32,
+    pub phase: f32,
+    pub jump: f32,
+    pub climb: f32,
+}
+
+impl Default for Limb3Entry {
+    fn default() -> Self {
+        Self {
+            body: String::new(),
+            pivot: [0.0, 0.8, 0.0],
+            swing: 30.0,
+            phase: 0.0,
+            jump: -20.0,
+            climb: -150.0,
+        }
+    }
 }
 
 impl Default for Hero3Entry {
@@ -716,6 +786,7 @@ impl Default for Hero3Entry {
             near: 1.5,
             far: 9.0,
             climb: 1.6,
+            limbs: Vec::new(),
         }
     }
 }
@@ -1082,6 +1153,14 @@ impl SpaceScene {
                     "герой (hero): нет предмета «{}» для тела (body)",
                     h.body
                 ));
+            }
+            for l in &h.limbs {
+                if !file.objects.iter().any(|o| o.name == l.body) {
+                    return Err(format!(
+                        "герой (hero): нет предмета «{}» для руки или ноги (limbs)",
+                        l.body
+                    ));
+                }
             }
             let ok = |v: f32| v.is_finite() && v > 0.0;
             if !(ok(h.distance) && ok(h.near) && ok(h.far) && h.near <= h.far) {
@@ -1588,6 +1667,7 @@ impl SpaceScene {
     pub fn has_bodies(&self) -> bool {
         self.objects.iter().any(|o| {
             o.body.is_some()
+                || o.npc.is_some()
                 || o.button.is_some()
                 || o.door.is_some()
                 || o.belt.is_some()
