@@ -557,6 +557,19 @@ pub struct NodeDesc {
     /// `shadow: true` загораживают её.
     #[serde(default)]
     pub light_sensor: Option<LightSensorDesc>,
+    /// Луч (Жн.19): светит из места предмета вдоль его оси x (поворачивается вместе с
+    /// ним) на `reach`, рисуется светом. Стена или фигура с тенью его останавливает,
+    /// зеркало отражает, линза поворачивает. Датчик света видит луч, как лампу.
+    #[serde(default)]
+    pub beam: Option<BeamDesc>,
+    /// Зеркало (Жн.19): отрезок длиной `size` вдоль оси x предмета, отражает луч с обеих
+    /// сторон. Повернуть — «Место» с `turn` на этом же предмете.
+    #[serde(default)]
+    pub mirror: Option<MirrorDesc>,
+    /// Линза (Жн.19): отрезок длиной `size` вдоль оси x предмета; луч проходит сквозь
+    /// неё и поворачивается на `bend` градусов (больше 0 — против часовой).
+    #[serde(default)]
+    pub lens: Option<LensDesc>,
     /// Ручки (Ил.9б): значения настроек поведений по имени, `knobs: {"delay": 0.3}`.
     /// Ручка ставится в каждое поведение предмета, которое объявило настройку с этим
     /// именем в `params { }`, поверх `params` поведения. У детали — значения для всех её
@@ -607,6 +620,53 @@ pub struct SensorDesc {
 pub struct LightSensorDesc {
     pub at: P,
     pub level: f32,
+}
+
+/// Луч (Жн.19): цвет, яркость, длина и ширина свечения.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BeamDesc {
+    pub color: Hex,
+    #[serde(default = "beam_power")]
+    pub power: f32,
+    #[serde(default = "beam_reach")]
+    pub reach: f64,
+    #[serde(default = "beam_glow")]
+    pub glow: f32,
+}
+
+fn beam_power() -> f32 {
+    1.5
+}
+
+fn beam_reach() -> f64 {
+    8.0
+}
+
+fn beam_glow() -> f32 {
+    0.12
+}
+
+impl BeamDesc {
+    /// Линейный цвет луча с яркостью.
+    pub(crate) fn light(&self) -> [f32; 3] {
+        light_color(self.color, self.power)
+    }
+}
+
+/// Зеркало (Жн.19): длина отрезка.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MirrorDesc {
+    pub size: f64,
+}
+
+/// Линза (Жн.19): длина отрезка и поворот луча в градусах.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LensDesc {
+    pub size: f64,
+    pub bend: f64,
 }
 
 impl Default for LightSensorDesc {
@@ -1715,6 +1775,9 @@ impl NodeDesc {
             block: None,
             station: None,
             light_sensor: None,
+            beam: None,
+            mirror: None,
+            lens: None,
             spring: None,
             parallax: None,
             crumble: None,

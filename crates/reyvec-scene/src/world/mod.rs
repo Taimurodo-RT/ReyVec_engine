@@ -38,6 +38,7 @@ use crate::assets::{self, MorphTrack};
 
 mod phys;
 
+mod beams;
 mod blocks;
 mod debug;
 mod details;
@@ -300,6 +301,9 @@ impl SceneWorld {
             block: None,
             station: None,
             light_sensor: None,
+            beam: None,
+            mirror: None,
+            lens: None,
             spring: None,
             parallax: None,
             crumble: None,

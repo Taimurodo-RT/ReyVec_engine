@@ -4918,6 +4918,40 @@ fn block_moves_by_cells_falls_and_presses_a_plate() {
 /// Жн.7, витрина «Мастерская задачек 1»: первый ящик — в яму на плиту (ворота
 /// открылись), рычаг роняет второй ящик, его — к уступу, с него — наверх к выходу.
 /// Без ящика на уступ не запрыгнуть.
+/// Жн.19: луч и зеркала витрины. Зеркало ребром — луч не доходит, ворота закрыты; три
+/// поворота «Местом» — луч через верхнее зеркало и линзу падает на датчик, ворота
+/// открыты; четвёртый — луч ушёл, закрыты.
+#[test]
+fn showcase_beam_reaches_the_sensor_after_three_turns() {
+    use reyvec_game::{Action, InputFrame};
+    let dir = std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../games/demo/scenes/vitrina"
+    ));
+    let text = std::fs::read_to_string(dir.join("masterskaya-4.rscene")).unwrap();
+    let file = SceneFile::parse_in(&text, Some(dir)).unwrap();
+    let mut w = SceneWorld::new(&file, &mut library(), &mut ShapeCache::new()).unwrap();
+    let open = |w: &mut SceneWorld| {
+        let e = w.find("ворота").unwrap();
+        w.world_mut().get::<crate::Door>(e).unwrap().want
+    };
+    let hero = w.find("герой").unwrap();
+    w.world_mut()
+        .get_mut::<crate::world::Player>(hero)
+        .unwrap()
+        .body = reyvec_game::Body::new([-0.7, -0.64]);
+    let mut t = steps(&mut w, 0, 30);
+    assert!(!open(&mut w), "зеркало ребром: луча на датчике нет");
+    for i in 0..4 {
+        w.set_input(InputFrame::new(&[], &[Action::Grab]));
+        t = steps(&mut w, t, 1);
+        w.set_input(InputFrame::new(&[], &[]));
+        t = steps(&mut w, t, 60);
+        assert_eq!(open(&mut w), i == 2, "поворот {}", i + 1);
+    }
+    assert_eq!(w.puzzle_moves(), Some(4));
+}
+
 /// Жн.18: датчик света витрины. Лампа светит на датчик — ворота закрыты; ящик с тенью
 /// у тумбы заслоняет датчик — ворота открываются, отодвинутый ящик (отмена хода) —
 /// снова светло и закрыто. Огонёк датчика горит, пока светло.

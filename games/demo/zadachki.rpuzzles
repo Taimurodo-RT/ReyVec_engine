@@ -4,4 +4,5 @@
     (name: "Ящики и рычаг", scene: "scenes/vitrina/masterskaya-1.rscene", puzzle: "masterskaya-1"),
     (name: "Ящик держит плиту", scene: "scenes/vitrina/masterskaya-2.rscene", puzzle: "masterskaya-2"),
     (name: "Свет и тень", scene: "scenes/vitrina/masterskaya-3.rscene", puzzle: "masterskaya-3"),
+    (name: "Луч и зеркала", scene: "scenes/vitrina/masterskaya-4.rscene", puzzle: "masterskaya-4"),
 ]

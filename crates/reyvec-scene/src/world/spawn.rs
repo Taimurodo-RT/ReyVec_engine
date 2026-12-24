@@ -480,6 +480,24 @@ impl Spawner<'_> {
                 lit: false,
             });
         }
+        if let Some(b) = n.beam {
+            self.world.entity_mut(me).insert(super::beams::Beam {
+                color: b.light(),
+                reach: b.reach.max(0.0),
+                glow: b.glow.max(0.01),
+            });
+        }
+        if let Some(m) = n.mirror {
+            self.world
+                .entity_mut(me)
+                .insert(super::beams::Mirror { half: m.size * 0.5 });
+        }
+        if let Some(l) = n.lens {
+            self.world.entity_mut(me).insert(super::beams::Lens {
+                half: l.size * 0.5,
+                bend: l.bend.to_radians(),
+            });
+        }
         if let Some(c) = n.checkpoint {
             self.world.entity_mut(me).insert(Checkpoint {
                 half: [c.size.0 * 0.5, c.size.1 * 0.5],

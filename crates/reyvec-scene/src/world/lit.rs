@@ -75,7 +75,13 @@ impl LightProbe {
             .iter(world)
             .filter(|(_, g)| !g.hidden)
             .map(|(l, g)| place_light(&l.light, g))
-            .collect();
+            .chain(
+                world
+                    .get_resource::<super::beams::BeamLights>()
+                    .into_iter()
+                    .flat_map(|b| b.0.iter().copied()),
+            )
+            .collect::<Vec<_>>();
         let outlines = world
             .get_resource::<Outlines>()
             .cloned()
@@ -131,6 +137,34 @@ impl LightProbe {
             sum += (0.2126 * r + 0.7152 * g + 0.0722 * b) * fade;
         }
         sum
+    }
+
+    /// Где луч из `at` вдоль единичного `dir` впервые входит в фигуру с тенью (не дальше
+    /// `max`): лучам зеркал (Жн.19) — они останавливаются о такие фигуры.
+    pub(super) fn first_caster(&self, at: [f64; 2], dir: [f64; 2], max: f64) -> Option<f64> {
+        let at = kurbo::Point::new(at[0], at[1]);
+        let dir = kurbo::Vec2::new(dir[0], dir[1]);
+        let span = kurbo::Rect::from_points(at, at + dir * max);
+        let near: Vec<&Caster> = self
+            .casters
+            .iter()
+            .filter(|c| {
+                let b = c.bounds;
+                b.x0 <= span.x1 && span.x0 <= b.x1 && b.y0 <= span.y1 && span.y0 <= b.y1
+            })
+            .collect();
+        if near.is_empty() {
+            return None;
+        }
+        let mut t = STEP;
+        while t < max {
+            let p = at + dir * t;
+            if near.iter().any(|c| c.holds(p)) {
+                return Some(t);
+            }
+            t += STEP;
+        }
+        None
     }
 
     /// Луч из `at` в сторону `dir` длиной `dist` задевает фигуру с тенью.

@@ -51,7 +51,7 @@
 ## Е. Свет как правило игры
 
 - [x] Жн.18 Датчики света. Деталь `light_sensor: (at, level)`: света ламп в точке `level` и больше — сигнал `Lit`, меньше — `Dark`. Свет считает процессор (`world/lit.rs`, `LightProbe`) по правилу теней кадра: затухание `(1 − r²)²` до `reach`, свет издалека без затухания, фигуры с `shadow: true` загораживают, внутри фигуры светло; край тени резкий. Скриптам — `scene.light(x, y)`. Витрина: третья задачка «Свет и тень» (`masterskaya-3.rscene`) — ящик с тенью заслоняет датчик, ворота открываются. Тесты `light_fades_like_the_shader`, `a_shadow_caster_blocks_the_lamp`, `showcase_light_sensor_opens_the_gate_in_shadow`; сценарий `tests/scenarios/svet.txt`. Герой (лист кадров) свет пока не заслоняет.
-- [ ] Жн.19 Лучи, зеркала, линзы.
+- [x] Жн.19 Лучи, зеркала, линзы. Деталь `beam: (color, power, reach, glow)` светит из места предмета вдоль его оси x; `mirror: (size)` — отрезок, отражает с обеих сторон; `lens: (size, bend)` — луч проходит и поворачивается на `bend` градусов. Путь прокладывается каждый шаг (`world/beams.rs`): стена, дверь, тело или фигура с тенью — конец. Куски пути — светящиеся трубки: их рисует кадр и видит датчик света, как лампу. Зеркало поворачивается «Местом» с `turn`. Витрина: задачка 4 «Луч и зеркала» (`masterskaya-4.rscene`). Тесты `mirror_reflects_and_lens_bends`, `a_wall_stops_the_beam`, `showcase_beam_reaches_the_sensor_after_three_turns`; сценарий `tests/scenarios/luch.txt`.
 
 ## Ж. Проверка, редактор и заготовки
 

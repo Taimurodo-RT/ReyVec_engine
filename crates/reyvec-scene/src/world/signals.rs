@@ -680,6 +680,7 @@ pub(super) fn signals(world: &mut World) {
     }
 
     // Датчики света (Жн.18): свет ламп в точке датчика против его порога.
+    super::beams::trace(world);
     fired.extend(super::lit::light_sensors(world));
 
     // Датчики уровня воды (10.12): перемену заметил шаг воды.

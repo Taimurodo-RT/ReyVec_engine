@@ -72,7 +72,10 @@ type GameRes<'w> = (
 pub(super) fn collect(
     shapes: Query<(&VectorShape, &GlobalPlacement)>,
     (pictures, sprites): (Pictures, Sprites),
-    lights: Query<(&LightSource, &GlobalPlacement)>,
+    (lights, beams): (
+        Query<(&LightSource, &GlobalPlacement)>,
+        Option<Res<super::beams::BeamLights>>,
+    ),
     objects: Query<(&SdfShape, &GlobalPlacement)>,
     settings: Res<Settings>,
     time: Res<SceneTime>,
@@ -197,6 +200,11 @@ pub(super) fn collect(
         .iter()
         .filter(|(_, g)| !g.hidden)
         .map(|(l, g)| (l.order, place_light(&l.light, g)))
+        .chain(
+            beams
+                .iter()
+                .flat_map(|b| b.0.iter().map(|l| (u32::MAX, *l))),
+        )
         .collect();
     lit.sort_by_key(|(o, _)| *o);
     let mut sdf: Vec<(u32, SceneObject)> = objects

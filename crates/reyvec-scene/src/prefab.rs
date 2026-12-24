@@ -161,6 +161,9 @@ fn overlay(out: &mut NodeDesc, inst: NodeDesc, empty: &NodeDesc) {
         pump,
         sensor,
         light_sensor,
+        beam,
+        mirror,
+        lens,
         knobs,
         brain,
     } = inst;
@@ -233,6 +236,9 @@ fn overlay(out: &mut NodeDesc, inst: NodeDesc, empty: &NodeDesc) {
         pump,
         sensor,
         light_sensor,
+        beam,
+        mirror,
+        lens,
         brain,
     );
     // Поведения экземпляра заменяют поведения детали целиком (старое `script` — тоже).
