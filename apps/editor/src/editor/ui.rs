@@ -3488,6 +3488,8 @@ struct GizmoDrag {
     pointer: Pos2,
     /// Сколько протянули с нажатия.
     moved: Vec2,
+    /// Шаг сетки сдвига с Ctrl, м: у модели 1 см, у уровня 3D (Жн.27) — 25 см.
+    grid: f64,
 }
 
 /// Действие над деталью модели из меню дерева или с клавиатуры./// Действие над деталью модели из меню дерева или с клавиатуры.
@@ -4833,6 +4835,7 @@ mod tests {
             origin: pos2(100.0, 100.0),
             pointer: pos2(150.0, 100.0),
             moved,
+            grid: 0.01,
         };
         // Ручка размера по X: протянули на 5 % её длины — коробка на 5 % шире.
         let t = drag(Handle::Size(0), vec2(1.0, 0.0), vec2(5.0, 0.0))
@@ -4853,6 +4856,13 @@ mod tests {
         .edit(&part, true)
         .unwrap();
         assert!(t.contains("Move(scale: 2.05, shape: Box"), "{t}");
+        // Уровень 3D (Жн.27): с Ctrl предмет встаёт по сетке 25 см.
+        let mut g = drag(Handle::Move(0), vec2(1.0, 0.0), vec2(37.0, 0.0));
+        g.grid = 0.25;
+        let t = g.edit(&part, true).unwrap();
+        assert!(t.contains("Move(at: (0.25, 0.0, 0.0), shape: Box"), "{t}");
+        let t = g.edit(&part, false).unwrap();
+        assert!(t.contains("Move(at: (0.37, 0.0, 0.0), shape: Box"), "{t}");
     }
 
     #[test]

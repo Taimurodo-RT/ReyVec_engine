@@ -444,6 +444,7 @@ impl EditorUi {
                 origin: g.origin,
                 pointer: response.interact_pointer_pos().unwrap_or(g.origin),
                 moved: Vec2::ZERO,
+                grid: if shape.scene { 0.25 } else { 0.01 },
             });
         }
         if let Some(g) = self.world.gizmo_drag.as_mut() {
@@ -1485,7 +1486,12 @@ impl EditorUi {
                     use egui::Key::*;
                     let fast = if i.modifiers.shift { 3.0 } else { 1.0 };
                     (
-                        [k(D, A) * fast, k(E, Q) * fast, k(W, S) * fast],
+                        // В игре пробел — тоже вверх: у героя (Жн.27) это прыжок.
+                        [
+                            k(D, A) * fast,
+                            k(E, Q).max(f32::from(u8::from(playing && i.key_down(Space)))) * fast,
+                            k(W, S) * fast,
+                        ],
                         i.stable_dt.min(0.1),
                     )
                 });
@@ -2380,7 +2386,7 @@ impl GizmoDrag {
         match self.handle {
             Handle::Move(i) => {
                 let mut at = s.at;
-                at[i] = round(at[i] + f64::from(along), 0.01);
+                at[i] = round(at[i] + f64::from(along), self.grid);
                 shape_edit::set_moved(&self.text, part, "at", &shape_edit::triple(at))
             }
             Handle::Turn(i) => {

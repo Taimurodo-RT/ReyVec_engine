@@ -231,6 +231,29 @@ impl EditorEngine {
     /// Текст сцены «3D» из папки `dir` (там ищутся `models/` и файлы моделей): так
     /// редактор показывает модель формы на подставке (М.2). Ошибка — как у
     /// [`GameHost::set_space_file`].
+    /// «Тест» уровня 3D (Жн.27): герой сцены встаёт под камерой; `false` — героя нет.
+    pub(crate) fn space_hero_here(&mut self) -> bool {
+        self.game.space_hero_here(&self.renderer)
+    }
+
+    /// Ходьба героя 3D за кадр: камера за его плечом. `false` — не ходим.
+    pub(crate) fn space_walk_step(
+        &mut self,
+        input: &reyvec_sdf::FlyInput,
+        dt: f32,
+        zoom: &mut f32,
+    ) -> bool {
+        let mut camera = self.renderer.space_camera();
+        if !self
+            .game
+            .space_walk_step(&self.renderer, &mut camera, input, dt, zoom)
+        {
+            return false;
+        }
+        self.renderer.set_space_camera(camera);
+        true
+    }
+
     pub(crate) fn set_space_file_in(&mut self, text: &str, dir: Option<std::path::PathBuf>) {
         self.game.set_space_file_in(&mut self.renderer, text, dir)
     }
