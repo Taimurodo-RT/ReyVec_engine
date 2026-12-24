@@ -245,6 +245,55 @@ impl GameHost {
         Ok(true)
     }
 
+    /// Ходьба за кадр (9.17), если человечек ходит: мышь крутит голову `camera`, клавиши
+    /// `input` ведут человечка, глаза камеры — его глаза. У героя от третьего лица
+    /// (Жн.23) камера за плечом: луч от головы к ней не пускает её за стену, `zoom`
+    /// (колесо) приближает. `false` — не ходим, камера не тронута.
+    pub fn space_walk_step(
+        &mut self,
+        renderer: &WindowRenderer,
+        camera: &mut reyvec_sdf::Camera3D,
+        input: &reyvec_sdf::FlyInput,
+        dt: f32,
+        zoom: &mut f32,
+    ) -> bool {
+        if self.space_walker_eye(renderer).is_none() {
+            return false;
+        }
+        let (wish, jump) = crate::fly::walk_wish(camera, input, dt);
+        self.space.walk(wish, jump);
+        let Some(eye) = self.space_walker_eye(renderer) else {
+            return true;
+        };
+        camera.eye = glam::Vec3::from(eye);
+        if let Some(h) = self.space.hero() {
+            let want = (h.distance * *zoom).clamp(h.near, h.far);
+            *zoom = want / h.distance;
+            let lift = h.height - reyvec_scene::space_physics::EYE_HEIGHT;
+            let head = [eye[0], eye[1] + lift, eye[2]];
+            let forward = camera.forward();
+            let free = self.space.boom((-forward).to_array(), want, lift);
+            camera.eye = glam::Vec3::from(reyvec_scene::shoulder_eye(
+                head,
+                forward.to_array(),
+                want,
+                free,
+            ));
+        }
+        true
+    }
+
+    /// «Тест» уровня 3D из редактора (Жн.27): герой сцены встаёт под камерой (глаза —
+    /// на месте камеры, дальше он падает на пол). `false` — героя в сцене нет.
+    pub fn space_hero_here(&mut self, renderer: &WindowRenderer) -> bool {
+        if self.space.hero().is_none() {
+            return false;
+        }
+        let eye = renderer.space_camera().eye;
+        self.space.start_walk(eye.to_array());
+        true
+    }
+
     /// E (9.17б): нажать кнопку, на которую смотрит камера. Имя нажатой кнопки.
     pub fn space_press(&mut self, renderer: &WindowRenderer) -> Option<String> {
         let c = renderer.space_camera();

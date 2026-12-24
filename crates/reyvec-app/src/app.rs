@@ -1059,31 +1059,13 @@ impl App {
                 _ => {
                     let mut camera = renderer.space_camera();
                     let input = self.fly.take();
-                    if self.game.space_walker_eye(renderer).is_some() {
-                        // Ходим (9.17): мышь крутит голову, клавиши ведут человечка, глаза
-                        // камеры — его глаза (место с последнего шага физики).
-                        let (wish, jump) = crate::fly::walk_wish(&mut camera, &input, dt);
-                        self.game.space.walk(wish, jump);
-                        if let Some(eye) = self.game.space_walker_eye(renderer) {
-                            camera.eye = glam::Vec3::from(eye);
-                            // Герой от третьего лица (Жн.23): камера за плечом, луч от
-                            // головы к ней не пускает её за стену, колесо приближает.
-                            if let Some(h) = self.game.space.hero() {
-                                let want = (h.distance * self.fly.zoom).clamp(h.near, h.far);
-                                self.fly.zoom = want / h.distance;
-                                let lift = h.height - reyvec_scene::space_physics::EYE_HEIGHT;
-                                let head = [eye[0], eye[1] + lift, eye[2]];
-                                let forward = camera.forward();
-                                let free = self.game.space.boom((-forward).to_array(), want, lift);
-                                camera.eye = glam::Vec3::from(reyvec_scene::shoulder_eye(
-                                    head,
-                                    forward.to_array(),
-                                    want,
-                                    free,
-                                ));
-                            }
-                        }
-                    } else {
+                    if !self.game.space_walk_step(
+                        renderer,
+                        &mut camera,
+                        &input,
+                        dt,
+                        &mut self.fly.zoom,
+                    ) {
                         camera.fly(&input, dt);
                     }
                     renderer.set_space_camera(camera);
