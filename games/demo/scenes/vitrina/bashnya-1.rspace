@@ -1,0 +1,110 @@
+// «Лесная башня» (витрина, волна 3D: Жн.23–27). Поляна в лесу и каменная башня с
+// лестницей вокруг. Герой виден со стороны: камера за плечом (Жн.23).
+//
+// W A S D — идти относительно камеры, Shift — бегом, пробел — прыжок.
+// Мышь с зажатой кнопкой вращает камеру, колесо приближает и отдаляет.
+// Подойди к стене спиной: камера не уходит за стену, а встаёт перед ней.
+// U — отпустить героя и летать камерой, ещё раз U — снова ходить.
+//
+// Герой записан в поле `hero`: где стоят ноги (`at`), какой предмет — его тело
+// (`body`), как далеко камера (`distance`) и на какой высоте она смотрит (`height`).
+(
+    format: "reyvec-space",
+    version: 1,
+    camera: Some((eye: (0.0, 2.6, 9.0), look_at: (0.0, 1.4, 4.0))),
+    haze: 60.0,
+    hero: Some((at: (0.0, 0.0, 5.0), body: "герой", distance: 4.5, height: 1.5)),
+
+    materials: [
+        (name: "трава", color: "#4f7a3a"),
+        (name: "камень", color: "#9a958a"),
+        (name: "тёмный камень", color: "#6d6a63"),
+        (name: "дерево", color: "#6b4a2e"),
+        (name: "листва", color: "#2f6b34"),
+        (name: "крыша", color: "#7a3b2e"),
+        (name: "рубаха", color: "#3f7fbf"),
+        (name: "лицо", color: "#e7c09a"),
+        (name: "огонёк", color: "#ffd36b", glow: 3.0),
+    ],
+
+    lamps: [
+        (at: (6.0, 9.0, 8.0), color: (1.0, 0.94, 0.82), power: 40.0, range: 30.0),
+        (at: (-5.0, 4.0, -2.0), color: (0.75, 0.85, 1.0), power: 12.0, range: 18.0),
+        (at: (0.0, 6.2, 0.0), color: (1.0, 0.8, 0.45), power: 5.0, range: 8.0),
+    ],
+
+    objects: [
+        (name: "поляна", material: "трава", shape: Plane(normal: (0.0, 1.0, 0.0), offset: 0.0)),
+
+        // Башня: круглая, 3 этажа; вход с юга (+Z).
+        (name: "башня", material: "камень", at: (0.0, 3.0, 0.0), shape: Subtract(
+            base: Cylinder(height: 6.0, radius: 2.2, round: 0.04),
+            cut: [
+                Cylinder(height: 6.4, radius: 1.8),
+                Move(at: (0.0, -2.0, 2.0), shape: Box(size: (1.1, 2.0, 1.2))),
+                Move(at: (2.0, 0.6, 0.0), shape: Box(size: (1.2, 0.8, 0.5))),
+                Move(at: (-2.0, 2.4, 0.0), shape: Box(size: (1.2, 0.8, 0.5))),
+            ],
+        )),
+        (name: "этаж 2", material: "тёмный камень", at: (0.0, 2.0, -0.6), shape: Box(size: (3.6, 0.15, 2.4))),
+        (name: "этаж 3", material: "тёмный камень", at: (0.0, 4.0, 0.6), shape: Box(size: (3.6, 0.15, 2.4))),
+        (name: "крыша", material: "крыша", at: (0.0, 6.9, 0.0), shape: Cone(height: 1.8, bottom: 2.7)),
+        (name: "огонёк", material: "огонёк", at: (0.0, 6.2, 0.0), shape: Sphere(radius: 0.12)),
+
+        // Лестница снаружи: ступени по 0,2 м вдоль восточной стены, к окну второго этажа.
+        (name: "ступени", material: "тёмный камень", at: (2.75, 0.1, 2.2), shape: Repeat(
+            count: 9, step: (0.0, 0.2, -0.45),
+            shape: Box(size: (0.9, 0.2, 0.45)),
+        )),
+        (name: "площадка", material: "тёмный камень", at: (2.75, 1.7, -1.0), shape: Box(size: (0.9, 0.2, 2.2))),
+
+        // Уступы (Жн.24): иди к уступу — герой дотягивается до края и влезает (до 1,6 м).
+        (name: "уступ 1", material: "камень", at: (-3.0, 0.35, 2.0), shape: Box(size: (1.2, 0.7, 1.2), round: 0.03)),
+        (name: "уступ 2", material: "камень", at: (-3.6, 0.8, 0.6), shape: Box(size: (1.0, 1.6, 1.0), round: 0.03)),
+        (name: "уступ 3", material: "камень", at: (-3.9, 1.3, -1.0), shape: Box(size: (1.0, 2.6, 1.4), round: 0.03)),
+
+        // Вышка с лестницей (Жн.24): у предмета с меткой «лестница» «вперёд» ведёт вверх.
+        (name: "вышка", material: "дерево", at: (5.0, 1.25, -1.0), shape: Box(size: (1.6, 2.5, 1.6), round: 0.02)),
+        (name: "лестница", material: "тёмный камень", tags: ["лестница"], at: (5.0, 1.25, 0.0), shape: Box(size: (0.7, 2.5, 0.16))),
+        (name: "флажок", material: "крыша", at: (5.0, 3.2, -1.0), shape: Union(shapes: [
+            Paint(material: 3, shape: Cylinder(height: 1.4, radius: 0.04)),
+            Move(at: (0.3, 0.45, 0.0), shape: Box(size: (0.6, 0.35, 0.03))),
+        ])),
+
+        // Подъёмник (Жн.24): встань на жёлтую плиту — площадка начнёт ездить вверх-вниз
+        // и повезёт того, кто на ней стоит.
+        (name: "плита", material: "огонёк", at: (0.4, 0.02, 6.5), shape: Box(size: (0.7, 0.04, 0.7)),
+            button: (mode: Plate), wires: [(on: Pressed, to: "подъёмник", do: Open)]),
+        (name: "подъёмник", material: "тёмный камень", at: (-1.2, 0.15, 6.5), shape: Box(size: (1.4, 0.3, 1.4), round: 0.02),
+            door: (by: (0.0, 1.8, 0.0), time: 3.0),
+            wires: [(on: Opened, to: "подъёмник", do: Close, after: 1.5), (on: Closed, to: "подъёмник", do: Open, after: 1.5)]),
+
+        // Лес вокруг.
+        (name: "ель 1", material: "дерево", at: (-6.0, 0.0, 6.0), shape: Union(shapes: [
+            Move(at: (0.0, 0.8, 0.0), shape: Cylinder(height: 1.6, radius: 0.18)),
+            Paint(material: 4, shape: Move(at: (0.0, 2.6, 0.0), shape: Cone(height: 3.2, bottom: 1.3))),
+        ])),
+        (name: "ель 2", material: "дерево", at: (6.5, 0.0, 4.0), shape: Union(shapes: [
+            Move(at: (0.0, 0.8, 0.0), shape: Cylinder(height: 1.6, radius: 0.2)),
+            Paint(material: 4, shape: Move(at: (0.0, 2.8, 0.0), shape: Cone(height: 3.6, bottom: 1.5))),
+        ])),
+        (name: "ель 3", material: "дерево", at: (-5.0, 0.0, -5.0), shape: Union(shapes: [
+            Move(at: (0.0, 0.8, 0.0), shape: Cylinder(height: 1.6, radius: 0.2)),
+            Paint(material: 4, shape: Move(at: (0.0, 2.8, 0.0), shape: Cone(height: 3.6, bottom: 1.5))),
+        ])),
+        (name: "ель 4", material: "дерево", at: (5.0, 0.0, -5.5), shape: Union(shapes: [
+            Move(at: (0.0, 0.8, 0.0), shape: Cylinder(height: 1.6, radius: 0.18)),
+            Paint(material: 4, shape: Move(at: (0.0, 2.6, 0.0), shape: Cone(height: 3.2, bottom: 1.3))),
+        ])),
+        (name: "ящик", material: "дерево", at: (1.6, 0.3, 5.5), shape: Box(size: (0.6, 0.6, 0.6), round: 0.02)),
+
+        // Тело героя: едет за ним, лицом по ходу (+Z — вперёд).
+        (name: "герой", material: "рубаха", shape: Union(shapes: [
+            Move(at: (0.0, 0.85, 0.0), shape: Capsule(height: 0.7, radius: 0.24)),
+            Paint(material: 7, shape: Move(at: (0.0, 1.5, 0.0), shape: Sphere(radius: 0.19))),
+            Paint(material: 7, shape: Move(at: (0.0, 1.52, 0.17), shape: Sphere(radius: 0.05))),
+            Paint(material: 3, shape: Move(at: (0.12, 0.3, 0.0), shape: Capsule(height: 0.35, radius: 0.08))),
+            Paint(material: 3, shape: Move(at: (-0.12, 0.3, 0.0), shape: Capsule(height: 0.35, radius: 0.08))),
+        ])),
+    ],
+)
