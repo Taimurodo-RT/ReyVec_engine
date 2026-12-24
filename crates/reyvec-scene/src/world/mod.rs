@@ -63,8 +63,10 @@ pub(crate) mod signals;
 mod spawn;
 mod speak;
 mod sprites;
+mod steer;
 pub use sprites::HeroSprite;
 use sprites::{Images, sprite_frames};
+mod walking;
 mod water;
 
 use crate::{
@@ -304,6 +306,7 @@ impl SceneWorld {
             beam: None,
             mirror: None,
             lens: None,
+            steer: None,
             spring: None,
             parallax: None,
             crumble: None,
@@ -329,6 +332,8 @@ impl SceneWorld {
         let entities = spawner.entities;
         let lights_asked = spawner.scripted;
         world.insert_resource(WaterRes::new(&file.water)?);
+        world.insert_resource(walking::WalkRes::of(file));
+        world.insert_resource(walking::ClickUse::default());
         // Контуры фигур для света на процессоре (Жн.18): нужны датчикам света и скриптам.
         let sensors = world
             .query::<&lit::LightSensor>()
@@ -388,6 +393,7 @@ impl SceneWorld {
                     details::barriers,
                     blocks::blocks,
                     blocks::turns,
+                    steer::steer,
                     signals::left_station,
                 )
                     .chain(),

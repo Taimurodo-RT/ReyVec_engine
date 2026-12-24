@@ -18,6 +18,13 @@ pub(super) fn switch_hero(players: &mut Query<(Entity, &mut Player, &mut Placeme
 }
 
 /// Персонаж игрока и манекены: шаги контроллера за время с прошлого шага логики, удар
+/// «Место» с местом в мире: для щелчка по нему (Жн.14).
+type SpotItem = (
+    Entity,
+    &'static super::signals::Spot,
+    &'static GlobalPlacement,
+);
+
 /// и попадания (6.5). Во время стоп-кадра тела стоят, а свечение и тряска идут.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn play(
@@ -34,6 +41,11 @@ pub(super) fn play(
     scripts: Res<ScriptRes>,
     mut zones: Query<(&mut Zone, &GlobalPlacement)>,
     water: Res<super::water::WaterRes>,
+    (walk, mut click_use, spots): (
+        Res<super::walking::WalkRes>,
+        ResMut<super::walking::ClickUse>,
+        Query<SpotItem>,
+    ),
 ) {
     phys.dt = 0.0;
     phys.presses.clear();
@@ -148,6 +160,31 @@ pub(super) fn play(
         let mut landing = 0.0f64;
         // Ввод — только управляемому (9.13б); остальные стоят.
         let mine = p.controlled;
+        let view = p.view;
+        // Герой по щелчку (Жн.14): щелчок — путь, клавиши движения путь сбрасывают.
+        if mine && view == crate::HeroView::Click {
+            if presses.attack
+                && let Some(at) = input.aim()
+            {
+                let spot = spots
+                    .iter()
+                    .filter(|(_, s, g)| !g.hidden && s.ready())
+                    .find(|(_, s, g)| {
+                        let b = super::props::area_in(g, s.center, s.half);
+                        (b.min[0]..=b.max[0]).contains(&at[0])
+                            && (b.min[1]..=b.max[1]).contains(&at[1])
+                    })
+                    .map(|(e, s, g)| {
+                        let c = g.affine * reyvec_vector::Point::new(s.center[0], s.center[1]);
+                        (e, [c.x, c.y])
+                    });
+                super::walking::click(p, at, walk.area.as_deref(), spot);
+            }
+            if input.x().abs() > 0.1 || input.held(Action::Up) || input.held(Action::Down) {
+                p.path.clear();
+                p.goal_spot = None;
+            }
+        }
         for i in 0..steps {
             // Нажатие — только на первом из нескольких шагов.
             let first = i == 0 && mine;
@@ -173,7 +210,24 @@ pub(super) fn play(
             let swim = water
                 .sample(feet_in)
                 .filter(|s| p.body.deep_in(&tuning, f64::from(s.surface)));
-            let ev = match swim {
+            let ev = match swim.filter(|_| view == crate::HeroView::Side) {
+                _ if view != crate::HeroView::Side => {
+                    // Сверху и по щелчку (Жн.14): без тяжести.
+                    let (dir, arrived) = match view {
+                        _ if !mine => ([0.0, 0.0], false),
+                        crate::HeroView::Click => super::walking::click_dir(p),
+                        _ => {
+                            let y = f64::from(u8::from(input.held(Action::Up)))
+                                - f64::from(u8::from(input.held(Action::Down)));
+                            let x = if p.path.is_empty() { input.x() } else { 0.0 };
+                            ([x, y], false)
+                        }
+                    };
+                    if arrived {
+                        click_use.0 = true;
+                    }
+                    p.body.walk(&tuning, dir, first && presses.dash, here, sdt)
+                }
                 Some(s) => {
                     let swim = reyvec_game::Swim {
                         surface: f64::from(s.surface),
@@ -218,8 +272,9 @@ pub(super) fn play(
                 p.body.facing = (at[0] - p.body.pos[0]).signum();
             }
             let swings = p.fighter.swings;
-            p.fighter
-                .step(&p.attack, first && presses.attack, can, p.body.facing, sdt);
+            // По щелчку щелчок — это ходьба, а не удар.
+            let attack = first && presses.attack && view != crate::HeroView::Click;
+            p.fighter.step(&p.attack, attack, can, p.body.facing, sdt);
             if p.fighter.swings > swings {
                 let at = [p.body.pos[0] as f32, p.body.pos[1] as f32];
                 let dir = p.body.facing as f32;
@@ -332,6 +387,12 @@ pub(super) fn play(
             );
         }
         place.at = p.body.pos;
+        if view == crate::HeroView::Click
+            && let Some(s) = walk.scale_at(p.body.pos[1])
+        {
+            place.scale = s;
+            place.depth = super::walking::depth_at(p.body.pos[1]);
+        }
         place.flip = p.body.facing < 0.0;
         // Неуязвимый мигает.
         let inv = p.health.invulnerable;

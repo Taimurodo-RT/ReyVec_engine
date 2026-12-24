@@ -498,6 +498,17 @@ impl Spawner<'_> {
                 bend: l.bend.to_radians(),
             });
         }
+        if let Some(s) = &n.steer {
+            self.world.entity_mut(me).insert((
+                super::steer::Steer {
+                    speed: s.speed.max(0.0),
+                    act: s.act.clone(),
+                    next: 0,
+                    angle: 0.0,
+                },
+                Dynamic,
+            ));
+        }
         if let Some(c) = n.checkpoint {
             self.world.entity_mut(me).insert(Checkpoint {
                 half: [c.size.0 * 0.5, c.size.1 * 0.5],
@@ -598,6 +609,9 @@ impl Spawner<'_> {
                     controlled,
                     keys: 0,
                     locked: p.locked.clone(),
+                    view: p.view,
+                    path: Vec::new(),
+                    goal_spot: None,
                 },
                 Dynamic,
             ));

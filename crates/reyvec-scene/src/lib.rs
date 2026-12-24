@@ -157,6 +157,11 @@ pub struct SceneFile {
     /// карты, y вверх. Уровни с `map` — комнаты карты, выходы между ними — связи.
     #[serde(default)]
     pub map: Option<MapDesc>,
+    /// Где ходить герою по щелчку и тем, кто ходит сам (Жн.12): многоугольник `area`
+    /// (точки по кругу) без дыр `holes`. Путь идёт по углам на `margin` от краёв.
+    /// `near` и `far` — `(y, размер)`: ближе к низу кадра герой крупнее (Жн.14).
+    #[serde(default)]
+    pub walk: Option<WalkDesc>,
     /// Уровень-задачка (Жн.11): счёт ходов, отмена хода, звёзды за `par` ходов.
     #[serde(default)]
     pub puzzle: Option<PuzzleDesc>,
@@ -570,6 +575,12 @@ pub struct NodeDesc {
     /// неё и поворачивается на `bend` градусов (больше 0 — против часовой).
     #[serde(default)]
     pub lens: Option<LensDesc>,
+    /// Ходит сам (Жн.13): `steer: (speed: 0.9, act: Follow(to: "герой", near: 0.4))`.
+    /// Действия — `Goto`, `Follow`, `Keep`, `Circle`, `Patrol`, `Flee` ([`SteerAct`]).
+    /// Если у сцены есть `walk`, ходит по нему в обход препятствий (Жн.12), иначе
+    /// напрямую. Цель `"герой"` — управляемый герой, иначе предмет с таким именем.
+    #[serde(default)]
+    pub steer: Option<SteerDesc>,
     /// Ручки (Ил.9б): значения настроек поведений по имени, `knobs: {"delay": 0.3}`.
     /// Ручка ставится в каждое поведение предмета, которое объявило настройку с этим
     /// именем в `params { }`, поверх `params` поведения. У детали — значения для всех её
@@ -652,6 +663,36 @@ impl BeamDesc {
     pub(crate) fn light(&self) -> [f32; 3] {
         light_color(self.color, self.power)
     }
+}
+
+/// Кто ходит сам (Жн.13): скорость и что делает.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SteerDesc {
+    #[serde(default = "steer_speed")]
+    pub speed: f64,
+    pub act: SteerAct,
+}
+
+fn steer_speed() -> f64 {
+    0.8
+}
+
+/// Что делает тот, кто ходит сам (Жн.13).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub enum SteerAct {
+    /// Идти к точке и стоять там.
+    Goto { at: P },
+    /// Идти за целью, пока до неё дальше `near`.
+    Follow { to: String, near: f64 },
+    /// Держать дистанцию: ближе `near` — отходить, дальше `far` — догонять.
+    Keep { to: String, near: f64, far: f64 },
+    /// Ходить вокруг цели по кругу радиуса `r`.
+    Circle { to: String, r: f64 },
+    /// Обходить точки по кругу.
+    Patrol { points: Vec<P> },
+    /// Убегать от цели, пока она ближе `far`.
+    Flee { to: String, far: f64 },
 }
 
 /// Зеркало (Жн.19): длина отрезка.
@@ -1472,6 +1513,67 @@ pub fn puzzle_stars_key(id: &str) -> String {
     format!("puzzle.{id}.stars")
 }
 
+/// Где ходить (Жн.12) и как герой меняет размер с глубиной (Жн.14).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct WalkDesc {
+    pub area: Vec<P>,
+    pub holes: Vec<Vec<P>>,
+    pub margin: f64,
+    pub near: Option<P>,
+    pub far: Option<P>,
+}
+
+impl Default for WalkDesc {
+    fn default() -> Self {
+        Self {
+            area: Vec::new(),
+            holes: Vec::new(),
+            margin: 0.06,
+            near: None,
+            far: None,
+        }
+    }
+}
+
+impl WalkDesc {
+    /// Область для поиска пути.
+    pub(crate) fn area(&self) -> reyvec_game::walk::WalkArea {
+        let pts = |v: &[P]| v.iter().map(|p| [p.0, p.1]).collect::<Vec<_>>();
+        reyvec_game::walk::WalkArea::new(
+            pts(&self.area),
+            self.holes.iter().map(|h| pts(h)).collect(),
+            self.margin,
+        )
+    }
+
+    /// Размер героя на высоте `y`: от `far` к `near` по прямой, за краями — как у края.
+    pub fn scale_at(&self, y: f64) -> f64 {
+        match (self.near, self.far) {
+            (Some(n), Some(f)) if (f.0 - n.0).abs() > 1e-9 => {
+                let k = ((y - n.0) / (f.0 - n.0)).clamp(0.0, 1.0);
+                n.1 + (f.1 - n.1) * k
+            }
+            (Some(n), _) => n.1,
+            (_, Some(f)) => f.1,
+            _ => 1.0,
+        }
+    }
+}
+
+/// Как герой ходит (Жн.14).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+pub enum HeroView {
+    /// Платформер: сбоку, с тяжестью и прыжком.
+    #[default]
+    Side,
+    /// Вид сверху: восемь сторон без тяжести, рывок.
+    Top,
+    /// По щелчку: идёт к точке щелчка по пути вокруг препятствий (`walk` сцены);
+    /// щелчок по «Месту» — дойти и сделать его действие.
+    Click,
+}
+
 /// Место комнаты на карте мира (Жн.8).
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -1603,6 +1705,8 @@ pub struct PlayerDesc {
     /// Закрытые умения (Жн.3): `["dash", "double_jump"]` — их нет, пока в памяти игры
     /// не появится `ability.<имя>` ([`abilities`]).
     pub locked: Vec<String>,
+    /// Как ходит (Жн.14): `Side` (платформер), `Top` (сверху), `Click` (по щелчку).
+    pub view: HeroView,
 }
 
 impl Default for PlayerDesc {
@@ -1631,6 +1735,7 @@ impl Default for PlayerDesc {
             anim: None,
             sprite: None,
             locked: Vec::new(),
+            view: HeroView::Side,
         }
     }
 }
@@ -1778,6 +1883,7 @@ impl NodeDesc {
             beam: None,
             mirror: None,
             lens: None,
+            steer: None,
             spring: None,
             parallax: None,
             crumble: None,

@@ -4918,6 +4918,61 @@ fn block_moves_by_cells_falls_and_presses_a_plate() {
 /// Жн.7, витрина «Мастерская задачек 1»: первый ящик — в яму на плиту (ворота
 /// открылись), рычаг роняет второй ящик, его — к уступу, с него — наверх к выходу.
 /// Без ящика на уступ не запрыгнуть.
+/// Жн.12, Жн.14: «Тропа по щелчку». Щелчок за столом — герой обходит стол по пути и
+/// доходит; дальше от зрителя он меньше. Щелчок по сундуку — подходит и открывает сам.
+#[test]
+fn showcase_click_hero_walks_around_the_table_and_opens_the_chest() {
+    use reyvec_game::{Action, InputFrame};
+    let dir = std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../games/demo/scenes/vitrina"
+    ));
+    let text = std::fs::read_to_string(dir.join("tropa-1.rscene")).unwrap();
+    let file = SceneFile::parse_in(&text, Some(dir)).unwrap();
+    let mut w = SceneWorld::new(&file, &mut library(), &mut ShapeCache::new()).unwrap();
+    let click = |w: &mut SceneWorld, t: usize, at: [f64; 2]| {
+        w.set_input(InputFrame::new(&[], &[Action::Attack]).with_aim(at, &[]));
+        let t = steps(w, t, 1);
+        w.set_input(InputFrame::new(&[], &[]));
+        t
+    };
+    let mut t = steps(&mut w, 0, 10);
+    let start = w.player_body().unwrap().pos;
+    // За столом (стол — дыра в полу от −0,55 до 0,15 по x, от −0,62 до −0,46 по y).
+    t = click(&mut w, t, [-0.2, -0.35]);
+    let mut crossed = false;
+    for _ in 0..400 {
+        t = steps(&mut w, t, 1);
+        let p = w.player_body().unwrap().pos;
+        // Сквозь стол не шёл.
+        let in_table = p[0] > -0.5 && p[0] < 0.1 && p[1] > -0.6 && p[1] < -0.48;
+        crossed |= in_table;
+    }
+    let p = w.player_body().unwrap().pos;
+    assert!(!crossed, "прошёл сквозь стол");
+    assert!(
+        (p[0] + 0.2).abs() < 0.05 && (p[1] + 0.35).abs() < 0.05,
+        "дошёл: {p:?} (от {start:?})"
+    );
+    let hero = w.find("герой").unwrap();
+    let scale = w.world_mut().get::<crate::Placement>(hero).unwrap().scale;
+    assert!(scale < 1.0, "в глубине меньше: {scale}");
+    // Кот пришёл за героем (Жн.13) и стоит рядом.
+    let cat = w.find("кот").unwrap();
+    let c = w.world_mut().get::<crate::Placement>(cat).unwrap().at;
+    let d = (c[0] - p[0]).hypot(c[1] - p[1]);
+    assert!(d < 0.4, "кот рядом: {c:?} и {p:?}");
+    // Щелчок по сундуку: подошёл и открыл (сказал, что внутри).
+    t = click(&mut w, t, [-1.0, -0.38]);
+    steps(&mut w, t, 400);
+    let chest = w.find("сундук").unwrap();
+    let spot = w
+        .world_mut()
+        .get::<crate::world::signals::Spot>(chest)
+        .unwrap();
+    assert!(spot.said.contains("карта"), "{:?}", spot.said);
+}
+
 /// Жн.19: луч и зеркала витрины. Зеркало ребром — луч не доходит, ворота закрыты; три
 /// поворота «Местом» — луч через верхнее зеркало и линзу падает на датчик, ворота
 /// открыты; четвёртый — луч ушёл, закрыты.

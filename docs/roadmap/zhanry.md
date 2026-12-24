@@ -38,9 +38,9 @@
 
 ## Г. Движение и камера
 
-- [ ] Жн.12 Поиск пути 2D.
-- [ ] Жн.13 Поведения движения.
-- [ ] Жн.14 Новые герои 2D: сверху и по щелчку.
+- [x] Жн.12 Поиск пути 2D. `reyvec_game::walk::WalkArea`: многоугольник «где ходить» с дырами (или прямоугольник и стены листа, `from_walls`). Узлы — углы, сдвинутые на `margin` внутрь, граф видимости, A*; щелчок в стену — к ближайшей точке пола. В сцене — поле `walk: (area, holes, margin, near, far)`. Тесты `path_goes_around_a_wall_by_its_corners`, `straight_paths_and_clicks_into_walls`, `a_closed_room_has_no_path`, `an_l_shaped_floor`.
+- [x] Жн.13 Поведения движения. Деталь `steer: (speed, act)`: `Goto`, `Follow`, `Keep`, `Circle`, `Patrol`, `Flee` (`world/steer.rs`); ходит по `walk` в обход препятствий, иначе напрямую. Пока только 2D; в 3D — с Башней (Жн.23–27). Тест `acts_choose_where_to_go`, кот в «Тропе по щелчку».
+- [ ] Жн.14 Новые герои 2D: сверху и по щелчку. Сделано: `player: (view: Top)` — восемь сторон без тяжести, рывок (`Body::walk`); `view: Click` — путь к щелчку по `walk`, щелчок по «Месту» — подойти и сделать действие, размер и глубина по высоте (`walk.near`, `walk.far`). Витрина «Тропа по щелчку» (`tropa-1.rscene`), тест `showcase_click_hero_walks_around_the_table_and_opens_the_chest`, сценарий `tests/scenarios/tropa.txt`. Не сделано: прицел мышью и стиком для вида сверху (с Ареной, Жн.15), курсор над «Местом».
 - [ ] Жн.15 Система камер.
 
 ## Д. Бой

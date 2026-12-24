@@ -1008,7 +1008,7 @@ pub(crate) struct Spot {
     /// Поворот предмета при действии, градусов (Жн.7).
     pub(crate) turn: f64,
     /// Текст, видный после последнего действия (`look`, `say` или `wrong`).
-    pub(super) said: String,
+    pub(crate) said: String,
     /// Где герой должен стоять: прямоугольник касания предмета.
     pub(super) center: [f64; 2],
     pub(super) half: [f64; 2],
@@ -1153,7 +1153,7 @@ impl Spot {
     }
 
     /// Можно ли действовать сейчас.
-    fn ready(&self) -> bool {
+    pub(super) fn ready(&self) -> bool {
         !(self.once && self.used)
     }
 }
@@ -1167,7 +1167,9 @@ fn use_spots(world: &mut World) -> bool {
             s.take_now = false;
         }
     }
-    if !world.resource::<GameInput>().0.pressed(Action::Grab) {
+    // Герой по щелчку дошёл до «Места» (Жн.14) — как нажатая клавиша «взять».
+    let clicked = std::mem::take(&mut world.resource_mut::<super::walking::ClickUse>().0);
+    if !clicked && !world.resource::<GameInput>().0.pressed(Action::Grab) {
         return false;
     }
     let mut heroes = world.query::<&Player>();

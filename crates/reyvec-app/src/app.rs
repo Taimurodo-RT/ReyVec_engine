@@ -2860,6 +2860,15 @@ impl App {
         let mut seen = Seen::default();
         if let Some(r) = self.renderer.as_ref() {
             seen.gpu_ms = r.gpu_timings().map(|t| t.total_ms);
+            if let Some(w) = &self.window {
+                let size = w.inner_size();
+                let c = r.camera();
+                seen.camera = Some((
+                    [c.center.x, c.center.y],
+                    c.zoom,
+                    [f64::from(size.width), f64::from(size.height)],
+                ));
+            }
             seen.hero = r.file_player().map(|p| Hero {
                 at: p.at,
                 hp: p.hp,
