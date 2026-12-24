@@ -88,6 +88,8 @@ pub(crate) struct Fly {
     pub looking: bool,
     look: [f32; 2],
     pub speed: f32,
+    /// Во сколько раз камера за плечом героя дальше записанной в сцене (Жн.23).
+    pub zoom: f32,
 }
 
 impl Default for Fly {
@@ -97,6 +99,7 @@ impl Default for Fly {
             looking: false,
             look: [0.0; 2],
             speed: SPEED,
+            zoom: 1.0,
         }
     }
 }
@@ -130,6 +133,8 @@ impl Fly {
     /// Колесо: `steps` щелчков (плюс — быстрее).
     pub(crate) fn wheel(&mut self, steps: f64) {
         self.speed = (self.speed * SPEED_STEP.powf(steps as f32)).clamp(SPEED_MIN, SPEED_MAX);
+        // Камера за плечом героя (Жн.23): колесо вперёд — ближе.
+        self.zoom = (self.zoom * SPEED_STEP.powf(-steps as f32)).clamp(0.05, 20.0);
     }
 
     /// Всё отпущено (окно потеряло фокус или сцена сменилась).

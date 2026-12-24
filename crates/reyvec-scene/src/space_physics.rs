@@ -60,6 +60,15 @@ pub struct SpacePhysics {
     changes: u64,
     /// Человечек, если ходим (9.17).
     walker: Option<WalkerId>,
+    /// Предмет-тело героя от третьего лица (Жн.23): едет за человечком, в мире
+    /// столкновений его нет.
+    hero_body: Option<usize>,
+    /// Куда герой смотрит (по последнему движению), радианы вокруг Y.
+    heading: f32,
+    /// Рост и умения человечка: у героя от третьего лица он лазает (Жн.24).
+    walker_size: WalkerSize,
+    /// Лестницы (Жн.24): коробки предметов с меткой «лестница», низ и верх.
+    ladders: Vec<(Vec3, Vec3)>,
     /// Кнопки и двери (9.17б).
     parts: Vec<Part>,
     /// Провода: от детали, на сигнал, к детали или скрипту, что сделать, через сколько
@@ -193,6 +202,27 @@ impl SpacePhysics {
             settled: Vec::new(),
             changes: 0,
             walker: None,
+            hero_body: scene
+                .hero
+                .as_ref()
+                .and_then(|h| scene.objects().iter().position(|o| o.name == h.body)),
+            heading: 0.0,
+            walker_size: WalkerSize {
+                ledge: scene.hero.as_ref().map_or(0.0, |h| h.climb.max(0.0)),
+                ..WalkerSize::default()
+            },
+            ladders: scene
+                .objects()
+                .iter()
+                .filter(|o| o.tags.iter().any(|t| t == "лестница"))
+                .filter_map(|o| match o.shape {
+                    Shape3::Box { size, .. } => {
+                        let half = Vec3::from(size) * 0.5;
+                        Some((Vec3::from(o.at) - half, Vec3::from(o.at) + half))
+                    }
+                    _ => None,
+                })
+                .collect(),
             parts: Vec::new(),
             wires: Vec::new(),
             pending: Vec::new(),
@@ -225,6 +255,10 @@ impl SpacePhysics {
             let here = |e: String| format!("{}: {e}", label(o, i));
             let at = Vec3::from(o.at);
             let rot = quat(o.turn);
+            if out.hero_body == Some(i) {
+                // Тело героя (Жн.23) едет за человечком: в мире столкновений его нет.
+                continue;
+            }
             if let Some(b) = o.body {
                 let (shape, local_at, local_rot) = body_shape(&o.shape).map_err(here)?;
                 let d = Body3D {
@@ -517,7 +551,7 @@ impl SpacePhysics {
     pub fn start_walk(&mut self, eye: [f32; 3]) {
         self.stop_walk();
         let feet = [eye[0], eye[1] - EYE_HEIGHT, eye[2]];
-        self.walker = Some(self.world.add_walker(feet, WalkerSize::default()));
+        self.walker = Some(self.world.add_walker(feet, self.walker_size));
     }
 
     /// Убрать человечка.
@@ -535,8 +569,32 @@ impl SpacePhysics {
     /// Куда идти (м/с вдоль земли) и прыгнуть ли.
     pub fn walk(&mut self, wish: [f32; 3], jump: bool) {
         if let Some(id) = self.walker {
+            // У лестницы (Жн.24): ноги ниже её верха, капсула касается коробки.
+            let on_ladder = self.world.walker_feet(id).is_some_and(|(feet, _)| {
+                let r = self.walker_size.radius + 0.15;
+                self.ladders.iter().any(|(lo, hi)| {
+                    feet[0] > lo.x - r
+                        && feet[0] < hi.x + r
+                        && feet[2] > lo.z - r
+                        && feet[2] < hi.z + r
+                        && feet[1] > lo.y - 0.3
+                        && feet[1] < hi.y - 0.05
+                })
+            });
+            self.world.set_walker_ladder(id, on_ladder);
             self.world.walk(id, wish, jump);
+            if wish[0].hypot(wish[2]) > 0.1 {
+                self.heading = wish[0].atan2(wish[2]);
+            }
         }
+    }
+
+    /// Камера за плечом героя (Жн.23): сколько метров свободно от `from` по `dir` (не
+    /// дальше `max`) — луч от головы к камере отодвигает её от стен.
+    pub fn boom(&self, from: [f32; 3], dir: [f32; 3], max: f32) -> f32 {
+        self.world
+            .ray_hit(from, dir, max)
+            .map_or(max, |(_, d, _)| d.min(max))
     }
 
     /// Где глаза человечка и стоит ли он на земле.
@@ -848,7 +906,20 @@ impl SpacePhysics {
                 })
             }))
             .chain(self.scripts.iter().flat_map(|s| s.places()))
+            .chain(self.hero_place())
             .collect()
+    }
+
+    /// Тело героя (Жн.23) там, где ноги человечка, лицом туда, куда он шёл.
+    fn hero_place(&self) -> Option<ObjectPlace> {
+        let object = self.hero_body?;
+        let (feet, _) = self.world.walker_feet(self.walker?)?;
+        Some(ObjectPlace {
+            object,
+            at: feet,
+            turn: [0.0, self.heading.to_degrees(), 0.0],
+            still: false,
+        })
     }
 
     /// Взрыв в `at`: тела ближе `radius` метров разлетаются. Возвращает, сколько задело.

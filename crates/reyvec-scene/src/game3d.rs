@@ -11,6 +11,22 @@ use reyvec_terrain::TerrainEdit;
 use crate::space_logic::SpaceLogic;
 use crate::space_physics::{Event3, SpaceDebug, SpacePhysics, SpacePhysicsStats};
 
+/// Камера за плечом не подходит к стене ближе этого, м.
+const BOOM_PAD: f32 = 0.25;
+/// И к голове героя ближе этого, м (иначе она в нём).
+const BOOM_MIN: f32 = 0.4;
+
+/// Камера за плечом героя (Жн.23): от головы `head` назад по взгляду `forward` на
+/// `want` метров; `free` — сколько метров назад свободно (луч к стене): камера встаёт
+/// перед стеной, а не за ней.
+pub fn shoulder_eye(head: [f32; 3], forward: [f32; 3], want: f32, free: Option<f32>) -> [f32; 3] {
+    let f = glam::Vec3::from(forward).normalize_or(glam::Vec3::NEG_Z);
+    let d = free
+        .map_or(want, |free| (free - BOOM_PAD).min(want))
+        .max(BOOM_MIN.min(want));
+    (glam::Vec3::from(head) - f * d).to_array()
+}
+
 /// Игра сцены «3D»: поток физики и логики, если в сцене есть тела (или человечек
 /// попросил мир столкновений), и ошибка последнего файла.
 #[derive(Default)]
@@ -21,6 +37,8 @@ pub struct Game3d {
     mail: Option<crate::bridge::Mailbox>,
     /// Лист стоит в объёме (С.3): физике уходит связь, и строится она даже без тел.
     sheet: Option<crate::SheetLink>,
+    /// Герой от третьего лица последней принятой сцены (Жн.23).
+    hero: Option<reyvec_space::Hero3Entry>,
 }
 
 impl Game3d {
@@ -54,7 +72,7 @@ impl Game3d {
     /// Новая сцена из файла: физика заново, предметы с телом снова на местах из файла.
     /// Ошибка — старая игра остаётся, текст ошибки в [`Self::error`]; вернёт `false`.
     pub fn accept(&mut self, space: &SpaceScene) -> bool {
-        let built = if self.sheet.is_some() {
+        let built = if self.sheet.is_some() || space.hero.is_some() {
             SpacePhysics::build(space).map(Some)
         } else {
             SpacePhysics::new(space)
@@ -78,8 +96,13 @@ impl Game3d {
         if let Some(p) = &mut physics {
             p.set_mailbox(self.mail.clone());
             p.set_sheet(self.sheet.clone());
+            // Герой от третьего лица (Жн.23): сцена открывается сразу ходьбой.
+            if let Some(h) = &space.hero {
+                p.start_walk([h.at[0], h.at[1] + crate::space_physics::EYE_HEIGHT, h.at[2]]);
+            }
         }
         self.logic = physics.map(SpaceLogic::start);
+        self.hero = space.hero.clone();
         self.error = None;
         true
     }
@@ -176,6 +199,17 @@ impl Game3d {
         }
     }
 
+    /// Герой от третьего лица сцены (Жн.23), если он в ней есть.
+    pub fn hero(&self) -> Option<&reyvec_space::Hero3Entry> {
+        self.hero.as_ref()
+    }
+
+    /// Свободные метры от головы героя по `dir` (камера за плечом, Жн.23); `lift` —
+    /// насколько голова выше глаз человечка.
+    pub fn boom(&self, dir: [f32; 3], max: f32, lift: f32) -> Option<f32> {
+        self.logic.as_ref()?.boom(dir, max, lift)
+    }
+
     /// Где глаза человечка на время `time`; `None` — не ходим.
     pub fn walker_eye(&self, time: f32) -> Option<[f32; 3]> {
         self.logic.as_ref()?.walker_eye(f64::from(time))
@@ -251,6 +285,58 @@ mod tests {
                 ])"#
         );
         SpaceScene::parse(&text).expect("сцена")
+    }
+
+    /// Жн.23: сцена с героем открывается ходьбой; тело героя едет за ним и смотрит,
+    /// куда он идёт; луч камеры за плечом упирается в стену.
+    #[test]
+    fn hero_scene_walks_at_once_and_the_camera_stays_before_walls() {
+        let space = SpaceScene::parse(
+            r#"(format: "reyvec-space", version: 1,
+                materials: [(name: "м", color: (0.5, 0.5, 0.5))],
+                hero: (at: (0.0, 0.0, 0.0), body: "кукла", distance: 4.0),
+                objects: [
+                    (name: "пол", material: "м", shape: Plane(normal: (0.0, 1.0, 0.0), offset: 0.0)),
+                    (name: "стена", material: "м", at: (0.0, 1.0, -2.0), shape: Box(size: (6.0, 4.0, 0.2))),
+                    (name: "кукла", material: "м", shape: Box(size: (0.2, 0.8, 0.2))),
+                ])"#,
+        )
+        .expect("сцена");
+        let mut game = Game3d::new();
+        assert!(game.accept(&space));
+        assert!(game.walking(), "сцена с героем — сразу ходьба");
+        assert_eq!(game.hero().map(|h| h.distance), Some(4.0));
+        // Идём к +X: тело героя едет за ним и поворачивается на 90°.
+        let mut place = None;
+        let mut free = None;
+        for i in 1..=40 {
+            game.walk([2.0, 0.0, 0.0], false);
+            std::thread::sleep(std::time::Duration::from_millis(4));
+            let t = i as f32 / 60.0;
+            if let Some(m) = game.frame(t) {
+                place = m.places.into_iter().find(|p| p.object == 2);
+            }
+            free = game.boom([0.0, 0.0, -1.0], 4.0, -0.1);
+        }
+        let place = place.expect("тело героя в кадре");
+        assert!(place.at[0] > 0.5, "тело героя ушло вслед: {:?}", place.at);
+        assert!(
+            (place.turn[1] - 90.0).abs() < 1.0,
+            "лицом по ходу: {:?}",
+            place.turn
+        );
+        // Стена в 1.9 м за спиной: камера встаёт перед ней.
+        let free = free.expect("луч камеры");
+        assert!(free < 2.0, "свободно {free} м");
+        let eye = shoulder_eye([0.0, 1.5, 0.0], [0.0, 0.0, 1.0], 4.0, Some(free));
+        assert!(
+            eye[2] > -1.9 && eye[2] < -1.0,
+            "камера перед стеной: {eye:?}"
+        );
+        assert_eq!(
+            shoulder_eye([0.0; 3], [0.0, 0.0, 1.0], 4.0, None),
+            [0.0, 0.0, -4.0]
+        );
     }
 
     const BOX: &str = r#"(name: "ящик", material: "м", at: (0.0, 2.0, 0.0), shape: Box(size: (0.5, 0.5, 0.5)), body: (density: 200.0))"#;

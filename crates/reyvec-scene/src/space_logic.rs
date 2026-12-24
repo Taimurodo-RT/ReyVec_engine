@@ -76,6 +76,10 @@ struct Shared {
     /// Отладочный показ (9.19): откуда смотреть и как далеко; `None` — выключен.
     debug_from: Mutex<Option<([f32; 3], f32)>>,
     debug: Mutex<Option<SpaceDebug>>,
+    /// Камера за плечом (Жн.23): куда от глаз человечка смотреть лучом, как далеко и
+    /// на сколько метров поднять начало луча от глаз; ответ — свободные метры.
+    boom_ask: Mutex<Option<([f32; 3], f32, f32)>>,
+    boom: Mutex<Option<f32>>,
     steps: AtomicU64,
     /// Последние часы, которые поток уже взял в расчёт (биты `f64`; `NaN` — ещё ни одних).
     seen: AtomicU64,
@@ -103,6 +107,8 @@ impl SpaceLogic {
             terrain_edits: Mutex::new(Vec::new()),
             debug_from: Mutex::new(None),
             debug: Mutex::new(None),
+            boom_ask: Mutex::new(None),
+            boom: Mutex::new(None),
             steps: AtomicU64::new(0),
             seen: AtomicU64::new(f64::NAN.to_bits()),
         });
@@ -177,6 +183,14 @@ impl SpaceLogic {
     /// Ходит ли человечек.
     pub fn walking(&self) -> bool {
         self.shared.walking.load(Ordering::Acquire)
+    }
+
+    /// Камера за плечом (Жн.23): после каждого шага поток пускает луч от глаз
+    /// человечка (поднятых на `lift` м) по `dir` не дальше `max` м. Возвращает
+    /// свободные метры прошлого шага (`None`, пока поток не успел).
+    pub fn boom(&self, dir: [f32; 3], max: f32, lift: f32) -> Option<f32> {
+        *lock(&self.shared.boom_ask) = Some((dir, max, lift));
+        *lock(&self.shared.boom)
     }
 
     /// Куда идти (м/с вдоль земли) и прыгнуть ли. Прыжок держится до шага, который его взял.
@@ -410,6 +424,12 @@ fn run(mut physics: SpacePhysics, commands: &Receiver<Command>, shared: &Shared)
                 physics.advance(STEP);
                 now += step;
                 stepped = true;
+                if let Some((dir, max, lift)) = *lock(&shared.boom_ask)
+                    && let Some((eye, _)) = physics.walker_eye()
+                {
+                    let from = [eye[0], eye[1] + lift, eye[2]];
+                    *lock(&shared.boom) = Some(physics.boom(from, dir, max));
+                }
                 let snap = snapshot(&physics, now);
                 {
                     let mut snaps = lock(&shared.snaps);
