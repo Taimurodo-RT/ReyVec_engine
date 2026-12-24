@@ -468,6 +468,11 @@ pub struct NodeDesc {
     /// берётся только так, не касанием.
     #[serde(default)]
     pub spot: Option<SpotDesc>,
+    /// Ящик по клеткам (Жн.7): герой упирается в твёрдое предмета и идёт дальше — ящик
+    /// сдвигается на одну клетку, если она свободна; под ним пусто — падает по клеткам.
+    /// Решение задачки повторяется шаг в шаг. Нужно твёрдое (`solids`).
+    #[serde(default)]
+    pub block: Option<BlockDesc>,
     /// Батут (Дм.8ц): герой, вставший на твёрдое предмета сверху, взлетает на столько
     /// единиц (0,3–5), нажат прыжок или нет.
     #[serde(default)]
@@ -1336,6 +1341,34 @@ pub struct SpotDesc {
     pub uses: Vec<UseDesc>,
     /// Что сказать, когда в руке не тот предмет. Пусто — «Это здесь не пригодится».
     pub wrong: String,
+    /// Повернуть предмет (Жн.7) на столько градусов при каждом действии: рычаг, вентиль,
+    /// зеркало. Больше 0 — против часовой.
+    pub turn: f64,
+}
+
+/// Ящик по клеткам (Жн.7).
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct BlockDesc {
+    /// Клетка: на сколько сдвигается за раз. 0 — на свою ширину.
+    pub step: f64,
+    /// За сколько секунд проезжает клетку.
+    pub time: f64,
+    /// Сколько секунд надо упираться, чтобы ящик поехал.
+    pub push: f64,
+    /// Падает, если под ним пусто.
+    pub fall: bool,
+}
+
+impl Default for BlockDesc {
+    fn default() -> Self {
+        Self {
+            step: 0.0,
+            time: 0.2,
+            push: 0.15,
+            fall: true,
+        }
+    }
 }
 
 /// Сочетание «предмет + место» (Жн.6).
@@ -1583,6 +1616,7 @@ impl NodeDesc {
             item: None,
             barrier: None,
             spot: None,
+            block: None,
             spring: None,
             parallax: None,
             crumble: None,

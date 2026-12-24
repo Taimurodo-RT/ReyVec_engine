@@ -4846,3 +4846,167 @@ fn spot_uses_only_the_right_item_from_the_hand() {
     assert!(e.contains("klyuch2"), "{e}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Жн.7: ящик по клеткам — герой упирается и идёт, ящик сдвигается ровно на клетку;
+/// в стену не едет; над ямой падает по клеткам; стоя на плите, нажимает её. Рычаг
+/// места поворачивается на 90° за действие.
+#[test]
+fn block_moves_by_cells_falls_and_presses_a_plate() {
+    use reyvec_game::{Action, InputFrame};
+    let text = minimal(
+        r##"nodes: [
+    (name: "пол", solids: [(at: (-1.0, -0.9), size: (4.0, 0.2)), (at: (1.6, -1.4), size: (2.0, 0.2))]),
+    (name: "стена", solids: [(at: (2.7, -0.6), size: (0.2, 2.0))]),
+    (name: "герой", at: (-0.6, -0.7), player: (size: (0.1, 0.2)),
+        shapes: [Rect(at: (0.0, 0.0), size: (0.1, 0.2), color: "#fff")]),
+    (name: "ящик", at: (-0.25, -0.65), block: (),
+        solids: [(at: (0.0, 0.0), size: (0.3, 0.3))],
+        shapes: [Rect(at: (0.0, 0.0), size: (0.3, 0.3), color: "#a0703c")]),
+    (name: "плита", at: (2.05, -1.28), button: (size: (0.3, 0.04)),
+        wires: [(on: Pressed, to: "дверь", do: Open)]),
+    (name: "дверь", at: (-2.0, -0.5), door: (by: (0.0, 0.6)),
+        solids: [(at: (0.0, 0.0), size: (0.1, 0.6))]),
+    (name: "рычаг", at: (-1.5, -0.7), touch: (0.3, 0.3), spot: (verb: "повернуть", turn: 90),
+        shapes: [Rect(at: (0.0, 0.05), size: (0.03, 0.12), color: "#888")]),
+]"##,
+    );
+    let mut w = world(&text);
+    let at = |w: &mut SceneWorld, name: &str| {
+        let e = w.find(name).unwrap();
+        *w.world_mut().get::<crate::Placement>(e).unwrap()
+    };
+    let t = steps(&mut w, 0, 20);
+    let x0 = at(&mut w, "ящик").at[0];
+    // Короткое касание — не толчок; держим вправо — ящик едет на клетку (свою ширину).
+    w.set_input(InputFrame::new(&[Action::Right], &[]));
+    let t = steps(&mut w, t, 40);
+    w.set_input(InputFrame::new(&[], &[]));
+    let t = steps(&mut w, t, 30);
+    let x1 = at(&mut w, "ящик").at[0];
+    let moved = x1 - x0;
+    assert!(
+        ((moved / 0.3).round() * 0.3 - moved).abs() < 1e-6 && moved > 0.0,
+        "ход ровно клетками: {x0} → {x1}"
+    );
+    // Толкаем дальше: ящик доезжает до края пола и падает в яму на плиту.
+    w.set_input(InputFrame::new(&[Action::Right], &[]));
+    let t = steps(&mut w, t, 400);
+    w.set_input(InputFrame::new(&[], &[]));
+    let t = steps(&mut w, t, 60);
+    let p = at(&mut w, "ящик").at;
+    assert!(p[1] < -1.0, "ящик упал в яму: {p:?}");
+    assert!(p[0] < 2.6, "в стену не заехал: {p:?}");
+    let door = w.find("дверь").unwrap();
+    assert!(
+        w.world_mut().get::<crate::Door>(door).unwrap().want,
+        "ящик на плите открыл дверь"
+    );
+    // Рычаг: действие — поворот на 90°.
+    let hero = w.find("герой").unwrap();
+    w.world_mut()
+        .get_mut::<crate::world::Player>(hero)
+        .unwrap()
+        .body = reyvec_game::Body::new([-1.5, -0.7]);
+    let t = steps(&mut w, t, 10);
+    w.set_input(InputFrame::new(&[], &[Action::Grab]));
+    let t = steps(&mut w, t, 1);
+    w.set_input(InputFrame::new(&[], &[]));
+    steps(&mut w, t, 60);
+    assert!((at(&mut w, "рычаг").angle - 90.0).abs() < 1e-6);
+}
+
+/// Жн.7, витрина «Мастерская задачек 1»: первый ящик — в яму на плиту (ворота
+/// открылись), рычаг роняет второй ящик, его — к уступу, с него — наверх к выходу.
+/// Без ящика на уступ не запрыгнуть.
+#[test]
+fn showcase_workshop_is_solved_with_the_crates() {
+    use reyvec_game::{Action, InputFrame};
+    let dir = std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../games/demo/scenes/vitrina"
+    ));
+    let text = std::fs::read_to_string(dir.join("masterskaya-1.rscene")).unwrap();
+    let file = SceneFile::parse_in(&text, Some(dir)).unwrap();
+    let mut w = SceneWorld::new(&file, &mut library(), &mut ShapeCache::new()).unwrap();
+    let at = |w: &mut SceneWorld, name: &str| {
+        let e = w.find(name).unwrap();
+        w.world_mut().get::<crate::Placement>(e).unwrap().at
+    };
+    let hold = |w: &mut SceneWorld, t: usize, keys: &[Action], n: usize| {
+        w.set_input(InputFrame::new(keys, &[]));
+        let t = steps(w, t, n);
+        w.set_input(InputFrame::new(&[], &[]));
+        t
+    };
+    let tap = |w: &mut SceneWorld, t: usize, key: Action, held: &[Action]| {
+        w.set_input(InputFrame::new(held, &[key]));
+        let t = steps(w, t, 1);
+        w.set_input(InputFrame::new(held, &[]));
+        t
+    };
+    let open = |w: &mut SceneWorld| {
+        let e = w.find("ворота").unwrap();
+        w.world_mut().get::<crate::Door>(e).unwrap().want
+    };
+    let t = steps(&mut w, 0, 20);
+    // Без ящика: прыжок у уступа не достаёт.
+    {
+        let mut w2 = SceneWorld::new(&file, &mut library(), &mut ShapeCache::new()).unwrap();
+        let hero = w2.find("герой").unwrap();
+        w2.world_mut()
+            .get_mut::<crate::world::Player>(hero)
+            .unwrap()
+            .body = reyvec_game::Body::new([1.1, -0.64]);
+        let t2 = steps(&mut w2, 0, 10);
+        let t2 = tap(&mut w2, t2, Action::Jump, &[Action::Right]);
+        hold(&mut w2, t2, &[Action::Jump, Action::Right], 90);
+        let p = w2.player_body().unwrap().pos;
+        assert!(p[1] < -0.5, "без ящика на уступ не попасть: {p:?}");
+    }
+    // Первый ящик — вправо до ямы.
+    let mut t = t;
+    for _ in 0..40 {
+        t = hold(&mut w, t, &[Action::Right], 30);
+        if at(&mut w, "ящик 1")[1] < -0.8 {
+            break;
+        }
+    }
+    let t = steps(&mut w, t, 60);
+    let b1 = at(&mut w, "ящик 1");
+    assert!(
+        (b1[0] - 0.5).abs() < 1e-6 && (b1[1] + 0.93).abs() < 1e-6,
+        "ящик 1 в яме: {b1:?}"
+    );
+    assert!(open(&mut w), "ящик на плите открыл ворота");
+    // Рычаг: герой у ямы, клавиша «взять» — второй ящик падает.
+    let hero = w.find("герой").unwrap();
+    w.world_mut()
+        .get_mut::<crate::world::Player>(hero)
+        .unwrap()
+        .body = reyvec_game::Body::new([0.05, -0.64]);
+    let t = steps(&mut w, t, 10);
+    let t = tap(&mut w, t, Action::Grab, &[]);
+    let t = steps(&mut w, t, 120);
+    let b2 = at(&mut w, "ящик 2");
+    assert!(
+        (b2[0] - 0.8).abs() < 1e-6 && (b2[1] + 0.63).abs() < 1e-6,
+        "ящик 2 упал на пол: {b2:?}"
+    );
+    // Ящик 2 — вправо к уступу.
+    let t = hold(&mut w, t, &[Action::Right], 60);
+    let t = steps(&mut w, t, 30);
+    let b2 = at(&mut w, "ящик 2");
+    assert!((b2[0] - 1.1).abs() < 1e-6, "ящик 2 у уступа: {b2:?}");
+    // На ящик и с него наверх.
+    let hero = w.find("герой").unwrap();
+    w.world_mut()
+        .get_mut::<crate::world::Player>(hero)
+        .unwrap()
+        .body = reyvec_game::Body::new([1.1, -0.34]);
+    let t = steps(&mut w, t, 20);
+    let t = tap(&mut w, t, Action::Jump, &[Action::Right]);
+    let t = hold(&mut w, t, &[Action::Jump, Action::Right], 30);
+    hold(&mut w, t, &[Action::Right], 90);
+    let p = w.player_body().unwrap().pos;
+    assert!(p[1] > -0.2 && p[0] > 1.6, "герой на уступе: {p:?}");
+}
