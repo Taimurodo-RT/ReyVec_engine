@@ -81,7 +81,7 @@ pub(super) fn collect(
     time: Res<SceneTime>,
     players: Query<&Player>,
     (targets, talkers, coins, hints): (Targets, Talkers, Coins, Hints),
-    solids: Res<Solids>,
+    (solids, camera): (Res<Solids>, Res<super::walking::SceneCamera>),
     press: Res<LastPress>,
     combat: Res<Combat>,
     (events, sounds, (travel, menu), music, images, shots): GameRes,
@@ -250,6 +250,7 @@ pub(super) fn collect(
                 god: p.god,
                 keys: p.keys,
             }),
+        camera: camera.0.clone(),
         targets: targets.iter().map(|(t, _)| target_view(t)).collect(),
         boss: targets
             .iter()

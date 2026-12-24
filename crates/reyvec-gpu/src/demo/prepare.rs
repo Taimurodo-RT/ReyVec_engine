@@ -172,7 +172,7 @@ impl Demo {
         {
             // По сценарию: детали нужны там, где герой будет в момент кадра.
             self.take_flat(flat, world.steps, true);
-            self.follow_player(time);
+            self.follow_player(time, aspect);
         }
         let items = self.scene_items(scene, time, aspect);
         self.vector2d
@@ -258,7 +258,7 @@ impl Demo {
             self.take_flat(flat, steps, playing);
         }
         if scene == DemoScene::File {
-            self.follow_player(time);
+            self.follow_player(time, aspect);
         }
         // Камера мира в сцене «из файла» — у листа; в сцене «3D» — своя, облётом.
         let world_view = scene == DemoScene::File && world_sheet.is_some();

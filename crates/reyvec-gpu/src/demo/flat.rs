@@ -299,7 +299,9 @@ impl Demo {
 
     /// Камера за персонажем: пока он в рамке посередине экрана, камера стоит; вышел —
     /// камера плавно догоняет, чтобы он снова был у края рамки.
-    pub(super) fn follow_player(&mut self, time: f32) {
+    /// У сцены есть камера (Жн.15, `camera`) — окно плавно идёт к её цели: упреждение,
+    /// рамки, точки и рельсы зон считает [`reyvec_frame::CameraRig::aim`].
+    pub(super) fn follow_player(&mut self, time: f32, aspect: f32) {
         // Тряска прошлого кадра снимается: камера догоняет героя от своего места.
         self.vector2d.camera.center.x -= self.shake_offset[0];
         self.vector2d.camera.center.y -= self.shake_offset[1];
@@ -313,6 +315,17 @@ impl Demo {
             .follow_time
             .map_or(1.0, |t| f64::from((time - t).clamp(0.0, 0.1)));
         self.follow_time = Some(time);
+        if let Some(rig) = self.scene.camera.clone() {
+            self.camera_look.update(p.vel, dt as f32);
+            let (to, zoom) = rig.aim(p.at, self.camera_look, aspect);
+            let k = 1.0 - (-f64::from(rig.rate.max(0.1)) * dt).exp();
+            let cam = &mut self.vector2d.camera;
+            cam.center.x += (f64::from(to[0]) - cam.center.x) * k;
+            cam.center.y += (f64::from(to[1]) - cam.center.y) * k;
+            cam.zoom += (f64::from(zoom) - cam.zoom) * k;
+            self.add_shake(time);
+            return;
+        }
         let z = self.vector2d.camera.zoom;
         let c = self.vector2d.camera.center;
         let (px, py) = (f64::from(p.at[0]), f64::from(p.at[1]));
@@ -330,7 +343,11 @@ impl Demo {
         let k = 1.0 - (-FOLLOW_RATE * dt).exp();
         self.vector2d.camera.center.x += (tx - c.x) * k;
         self.vector2d.camera.center.y += (ty - c.y) * k;
-        // Тряска от попадания (6.5): быстрые колебания с затухающим размахом.
+        self.add_shake(time);
+    }
+
+    /// Тряска от попадания (6.5): быстрые колебания с затухающим размахом.
+    fn add_shake(&mut self, time: f32) {
         let amp = f64::from(self.scene.shake);
         if amp > 0.0 {
             let t = f64::from(time);

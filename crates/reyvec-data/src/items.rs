@@ -10,6 +10,10 @@
 //! - `znachok` — картинка (путь в проекте), `opisanie` — описание;
 //! - `umenie` — какое умение героя даёт находка (`dash`, `double_jump`…, Жн.3).
 //!
+//! - `uron`, `dlina`, `vystrel` — оружие (Жн.16): урон удара, длина удара и скорость
+//!   снаряда (больше 0 — оружие стреляет по прицелу, а не бьёт вблизи). Герой, взявший
+//!   оружие, бьёт им; без столбцов — бьёт, как написано в `player.attack`.
+//!
 //! Остальные столбцы — свои у игры (`uron`, `skorost`, `razbros`), скрипты читают их как
 //! любую таблицу: `data.predmety.mech.uron`. Предмет лежит в мире деталью `item: "<имя
 //! строки>"`, выдаётся скриптом (`progress.add("item.<имя>")`) или сюжетом.
@@ -43,6 +47,19 @@ pub struct Item {
     pub about: String,
     /// Умение героя, которое даёт находка (Жн.3); пусто — никакое.
     pub ability: String,
+    /// Оружие (Жн.16): есть урон `uron` или вид `oruzhie`.
+    pub weapon: Option<Weapon>,
+}
+
+/// Оружие из таблицы предметов (Жн.16).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Weapon {
+    /// Урон одного попадания (0 — как у героя).
+    pub damage: u32,
+    /// Длина удара (0 — как у героя).
+    pub reach: f64,
+    /// Скорость снаряда; 0 — оружие ближнего боя.
+    pub shot: f64,
 }
 
 /// Запись памяти игры с предметом «в руке» (Жн.6): имя строки таблицы или пусто.
@@ -78,6 +95,15 @@ pub fn items(data: &Data) -> Vec<Item> {
                 icon: text(&v, "znachok"),
                 about: text(&v, "opisanie"),
                 ability: text(&v, "umenie"),
+                weapon: {
+                    let num = |key: &str| v.get(key).and_then(Value::as_number);
+                    let kind = text(&v, "vid");
+                    (kind == "oruzhie" || num("uron").is_some()).then(|| Weapon {
+                        damage: num("uron").unwrap_or(0.0).max(0.0) as u32,
+                        reach: num("dlina").unwrap_or(0.0).max(0.0),
+                        shot: num("vystrel").unwrap_or(0.0).max(0.0),
+                    })
+                },
             }
         })
         .collect()

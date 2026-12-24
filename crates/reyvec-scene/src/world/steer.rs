@@ -6,6 +6,10 @@
 //! первой точке пути со своей скоростью. Тяжести и столкновений нет: область `walk`
 //! сама не пускает в стены. В сцене с глубиной (`walk.near`, `walk.far`) размер
 //! меняется, как у героя по щелчку.
+//!
+//! Враг с поведением (`steer` и `target` у одного предмета, Жн.16) ходит своим телом:
+//! поведение задаёт ему направление, а тело летает без тяжести (`fly`), упирается в
+//! стены и отлетает от ударов героя.
 
 use super::*;
 use crate::SteerAct;
@@ -86,7 +90,12 @@ pub(super) fn steer(
     walk: Res<super::walking::WalkRes>,
     players: Query<&Player>,
     named: Query<(&Name, &GlobalPlacement), Without<Steer>>,
-    mut movers: Query<(&mut Steer, &mut Placement, &GlobalPlacement)>,
+    mut movers: Query<(
+        &mut Steer,
+        &mut Placement,
+        &GlobalPlacement,
+        Option<&mut Target>,
+    )>,
 ) {
     let dt = phys.step_dt;
     if dt <= 0.0 || movers.is_empty() {
@@ -105,11 +114,20 @@ pub(super) fn steer(
                 [c.x, c.y]
             })
     };
-    for (mut s, mut place, g) in &mut movers {
+    for (mut s, mut place, g, mut body) in &mut movers {
         if g.hidden {
             continue;
         }
-        let at = place.at;
+        let at = match &body {
+            Some(t) => t.dummy.body.pos,
+            None => place.at,
+        };
+        if let Some(t) = body.as_deref_mut() {
+            t.dummy.fly = true;
+            t.dummy.tuning.speed = s.speed.max(0.0);
+            t.dummy.intent.x = 0.0;
+            t.dummy.fly_y = 0.0;
+        }
         let Some(to) = goal(&mut s, at, target, dt) else {
             continue;
         };
@@ -120,6 +138,13 @@ pub(super) fn steer(
         };
         let d = dist(at, next);
         if d < 1e-6 {
+            continue;
+        }
+        if let Some(t) = body.as_deref_mut() {
+            // Своим телом: направление, у конца пути — медленнее, чтобы не дрожать.
+            let slow = (d / (s.speed * 0.1).max(1e-6)).min(1.0);
+            t.dummy.intent.x = (next[0] - at[0]) / d * slow;
+            t.dummy.fly_y = (next[1] - at[1]) / d * slow;
             continue;
         }
         let step = (s.speed * dt).min(d);

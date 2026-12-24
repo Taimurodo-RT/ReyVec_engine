@@ -45,6 +45,10 @@ pub(super) fn depth_at(y: f64) -> f64 {
     -10.0 * y
 }
 
+/// Камера сцены для кадра (Жн.15).
+#[derive(Resource, Default, Clone)]
+pub(crate) struct SceneCamera(pub(crate) Option<Arc<reyvec_frame::CameraRig>>);
+
 /// Герой по щелчку дошёл до «Места»: шаг сигналов сделает его действие.
 #[derive(Resource, Default, Clone, Copy)]
 pub(crate) struct ClickUse(pub(crate) bool);

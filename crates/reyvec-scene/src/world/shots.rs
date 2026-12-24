@@ -21,16 +21,34 @@ pub(super) struct Shot {
     pub(super) at: [f64; 2],
     pub(super) vel: [f64; 2],
     pub(super) damage: u32,
+    /// Выстрел героя (Жн.16): ранит врагов, а не героя.
+    pub(super) hero: bool,
     /// Сколько секунд уже летит.
     pub(super) age: f64,
 }
 
 /// Летящие снаряды мира.
 #[derive(Resource, Default)]
-pub(super) struct Shots(pub(super) Vec<Shot>);
+pub(crate) struct Shots(pub(super) Vec<Shot>);
 
 impl Shots {
+    /// Сколько снарядов героя летит и куда летит первый (для проверок).
+    #[cfg(test)]
+    pub(crate) fn hero_shots(&self) -> (usize, Option<[f64; 2]>) {
+        let mine: Vec<&Shot> = self.0.iter().filter(|s| s.hero).collect();
+        (mine.len(), mine.first().map(|s| s.vel))
+    }
+
     pub(super) fn add(&mut self, at: [f64; 2], vel: [f64; 2], damage: u32) {
+        self.push(at, vel, damage, false);
+    }
+
+    /// Выстрел героя (Жн.16).
+    pub(super) fn hero(&mut self, at: [f64; 2], vel: [f64; 2], damage: u32) {
+        self.push(at, vel, damage, true);
+    }
+
+    fn push(&mut self, at: [f64; 2], vel: [f64; 2], damage: u32, hero: bool) {
         if self.0.len() >= SHOTS_MAX {
             self.0.remove(0);
         }
@@ -38,6 +56,7 @@ impl Shots {
             at,
             vel,
             damage,
+            hero,
             age: 0.0,
         });
     }
@@ -72,6 +91,7 @@ pub(super) fn fly_shots(
     mut players: Query<&mut Player>,
     mut events: ResMut<Events>,
     mut combat: ResMut<Combat>,
+    mut targets: Query<&mut Target, Without<Player>>,
 ) {
     if shots.0.is_empty() || combat.hit_stop > 0.0 {
         return;
@@ -92,7 +112,33 @@ pub(super) fn fly_shots(
         s.at = [s.at[0] + delta[0] * t, s.at[1] + delta[1] * t];
         let b = Aabb::around(s.at, [SHOT_R, SHOT_R]);
         let mut gone = false;
-        for mut p in &mut players {
+        if s.hero {
+            // Выстрел героя: первый целый враг на пути ранен и отброшен по ходу снаряда.
+            if let Some(mut t) = targets
+                .iter_mut()
+                .find(|t| t.dummy.alive() && t.dummy.bounds().overlaps(&b))
+            {
+                let l = s.vel[0].hypot(s.vel[1]).max(1e-9);
+                let push = [s.vel[0] / l * 1.2, s.vel[1] / l * 1.2];
+                t.dummy.hurt(s.damage, push);
+                let top = t.dummy.bounds();
+                events.list.push_back((
+                    step,
+                    GameEvent::Damage {
+                        at: [top.center()[0] as f32, top.max[1] as f32 + 0.04],
+                        amount: s.damage,
+                        left: t.dummy.hp,
+                    },
+                ));
+                for mut p in &mut players {
+                    if p.controlled {
+                        p.hits += 1;
+                    }
+                }
+                gone = true;
+            }
+        }
+        for mut p in players.iter_mut().filter(|_| !s.hero) {
             if p.body.bounds(&p.tuning).overlaps(&b) {
                 let from = s.at[0] - s.vel[0].signum() * 0.1;
                 super::play::hurt_hero(&mut p, s.damage, from, step, &mut events, &mut combat);

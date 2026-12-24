@@ -127,6 +127,11 @@ screen Showcase {
         }
             .class(menu_button)
         Text("Герой идёт туда, куда щёлкнули, в обход стола; кот ходит следом").class(corner)
+        Button("Арена сверху", icon: "swords") {
+            start_scene("scenes/vitrina/arena-1.rscene")
+        }
+            .class(menu_button)
+        Text("Вид сверху: камера по зонам, удар по прицелу, уворот, волны и награда на выбор").class(corner)
         Button(tr("settings.back"), icon: "arrow-left") { back() }.class(menu_button)
     }
     .class(window)

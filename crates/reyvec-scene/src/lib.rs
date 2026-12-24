@@ -162,6 +162,10 @@ pub struct SceneFile {
     /// `near` и `far` — `(y, размер)`: ближе к низу кадра герой крупнее (Жн.14).
     #[serde(default)]
     pub walk: Option<WalkDesc>,
+    /// Камера (Жн.15): `camera: (lead: (0.35, 0), zones: [(area: (0, -1, 6, 1.5),
+    /// mode: Frame)])`. Без поля — камера идёт за героем, как раньше.
+    #[serde(default)]
+    pub camera: Option<CameraDesc>,
     /// Уровень-задачка (Жн.11): счёт ходов, отмена хода, звёзды за `par` ходов.
     #[serde(default)]
     pub puzzle: Option<PuzzleDesc>,
@@ -581,6 +585,10 @@ pub struct NodeDesc {
     /// напрямую. Цель `"герой"` — управляемый герой, иначе предмет с таким именем.
     #[serde(default)]
     pub steer: Option<SteerDesc>,
+    /// Арена (Жн.17): `arena: (size: (3, 2), waves: [["враг 1"], ["враг 2", "враг 3"]],
+    /// doors: ["дверь"], reward: ["меч", "лук"], pick: true)`.
+    #[serde(default)]
+    pub arena: Option<ArenaDesc>,
     /// Ручки (Ил.9б): значения настроек поведений по имени, `knobs: {"delay": 0.3}`.
     /// Ручка ставится в каждое поведение предмета, которое объявило настройку с этим
     /// именем в `params { }`, поверх `params` поведения. У детали — значения для всех её
@@ -663,6 +671,19 @@ impl BeamDesc {
     pub(crate) fn light(&self) -> [f32; 3] {
         light_color(self.color, self.power)
     }
+}
+
+/// Арена (Жн.17): где (прямоугольник `size` вокруг места предмета), волны врагов
+/// (имена предметов с `target`), двери и награды (имена спрятанных предметов).
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct ArenaDesc {
+    pub size: P,
+    pub waves: Vec<Vec<String>>,
+    pub doors: Vec<String>,
+    pub reward: Vec<String>,
+    /// Награда одна на выбор: взял одну — остальные пропадают.
+    pub pick: bool,
 }
 
 /// Кто ходит сам (Жн.13): скорость и что делает.
@@ -1513,6 +1534,80 @@ pub fn puzzle_stars_key(id: &str) -> String {
     format!("puzzle.{id}.stars")
 }
 
+/// Камера сцены (Жн.15): упреждение по ходу героя, приближение, скорость и зоны.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct CameraDesc {
+    pub lead: P,
+    pub zoom: f64,
+    pub rate: f64,
+    pub zones: Vec<CameraZoneDesc>,
+}
+
+impl Default for CameraDesc {
+    fn default() -> Self {
+        Self {
+            lead: (0.35, 0.0),
+            zoom: 1.0,
+            rate: 4.0,
+            zones: Vec::new(),
+        }
+    }
+}
+
+/// Зона камеры: прямоугольник (x0, y0, x1, y1), где она действует, режим и приближение.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CameraZoneDesc {
+    pub area: (f64, f64, f64, f64),
+    #[serde(default)]
+    pub mode: CameraModeDesc,
+    #[serde(default)]
+    pub zoom: Option<f64>,
+}
+
+/// Режим зоны камеры: `Frame` — вид не выходит за зону, `Fixed((x, y))` — стоит,
+/// `Rail([(x, y), …])` — ходит по ломаной.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub enum CameraModeDesc {
+    #[default]
+    Frame,
+    Fixed(P),
+    Rail(Vec<P>),
+}
+
+impl CameraDesc {
+    /// Камера для кадра.
+    pub fn rig(&self) -> reyvec_frame::CameraRig {
+        let p = |p: &P| [p.0 as f32, p.1 as f32];
+        reyvec_frame::CameraRig {
+            lead: p(&self.lead),
+            zoom: self.zoom as f32,
+            rate: self.rate as f32,
+            zones: self
+                .zones
+                .iter()
+                .map(|z| reyvec_frame::CameraZone {
+                    area: [
+                        z.area.0 as f32,
+                        z.area.1 as f32,
+                        z.area.2 as f32,
+                        z.area.3 as f32,
+                    ],
+                    mode: match &z.mode {
+                        CameraModeDesc::Frame => reyvec_frame::CameraMode::Frame,
+                        CameraModeDesc::Fixed(at) => reyvec_frame::CameraMode::Fixed(p(at)),
+                        CameraModeDesc::Rail(v) => {
+                            reyvec_frame::CameraMode::Rail(v.iter().map(p).collect())
+                        }
+                    },
+                    zoom: z.zoom.map(|z| z as f32),
+                })
+                .collect(),
+        }
+    }
+}
+
 /// Где ходить (Жн.12) и как герой меняет размер с глубиной (Жн.14).
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -1707,6 +1802,10 @@ pub struct PlayerDesc {
     pub locked: Vec<String>,
     /// Как ходит (Жн.14): `Side` (платформер), `Top` (сверху), `Click` (по щелчку).
     pub view: HeroView,
+    /// Уворот (Жн.16): во время рывка герой неуязвим.
+    pub dodge: bool,
+    /// Оружие в руках с начала (Жн.16): имя строки таблицы предметов (`predmety`).
+    pub weapon: Option<String>,
 }
 
 impl Default for PlayerDesc {
@@ -1736,6 +1835,8 @@ impl Default for PlayerDesc {
             sprite: None,
             locked: Vec::new(),
             view: HeroView::Side,
+            dodge: false,
+            weapon: None,
         }
     }
 }
@@ -1884,6 +1985,7 @@ impl NodeDesc {
             mirror: None,
             lens: None,
             steer: None,
+            arena: None,
             spring: None,
             parallax: None,
             crumble: None,

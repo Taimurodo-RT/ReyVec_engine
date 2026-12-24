@@ -165,6 +165,7 @@ fn overlay(out: &mut NodeDesc, inst: NodeDesc, empty: &NodeDesc) {
         mirror,
         lens,
         steer,
+        arena,
         knobs,
         brain,
     } = inst;
@@ -241,6 +242,7 @@ fn overlay(out: &mut NodeDesc, inst: NodeDesc, empty: &NodeDesc) {
         mirror,
         lens,
         steer,
+        arena,
         brain,
     );
     // Поведения экземпляра заменяют поведения детали целиком (старое `script` — тоже).

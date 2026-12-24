@@ -498,6 +498,9 @@ impl Spawner<'_> {
                 bend: l.bend.to_radians(),
             });
         }
+        if let Some(a) = &n.arena {
+            self.world.entity_mut(me).insert(super::arena::Arena::of(a));
+        }
         if let Some(s) = &n.steer {
             self.world.entity_mut(me).insert((
                 super::steer::Steer {
@@ -612,6 +615,10 @@ impl Spawner<'_> {
                     view: p.view,
                     path: Vec::new(),
                     goal_spot: None,
+                    dodge: p.dodge,
+                    look: [1.0, 0.0],
+                    shot: 0.0,
+                    arm: p.weapon.clone(),
                 },
                 Dynamic,
             ));

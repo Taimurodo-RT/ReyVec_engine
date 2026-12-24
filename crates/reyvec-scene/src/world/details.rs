@@ -114,6 +114,15 @@ pub(super) fn keys_and_locks(
     items: Res<super::live::Items>,
 ) {
     let step = events.step;
+    // Оружие с начала уровня (Жн.16): `player.weapon` — строка таблицы предметов.
+    for mut p in &mut players {
+        if let Some(id) = p.arm.take() {
+            match items.0.get(&id).and_then(|i| i.weapon) {
+                Some(w) => p.take_weapon(w),
+                None => tracing::warn!("оружия «{id}» нет в таблице предметов"),
+            }
+        }
+    }
     for (e, k, g, spot) in &keys {
         if g.hidden {
             continue;
@@ -173,6 +182,9 @@ pub(super) fn keys_and_locks(
                 let key = reyvec_data::items::memory_key(id);
                 if let Err(e) = memory.add(reyvec_script::Layer::Game, &key, 1.0) {
                     tracing::warn!("{e}");
+                }
+                if let Some(w) = items.0.get(&**id).and_then(|i| i.weapon) {
+                    p.take_weapon(w);
                 }
                 if let Some(ability) = items.0.get(&**id).map(|i| i.ability.as_str())
                     && let Some(ability) = reyvec_script::progress::ability_id(ability)

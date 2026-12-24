@@ -38,6 +38,7 @@ use crate::assets::{self, MorphTrack};
 
 mod phys;
 
+mod arena;
 mod beams;
 mod blocks;
 mod debug;
@@ -58,7 +59,7 @@ mod save;
 mod script_api;
 mod scripts;
 mod sheet;
-mod shots;
+pub(crate) mod shots;
 pub(crate) mod signals;
 mod spawn;
 mod speak;
@@ -307,6 +308,7 @@ impl SceneWorld {
             mirror: None,
             lens: None,
             steer: None,
+            arena: None,
             spring: None,
             parallax: None,
             crumble: None,
@@ -325,7 +327,14 @@ impl SceneWorld {
             brain: true,
         };
         spawner.node(&root, None, "сцена")?;
-        if !file.water.is_empty() || spawner.scripted {
+        // Круг нужен и снарядам: стреляют скрипты врагов и оружие героя (Жн.16).
+        let hero = spawner
+            .world
+            .query::<&Player>()
+            .iter(spawner.world)
+            .next()
+            .is_some();
+        if !file.water.is_empty() || spawner.scripted || hero {
             spawner.units()?;
         }
         spawner.earth(&file.earth)?;
@@ -334,6 +343,9 @@ impl SceneWorld {
         world.insert_resource(WaterRes::new(&file.water)?);
         world.insert_resource(walking::WalkRes::of(file));
         world.insert_resource(walking::ClickUse::default());
+        world.insert_resource(walking::SceneCamera(
+            file.camera.as_ref().map(|c| std::sync::Arc::new(c.rig())),
+        ));
         // Контуры фигур для света на процессоре (Жн.18): нужны датчикам света и скриптам.
         let sensors = world
             .query::<&lit::LightSensor>()
@@ -394,6 +406,7 @@ impl SceneWorld {
                     blocks::blocks,
                     blocks::turns,
                     steer::steer,
+                    arena::arenas,
                     signals::left_station,
                 )
                     .chain(),
