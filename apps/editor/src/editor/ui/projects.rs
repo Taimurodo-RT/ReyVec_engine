@@ -8,6 +8,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use egui::{Color32, Id, RichText, Sense, Stroke, Ui, pos2, vec2};
 
 use super::super::explorer::when_text;
+use super::super::genre_templates::Genre;
 use super::super::project::{self, Recent, Template};
 use super::super::project_files as pf;
 use super::super::theme::*;
@@ -315,55 +316,65 @@ fn create_page(
     ui.add_space(GAP_L);
     ui.label(RichText::new("С чего начать").color(TEXT));
     ui.add_space(GAP_S);
-    ui.horizontal(|ui| {
-        for (t, name, about) in [
-            (
-                Template::Hero,
-                "С героем",
-                "Герой, пол, ступеньки: F5 — бегать",
-            ),
-            (
-                Template::Novel,
-                "Новелла",
-                "Фон, персонажи, выбор: F5 — читать",
-            ),
-            (Template::Empty, "Пустой", "Только пол и лампа"),
-        ] {
-            let on = s.template == t;
-            let (rect, r) = ui.allocate_exact_size(vec2(300.0, 64.0), Sense::click());
-            let p = ui.painter();
-            p.rect(
-                rect,
-                RADIUS_M,
-                if on {
-                    SELECT_BG
-                } else if r.hovered() {
-                    HOVER
-                } else {
-                    CARD
-                },
-                Stroke::new(LINE, if on { SELECT } else { BORDER_STRONG }),
-                egui::StrokeKind::Inside,
-            );
-            p.text(
-                pos2(rect.left() + GAP_L, rect.top() + 20.0),
-                egui::Align2::LEFT_CENTER,
-                name,
-                egui::FontId::proportional(FONT_BODY + 1.0),
-                Color32::WHITE,
-            );
-            p.text(
-                pos2(rect.left() + GAP_L, rect.top() + 44.0),
-                egui::Align2::LEFT_CENTER,
-                about,
-                egui::FontId::proportional(FONT_SMALL),
-                MUTED,
-            );
-            if r.clicked() {
-                s.template = t;
+    // Жн.22: к трём прежним — заготовки жанров из витрин демо, по две в ряд.
+    let mut cards = vec![
+        (
+            Template::Hero,
+            "С героем",
+            "Герой, пол, ступеньки: F5 — бегать",
+        ),
+        (
+            Template::Novel,
+            "Новелла",
+            "Фон, персонажи, выбор: F5 — читать",
+        ),
+    ];
+    for g in Genre::ALL {
+        let (name, about) = g.title();
+        cards.push((Template::Genre(g), name, about));
+    }
+    cards.push((Template::Empty, "Пустой", "Только пол и лампа"));
+    let card_w = (ui.available_width() - GAP_S) / 2.0;
+    for row in cards.chunks(2) {
+        ui.horizontal(|ui| {
+            for &(t, name, about) in row {
+                let on = s.template == t;
+                let (rect, r) = ui.allocate_exact_size(vec2(card_w, 56.0), Sense::click());
+                let p = ui.painter();
+                p.rect(
+                    rect,
+                    RADIUS_M,
+                    if on {
+                        SELECT_BG
+                    } else if r.hovered() {
+                        HOVER
+                    } else {
+                        CARD
+                    },
+                    Stroke::new(LINE, if on { SELECT } else { BORDER_STRONG }),
+                    egui::StrokeKind::Inside,
+                );
+                p.text(
+                    pos2(rect.left() + GAP_L, rect.top() + 18.0),
+                    egui::Align2::LEFT_CENTER,
+                    name,
+                    egui::FontId::proportional(FONT_BODY + 1.0),
+                    Color32::WHITE,
+                );
+                p.text(
+                    pos2(rect.left() + GAP_L, rect.top() + 39.0),
+                    egui::Align2::LEFT_CENTER,
+                    about,
+                    egui::FontId::proportional(FONT_SMALL),
+                    MUTED,
+                );
+                if r.clicked() {
+                    s.template = t;
+                }
             }
-        }
-    });
+        });
+        ui.add_space(GAP_S);
+    }
     let parent = PathBuf::from(s.parent.trim());
     let dir = parent.join(s.name.trim());
     ui.add_space(GAP_L);

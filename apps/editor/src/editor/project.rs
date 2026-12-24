@@ -156,6 +156,8 @@ pub(crate) enum Template {
     Hero,
     /// Визуальная новелла (Нв.2): без героя и уровня, сразу глава из «Сюжета».
     Novel,
+    /// Заготовка жанра (Жн.22): уровень из витрины демо.
+    Genre(super::genre_templates::Genre),
 }
 
 /// Имя первой сцены нового проекта.
@@ -177,13 +179,16 @@ pub(crate) fn create(parent: &Path, name: &str, template: Template) -> Result<Pa
             std::fs::create_dir_all(dir.join(sub))?;
         }
         let scene = match template {
-            Template::Empty => super::files::NEW_SCENE,
-            Template::Hero => HERO_SCENE,
-            Template::Novel => super::novel_template::SCENE,
+            Template::Empty => super::files::NEW_SCENE.to_owned(),
+            Template::Hero => HERO_SCENE.to_owned(),
+            Template::Novel => super::novel_template::SCENE.to_owned(),
+            Template::Genre(g) => g.first_scene(),
         };
         crate::editor::disk::write(dir.join("scenes").join(FIRST_SCENE), scene)?;
-        if template == Template::Novel {
-            super::novel_template::write(&dir)?;
+        match template {
+            Template::Novel => super::novel_template::write(&dir)?,
+            Template::Genre(g) => g.write(&dir)?,
+            _ => {}
         }
         let file = ProjectFile {
             name: name.to_owned(),
@@ -500,6 +505,25 @@ mod tests {
         assert!(p.on_ground, "{:?}", p.at);
         // Верх пола −0,4, половина роста героя 0,14.
         assert!((p.at[1] - -0.26).abs() < 1e-3, "{:?}", p.at);
+    }
+
+    /// Жн.22: заготовка жанра — проект с уровнем и своими файлами, первая сцена с героем.
+    #[test]
+    fn genre_projects_have_their_files() {
+        use super::super::genre_templates::Genre;
+        let parent = tmp("genre");
+        for g in Genre::ALL {
+            let dir = create(&parent, g.title().0, Template::Genre(g)).unwrap();
+            let scene = first_scene(&dir).unwrap();
+            let file = SceneFile::parse(&std::fs::read_to_string(&scene).unwrap()).unwrap();
+            assert!(file.nodes.iter().any(|n| n.player.is_some()), "{g:?}");
+            for (rel, _) in g.extra_files() {
+                assert!(dir.join(rel).is_file(), "{g:?}: {rel}");
+            }
+        }
+        let room = parent.join("Метроидвания/scenes/вторая комната.rscene");
+        assert!(room.is_file());
+        let _ = std::fs::remove_dir_all(&parent);
     }
 
     #[test]

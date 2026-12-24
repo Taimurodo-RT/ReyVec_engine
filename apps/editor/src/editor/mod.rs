@@ -37,6 +37,7 @@ mod explorer;
 mod ext;
 pub(crate) mod files;
 mod formula_plates;
+mod genre_templates;
 mod geom;
 mod history;
 mod icon_collection;
