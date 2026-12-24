@@ -3644,6 +3644,7 @@ pub use physics_desc::{
 };
 use reyvec_motif::MorphFile;
 use reyvec_svg::SvgDrawing;
+pub mod floor;
 pub mod repeat;
 pub mod replay;
 pub mod space_flow;

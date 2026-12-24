@@ -233,6 +233,7 @@ pub fn run_with(
         extras_fresh: false,
         items: None,
         world_map: None,
+        floor: None,
         // Профиль игрока (Жн.1): переживает новую игру и загрузку.
         profile: std::fs::read_to_string(save_path.with_file_name(PROFILE_FILE))
             .ok()
@@ -423,6 +424,12 @@ struct App {
     items: Option<Vec<reyvec_scene::reyvec_data_items::Item>>,
     /// Карта мира проекта (Жн.8): строится при первой нужде.
     world_map: Option<reyvec_scene::world_map::WorldMap>,
+    /// Этаж по зерну (Жн.10), его граф для карты и комната, где герой.
+    floor: Option<(
+        reyvec_scene::floor::Floor,
+        reyvec_scene::world_map::WorldMap,
+        usize,
+    )>,
     /// «Продолжить» главного меню с сохранения (Пр.5): загрузит начало кадра.
     load_game: bool,
     /// Ячейку сохранения (Нв.3в) загрузить в следующем кадре.
@@ -1764,6 +1771,7 @@ impl App {
                 map_view(
                     &self.game,
                     &mut self.world_map,
+                    self.floor.as_ref().map(|(_, m, i)| (m, *i)),
                     &self.config,
                     self.scene_watcher.as_ref().map(|w| w.path()),
                     renderer.file_player().map(|p| p.at),
@@ -2389,6 +2397,15 @@ impl App {
     }
 
     fn open_scene_file_as(&mut self, next: std::path::PathBuf, open: Open<'_>) {
+        // Этаж по зерну (Жн.10): `floors/x.rfloor@зерно#комната` — уровень-кусочек.
+        let (next, key) = match self.floor_level(next) {
+            Ok(v) => v,
+            Err(e) => {
+                tracing::warn!("{e}");
+                self.game_ui.toast(&e, true);
+                return;
+            }
+        };
         let text = match std::fs::read_to_string(&next) {
             Ok(t) => t,
             Err(e) => {
@@ -2396,8 +2413,15 @@ impl App {
                 return;
             }
         };
+        let text = match &self.floor {
+            Some((f, _, i)) if key.is_some() => f.rewrite(*i, &text),
+            _ => text,
+        };
         tracing::info!("Следующая сцена: {}", next.display());
         self.level_name = level_title(&next, &text);
+        if let Some((f, _, _)) = self.floor.as_ref().filter(|_| key.is_some()) {
+            self.level_name = format!("{} · зерно {}", self.level_name, f.seed);
+        }
         self.level_coins_from = self.game_ui.coins();
         // Уровень пройден: его монеты и время — в итог игры (Дм.8х).
         self.game_total = self
@@ -2413,7 +2437,9 @@ impl App {
         }
         if let Some(r) = self.renderer.as_mut() {
             r.set_scene_dir(next.parent().map(std::path::Path::to_path_buf));
-            self.game.flat.name_level(&level_key(&next));
+            self.game
+                .flat
+                .name_level(&key.clone().unwrap_or_else(|| level_key(&next)));
             match open {
                 Open::Travel(point) => self.game.travel_scene_file(r, &text, point),
                 Open::Fresh => self.game.switch_scene_file(r, &text),
@@ -2421,6 +2447,53 @@ impl App {
             }
             r.set_follow(true);
         }
+    }
+}
+
+impl App {
+    /// Уровень этажа (Жн.10): `floors/x.rfloor[@зерно][#комната]` — разложить этаж
+    /// (или взять уже разложенный) и вернуть файл кусочка и ключ уровня. Обычный уровень
+    /// — как есть, этажа больше нет.
+    fn floor_level(
+        &mut self,
+        next: std::path::PathBuf,
+    ) -> Result<(std::path::PathBuf, Option<String>), String> {
+        use reyvec_scene::floor;
+        let root = reyvec_files::project::root_of(&next)
+            .or_else(|| next.parent().map(std::path::Path::to_path_buf))
+            .unwrap_or_default();
+        let rel = reyvec_scene::world_map::relative(&root, &next);
+        let Some((file, seed, room)) = floor::parse_level(&rel) else {
+            self.floor = None;
+            return Ok((next, None));
+        };
+        let same = self
+            .floor
+            .as_ref()
+            .is_some_and(|(f, _, _)| f.file == file && seed == Some(f.seed));
+        if !same {
+            let f = floor::Floor::load(&root, file, seed)?;
+            let map = f.map(|piece| {
+                let path = root.join(piece);
+                std::fs::read_to_string(&path)
+                    .ok()
+                    .and_then(|t| reyvec_scene::SceneFile::parse_in(&t, path.parent()).ok())
+                    .map_or([[-1.0, -1.0], [1.0, 1.0]], |s| floor::bounds_of(&s))
+            });
+            tracing::info!("Этаж {file}: зерно {}, комнат {}", f.seed, f.rooms.len());
+            self.floor = Some((f, map, 0));
+        }
+        let Some((f, _, here)) = self.floor.as_mut() else {
+            return Ok((next, None));
+        };
+        let Some(r) = f.rooms.get(room) else {
+            return Err(format!("{rel}: на этаже нет комнаты {room}"));
+        };
+        *here = room;
+        Ok((
+            root.join(&r.piece),
+            Some(floor::level(&f.file, f.seed, room)),
+        ))
     }
 }
 
@@ -3673,6 +3746,7 @@ const MINI_BOX: [f64; 2] = [200.0, 110.0];
 fn map_view(
     game: &crate::GameHost,
     map: &mut Option<reyvec_scene::world_map::WorldMap>,
+    floor: Option<(&reyvec_scene::world_map::WorldMap, usize)>,
     config: &AppConfig,
     scene: Option<&std::path::Path>,
     hero: Option<[f32; 2]>,
@@ -3688,11 +3762,17 @@ fn map_view(
     else {
         return Default::default();
     };
-    let map = map.get_or_insert_with(|| world_map::world_map(&dir));
+    // На этаже по зерну (Жн.10) — его граф, иначе — карта файлов проекта.
+    let (map, path) = match floor {
+        Some((m, i)) => (m, m.rooms[i].path.clone()),
+        None => (
+            &*map.get_or_insert_with(|| world_map::world_map(&dir)),
+            world_map::relative(&dir, scene),
+        ),
+    };
     let Some([lo, hi]) = map.extent() else {
         return Default::default();
     };
-    let path = world_map::relative(&dir, scene);
     let here = map.room(&path);
     let progress = logic.progress().clone();
     let mut memory = reyvec_script::lock_progress(&progress);

@@ -1,0 +1,101 @@
+// Витрина (Жн.10), этаж по зерну: комната-кусочек. Двери ведут не в файл, а в сторону
+// (`to: "@справа"`): этаж (`floors/hody.rfloor`) подставляет соседа, дверь без соседа
+// спрятана. Отдельно, без этажа, этот файл не открывают.
+// Пещера: сосульки под потолком.
+(
+    format: "reyvec-scene",
+    version: 1,
+    title: "Этаж: пещера",
+    background: Plain,
+    ambient: "#30384a",
+    lights: [
+        Point(at: (-2.0, 0.9), color: "#c0d8ff", power: 1.1, reach: 4.0, size: 0.06),
+        Point(at: (2.0, 0.9), color: "#c0d8ff", power: 1.1, reach: 4.0, size: 0.06),
+    ],
+    nodes: [
+        (
+            name: "фон",
+            depth: -6.0,
+            shadow: false,
+            shapes: [
+                Rect(at: (0.0, 0.2), size: (7.6, 3.0), color: "#1a2426"),
+                Rect(at: (-2.5, 0.85), size: (0.12, 0.5), corner: 0.05, color: "#26343a"),
+                Rect(at: (-1.6, 0.85), size: (0.12, 0.3), corner: 0.05, color: "#26343a"),
+                Rect(at: (-0.4, 0.85), size: (0.12, 0.6), corner: 0.05, color: "#26343a"),
+                Rect(at: (0.7, 0.85), size: (0.12, 0.35), corner: 0.05, color: "#26343a"),
+                Rect(at: (1.9, 0.85), size: (0.12, 0.5), corner: 0.05, color: "#26343a"),
+                Rect(at: (2.7, 0.85), size: (0.12, 0.3), corner: 0.05, color: "#26343a"),
+            ],
+        ),
+        (
+            name: "стены",
+            solids: [
+                (at: (0.0, -1.08), size: (7.6, 0.6)),
+                (at: (-4.2, 0.0), size: (1.6, 3.0)),
+                (at: (4.2, 0.0), size: (1.6, 3.0)),
+                (at: (0.0, 1.25), size: (10.0, 0.4)),
+                (at: (-1.0, -0.35), size: (1.0, 0.1)),
+            ],
+            shapes: [
+                Rect(at: (0.0, -1.08), size: (7.6, 0.6), color: "#343d48"),
+                Rect(at: (0.0, -0.8), size: (7.6, 0.04), color: "#4c5866"),
+                Rect(at: (-4.2, 0.0), size: (1.6, 3.0), color: "#161b21"),
+                Rect(at: (4.2, 0.0), size: (1.6, 3.0), color: "#161b21"),
+                Rect(at: (0.0, 1.25), size: (10.0, 0.4), color: "#161b21"),
+                Rect(at: (-1.0, -0.35), size: (1.0, 0.1), color: "#4c5866"),
+            ],
+        ),
+        (
+            name: "герой",
+            at: (-2.6, -0.64),
+            depth: 3,
+            shadow: true,
+            player: (size: (0.14, 0.28), speed: 1.6, jump: 0.6, jump_time: 0.36, hp: 5, sprite: "../../../geroy/geroy.rsprite"),
+        ),
+        (
+            name: "слева",
+            at: (-3.05, -0.48),
+            exit: (to: "@слева", point: "справа", size: (0.3, 0.6)),
+            shapes: [
+                Rect(at: (0.0, 0.0), size: (0.34, 0.6), corner: 0.04, color: "#6a7a8a"),
+                Rect(at: (0.0, -0.02), size: (0.26, 0.52), corner: 0.03, color: "#15171c"),
+                
+            ],
+            lights: [Point(at: (0.0, 0.1), color: "#80c0ff", power: 0.8, reach: 1.0, size: 0.03)],
+        ),
+        (
+            name: "справа",
+            at: (3.05, -0.48),
+            exit: (to: "@справа", point: "слева", size: (0.3, 0.6)),
+            shapes: [
+                Rect(at: (0.0, 0.0), size: (0.34, 0.6), corner: 0.04, color: "#6a7a8a"),
+                Rect(at: (0.0, -0.02), size: (0.26, 0.52), corner: 0.03, color: "#15171c"),
+                
+            ],
+            lights: [Point(at: (0.0, 0.1), color: "#80c0ff", power: 0.8, reach: 1.0, size: 0.03)],
+        ),
+        (
+            name: "сверху",
+            at: (-1.0, 0.0),
+            exit: (to: "@сверху", point: "снизу", size: (0.3, 0.6)),
+            shapes: [
+                Rect(at: (0.0, 0.0), size: (0.34, 0.6), corner: 0.04, color: "#7a6a9a"),
+                Rect(at: (0.0, -0.02), size: (0.26, 0.52), corner: 0.03, color: "#15171c"),
+                Rect(at: (0.0, 0.36), size: (0.12, 0.04), color: "#c0b0ff"),
+            ],
+            lights: [Point(at: (0.0, 0.1), color: "#80c0ff", power: 0.8, reach: 1.0, size: 0.03)],
+        ),
+        (
+            name: "снизу",
+            at: (1.2, -0.48),
+            exit: (to: "@снизу", point: "сверху", size: (0.3, 0.6)),
+            shapes: [
+                Rect(at: (0.0, 0.0), size: (0.34, 0.6), corner: 0.04, color: "#5a7a6a"),
+                Rect(at: (0.0, -0.02), size: (0.26, 0.52), corner: 0.03, color: "#15171c"),
+                Rect(at: (0.0, 0.36), size: (0.12, 0.04), color: "#a0e0b0"),
+            ],
+            lights: [Point(at: (0.0, 0.1), color: "#80c0ff", power: 0.8, reach: 1.0, size: 0.03)],
+        ),
+
+    ],
+)

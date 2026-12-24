@@ -1329,7 +1329,9 @@ impl RuiDemo {
                     return true;
                 };
                 if !scene_path_ok(path) {
-                    tracing::warn!("start_scene(\"{path}\"): нужен путь .rscene внутри проекта");
+                    tracing::warn!(
+                        "start_scene(\"{path}\"): нужен путь .rscene или .rfloor внутри проекта"
+                    );
                     return true;
                 }
                 self.room_music = None;
@@ -3112,7 +3114,8 @@ fn texts(dir: &Path) -> Result<Texts, UiError> {
 /// без начала с диска).
 fn scene_path_ok(path: &str) -> bool {
     let p = std::path::Path::new(path);
-    path.ends_with(".rscene")
+    // Этаж по зерну (Жн.10) — тоже уровень: `floors/x.rfloor`.
+    (path.ends_with(".rscene") || path.ends_with(".rfloor"))
         && p.components()
             .all(|c| matches!(c, std::path::Component::Normal(_)))
 }
@@ -4269,6 +4272,8 @@ mod tests {
             pos: Default::default(),
         };
         shelf.run(&[scene("../chuzhoe.rscene"), scene("C:/x.rscene")], None);
+        assert!(shelf.main_menu_shown() && shelf.take_requests().is_empty());
+        shelf.run(&[scene("floors/x.rlogic")], None);
         assert!(shelf.main_menu_shown() && shelf.take_requests().is_empty());
         shelf.run(&[scene("scenes/vitrina/kladovaya.rscene")], None);
         assert!(!shelf.main_menu_shown());

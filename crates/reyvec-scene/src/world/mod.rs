@@ -56,7 +56,7 @@ mod script_api;
 mod scripts;
 mod sheet;
 mod shots;
-mod signals;
+pub(crate) mod signals;
 mod spawn;
 mod speak;
 mod sprites;

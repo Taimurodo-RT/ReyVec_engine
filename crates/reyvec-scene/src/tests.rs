@@ -5068,3 +5068,26 @@ fn station_heals_opens_and_saves() {
         "станция остаётся открытой"
     );
 }
+
+/// Этаж по зерну (Жн.10): в комнате этажа дверь к соседу — выход, дверь без соседа
+/// спрятана.
+#[test]
+fn floor_room_hides_doors_without_neighbours() {
+    let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../games/demo"));
+    let floor = crate::floor::Floor::load(dir, "floors/hody.rfloor", Some(42)).unwrap();
+    let piece = dir.join(&floor.rooms[0].piece);
+    let text = floor.rewrite(0, &std::fs::read_to_string(&piece).unwrap());
+    let file = SceneFile::parse_in(&text, piece.parent()).unwrap();
+    let mut w = SceneWorld::new(&file, &mut library(), &mut ShapeCache::new()).unwrap();
+    for (side, name) in crate::floor::SIDES.iter().enumerate() {
+        let e = w.find(name).unwrap();
+        let open = floor.rooms[0].next[side].is_some();
+        let world = w.world_mut();
+        assert_eq!(
+            world.get::<crate::world::signals::Exit>(e).is_some(),
+            open,
+            "{name}"
+        );
+        assert_eq!(world.get::<crate::Hidden>(e).is_some(), !open, "{name}");
+    }
+}

@@ -119,8 +119,6 @@ pub fn world_map(project: &Path) -> WorldMap {
         let room = map.rooms.len();
         let mut needs = Vec::new();
         let mut stations: Vec<(String, String, [f64; 2])> = Vec::new();
-        let mut lo = [f64::INFINITY; 2];
-        let mut hi = [f64::NEG_INFINITY; 2];
         walk(&scene.nodes, [0.0, 0.0], &mut |n, at| {
             if let Some(st) = &n.station {
                 stations.push((st.name.trim().to_owned(), n.name.clone(), at));
@@ -133,21 +131,8 @@ pub fn world_map(project: &Path) -> WorldMap {
             {
                 exits.push((room, x.to.replace('\\', "/")));
             }
-            for s in &n.solids {
-                let c = [at[0] + s.at.0, at[1] + s.at.1];
-                lo = [
-                    lo[0].min(c[0] - s.size.0 * 0.5),
-                    lo[1].min(c[1] - s.size.1 * 0.5),
-                ];
-                hi = [
-                    hi[0].max(c[0] + s.size.0 * 0.5),
-                    hi[1].max(c[1] + s.size.1 * 0.5),
-                ];
-            }
         });
-        if !lo[0].is_finite() {
-            (lo, hi) = ([-1.0, -1.0], [1.0, 1.0]);
-        }
+        let [lo, hi] = solid_bounds(&scene);
         let r = MapRoom {
             path,
             name,
@@ -179,6 +164,31 @@ pub fn world_map(project: &Path) -> WorldMap {
     map
 }
 
+/// Описанный прямоугольник твёрдого уровня (все `solids`, с детьми); без твёрдого —
+/// квадрат ±1.
+pub fn solid_bounds(scene: &SceneFile) -> [[f64; 2]; 2] {
+    let mut lo = [f64::INFINITY; 2];
+    let mut hi = [f64::NEG_INFINITY; 2];
+    walk(&scene.nodes, [0.0, 0.0], &mut |n, at| {
+        for s in &n.solids {
+            let c = [at[0] + s.at.0, at[1] + s.at.1];
+            lo = [
+                lo[0].min(c[0] - s.size.0 * 0.5),
+                lo[1].min(c[1] - s.size.1 * 0.5),
+            ];
+            hi = [
+                hi[0].max(c[0] + s.size.0 * 0.5),
+                hi[1].max(c[1] + s.size.1 * 0.5),
+            ];
+        }
+    });
+    if lo[0].is_finite() {
+        [lo, hi]
+    } else {
+        [[-1.0, -1.0], [1.0, 1.0]]
+    }
+}
+
 /// Путь `file` от папки `project` через `/`.
 pub fn relative(project: &Path, file: &Path) -> String {
     let full = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
@@ -207,7 +217,7 @@ fn collect(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
     }
 }
 
-fn walk(nodes: &[NodeDesc], base: [f64; 2], f: &mut impl FnMut(&NodeDesc, [f64; 2])) {
+pub(crate) fn walk(nodes: &[NodeDesc], base: [f64; 2], f: &mut impl FnMut(&NodeDesc, [f64; 2])) {
     for n in nodes {
         let at = [base[0] + n.at.0, base[1] + n.at.1];
         f(n, at);

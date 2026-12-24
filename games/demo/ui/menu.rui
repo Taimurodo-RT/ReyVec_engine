@@ -119,6 +119,11 @@ screen Showcase {
         }
             .class(menu_button)
         Text("Карта мира в паузе и мини-карта: где был, что в тумане").class(corner)
+        Button("Подземные ходы: этаж по зерну", icon: "dices") {
+            start_scene("floors/hody.rfloor")
+        }
+            .class(menu_button)
+        Text("Каждый заход — новый этаж из 8–12 комнат").class(corner)
         Button(tr("settings.back"), icon: "arrow-left") { back() }.class(menu_button)
     }
     .class(window)
