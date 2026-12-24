@@ -293,7 +293,10 @@ impl SceneWorld {
         for (e, id, name, key) in list {
             let moves = w.get::<Door>(e).is_some()
                 || w.get::<Mover>(e).is_some()
-                || w.get::<Button>(e).is_some();
+                || w.get::<Button>(e).is_some()
+                || w.get::<super::blocks::Block>(e).is_some()
+                || w.get::<super::signals::Spot>(e)
+                    .is_some_and(|s| s.turn != 0.0);
             let states: Vec<BTreeMap<String, Prop>> = w
                 .get::<Scripted>(e)
                 .zip(w.get_resource::<ScriptRes>())

@@ -546,12 +546,32 @@ pub(super) fn signals(world: &mut World) {
             world.resource_mut::<TravelWish>().0 = Some(to);
         }
     }
-    let bodies: Vec<Aabb> = world
+    let mut bodies: Vec<Aabb> = world
         .resource::<PhysicsRes>()
         .surfaces
         .iter()
         .map(|s| s.aabb)
         .collect();
+    // Ящики по клеткам (Жн.7) давят плиты, как тела физики.
+    {
+        let mut owners = world.query_filtered::<(Entity, Option<&ChildOf>), With<Solid>>();
+        let blocks: Vec<u64> = owners
+            .iter(world)
+            .filter(|(e, parent)| {
+                let owner = parent.map_or(*e, |p| p.parent());
+                world.get::<super::blocks::Block>(owner).is_some()
+            })
+            .map(|(e, _)| e.to_bits())
+            .collect();
+        bodies.extend(
+            world
+                .resource::<Solids>()
+                .2
+                .iter()
+                .filter(|s| blocks.contains(&s.id))
+                .map(|s| s.aabb),
+        );
+    }
 
     // Кнопки.
     let mut q = world.query::<(Entity, &Button, &GlobalPlacement, &Placement)>();
@@ -981,6 +1001,8 @@ pub(crate) struct Spot {
     /// Сочетания с предметом в руке (Жн.6) и фраза для неподходящего.
     pub(crate) uses: Vec<crate::UseDesc>,
     pub(crate) wrong: String,
+    /// Поворот предмета при действии, градусов (Жн.7).
+    pub(crate) turn: f64,
     /// Текст, видный после последнего действия (`look`, `say` или `wrong`).
     pub(super) said: String,
     /// Где герой должен стоять: прямоугольник касания предмета.
@@ -1020,6 +1042,7 @@ impl Spot {
                 "" => "Это здесь не пригодится".to_owned(),
                 w => w.to_owned(),
             },
+            turn: d.turn,
             said: String::new(),
             center,
             half,
@@ -1091,7 +1114,7 @@ fn use_spots(world: &mut World) -> bool {
         &GlobalPlacement,
         Has<super::details::KeyItem>,
     )>();
-    let Some((e, fired)) = q.iter_mut(world).find_map(|(e, mut s, g, item)| {
+    let Some((e, fired, turn)) = q.iter_mut(world).find_map(|(e, mut s, g, item)| {
         if g.hidden || !s.ready() || !area_in(g, s.center, s.half).overlaps(&hero) {
             return None;
         }
@@ -1124,13 +1147,16 @@ fn use_spots(world: &mut World) -> bool {
             s.said = say;
             s.look_until = now + LOOK_SECONDS;
         }
-        Some((e, fired))
+        Some((e, fired, s.turn))
     }) else {
         return false;
     };
     drop(memory);
     if fired {
         world.resource_mut::<Logic>().used.push(e);
+        if turn != 0.0 {
+            super::blocks::turn(world, e, turn);
+        }
     }
     true
 }

@@ -144,6 +144,7 @@ fn overlay(out: &mut NodeDesc, inst: NodeDesc, empty: &NodeDesc) {
         item,
         barrier,
         spot,
+        block,
         spring,
         parallax,
         crumble,
@@ -174,7 +175,7 @@ fn overlay(out: &mut NodeDesc, inst: NodeDesc, empty: &NodeDesc) {
         id, name, at, depth, angle, scale, shadow, opacity, shapes, lights, objects, spin, swing,
         bob, pictures, morphs, solids, tiles, player, strike, dummy, bone, touch, body, joints,
         soft, repeat, spawn, layer, zone, button, door, timer, wires, path, checkpoint, key, coin,
-        heal, remember, item, barrier, spot, spring, parallax, crumble, exit, sound, start,
+        heal, remember, item, barrier, spot, block, spring, parallax, crumble, exit, sound, start,
         counter, story, talk, hint, speak, pump, sensor, brain,
     );
     // Поведения экземпляра заменяют поведения детали целиком (старое `script` — тоже).

@@ -299,8 +299,26 @@ impl Spawner<'_> {
                 .entity_mut(me)
                 .insert(super::signals::Hint(text.clone()));
         }
+        if let Some(b) = n.block {
+            if n.solids.is_empty() && n.tiles.is_none() {
+                return Err(SceneError::new(format!(
+                    "{name}: block — ящику нужно твёрдое (solids), иначе его не толкнуть"
+                )));
+            }
+            if !(b.step >= 0.0 && b.time > 0.0 && b.push >= 0.0) {
+                return Err(SceneError::new(format!(
+                    "{name}: block — step не меньше 0, time больше 0, push не меньше 0"
+                )));
+            }
+            self.world
+                .entity_mut(me)
+                .insert((super::blocks::Block::of(b), Dynamic));
+        }
         if let Some(s) = &n.spot {
             let spot = super::signals::Spot::of(s, n, center, half);
+            if s.turn != 0.0 {
+                self.world.entity_mut(me).insert(Dynamic);
+            }
             self.world
                 .entity_mut(me)
                 .insert((super::signals::Hint(spot.prompt()), spot));

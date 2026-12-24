@@ -38,6 +38,7 @@ use crate::assets::{self, MorphTrack};
 
 mod phys;
 
+mod blocks;
 mod debug;
 mod details;
 mod draw;
@@ -290,6 +291,7 @@ impl SceneWorld {
             item: None,
             barrier: None,
             spot: None,
+            block: None,
             spring: None,
             parallax: None,
             crumble: None,
@@ -362,6 +364,8 @@ impl SceneWorld {
                     details::crumble,
                     details::springs,
                     details::barriers,
+                    blocks::blocks,
+                    blocks::turns,
                 )
                     .chain(),
                 signals,
