@@ -1,0 +1,14 @@
+// Этаж витрины «Подземные ходы» (Жн.10): из начала, конца и кусочков по зерну
+// собирается 8–12 комнат. seed: 0 — каждый заход новый этаж; число — всегда один и тот же.
+(
+    name: "Этаж ходов",
+    seed: 0,
+    rooms: (8, 12),
+    start: "scenes/vitrina/etazh/nachalo.rscene",
+    finish: "scenes/vitrina/etazh/konec.rscene",
+    pieces: [
+        "scenes/vitrina/etazh/zal.rscene",
+        "scenes/vitrina/etazh/sklad.rscene",
+        "scenes/vitrina/etazh/peshera.rscene",
+    ],
+)

@@ -335,6 +335,83 @@ pub(crate) struct LevelData {
     pub hint: Option<String>,
     /// Вещи игрока (Жн.6, `game.items.*`): предметы таблицы `predmety`, которые у него есть.
     pub items: Vec<Thing>,
+    /// Карта мира (Жн.8).
+    pub map: MapView,
+}
+
+/// Комната на карте (Жн.8), в точках экрана от середины окна карты (y вниз): `x`, `y` —
+/// середина, `w`, `h` — размер; `m…` — то же для мини-карты.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct MapCell {
+    pub name: String,
+    pub at: [f64; 4],
+    pub mini: [f64; 4],
+    pub seen: bool,
+    pub here: bool,
+}
+
+/// Карта мира для экранов (Жн.8): комнаты и где герой.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct MapView {
+    pub rooms: Vec<MapCell>,
+    pub hero: [f64; 2],
+    pub mini_hero: [f64; 2],
+    /// Герой в комнате карты.
+    pub here: bool,
+    pub seen: usize,
+    /// Станции (Жн.9): имя, место в окне карты, открыта ли, та ли, у которой герой.
+    pub stations: Vec<MapPin>,
+    /// Герой отдыхает у станции: с карты можно перейти к другой.
+    pub at_station: bool,
+}
+
+/// Станция на карте (Жн.9).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct MapPin {
+    pub name: String,
+    pub at: [f64; 2],
+    pub open: bool,
+    pub here: bool,
+}
+
+/// Карта в экраны (Жн.8): `game.map.rooms` (`.name`, `.x`, `.y`, `.w`, `.h`, `.mx`, `.my`,
+/// `.mw`, `.mh`, `.seen`, `.here`), `game.map.hero.x/.y/.mx/.my`, `game.map.shown`,
+/// `game.map.seen` — сколько открыто.
+fn show_map(s: &mut UiScreen, map: &MapView) {
+    s.set_count("game.map.rooms", map.rooms.len());
+    for (i, r) in map.rooms.iter().enumerate() {
+        let k = |f: &str| format!("game.map.rooms.{i}.{f}");
+        s.set_text(&k("name"), &r.name);
+        for (f, v) in ["x", "y", "w", "h"].iter().zip(r.at) {
+            s.set_number(&k(f), v);
+        }
+        for (f, v) in ["mx", "my", "mw", "mh"].iter().zip(r.mini) {
+            s.set_number(&k(f), v);
+        }
+        s.set_flag(&k("seen"), r.seen);
+        s.set_flag(&k("here"), r.here);
+    }
+    s.set_number("game.map.hero.x", map.hero[0]);
+    s.set_number("game.map.hero.y", map.hero[1]);
+    s.set_number("game.map.hero.mx", map.mini_hero[0]);
+    s.set_number("game.map.hero.my", map.mini_hero[1]);
+    s.set_flag("game.map.shown", map.here);
+    s.set_number("game.map.seen", map.seen as f64);
+    s.set_count("game.map.stations", map.stations.len());
+    for (i, st) in map.stations.iter().enumerate() {
+        let k = |f: &str| format!("game.map.stations.{i}.{f}");
+        s.set_text(&k("name"), &st.name);
+        s.set_number(&k("x"), st.at[0]);
+        s.set_number(&k("y"), st.at[1]);
+        s.set_flag(&k("open"), st.open);
+        s.set_flag(&k("here"), st.here);
+        s.set_flag(&k("go"), st.open && !st.here && map.at_station);
+    }
+    s.set_flag("game.map.at_station", map.at_station);
+    s.set_flag(
+        "game.map.rest_hint",
+        !map.stations.is_empty() && !map.at_station,
+    );
 }
 
 /// Вещь игрока (Жн.6): предмет из таблицы, сколько их и в руке ли он.
@@ -896,6 +973,8 @@ pub(crate) enum Request {
     StartScene(String),
     /// `hold("klyuch")` (Жн.6): взять вещь в руку, ещё раз — убрать.
     Hold(String),
+    /// `travel_to("У входа")` (Жн.9): быстрый переход к открытой станции.
+    Station(String),
     /// `game.spend(n)` из скрипта экрана (ЛЭ.3): потратить монеты героя.
     Spend(u32),
     /// Звук экрана (Вз.6): нажатие блока с `.sound(…)` или вход в состояние со звуком.
@@ -912,7 +991,7 @@ pub(crate) enum Request {
 }
 
 /// Экраны файла `ui/pause.rui`: их понимает [`crate::game_ui::GameUi`].
-const PAUSE_SCREENS: &[&str] = &["Pause", "Controls", "SaveGame", "LoadGame", "Things"];
+const PAUSE_SCREENS: &[&str] = &["Pause", "Controls", "SaveGame", "LoadGame", "Things", "Map"];
 
 /// Действия героя в `ui/pause.rui`: `bind(jump)`, данные `settings.controls.jump`.
 fn action_id(a: Action) -> &'static str {
@@ -936,7 +1015,7 @@ const OPTION_IDS: &[&str] = &["aim", "camera"];
 /// Свои действия кнопок меню паузы и подсказка, как их писать.
 const PAUSE_ACTIONS: &str = "bind(jump), add_key(jump), next_option(aim), reset_controls(), \
                              save_story(), load_story(), save_slot(1), load_slot(1), main_menu(), \
-                             hold(вещь), close(), quit()";
+                             hold(вещь), travel_to(станция), close(), quit()";
 
 pub(crate) struct RuiDemo {
     dir: PathBuf,
@@ -1250,7 +1329,9 @@ impl RuiDemo {
                     return true;
                 };
                 if !scene_path_ok(path) {
-                    tracing::warn!("start_scene(\"{path}\"): нужен путь .rscene внутри проекта");
+                    tracing::warn!(
+                        "start_scene(\"{path}\"): нужен путь .rscene или .rfloor внутри проекта"
+                    );
                     return true;
                 }
                 self.room_music = None;
@@ -2069,6 +2150,14 @@ impl RuiDemo {
                     self.cycle_theme();
                     continue;
                 }
+                // Быстрый переход к станции (Жн.9), экран «Карта».
+                "travel_to" => {
+                    let name = a.args.first().map(|v| script_text(&to_script(v)));
+                    if let Some(name) = name.filter(|t| !t.is_empty()) {
+                        self.requests.push(Request::Station(name));
+                    }
+                    continue;
+                }
                 // Вещь в руку (Жн.6), экран «Вещи».
                 "hold" => {
                     let id = a.args.first().map(|v| script_text(&to_script(v)));
@@ -2595,9 +2684,11 @@ impl RuiDemo {
             s.set_flag("game.travel", self.curtain);
             show_plates(s, &self.plates);
             show_things(s, &self.level.items);
+            show_map(s, &self.level.map);
         }
         if let Some(s) = self.pause.host.as_mut().map(ScreenHost::ui_mut) {
             show_things(s, &self.level.items);
+            show_map(s, &self.level.map);
         }
         let story_on = match self.talk.take() {
             Some(slots) => {
@@ -3023,7 +3114,8 @@ fn texts(dir: &Path) -> Result<Texts, UiError> {
 /// без начала с диска).
 fn scene_path_ok(path: &str) -> bool {
     let p = std::path::Path::new(path);
-    path.ends_with(".rscene")
+    // Этаж по зерну (Жн.10) — тоже уровень: `floors/x.rfloor`.
+    (path.ends_with(".rscene") || path.ends_with(".rfloor"))
         && p.components()
             .all(|c| matches!(c, std::path::Component::Normal(_)))
 }
@@ -4181,6 +4273,8 @@ mod tests {
         };
         shelf.run(&[scene("../chuzhoe.rscene"), scene("C:/x.rscene")], None);
         assert!(shelf.main_menu_shown() && shelf.take_requests().is_empty());
+        shelf.run(&[scene("floors/x.rlogic")], None);
+        assert!(shelf.main_menu_shown() && shelf.take_requests().is_empty());
         shelf.run(&[scene("scenes/vitrina/kladovaya.rscene")], None);
         assert!(!shelf.main_menu_shown());
         assert_eq!(
@@ -4406,6 +4500,7 @@ mod tests {
             boss: None,
             hint: None,
             items: Vec::new(),
+            map: MapView::default(),
             time: 65.4,
             total: GameTotal::default(),
         });
@@ -4615,6 +4710,95 @@ mod tests {
             matches!(s.data().get("game.hand.name"), Some(Value::Text(t)) if t == "Ключ"),
             "что в руке"
         );
+    }
+
+    /// Карта мира (Жн.8): кнопка «Карта» в паузе демо — только в комнате карты; экран
+    /// `Map` читается без ошибок и рисует по прямоугольнику на комнату и точку героя.
+    #[test]
+    fn demo_pause_map_draws_the_rooms() {
+        let mut demo = RuiDemo::new();
+        demo.set_project(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../games/demo"));
+        demo.pause_open = true;
+        let names = |demo: &mut RuiDemo| -> Vec<String> {
+            pause_buttons(demo).into_iter().map(|b| b.0).collect()
+        };
+        let mut p = pause_data();
+        for _ in 0..3 {
+            demo.frame([1920.0, 1080.0], None, sound_now(), Some(&p));
+        }
+        assert!(!names(&mut demo).contains(&"Карта".to_owned()));
+        let cell = |x: f64, seen: bool, here: bool| MapCell {
+            name: format!("комната {x}"),
+            at: [x, 0.0, 200.0, 100.0],
+            mini: [x / 3.0, 0.0, 60.0, 30.0],
+            seen,
+            here,
+        };
+        demo.set_level(LevelData {
+            map: MapView {
+                rooms: vec![
+                    cell(-200.0, true, false),
+                    cell(0.0, true, true),
+                    cell(200.0, false, false),
+                ],
+                hero: [10.0, 5.0],
+                mini_hero: [3.0, 1.0],
+                here: true,
+                seen: 2,
+                stations: vec![
+                    MapPin {
+                        name: "А".into(),
+                        at: [0.0, 0.0],
+                        open: true,
+                        here: true,
+                    },
+                    MapPin {
+                        name: "Б".into(),
+                        at: [-200.0, 0.0],
+                        open: true,
+                        here: false,
+                    },
+                    MapPin {
+                        name: "В".into(),
+                        at: [200.0, 0.0],
+                        open: false,
+                        here: false,
+                    },
+                ],
+                at_station: true,
+            },
+            ..LevelData::default()
+        });
+        demo.frame([1920.0, 1080.0], None, sound_now(), Some(&p));
+        assert!(names(&mut demo).contains(&"Карта".to_owned()));
+        p.screen = "Map";
+        for _ in 0..3 {
+            demo.frame([1920.0, 1080.0], None, sound_now(), Some(&p));
+        }
+        let s = demo.pause.host.as_mut().map(ScreenHost::ui_mut).unwrap();
+        assert_eq!(s.current(), "Map");
+        assert!(s.problem().is_none(), "{:?}", s.problem());
+        for _ in 0..3 {
+            s.advance(1.0);
+        }
+        s.draw([1920.0, 1080.0]);
+        let labels = s.labels();
+        let texts: Vec<&str> = labels.iter().map(|t| t.text.as_str()).collect();
+        assert!(
+            texts.contains(&"комната 0"),
+            "{:?}",
+            labels.iter().map(|l| (&l.text, l.rect)).collect::<Vec<_>>()
+        );
+        assert!(texts.contains(&"?"), "неоткрытая — в тумане: {texts:?}");
+        assert!(!texts.contains(&"комната 200"), "{texts:?}");
+        // Переход (Жн.9): только к другой открытой станции.
+        assert!(texts.contains(&"Перейти к станции «Б»"), "{texts:?}");
+        assert!(
+            !texts.iter().any(|t| t.contains("«А»") || t.contains("«В»")),
+            "{texts:?}"
+        );
+        let hud = demo.hud.host.as_mut().map(ScreenHost::ui_mut).unwrap();
+        assert!(hud.problem().is_none(), "{:?}", hud.problem());
     }
 
     /// Разговор демо (Дм.5): свой экран у проекта, с портретом говорящего; ответы
@@ -4879,6 +5063,7 @@ mod tests {
             time: 65.0,
             hint: Some("Прыжок — пробел".into()),
             items: Vec::new(),
+            map: MapView::default(),
             ..LevelData::default()
         });
         demo.bag = vec![("меч".into(), 1), ("хлеб".into(), 3)];

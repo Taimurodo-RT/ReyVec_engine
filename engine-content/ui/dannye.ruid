@@ -34,6 +34,33 @@ game.items[].count: число      // сколько у игрока
 game.items[].held: да/нет      // в руке
 game.hand.shown: да/нет        // в руке есть вещь
 game.hand.name: текст          // её название
+game.map.shown: да/нет         // уровень есть на карте мира (Жн.8)
+game.map.seen: число           // сколько комнат открыто
+game.map.rooms: список         // комнаты карты
+game.map.rooms[].name: текст   // подпись
+game.map.rooms[].x: число      // середина в окне карты, точки от середины (y вниз)
+game.map.rooms[].y: число
+game.map.rooms[].w: число      // размер в окне карты
+game.map.rooms[].h: число
+game.map.rooms[].mx: число     // то же для мини-карты
+game.map.rooms[].my: число
+game.map.rooms[].mw: число
+game.map.rooms[].mh: число
+game.map.rooms[].seen: да/нет  // герой там был
+game.map.rooms[].here: да/нет  // герой там сейчас
+game.map.hero.x: число         // герой в окне карты
+game.map.hero.y: число
+game.map.hero.mx: число        // герой на мини-карте
+game.map.hero.my: число
+game.map.at_station: да/нет    // герой отдыхает у станции (Жн.9)
+game.map.rest_hint: да/нет     // станции есть, но герой не у станции
+game.map.stations: список      // станции карты
+game.map.stations[].name: текст // имя станции (для travel_to)
+game.map.stations[].x: число   // место в окне карты, пиксели от середины
+game.map.stations[].y: число
+game.map.stations[].open: да/нет // открыта (у неё отдыхали)
+game.map.stations[].here: да/нет // герой у неё сейчас
+game.map.stations[].go: да/нет // можно перейти к ней сейчас
 game.boss.shown: да/нет        // на уровне есть живой хозяин
 game.boss.name: текст          // имя хозяина
 game.boss.hp: число            // здоровье хозяина

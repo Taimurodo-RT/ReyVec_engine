@@ -153,6 +153,10 @@ pub struct SceneFile {
     /// (`game.level.name`). Без поля — имя файла.
     #[serde(default)]
     pub title: Option<String>,
+    /// Место уровня на карте мира (Жн.8): `map: (at: (0, 0), size: (2, 1))` — в клетках
+    /// карты, y вверх. Уровни с `map` — комнаты карты, выходы между ними — связи.
+    #[serde(default)]
+    pub map: Option<MapDesc>,
     /// Музыка уровня (Зв.3): файл WAV или OGG, путь от папки сцены
     /// (`music: "sounds/yard.ogg"`). Играет по кругу; при переходе на уровень с другой
     /// музыкой одна плавно сменяет другую. Без поля — встроенная музыка.
@@ -473,6 +477,10 @@ pub struct NodeDesc {
     /// Решение задачки повторяется шаг в шаг. Нужно твёрдое (`solids`).
     #[serde(default)]
     pub block: Option<BlockDesc>,
+    /// Станция (Жн.9): «Место» «отдохнуть»: герой здоров, появляется здесь, игра
+    /// сохраняется, станция открыта для быстрого перехода с карты мира.
+    #[serde(default)]
+    pub station: Option<StationDesc>,
     /// Батут (Дм.8ц): герой, вставший на твёрдое предмета сверху, взлетает на столько
     /// единиц (0,3–5), нажат прыжок или нет.
     #[serde(default)]
@@ -1346,6 +1354,36 @@ pub struct SpotDesc {
     pub turn: f64,
 }
 
+/// Место комнаты на карте мира (Жн.8).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct MapDesc {
+    /// Левый нижний угол комнаты, в клетках карты.
+    pub at: P,
+    /// Ширина и высота, в клетках.
+    pub size: P,
+    /// Как подписать комнату на карте. Пусто — `title` уровня.
+    pub name: String,
+}
+
+impl Default for MapDesc {
+    fn default() -> Self {
+        Self {
+            at: (0.0, 0.0),
+            size: (1.0, 1.0),
+            name: String::new(),
+        }
+    }
+}
+
+/// Станция (Жн.9).
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct StationDesc {
+    /// Имя станции на карте и в списке перехода: «У входа». Одно на всю игру.
+    pub name: String,
+}
+
 /// Ящик по клеткам (Жн.7).
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -1617,6 +1655,7 @@ impl NodeDesc {
             barrier: None,
             spot: None,
             block: None,
+            station: None,
             spring: None,
             parallax: None,
             crumble: None,
@@ -3605,6 +3644,7 @@ pub use physics_desc::{
 };
 use reyvec_motif::MorphFile;
 use reyvec_svg::SvgDrawing;
+pub mod floor;
 pub mod repeat;
 pub mod replay;
 pub mod space_flow;
@@ -3615,6 +3655,7 @@ mod tiles;
 pub mod upgrade;
 mod world;
 mod world_file;
+pub mod world_map;
 pub use game_save::{GAME_SAVE_FORMAT, GAME_SAVE_VERSION, GameSave, Levels};
 pub use game2d::{Accepted, Game2d, PlayInput, PlayScript, PlayStep, SceneLoadTime};
 pub use game3d::Game3d;
@@ -3633,8 +3674,8 @@ pub use tiles::TilesDesc;
 pub use world::{
     BodyState, Button, Carry, Checkpoint, Counter, DebugCommand, Door, Dynamic, GlobalPlacement,
     HeroCarry, HeroState, Hidden, ItemState, LightSource, Motion, Mover, Placement, Pointer, Props,
-    SAVE_FORMAT, SAVE_VERSION, SaveId, SaveKey, SaveState, SceneDebug, SceneTime, SceneWorld,
-    SdfShape, ShapeMail, SheetLink, SignalNote, SvgPicture, VectorShape,
+    SAVE_FORMAT, SAVE_VERSION, STATION_HERE, SaveId, SaveKey, SaveState, SceneDebug, SceneTime,
+    SceneWorld, SdfShape, ShapeMail, SheetLink, SignalNote, SvgPicture, VectorShape, station_key,
 };
 pub use world_file::{MAX_SHEETS, SheetEntry, WORLD_FORMAT, WORLD_VERSION, WorldFile};
 

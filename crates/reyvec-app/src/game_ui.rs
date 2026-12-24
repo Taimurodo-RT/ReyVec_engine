@@ -52,6 +52,8 @@ enum Menu {
     LoadGame,
     /// Вещи игрока (Жн.6): только экраном `ui/pause.rui`.
     Things,
+    /// Карта мира (Жн.8).
+    Map,
 }
 
 /// Ждём клавишу для действия: заменить его клавиши или добавить ещё одну.
@@ -386,7 +388,9 @@ impl GameUi {
         self.menu = match self.menu {
             Menu::Closed => Menu::Main,
             Menu::Main => Menu::Closed,
-            Menu::Controls | Menu::SaveGame | Menu::LoadGame | Menu::Things => Menu::Main,
+            Menu::Controls | Menu::SaveGame | Menu::LoadGame | Menu::Things | Menu::Map => {
+                Menu::Main
+            }
         };
         self.selected = 0;
         self.capture = None;
@@ -399,7 +403,7 @@ impl GameUi {
             Menu::Main => self.main_rows().len(),
             // Действия, настройки поведения, «По умолчанию», «Назад».
             Menu::Controls => Action::ALL.len() + OPTIONS.len() + 2,
-            Menu::SaveGame | Menu::LoadGame | Menu::Things => 0,
+            Menu::SaveGame | Menu::LoadGame | Menu::Things | Menu::Map => 0,
         }
     }
 
@@ -438,7 +442,7 @@ impl GameUi {
                 }
                 Some(MainRow::Quit) | None => self.quit = true,
             },
-            Menu::SaveGame | Menu::LoadGame | Menu::Things => {}
+            Menu::SaveGame | Menu::LoadGame | Menu::Things | Menu::Map => {}
             Menu::Controls => {
                 let actions = Action::ALL.len();
                 if row < actions {
@@ -640,6 +644,7 @@ impl GameUi {
             Menu::Controls => Some("Controls"),
             Menu::SaveGame => Some("SaveGame"),
             Menu::Things => Some("Things"),
+            Menu::Map => Some("Map"),
             Menu::LoadGame => Some("LoadGame"),
         }
     }
@@ -652,6 +657,7 @@ impl GameUi {
             "Controls" => Menu::Controls,
             "SaveGame" => Menu::SaveGame,
             "Things" => Menu::Things,
+            "Map" => Menu::Map,
             "LoadGame" => Menu::LoadGame,
             _ => return,
         };
@@ -808,9 +814,12 @@ impl GameUi {
             .collapsible(false)
             .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| match self.menu {
-                Menu::Main | Menu::Closed | Menu::SaveGame | Menu::LoadGame | Menu::Things => {
-                    self.main_menu(ui)
-                }
+                Menu::Main
+                | Menu::Closed
+                | Menu::SaveGame
+                | Menu::LoadGame
+                | Menu::Things
+                | Menu::Map => self.main_menu(ui),
                 Menu::Controls => self.controls_menu(ui),
             });
     }

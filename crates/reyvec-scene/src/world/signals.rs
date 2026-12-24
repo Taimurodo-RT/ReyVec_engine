@@ -1016,6 +1016,84 @@ pub(crate) struct Spot {
     pub(super) take_now: bool,
 }
 
+/// Станция (Жн.9): имя на карте.
+#[derive(Component, Clone, Debug)]
+pub(crate) struct Station {
+    pub(crate) name: String,
+}
+
+/// Ключ памяти игры: станция открыта. `station.here` — у какой станции герой отдыхает
+/// сейчас (стирается, когда он отошёл).
+pub fn station_key(name: &str) -> String {
+    format!("station.{name}")
+}
+pub const STATION_HERE: &str = "station.here";
+
+/// Отдых у станции: герой здоров и появится здесь, станция открыта, игра сохраняется
+/// (событие контрольной точки, Пр.5).
+fn rest(world: &mut World, e: Entity) {
+    use reyvec_script::{Layer, Value};
+    let Some(name) = world.get::<Station>(e).map(|s| s.name.clone()) else {
+        return;
+    };
+    let Some((center, half)) = world.get::<Spot>(e).map(|s| (s.center, s.half)) else {
+        return;
+    };
+    let Some(g) = world.get::<GlobalPlacement>(e).cloned() else {
+        return;
+    };
+    let area = area_in(&g, center, half);
+    let mut q = world.query::<&mut Checkpoint>();
+    for mut c in q.iter_mut(world) {
+        c.current = false;
+    }
+    let mut q = world.query::<&mut Player>();
+    for mut p in q.iter_mut(world) {
+        let half = p.tuning.half();
+        p.spawn = [(area.min[0] + area.max[0]) * 0.5, area.min[1] + half[1]];
+        p.health.hp = p.health.max;
+    }
+    {
+        let shared = world.resource::<ScriptRes>().scripts.progress().clone();
+        let mut m = reyvec_script::lock_progress(&shared);
+        m.set(Layer::Game, &station_key(&name), Value::Bool(true));
+        m.set(Layer::Game, STATION_HERE, Value::Text(name));
+    }
+    let at = [
+        ((area.min[0] + area.max[0]) * 0.5) as f32,
+        ((area.min[1] + area.max[1]) * 0.5) as f32,
+    ];
+    let mut events = world.resource_mut::<Events>();
+    let step = events.step;
+    events.list.push_back((step, GameEvent::Checkpoint { at }));
+}
+
+/// Герой отошёл от станции — `station.here` стирается.
+pub(super) fn left_station(
+    players: Query<&Player>,
+    stations: Query<(&Station, &Spot, &GlobalPlacement)>,
+    scripts: Res<ScriptRes>,
+) {
+    if stations.is_empty() {
+        return;
+    }
+    let shared = scripts.scripts.progress();
+    let mut m = reyvec_script::lock_progress(shared);
+    let Some(reyvec_script::Value::Text(here)) = m.game.get(STATION_HERE).cloned() else {
+        return;
+    };
+    let hero = players
+        .iter()
+        .find(|p| p.controlled)
+        .map(|p| p.body.bounds(&p.tuning));
+    let near = stations.iter().any(|(st, s, g)| {
+        st.name == here && hero.is_some_and(|h| area_in(g, s.center, s.half).overlaps(&h))
+    });
+    if !near {
+        m.remove(reyvec_script::Layer::Game, STATION_HERE);
+    }
+}
+
 /// Сколько секунд виден текст «смотреть» после действия.
 const LOOK_SECONDS: f64 = 4.0;
 
@@ -1154,6 +1232,7 @@ fn use_spots(world: &mut World) -> bool {
     drop(memory);
     if fired {
         world.resource_mut::<Logic>().used.push(e);
+        rest(world, e);
         if turn != 0.0 {
             super::blocks::turn(world, e, turn);
         }

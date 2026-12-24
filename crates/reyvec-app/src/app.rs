@@ -232,6 +232,8 @@ pub fn run_with(
         story_lang: String::new(),
         extras_fresh: false,
         items: None,
+        world_map: None,
+        floor: None,
         // Профиль игрока (Жн.1): переживает новую игру и загрузку.
         profile: std::fs::read_to_string(save_path.with_file_name(PROFILE_FILE))
             .ok()
@@ -420,6 +422,14 @@ struct App {
     /// Предметы проекта (Жн.2) для окна «Вещи» (Жн.6): читаются при первой нужде и
     /// заново на «Новой игре».
     items: Option<Vec<reyvec_scene::reyvec_data_items::Item>>,
+    /// Карта мира проекта (Жн.8): строится при первой нужде.
+    world_map: Option<reyvec_scene::world_map::WorldMap>,
+    /// Этаж по зерну (Жн.10), его граф для карты и комната, где герой.
+    floor: Option<(
+        reyvec_scene::floor::Floor,
+        reyvec_scene::world_map::WorldMap,
+        usize,
+    )>,
     /// «Продолжить» главного меню с сохранения (Пр.5): загрузит начало кадра.
     load_game: bool,
     /// Ячейку сохранения (Нв.3в) загрузить в следующем кадре.
@@ -1629,6 +1639,28 @@ impl App {
                     self.new_scene = Some(path);
                 }
                 crate::rui_demo::Request::Hold(id) => hold(&self.game, &id),
+                crate::rui_demo::Request::Station(name) => {
+                    let to = self.world_map.as_ref().and_then(|m| {
+                        let st = m.stations.iter().find(|s| s.name == name)?;
+                        Some((m.rooms[st.room].path.clone(), st.point.clone()))
+                    });
+                    if let Some((level, point)) = to
+                        && self.travel.is_none()
+                    {
+                        self.game_ui
+                            .pause_command(crate::game_ui::PauseCommand::Resume);
+                        self.rui_demo.set_curtain(true);
+                        self.travel = Some((
+                            std::sync::Arc::new(reyvec_frame::Travel {
+                                level,
+                                point,
+                                finish: false,
+                            }),
+                            Instant::now(),
+                            false,
+                        ));
+                    }
+                }
                 crate::rui_demo::Request::NextLevel => self.level_go = self.level_done.is_some(),
                 crate::rui_demo::Request::LoadCheckpoint => self.load_checkpoint = true,
             }
@@ -1734,6 +1766,18 @@ impl App {
                 things(&self.game, &mut self.items, &self.config)
             } else {
                 Vec::new()
+            },
+            map: if in_game {
+                map_view(
+                    &self.game,
+                    &mut self.world_map,
+                    self.floor.as_ref().map(|(_, m, i)| (m, *i)),
+                    &self.config,
+                    self.scene_watcher.as_ref().map(|w| w.path()),
+                    renderer.file_player().map(|p| p.at),
+                )
+            } else {
+                crate::rui_demo::MapView::default()
             },
             boss: boss_data(renderer.file_boss(), |at| {
                 renderer
@@ -2353,6 +2397,15 @@ impl App {
     }
 
     fn open_scene_file_as(&mut self, next: std::path::PathBuf, open: Open<'_>) {
+        // Этаж по зерну (Жн.10): `floors/x.rfloor@зерно#комната` — уровень-кусочек.
+        let (next, key) = match self.floor_level(next) {
+            Ok(v) => v,
+            Err(e) => {
+                tracing::warn!("{e}");
+                self.game_ui.toast(&e, true);
+                return;
+            }
+        };
         let text = match std::fs::read_to_string(&next) {
             Ok(t) => t,
             Err(e) => {
@@ -2360,8 +2413,15 @@ impl App {
                 return;
             }
         };
+        let text = match &self.floor {
+            Some((f, _, i)) if key.is_some() => f.rewrite(*i, &text),
+            _ => text,
+        };
         tracing::info!("Следующая сцена: {}", next.display());
         self.level_name = level_title(&next, &text);
+        if let Some((f, _, _)) = self.floor.as_ref().filter(|_| key.is_some()) {
+            self.level_name = format!("{} · зерно {}", self.level_name, f.seed);
+        }
         self.level_coins_from = self.game_ui.coins();
         // Уровень пройден: его монеты и время — в итог игры (Дм.8х).
         self.game_total = self
@@ -2377,7 +2437,9 @@ impl App {
         }
         if let Some(r) = self.renderer.as_mut() {
             r.set_scene_dir(next.parent().map(std::path::Path::to_path_buf));
-            self.game.flat.name_level(&level_key(&next));
+            self.game
+                .flat
+                .name_level(&key.clone().unwrap_or_else(|| level_key(&next)));
             match open {
                 Open::Travel(point) => self.game.travel_scene_file(r, &text, point),
                 Open::Fresh => self.game.switch_scene_file(r, &text),
@@ -2385,6 +2447,53 @@ impl App {
             }
             r.set_follow(true);
         }
+    }
+}
+
+impl App {
+    /// Уровень этажа (Жн.10): `floors/x.rfloor[@зерно][#комната]` — разложить этаж
+    /// (или взять уже разложенный) и вернуть файл кусочка и ключ уровня. Обычный уровень
+    /// — как есть, этажа больше нет.
+    fn floor_level(
+        &mut self,
+        next: std::path::PathBuf,
+    ) -> Result<(std::path::PathBuf, Option<String>), String> {
+        use reyvec_scene::floor;
+        let root = reyvec_files::project::root_of(&next)
+            .or_else(|| next.parent().map(std::path::Path::to_path_buf))
+            .unwrap_or_default();
+        let rel = reyvec_scene::world_map::relative(&root, &next);
+        let Some((file, seed, room)) = floor::parse_level(&rel) else {
+            self.floor = None;
+            return Ok((next, None));
+        };
+        let same = self
+            .floor
+            .as_ref()
+            .is_some_and(|(f, _, _)| f.file == file && seed == Some(f.seed));
+        if !same {
+            let f = floor::Floor::load(&root, file, seed)?;
+            let map = f.map(|piece| {
+                let path = root.join(piece);
+                std::fs::read_to_string(&path)
+                    .ok()
+                    .and_then(|t| reyvec_scene::SceneFile::parse_in(&t, path.parent()).ok())
+                    .map_or([[-1.0, -1.0], [1.0, 1.0]], |s| floor::bounds_of(&s))
+            });
+            tracing::info!("Этаж {file}: зерно {}, комнат {}", f.seed, f.rooms.len());
+            self.floor = Some((f, map, 0));
+        }
+        let Some((f, _, here)) = self.floor.as_mut() else {
+            return Ok((next, None));
+        };
+        let Some(r) = f.rooms.get(room) else {
+            return Err(format!("{rel}: на этаже нет комнаты {room}"));
+        };
+        *here = room;
+        Ok((
+            root.join(&r.piece),
+            Some(floor::level(&f.file, f.seed, room)),
+        ))
     }
 }
 
@@ -3626,6 +3735,106 @@ fn space_file_name(path: &std::path::Path) -> String {
         _ => return stem,
     };
     known.to_owned()
+}
+
+/// Окно карты и мини-карта (Жн.8), в точках: куда вписываются все комнаты.
+const MAP_BOX: [f64; 2] = [640.0, 340.0];
+const MINI_BOX: [f64; 2] = [200.0, 110.0];
+
+/// Карта мира (Жн.8): комнаты проекта, открытые — из памяти игры. Комната, где сейчас
+/// герой, отмечается открытой.
+fn map_view(
+    game: &crate::GameHost,
+    map: &mut Option<reyvec_scene::world_map::WorldMap>,
+    floor: Option<(&reyvec_scene::world_map::WorldMap, usize)>,
+    config: &AppConfig,
+    scene: Option<&std::path::Path>,
+    hero: Option<[f32; 2]>,
+) -> crate::rui_demo::MapView {
+    use reyvec_scene::world_map;
+    let (Some(logic), Some(scene)) = (game.logic(), scene) else {
+        return Default::default();
+    };
+    let Some(dir) = config
+        .project_dir
+        .clone()
+        .or_else(|| config.scene_file.as_ref()?.parent().map(Into::into))
+    else {
+        return Default::default();
+    };
+    // На этаже по зерну (Жн.10) — его граф, иначе — карта файлов проекта.
+    let (map, path) = match floor {
+        Some((m, i)) => (m, m.rooms[i].path.clone()),
+        None => (
+            &*map.get_or_insert_with(|| world_map::world_map(&dir)),
+            world_map::relative(&dir, scene),
+        ),
+    };
+    let Some([lo, hi]) = map.extent() else {
+        return Default::default();
+    };
+    let here = map.room(&path);
+    let progress = logic.progress().clone();
+    let mut memory = reyvec_script::lock_progress(&progress);
+    if here.is_some() && memory.number(&world_map::seen_key(&path)) <= 0.0 {
+        memory.set(
+            reyvec_script::Layer::Game,
+            &world_map::seen_key(&path),
+            reyvec_script::Value::Bool(true),
+        );
+    }
+    let size = [(hi[0] - lo[0]).max(1e-6), (hi[1] - lo[1]).max(1e-6)];
+    let fit = |b: [f64; 2]| (b[0] / size[0]).min(b[1] / size[1]);
+    let (big, small) = (fit(MAP_BOX), fit(MINI_BOX));
+    let mid = [(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5];
+    // Точка карты — в точки от середины окна, y вниз.
+    let px = |p: [f64; 2], k: f64| [(p[0] - mid[0]) * k, (mid[1] - p[1]) * k];
+    let rooms: Vec<crate::rui_demo::MapCell> = map
+        .rooms
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let c = [r.at[0] + r.size[0] * 0.5, r.at[1] + r.size[1] * 0.5];
+            let cell = |k: f64| {
+                let p = px(c, k);
+                [p[0], p[1], r.size[0] * k, r.size[1] * k]
+            };
+            crate::rui_demo::MapCell {
+                name: r.name.clone(),
+                at: cell(big),
+                mini: cell(small),
+                seen: memory.number(&world_map::seen_key(&r.path)) > 0.0,
+                here: Some(i) == here,
+            }
+        })
+        .collect();
+    let at = here
+        .zip(hero)
+        .map(|(i, p)| map.rooms[i].point([f64::from(p[0]), f64::from(p[1])]))
+        .unwrap_or(mid);
+    let at_station = match memory.game.get(reyvec_scene::STATION_HERE) {
+        Some(reyvec_script::Value::Text(t)) => Some(t.clone()),
+        _ => None,
+    };
+    let stations = map
+        .stations
+        .iter()
+        .map(|s| crate::rui_demo::MapPin {
+            name: s.name.clone(),
+            at: px(s.at, big),
+            open: memory.number(&reyvec_scene::station_key(&s.name)) > 0.0,
+            here: at_station.as_deref() == Some(s.name.as_str()),
+        })
+        .collect();
+    crate::rui_demo::MapView {
+        stations,
+        at_station: at_station.is_some(),
+        seen: rooms.iter().filter(|r| r.seen).count(),
+        rooms,
+        hero: px(at, big),
+        mini_hero: px(at, small),
+        here: here.is_some(),
+    }
 }
 
 /// Вещи игрока (Жн.6): предметы таблицы проекта, которых в памяти игры больше нуля.

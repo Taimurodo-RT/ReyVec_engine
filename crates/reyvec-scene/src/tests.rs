@@ -5010,3 +5010,84 @@ fn showcase_workshop_is_solved_with_the_crates() {
     let p = w.player_body().unwrap().pos;
     assert!(p[1] > -0.2 && p[0] > 1.6, "герой на уступе: {p:?}");
 }
+
+/// Станция (Жн.9): отдых лечит, ставит место появления, открывает станцию и сохраняет
+/// игру (событие контрольной точки); отошёл — `station.here` стёрт.
+#[test]
+fn station_heals_opens_and_saves() {
+    use reyvec_game::{Action, InputFrame};
+    let dir = std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../games/demo/scenes/vitrina"
+    ));
+    let text = std::fs::read_to_string(dir.join("hody-1.rscene")).unwrap();
+    let file = SceneFile::parse_in(&text, Some(dir)).unwrap();
+    let mut w = SceneWorld::new(&file, &mut library(), &mut ShapeCache::new()).unwrap();
+    let hero = w.find("герой").unwrap();
+    {
+        let mut p = w.world_mut().get_mut::<crate::world::Player>(hero).unwrap();
+        p.health.hp = 1;
+        p.body = reyvec_game::Body::new([-1.0, -0.64]);
+    }
+    let t = steps(&mut w, 0, 10);
+    assert!(
+        !w.events()
+            .iter()
+            .any(|(_, e)| matches!(e, GameEvent::Checkpoint { .. }))
+    );
+    w.set_input(InputFrame::new(&[], &[Action::Grab]));
+    let t = steps(&mut w, t, 1);
+    w.set_input(InputFrame::new(&[], &[]));
+    let t = steps(&mut w, t, 3);
+    let p = w.world_mut().get::<crate::world::Player>(hero).unwrap();
+    assert_eq!(p.health.hp, p.health.max);
+    assert!((p.spawn[0] + 1.0).abs() < 0.05, "{:?}", p.spawn);
+    let events = w.events();
+    assert!(
+        events
+            .iter()
+            .any(|(_, e)| matches!(e, GameEvent::Checkpoint { .. })),
+        "{events:?}"
+    );
+    {
+        let shared = w.progress();
+        let m = reyvec_script::lock_progress(&shared);
+        assert!(m.number(&crate::station_key("У входа")) > 0.0);
+        assert_eq!(
+            m.game.get(crate::STATION_HERE),
+            Some(&reyvec_script::Value::Text("У входа".into()))
+        );
+    }
+    w.set_input(InputFrame::new(&[Action::Right], &[]));
+    steps(&mut w, t, 60);
+    let shared = w.progress();
+    let m = reyvec_script::lock_progress(&shared);
+    assert!(!m.game.contains_key(crate::STATION_HERE));
+    assert!(
+        m.number(&crate::station_key("У входа")) > 0.0,
+        "станция остаётся открытой"
+    );
+}
+
+/// Этаж по зерну (Жн.10): в комнате этажа дверь к соседу — выход, дверь без соседа
+/// спрятана.
+#[test]
+fn floor_room_hides_doors_without_neighbours() {
+    let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../games/demo"));
+    let floor = crate::floor::Floor::load(dir, "floors/hody.rfloor", Some(42)).unwrap();
+    let piece = dir.join(&floor.rooms[0].piece);
+    let text = floor.rewrite(0, &std::fs::read_to_string(&piece).unwrap());
+    let file = SceneFile::parse_in(&text, piece.parent()).unwrap();
+    let mut w = SceneWorld::new(&file, &mut library(), &mut ShapeCache::new()).unwrap();
+    for (side, name) in crate::floor::SIDES.iter().enumerate() {
+        let e = w.find(name).unwrap();
+        let open = floor.rooms[0].next[side].is_some();
+        let world = w.world_mut();
+        assert_eq!(
+            world.get::<crate::world::signals::Exit>(e).is_some(),
+            open,
+            "{name}"
+        );
+        assert_eq!(world.get::<crate::Hidden>(e).is_some(), !open, "{name}");
+    }
+}

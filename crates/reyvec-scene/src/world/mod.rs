@@ -56,7 +56,7 @@ mod script_api;
 mod scripts;
 mod sheet;
 mod shots;
-mod signals;
+pub(crate) mod signals;
 mod spawn;
 mod speak;
 mod sprites;
@@ -85,7 +85,7 @@ use script_api::{script_commands, script_view};
 use scripts::*;
 pub use sheet::SheetLink;
 use sheet::{SheetRes, sheet_pushes, sheet_solids};
-pub use signals::{Button, Checkpoint, Counter, Door, Mover};
+pub use signals::{Button, Checkpoint, Counter, Door, Mover, STATION_HERE, station_key};
 use signals::{Logic, Sender, StoryLinks, Timer, signals, story_links, talk_by_key, travel};
 use spawn::*;
 use water::{WaterRes, water_step};
@@ -292,6 +292,7 @@ impl SceneWorld {
             barrier: None,
             spot: None,
             block: None,
+            station: None,
             spring: None,
             parallax: None,
             crumble: None,
@@ -366,6 +367,7 @@ impl SceneWorld {
                     details::barriers,
                     blocks::blocks,
                     blocks::turns,
+                    signals::left_station,
                 )
                     .chain(),
                 signals,
