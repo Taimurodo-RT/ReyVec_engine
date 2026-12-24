@@ -157,6 +157,9 @@ pub struct SceneFile {
     /// карты, y вверх. Уровни с `map` — комнаты карты, выходы между ними — связи.
     #[serde(default)]
     pub map: Option<MapDesc>,
+    /// Уровень-задачка (Жн.11): счёт ходов, отмена хода, звёзды за `par` ходов.
+    #[serde(default)]
+    pub puzzle: Option<PuzzleDesc>,
     /// Музыка уровня (Зв.3): файл WAV или OGG, путь от папки сцены
     /// (`music: "sounds/yard.ogg"`). Играет по кругу; при переходе на уровень с другой
     /// музыкой одна плавно сменяет другую. Без поля — встроенная музыка.
@@ -1352,6 +1355,38 @@ pub struct SpotDesc {
     /// Повернуть предмет (Жн.7) на столько градусов при каждом действии: рычаг, вентиль,
     /// зеркало. Больше 0 — против часовой.
     pub turn: f64,
+}
+
+/// Уровень-задачка (Жн.11). Ход — толчок ящика или действие у «Места». Отмена хода
+/// возвращает мир, каким он был до хода. Звёзды: 3 — не больше `par` ходов, 2 — не
+/// больше полутора `par`, 1 — решено.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct PuzzleDesc {
+    /// Имя задачки для лучшего результата в профиле: `masterskaya-1`.
+    pub id: String,
+    /// За сколько ходов — три звезды.
+    pub par: u32,
+}
+
+impl PuzzleDesc {
+    /// Звёзды за решение в `moves` ходов.
+    pub fn stars(&self, moves: u32) -> u32 {
+        let par = self.par.max(1);
+        if moves <= par {
+            3
+        } else if moves * 2 <= par * 3 {
+            2
+        } else {
+            1
+        }
+    }
+}
+
+/// Ключи памяти задачки: ходы сейчас (игра) и лучшие звёзды (профиль).
+pub const PUZZLE_MOVES: &str = "puzzle.moves";
+pub fn puzzle_stars_key(id: &str) -> String {
+    format!("puzzle.{id}.stars")
 }
 
 /// Место комнаты на карте мира (Жн.8).

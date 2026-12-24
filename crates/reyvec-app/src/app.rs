@@ -234,6 +234,7 @@ pub fn run_with(
         items: None,
         world_map: None,
         floor: None,
+        puzzle: None,
         // Профиль игрока (Жн.1): переживает новую игру и загрузку.
         profile: std::fs::read_to_string(save_path.with_file_name(PROFILE_FILE))
             .ok()
@@ -424,6 +425,8 @@ struct App {
     items: Option<Vec<reyvec_scene::reyvec_data_items::Item>>,
     /// Карта мира проекта (Жн.8): строится при первой нужде.
     world_map: Option<reyvec_scene::world_map::WorldMap>,
+    /// Уровень-задачка (Жн.11): из поля `puzzle` открытого уровня.
+    puzzle: Option<reyvec_scene::PuzzleDesc>,
     /// Этаж по зерну (Жн.10), его граф для карты и комната, где герой.
     floor: Option<(
         reyvec_scene::floor::Floor,
@@ -1019,6 +1022,15 @@ impl App {
         } else if !self.extras_fresh {
             self.extras_fresh = true;
             self.rui_demo.set_extras(self.game_ui.extras());
+            // Экран выбора задачек (Жн.11): замки и лучшие звёзды из профиля.
+            let list = self
+                .config
+                .project_dir
+                .as_deref()
+                .map(crate::puzzles::read)
+                .unwrap_or_default();
+            self.rui_demo
+                .set_puzzles(crate::puzzles::cards(&list, &self.profile));
         }
         if std::mem::take(&mut self.load_game) {
             self.hero_dead = false;
@@ -1786,6 +1798,7 @@ impl App {
             }),
             done: self.level_done.is_some() && !self.level_go,
             finished: self.game_finished,
+            puzzle: puzzle_view(&self.game, self.puzzle.as_ref()),
         });
         let rui = self.rui_demo.frame(
             [ui_size[0] as f32, ui_size[1] as f32],
@@ -2208,6 +2221,7 @@ impl App {
                 if !waiting {
                     self.level_done = Some(Arc::clone(&wish));
                     self.level_go = false;
+                    self.puzzle_solved();
                     return;
                 }
                 if !self.level_go {
@@ -2419,6 +2433,9 @@ impl App {
         };
         tracing::info!("Следующая сцена: {}", next.display());
         self.level_name = level_title(&next, &text);
+        self.puzzle = reyvec_scene::SceneFile::parse(&text)
+            .ok()
+            .and_then(|f| f.puzzle);
         if let Some((f, _, _)) = self.floor.as_ref().filter(|_| key.is_some()) {
             self.level_name = format!("{} · зерно {}", self.level_name, f.seed);
         }
@@ -2451,6 +2468,43 @@ impl App {
 }
 
 impl App {
+    /// Клавиши задачки (Жн.11): R — с начала, Z и Backspace — отменить ход.
+    fn puzzle_key(&mut self, code: KeyCode) {
+        if self.game_ui.menu_open() || self.level_done.is_some() {
+            return;
+        }
+        if let Some(logic) = self.game.logic() {
+            logic.undo(code == KeyCode::KeyR);
+        }
+    }
+
+    /// Задачка решена (Жн.11): лучшие звёзды — в профиль игрока (экран выбора задачек).
+    fn puzzle_solved(&mut self) {
+        let (Some(view), Some(p), Some(logic)) = (
+            puzzle_view(&self.game, self.puzzle.as_ref()),
+            self.puzzle.as_ref(),
+            self.game.logic(),
+        ) else {
+            return;
+        };
+        if p.id.trim().is_empty() {
+            return;
+        }
+        let key = reyvec_scene::puzzle_stars_key(p.id.trim());
+        let mut m = reyvec_script::lock_progress(logic.progress());
+        let best = match m.profile.get(&key) {
+            Some(reyvec_script::Value::Int(n)) => *n,
+            _ => 0,
+        };
+        if best < i64::from(view.stars) {
+            m.set(
+                reyvec_script::Layer::Profile,
+                &key,
+                reyvec_script::Value::Int(i64::from(view.stars)),
+            );
+        }
+    }
+
     /// Уровень этажа (Жн.10): `floors/x.rfloor[@зерно][#комната]` — разложить этаж
     /// (или взять уже разложенный) и вернуть файл кусочка и ключ уровня. Обычный уровень
     /// — как есть, этажа больше нет.
@@ -2495,6 +2549,22 @@ impl App {
             Some(floor::level(&f.file, f.seed, room)),
         ))
     }
+}
+
+/// Задачка уровня сейчас (Жн.11): ходы из памяти игры.
+fn puzzle_view(
+    game: &crate::GameHost,
+    p: Option<&reyvec_scene::PuzzleDesc>,
+) -> Option<crate::rui_demo::PuzzleView> {
+    let p = p?;
+    let moves = game.logic().map_or(0, |l| {
+        reyvec_script::lock_progress(l.progress()).number(reyvec_scene::PUZZLE_MOVES) as u32
+    });
+    Some(crate::rui_demo::PuzzleView {
+        moves,
+        par: p.par,
+        stars: p.stars(moves),
+    })
 }
 
 /// Как открыть файл сцены.
@@ -2837,6 +2907,15 @@ impl App {
                     }
                     continue;
                 }
+                Act::Key(
+                    Input::Key(code @ (KeyCode::KeyR | KeyCode::KeyZ | KeyCode::Backspace)),
+                    down,
+                ) if self.puzzle.is_some() => {
+                    if down {
+                        self.puzzle_key(code);
+                    }
+                    continue;
+                }
                 Act::Key(input, down) => {
                     if !self.game_input(input, down, false, false) && down {
                         scenario.ignored(input);
@@ -2998,6 +3077,19 @@ impl ApplicationHandler for App {
                     },
                 ..
             } if in_game => self.save_or_load(code == KeyCode::F5),
+            // Задачка (Жн.11): R — с начала, Z и Backspace — отменить ход.
+            WindowEvent::KeyboardInput {
+                event:
+                    KeyEvent {
+                        physical_key:
+                            PhysicalKey::Code(
+                                code @ (KeyCode::KeyR | KeyCode::KeyZ | KeyCode::Backspace),
+                            ),
+                        state: ElementState::Pressed,
+                        ..
+                    },
+                ..
+            } if in_game && self.puzzle.is_some() => self.puzzle_key(code),
             WindowEvent::KeyboardInput {
                 event:
                     KeyEvent {

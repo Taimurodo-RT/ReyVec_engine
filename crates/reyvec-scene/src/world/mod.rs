@@ -44,6 +44,7 @@ mod details;
 mod draw;
 mod earth;
 pub(crate) mod live;
+mod puzzle;
 pub use earth::ShapeMail;
 mod parts;
 mod physics;
@@ -166,6 +167,10 @@ impl SceneWorld {
         world.init_resource::<Logic>();
         world.init_resource::<signals::TravelWish>();
         world.init_resource::<signals::MenuWish>();
+        world.init_resource::<puzzle::MoveMark>();
+        if file.puzzle.is_some() {
+            world.init_resource::<puzzle::Puzzle>();
+        }
         world.init_resource::<signals::Mail>();
         world.insert_resource(LastStep(0.0));
         world.insert_resource(StoryClock(0.0));
@@ -396,7 +401,9 @@ impl SceneWorld {
 
     /// Прогоняет системы мира: итоговые места и снимок.
     pub fn update(&mut self) {
+        self.puzzle_before();
         self.schedule.run(&mut self.world);
+        self.puzzle_after();
     }
 
     /// Прогоняет системы мира в момент `seconds` от начала сцены: движение предметов,

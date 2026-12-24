@@ -1232,6 +1232,7 @@ fn use_spots(world: &mut World) -> bool {
     drop(memory);
     if fired {
         world.resource_mut::<Logic>().used.push(e);
+        world.resource_mut::<super::puzzle::MoveMark>().0 = true;
         rest(world, e);
         if turn != 0.0 {
             super::blocks::turn(world, e, turn);

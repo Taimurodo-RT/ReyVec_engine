@@ -27,6 +27,7 @@ pub use lab::Lab;
 mod desktop;
 mod logging;
 mod panel;
+mod puzzles;
 mod rui_demo;
 mod save_slots;
 mod scenario;

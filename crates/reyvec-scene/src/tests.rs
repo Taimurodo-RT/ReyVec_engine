@@ -5091,3 +5091,55 @@ fn floor_room_hides_doors_without_neighbours() {
         assert_eq!(world.get::<crate::Hidden>(e).is_some(), !open, "{name}");
     }
 }
+
+/// Задачка (Жн.11): толчок ящика — ход; отмена возвращает ящик и счёт.
+#[test]
+fn puzzle_counts_moves_and_undoes_them() {
+    use reyvec_game::{Action, InputFrame};
+    let dir = std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../games/demo/scenes/vitrina"
+    ));
+    let text = std::fs::read_to_string(dir.join("masterskaya-1.rscene")).unwrap();
+    let file = SceneFile::parse_in(&text, Some(dir)).unwrap();
+    assert_eq!(file.puzzle.as_ref().unwrap().stars(12), 3);
+    assert_eq!(file.puzzle.as_ref().unwrap().stars(18), 2);
+    assert_eq!(file.puzzle.as_ref().unwrap().stars(19), 1);
+    let mut w = SceneWorld::new(&file, &mut library(), &mut ShapeCache::new()).unwrap();
+    let at = |w: &mut SceneWorld| {
+        let e = w.find("ящик 1").unwrap();
+        w.world_mut().get::<crate::Placement>(e).unwrap().at
+    };
+    let start = at(&mut w);
+    let mut t = steps(&mut w, 0, 20);
+    assert_eq!(w.puzzle_moves(), Some(0));
+    w.set_input(InputFrame::new(&[Action::Right], &[]));
+    while at(&mut w)[0] < start[0] + 0.5 && t < 2000 {
+        t = steps(&mut w, t, 1);
+    }
+    w.set_input(InputFrame::new(&[], &[]));
+    let t = steps(&mut w, t, 30);
+    let moves = w.puzzle_moves().unwrap();
+    assert!(moves >= 2, "{moves}");
+    let moved = at(&mut w);
+    {
+        let shared = w.progress();
+        let m = reyvec_script::lock_progress(&shared);
+        assert_eq!(m.number(crate::PUZZLE_MOVES) as usize, moves);
+    }
+    assert!(w.undo(false));
+    let back = at(&mut w);
+    assert!(
+        (back[0] - (moved[0] - 0.3)).abs() < 1e-6,
+        "{back:?} {moved:?}"
+    );
+    assert_eq!(w.puzzle_moves(), Some(moves - 1));
+    assert!(w.undo(true));
+    assert!(!w.undo(false));
+    assert_eq!(at(&mut w), start);
+    steps(&mut w, t, 10);
+    assert_eq!(at(&mut w), start, "мир после отмен стоит");
+    let shared = w.progress();
+    let m = reyvec_script::lock_progress(&shared);
+    assert_eq!(m.number(crate::PUZZLE_MOVES), 0.0);
+}
