@@ -82,6 +82,7 @@ pub(super) fn script_view(world: &mut World) {
             }
         }
         view.ray = Some(ray_fn(world));
+        view.light = Some(super::lit::light_fn(world));
         return;
     }
     let mut items: Vec<(u32, ViewItem)> = q
@@ -139,6 +140,7 @@ pub(super) fn script_view(world: &mut World) {
     }
     world.insert_resource(RayNames(std::sync::Arc::new(names)));
     view.ray = Some(ray_fn(world));
+    view.light = Some(super::lit::light_fn(world));
     drop(view);
     world.insert_resource(ViewBuilt(true));
 }

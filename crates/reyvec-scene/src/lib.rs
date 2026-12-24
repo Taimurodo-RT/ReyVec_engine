@@ -551,6 +551,12 @@ pub struct NodeDesc {
     /// больше — сигнал `Flooded`, стало меньше — `Drained`.
     #[serde(default)]
     pub sensor: Option<SensorDesc>,
+    /// Датчик света (Жн.18): в точке `at` (сдвиг от места предмета) света ламп `level`
+    /// и больше — сигнал `Lit`, стало меньше — `Dark`. Свет считается процессором по
+    /// тому же правилу, что тени в кадре: лампа гаснет к краю `reach`, фигуры с
+    /// `shadow: true` загораживают её.
+    #[serde(default)]
+    pub light_sensor: Option<LightSensorDesc>,
     /// Ручки (Ил.9б): значения настроек поведений по имени, `knobs: {"delay": 0.3}`.
     /// Ручка ставится в каждое поведение предмета, которое объявило настройку с этим
     /// именем в `params { }`, поверх `params` поведения. У детали — значения для всех её
@@ -593,6 +599,23 @@ impl Default for PumpDesc {
 pub struct SensorDesc {
     pub size: P,
     pub full: f64,
+}
+
+/// Датчик света (Жн.18): точка и сколько света нужно.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct LightSensorDesc {
+    pub at: P,
+    pub level: f32,
+}
+
+impl Default for LightSensorDesc {
+    fn default() -> Self {
+        Self {
+            at: (0.0, 0.0),
+            level: 0.3,
+        }
+    }
 }
 
 impl Default for SensorDesc {
@@ -1691,6 +1714,7 @@ impl NodeDesc {
             spot: None,
             block: None,
             station: None,
+            light_sensor: None,
             spring: None,
             parallax: None,
             crumble: None,
@@ -1941,6 +1965,7 @@ impl NodeDesc {
                 Signal::Opened | Signal::Closed => self.door.is_some(),
                 Signal::Taken => self.body.is_some(),
                 Signal::Flooded | Signal::Drained => self.sensor.is_some(),
+                Signal::Lit | Signal::Dark => self.light_sensor.is_some(),
                 Signal::Touched => true,
                 Signal::Used => self.spot.is_some(),
             };
@@ -1955,6 +1980,7 @@ impl NodeDesc {
                     Signal::Opened | Signal::Closed => "door",
                     Signal::Taken => "body",
                     Signal::Flooded | Signal::Drained => "sensor",
+                    Signal::Lit | Signal::Dark => "light_sensor",
                     Signal::Used => "spot",
                     _ => "timer",
                 };

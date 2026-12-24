@@ -679,6 +679,9 @@ pub(super) fn signals(world: &mut World) {
         }
     }
 
+    // Датчики света (Жн.18): свет ламп в точке датчика против его порога.
+    fired.extend(super::lit::light_sensors(world));
+
     // Датчики уровня воды (10.12): перемену заметил шаг воды.
     let mut q = world.query::<(Entity, &mut super::water::Sensor)>();
     for (e, mut s) in q.iter_mut(world) {

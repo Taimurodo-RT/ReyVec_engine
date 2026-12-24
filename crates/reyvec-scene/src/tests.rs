@@ -4918,6 +4918,60 @@ fn block_moves_by_cells_falls_and_presses_a_plate() {
 /// Жн.7, витрина «Мастерская задачек 1»: первый ящик — в яму на плиту (ворота
 /// открылись), рычаг роняет второй ящик, его — к уступу, с него — наверх к выходу.
 /// Без ящика на уступ не запрыгнуть.
+/// Жн.18: датчик света витрины. Лампа светит на датчик — ворота закрыты; ящик с тенью
+/// у тумбы заслоняет датчик — ворота открываются, отодвинутый ящик (отмена хода) —
+/// снова светло и закрыто. Огонёк датчика горит, пока светло.
+#[test]
+fn showcase_light_sensor_opens_the_gate_in_shadow() {
+    use reyvec_game::{Action, InputFrame};
+    let dir = std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../games/demo/scenes/vitrina"
+    ));
+    let text = std::fs::read_to_string(dir.join("masterskaya-3.rscene")).unwrap();
+    let file = SceneFile::parse_in(&text, Some(dir)).unwrap();
+    let mut w = SceneWorld::new(&file, &mut library(), &mut ShapeCache::new()).unwrap();
+    let open = |w: &mut SceneWorld| {
+        let e = w.find("ворота").unwrap();
+        w.world_mut().get::<crate::Door>(e).unwrap().want
+    };
+    let shown = |w: &mut SceneWorld| {
+        let e = w.find("огонёк").unwrap();
+        w.world_mut().get::<crate::world::Hidden>(e).is_none()
+    };
+    let box_x = |w: &mut SceneWorld| {
+        let e = w.find("ящик").unwrap();
+        w.world_mut().get::<crate::Placement>(e).unwrap().at[0]
+    };
+    let mut t = steps(&mut w, 0, 20);
+    assert!(
+        !open(&mut w) && shown(&mut w),
+        "датчику светло: ворота закрыты"
+    );
+    // Толкаем ящик вправо, пока он не упрётся в тумбу.
+    for _ in 0..40 {
+        w.set_input(InputFrame::new(&[Action::Right], &[]));
+        t = steps(&mut w, t, 30);
+        if box_x(&mut w) > 0.45 {
+            break;
+        }
+    }
+    w.set_input(InputFrame::new(&[], &[]));
+    t = steps(&mut w, t, 60);
+    assert!((box_x(&mut w) - 0.5).abs() < 1e-6, "{}", box_x(&mut w));
+    assert!(open(&mut w), "ящик заслонил датчик: ворота открыты");
+    assert!(!shown(&mut w), "огонёк погас");
+    assert!(w.puzzle_moves().unwrap() >= 6);
+    // Отменили ход: ящик на клетку левее — тень всё ещё на датчике; ещё раз — светло.
+    w.undo(false);
+    steps(&mut w, t, 5);
+    w.undo(false);
+    w.undo(false);
+    steps(&mut w, t, 5);
+    assert!(box_x(&mut w) < 0.0, "{}", box_x(&mut w));
+    assert!(!open(&mut w) && shown(&mut w), "ящик ушёл — снова светло");
+}
+
 #[test]
 fn showcase_workshop_is_solved_with_the_crates() {
     use reyvec_game::{Action, InputFrame};

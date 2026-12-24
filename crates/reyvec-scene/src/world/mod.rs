@@ -46,6 +46,7 @@ mod earth;
 pub(crate) mod live;
 mod puzzle;
 pub use earth::ShapeMail;
+mod lit;
 mod parts;
 mod physics;
 mod places;
@@ -298,6 +299,7 @@ impl SceneWorld {
             spot: None,
             block: None,
             station: None,
+            light_sensor: None,
             spring: None,
             parallax: None,
             crumble: None,
@@ -321,7 +323,17 @@ impl SceneWorld {
         }
         spawner.earth(&file.earth)?;
         let entities = spawner.entities;
+        let lights_asked = spawner.scripted;
         world.insert_resource(WaterRes::new(&file.water)?);
+        // Контуры фигур для света на процессоре (Жн.18): нужны датчикам света и скриптам.
+        let sensors = world
+            .query::<&lit::LightSensor>()
+            .iter(&world)
+            .next()
+            .is_some();
+        if lights_asked || sensors {
+            lit::Outlines::gather(&mut world, library);
+        }
         // Вода клеток не течёт сквозь землю (10.7).
         earth::water_walls(&mut world, None);
         {

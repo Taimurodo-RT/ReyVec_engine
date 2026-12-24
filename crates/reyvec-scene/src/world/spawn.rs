@@ -473,6 +473,13 @@ impl Spawner<'_> {
                 changed: None,
             });
         }
+        if let Some(d) = n.light_sensor {
+            self.world.entity_mut(me).insert(super::lit::LightSensor {
+                at: [d.at.0 as f32, d.at.1 as f32],
+                level: d.level.max(0.0),
+                lit: false,
+            });
+        }
         if let Some(c) = n.checkpoint {
             self.world.entity_mut(me).insert(Checkpoint {
                 half: [c.size.0 * 0.5, c.size.1 * 0.5],
