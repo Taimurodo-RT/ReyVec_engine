@@ -72,6 +72,10 @@ const HELP: &str = "\
   --replay <файл|папка>  без окна: проиграть запись игры (.rreplay, консоль «запись»),
                          проходится ли она (тот же выход, герой жив) и совпал ли мир
                          до бита; папка — все записи в ней (games\\demo\\tests\\replays)
+  --bots <сцена> [N]     без окна: бот проходит уровень N раз (по умолчанию 100), каждый
+                         раз со своим зерном, и пишет отчёт: сколько прошли, за сколько
+                         секунд, сколько раз погибал герой, какие награды брал
+                         (пример: --bots scenes\\vitrina\\arena-1.rscene 200)
   --video <файл>         без окна: проверить ролик AV1 (.webm, .mp4): размер, длина,
                          успевает ли процессор распаковывать вживую, кадр из середины
                          в snapshots (пример: --video assets\\video\\proba-1080.webm), и выйти
@@ -146,6 +150,7 @@ struct Args {
     list_gpus: bool,
     repeat_check: bool,
     replay: Option<String>,
+    bots: Option<(String, u64)>,
     video: Option<String>,
     gpu: Option<String>,
     no_vsync: bool,
@@ -179,7 +184,7 @@ struct Args {
 
 fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     let mut out = Args::default();
-    let mut it = args.into_iter();
+    let mut it = args.into_iter().peekable();
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "--help" | "-h" => out.help = true,
@@ -188,6 +193,14 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             "--repeat-check" => out.repeat_check = true,
             "--replay" => {
                 out.replay = Some(it.next().ok_or("после --replay нужен файл записи")?);
+            }
+            "--bots" => {
+                let scene = it.next().ok_or("после --bots нужен файл сцены")?;
+                let n = it
+                    .next_if(|x| x.parse::<u64>().is_ok())
+                    .and_then(|x| x.parse::<u64>().ok())
+                    .map_or(100, |n| n.clamp(1, 100_000));
+                out.bots = Some((scene, n));
             }
             "--video" => {
                 out.video = Some(it.next().ok_or("после --video нужен файл ролика")?);
@@ -390,6 +403,39 @@ fn user_file(
             }
         }
     }
+}
+
+/// Массовый прогон ботом (Жн.20): `n` забегов без окна, отчёт в консоль.
+fn bots(scene: &str, n: u64) -> ExitCode {
+    let given = std::path::PathBuf::from(scene);
+    let Some(path) = given
+        .is_file()
+        .then_some(given)
+        .or_else(|| project_file(scene))
+        .or_else(|| project_file(&format!("games/demo/{scene}")))
+    else {
+        println!("Не нашлась сцена {scene} (путь от папки движка или от games\\demo).");
+        return ExitCode::FAILURE;
+    };
+    let file = match reyvec_app::bots::read_scene(&path) {
+        Ok(f) => f,
+        Err(e) => {
+            println!("{e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    println!("Бот проходит {} {n} раз…", path.display());
+    let started = std::time::Instant::now();
+    let runs = match reyvec_app::bots::many(&file, scene, n, 180.0) {
+        Ok(r) => r,
+        Err(e) => {
+            println!("Забег не удался: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    println!("{}", reyvec_app::bots::report(&runs));
+    println!("Посчитано за {:.1} с.", started.elapsed().as_secs_f64());
+    ExitCode::SUCCESS
 }
 
 /// Запись игры (Дт.2) и тест из записи (Дт.7): проигрывает файл без окна и сверяет итог —
@@ -665,6 +711,9 @@ pub(crate) fn run(player: bool) -> ExitCode {
     }
     if let Some(file) = &args.replay {
         return replay(std::path::Path::new(file));
+    }
+    if let Some((scene, n)) = &args.bots {
+        return bots(scene, *n);
     }
     if let Some(file) = &args.video {
         // Путь от текущей папки, а если там нет — от папки движка (как у примеров сцен).
@@ -1031,6 +1080,16 @@ mod tests {
         let a = parse("--video ролик.webm").unwrap();
         assert_eq!(a.video.as_deref(), Some("ролик.webm"));
         assert!(parse("--video").is_err());
+    }
+
+    #[test]
+    fn bots_flag() {
+        let a = parse("--bots арена.rscene 20").unwrap();
+        assert_eq!(a.bots, Some(("арена.rscene".into(), 20)));
+        let a = parse("--bots арена.rscene --no-vsync").unwrap();
+        assert_eq!(a.bots, Some(("арена.rscene".into(), 100)));
+        assert!(a.no_vsync);
+        assert!(parse("--bots").is_err());
     }
 
     #[test]

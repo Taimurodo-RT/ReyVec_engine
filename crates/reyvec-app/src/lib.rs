@@ -16,6 +16,7 @@ mod game_ui;
 pub use game_host::{GameHost, render_headless, render_headless_play, render_headless_world};
 pub use reyvec_files::project::{Project, SceneKind};
 pub use reyvec_scene::WorldFile;
+pub use reyvec_scene::bots;
 /// Проверка повтора мира (Дт.1): для `--repeat-check` песочницы.
 pub use reyvec_scene::repeat;
 pub use reyvec_scene::replay;

@@ -132,6 +132,11 @@ screen Showcase {
         }
             .class(menu_button)
         Text("Вид сверху: камера по зонам, удар по прицелу, уворот, волны и награда на выбор").class(corner)
+        Button("Автопрохождение", icon: "bot") {
+            start_scene("scenes/vitrina/avto-1.rscene")
+        }
+            .class(menu_button)
+        Text("Арену проходит бот: без окна он же гоняет её сотни раз и пишет отчёт").class(corner)
         Button(tr("settings.back"), icon: "arrow-left") { back() }.class(menu_button)
     }
     .class(window)

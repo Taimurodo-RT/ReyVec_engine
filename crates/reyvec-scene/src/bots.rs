@@ -1,0 +1,408 @@
+//! Массовый прогон ботом без графики (Жн.20): бот играет уровень за игрока много раз
+//! подряд, каждый забег со своим зерном, и пишет отчёт — сколько забегов прошли уровень,
+//! за сколько секунд, сколько раз герой погибал, какие награды брали.
+//!
+//! Бот — простое правило, а не ИИ: идёт к ближайшему целому врагу и бьёт его, когда тот
+//! близко; при малом здоровье иногда увёртывается рывком; врагов нет — идёт к арене
+//! (предмет с `arena`) или к награде (имена `"награда: …"`, выбирает по зерну), а потом
+//! к выходу. Зерно меняет решения бота (куда свернуть, когда ударить), поэтому забеги
+//! разные, а один и тот же забег с тем же зерном повторяется до бита.
+//!
+//! Каждый забег — это ещё и запись ([`crate::replay`]): её можно положить в
+//! `tests/replays` и смотреть в игре (автопрохождение, [`SceneWorld::watch`]).
+
+use crate::logic::STEP;
+use crate::replay::{Recorder, ReplayFile};
+use crate::world::{GlobalPlacement, Player, Target};
+use crate::{Pointer, SceneFile, SceneWorld, ShapeCache, ShapeLibrary};
+use reyvec_game::{Action, InputFrame};
+
+/// Итог одного забега.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Run {
+    pub seed: u64,
+    /// Дошёл до выхода.
+    pub passed: bool,
+    /// Секунды до выхода или до конца забега.
+    pub seconds: f64,
+    /// Сколько раз погибал.
+    pub deaths: u32,
+    /// Здоровье в конце.
+    pub hp: u32,
+    /// Какую награду взял (имя предмета без «награда: »), если брал.
+    pub reward: Option<String>,
+}
+
+/// Простой счётчик случайных чисел (xorshift): бот не зависит от часов и ОС.
+struct Rng(u64);
+
+impl Rng {
+    fn new(seed: u64) -> Self {
+        Self(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
+    }
+
+    fn next(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.0 = x;
+        x
+    }
+
+    /// От 0 до 1.
+    fn unit(&mut self) -> f64 {
+        (self.next() >> 11) as f64 / (1u64 << 53) as f64
+    }
+}
+
+/// Что видит бот.
+struct View {
+    hero: [f64; 2],
+    hp: u32,
+    enemies: Vec<[f64; 2]>,
+    rewards: Vec<(String, [f64; 2])>,
+    arena: Option<[f64; 2]>,
+    exit: Option<[f64; 2]>,
+}
+
+fn look(world: &mut SceneWorld) -> Option<View> {
+    let w = world.world_mut();
+    let mut q = w.query::<&Player>();
+    let p = q.iter(w).max_by_key(|p| p.controlled)?;
+    let (hero, hp) = (p.body.pos, p.health.hp);
+    let mut q = w.query::<&Target>();
+    let enemies = q
+        .iter(w)
+        .filter(|t| t.dummy.alive())
+        .map(|t| t.dummy.body.pos)
+        .collect();
+    let mut q = w.query::<(&bevy_ecs::name::Name, &GlobalPlacement)>();
+    let mut rewards = Vec::new();
+    let mut arena = None;
+    let mut exit = None;
+    for (n, g) in q.iter(w) {
+        let c = g.affine.translation();
+        let at = [c.x, c.y];
+        if let Some(r) = n.as_str().strip_prefix("награда: ") {
+            if !g.hidden {
+                rewards.push((r.to_owned(), at));
+            }
+        } else if n.as_str() == "арена" {
+            arena = Some(at);
+        } else if n.as_str() == "выход" && !g.hidden {
+            exit = Some(at);
+        }
+    }
+    Some(View {
+        hero,
+        hp,
+        enemies,
+        rewards,
+        arena,
+        exit,
+    })
+}
+
+/// Бот: решает, что нажать, по тому, что видит. В мире он — ресурс уровня с полем
+/// `autoplay` (Жн.20).
+#[derive(bevy_ecs::resource::Resource)]
+pub struct Bot {
+    rng: Rng,
+    /// Шагов до следующего удара.
+    cool: u32,
+    /// Какую награду хочет (имя).
+    want: Option<String>,
+    /// Цель уже пройдена: награды кончились или взяты.
+    took: Option<String>,
+    /// Арена пройдена (видел награды).
+    cleared: bool,
+    /// Время сцены последнего решения.
+    last: f64,
+    /// Здоровье на прошлом шаге и сколько раз герой погибал.
+    last_hp: Option<u32>,
+    deaths: u32,
+}
+
+impl Bot {
+    pub fn new(seed: u64) -> Self {
+        Self {
+            rng: Rng::new(seed),
+            cool: 0,
+            want: None,
+            took: None,
+            cleared: false,
+            last: f64::NEG_INFINITY,
+            last_hp: None,
+            deaths: 0,
+        }
+    }
+
+    /// Время сцены ушло вперёд с прошлого решения.
+    pub(crate) fn due(&mut self, now: f64) -> bool {
+        let due = now > self.last;
+        self.last = now;
+        due
+    }
+
+    /// Что нажать на этом шаге; нет героя — ничего.
+    pub(crate) fn think(&mut self, world: &mut SceneWorld) -> Option<InputFrame> {
+        let v = look(world)?;
+        // Здоровье выросло больше чем на сердце — погиб и появился снова.
+        if self.last_hp.is_some_and(|h| v.hp > h + 1) {
+            self.deaths += 1;
+        }
+        self.last_hp = Some(v.hp);
+        Some(self.step(&v))
+    }
+
+    fn step(&mut self, v: &View) -> InputFrame {
+        let mut held = Vec::new();
+        let mut pressed = Vec::new();
+        let toward = |held: &mut Vec<Action>, to: [f64; 2], from: [f64; 2]| {
+            let d = [to[0] - from[0], to[1] - from[1]];
+            if d[0] > 0.04 {
+                held.push(Action::Right);
+            } else if d[0] < -0.04 {
+                held.push(Action::Left);
+            }
+            if d[1] > 0.04 {
+                held.push(Action::Up);
+            } else if d[1] < -0.04 {
+                held.push(Action::Down);
+            }
+        };
+        self.cool = self.cool.saturating_sub(1);
+        let nearest = v
+            .enemies
+            .iter()
+            .min_by(|a, b| dist(**a, v.hero).total_cmp(&dist(**b, v.hero)))
+            .copied();
+        if let Some(e) = nearest {
+            let d = dist(e, v.hero);
+            // Подходит, но не вплотную: удар длиннее касания.
+            if d > 0.28 {
+                toward(&mut held, e, v.hero);
+            } else if self.rng.unit() < 0.3 {
+                // Отходит вбок, чтобы не стоять под ударом.
+                let side = [
+                    v.hero[0] - (e[1] - v.hero[1]),
+                    v.hero[1] + (e[0] - v.hero[0]),
+                ];
+                toward(&mut held, side, v.hero);
+            }
+            if d < 0.42 && self.cool == 0 {
+                pressed.push(Action::Attack);
+                self.cool = 10 + (self.rng.unit() * 10.0) as u32;
+            }
+            if v.hp <= 2 && d < 0.3 && self.rng.unit() < 0.05 {
+                pressed.push(Action::Dash);
+            }
+        } else if let Some(want) = self
+            .want
+            .clone()
+            .filter(|w| self.took.is_none() && !v.rewards.iter().any(|(n, _)| n == w))
+        {
+            // Хотел эту награду, и её больше нет: взял.
+            self.took = Some(want);
+        } else if !v.rewards.is_empty() && self.took.is_none() {
+            self.cleared = true;
+            let i = (self.rng.next() % v.rewards.len() as u64) as usize;
+            let want = self
+                .want
+                .get_or_insert_with(|| v.rewards[i].0.clone())
+                .clone();
+            if let Some((_, at)) = v.rewards.iter().find(|(n, _)| *n == want) {
+                toward(&mut held, *at, v.hero);
+            }
+        } else if let (false, Some(a)) = (self.cleared || self.took.is_some(), v.arena) {
+            toward(&mut held, a, v.hero);
+        } else if let Some(x) = v.exit {
+            // Сначала на высоту выхода, потом к нему: двери на середине стен.
+            if (x[1] - v.hero[1]).abs() > 0.06 {
+                toward(&mut held, [v.hero[0], x[1]], v.hero);
+            } else {
+                toward(&mut held, x, v.hero);
+            }
+        }
+        InputFrame::new(&held, &pressed)
+    }
+}
+
+fn dist(a: [f64; 2], b: [f64; 2]) -> f64 {
+    (a[0] - b[0]).hypot(a[1] - b[1])
+}
+
+/// Один забег бота со своим зерном: итог и запись (`scene` — имя уровня для записи).
+pub fn run(
+    file: &SceneFile,
+    scene: &str,
+    seed: u64,
+    seconds: f64,
+) -> Result<(Run, ReplayFile), String> {
+    let mut world = SceneWorld::new(file, &mut ShapeLibrary::new(0.001), &mut ShapeCache::new())
+        .map_err(|e| e.to_string())?;
+    let step = STEP.as_secs_f64();
+    world.update_at(0.0);
+    let mut rec = Recorder::new(0.0);
+    let mut bot = Bot::new(seed);
+    let mut steps = 0u64;
+    let limit = (seconds / step) as u64;
+    let mut passed = false;
+    for i in 1..=limit {
+        let Some(input) = bot.think(&mut world) else {
+            return Err("в уровне нет героя".into());
+        };
+        world.set_input(input);
+        world.set_pointer(Pointer::default());
+        rec.step(input, Pointer::default());
+        world.update_at(i as f64 * step);
+        rec.observe(&mut world);
+        steps = i;
+        if world.travel().is_some() {
+            passed = true;
+            break;
+        }
+    }
+    let hp = look(&mut world).map_or(0, |v| v.hp);
+    let replay = rec.finish(scene, &mut world)?;
+    Ok((
+        Run {
+            seed,
+            passed,
+            seconds: steps as f64 * step,
+            deaths: bot.deaths,
+            hp,
+            reward: bot.took,
+        },
+        replay,
+    ))
+}
+
+/// Забеги с зёрнами `1..=n` на всех ядрах; итоги по порядку зёрен.
+pub fn many(file: &SceneFile, scene: &str, n: u64, seconds: f64) -> Result<Vec<Run>, String> {
+    let threads = std::thread::available_parallelism().map_or(4, |c| c.get()) as u64;
+    let threads = threads.clamp(1, n.max(1));
+    let mut all: Vec<Result<Run, String>> = std::thread::scope(|s| {
+        let jobs: Vec<_> = (0..threads)
+            .map(|t| {
+                s.spawn(move || {
+                    (1..=n)
+                        .filter(|seed| seed % threads == t)
+                        .map(|seed| run(file, scene, seed, seconds).map(|(r, _)| r))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        jobs.into_iter()
+            .flat_map(|j| j.join().unwrap_or_default())
+            .collect()
+    });
+    all.sort_by_key(|r| r.as_ref().map_or(0, |r| r.seed));
+    all.into_iter().collect()
+}
+
+/// Файл сцены для забегов.
+pub fn read_scene(path: &std::path::Path) -> Result<SceneFile, String> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| format!("не прочитать {}: {e}", path.display()))?;
+    SceneFile::parse_in(&text, path.parent())
+        .map_err(|e| format!("сцена {} не читается: {e}", path.display()))
+}
+
+/// Отчёт по забегам: сколько прошли, среднее время, гибели, награды.
+pub fn report(runs: &[Run]) -> String {
+    if runs.is_empty() {
+        return "забегов нет".into();
+    }
+    let n = runs.len() as f64;
+    let passed: Vec<&Run> = runs.iter().filter(|r| r.passed).collect();
+    let mean = |v: &[f64]| {
+        if v.is_empty() {
+            0.0
+        } else {
+            v.iter().sum::<f64>() / v.len() as f64
+        }
+    };
+    let time = mean(&passed.iter().map(|r| r.seconds).collect::<Vec<_>>());
+    let deaths = mean(&runs.iter().map(|r| f64::from(r.deaths)).collect::<Vec<_>>());
+    let hp = mean(&passed.iter().map(|r| f64::from(r.hp)).collect::<Vec<_>>());
+    let mut rewards: std::collections::BTreeMap<&str, u32> = Default::default();
+    for r in runs {
+        *rewards
+            .entry(r.reward.as_deref().unwrap_or("ничего"))
+            .or_default() += 1;
+    }
+    let rewards: Vec<String> = rewards
+        .iter()
+        .map(|(k, v)| format!("{k} {:.0}%", f64::from(*v) * 100.0 / n))
+        .collect();
+    format!(
+        "Забегов: {}. Прошли: {} ({:.0}%), в среднем за {:.1} с, здоровья в конце {:.1}. Гибелей на забег: {:.2}. Награды: {}.",
+        runs.len(),
+        passed.len(),
+        passed.len() as f64 * 100.0 / n,
+        time,
+        hp,
+        deaths,
+        rewards.join(", ")
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn vitrina(name: &str) -> SceneFile {
+        let dir = std::path::Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../games/demo/scenes/vitrina"
+        ));
+        read_scene(&dir.join(name)).unwrap()
+    }
+
+    fn arena() -> SceneFile {
+        vitrina("arena-1.rscene")
+    }
+
+    /// Витрина «Автопрохождение»: без единого нажатия игрока уровень с `autoplay`
+    /// проходит бот, и мир, собранный дважды, проходит его одинаково.
+    #[test]
+    fn showcase_autoplay_clears_the_arena_without_input() {
+        let file = vitrina("avto-1.rscene");
+        let play = || {
+            let mut w =
+                SceneWorld::new(&file, &mut ShapeLibrary::new(0.001), &mut ShapeCache::new())
+                    .unwrap();
+            let step = STEP.as_secs_f64();
+            for i in 0..60 * 60 {
+                w.update_at(i as f64 * step);
+                if w.travel().is_some() {
+                    return Some((i, crate::repeat::world_fingerprint(&mut w)));
+                }
+            }
+            None
+        };
+        let a = play().expect("бот дошёл до выхода за минуту");
+        assert_eq!(play(), Some(a), "тот же забег");
+    }
+
+    /// Жн.20: бот проходит арену почти всегда, один забег повторяется до бита, а запись
+    /// забега проигрывается с тем же итогом.
+    #[test]
+    fn bots_clear_the_arena_and_runs_repeat() {
+        let file = arena();
+        let scene = "scenes/vitrina/arena-1.rscene";
+        let runs: Vec<Run> = (1..=8)
+            .map(|s| run(&file, scene, s, 90.0).unwrap().0)
+            .collect();
+        let text = report(&runs);
+        let passed = runs.iter().filter(|r| r.passed).count();
+        assert!(passed >= 6, "{text}");
+        assert!(runs.iter().any(|r| r.reward.is_some()), "{text}");
+        let (a, replay) = run(&file, scene, 3, 90.0).unwrap();
+        assert_eq!(a, runs[2], "тот же забег");
+        let played = crate::replay::play(&replay, &file).unwrap();
+        assert!(played.passed(), "{:?}", played.problems);
+    }
+}

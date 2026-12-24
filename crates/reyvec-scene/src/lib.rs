@@ -166,6 +166,10 @@ pub struct SceneFile {
     /// mode: Frame)])`. Без поля — камера идёт за героем, как раньше.
     #[serde(default)]
     pub camera: Option<CameraDesc>,
+    /// Автопрохождение (Жн.20): уровень играет сам бот с этим зерном
+    /// ([`bots`]), нажатия игрока не нужны. `autoplay: 3`.
+    #[serde(default)]
+    pub autoplay: Option<u64>,
     /// Уровень-задачка (Жн.11): счёт ходов, отмена хода, звёзды за `par` ходов.
     #[serde(default)]
     pub puzzle: Option<PuzzleDesc>,
@@ -3976,6 +3980,7 @@ pub use physics_desc::{
 };
 use reyvec_motif::MorphFile;
 use reyvec_svg::SvgDrawing;
+pub mod bots;
 pub mod floor;
 pub mod repeat;
 pub mod replay;
