@@ -85,11 +85,26 @@ screen Map {
                     .when(room.seen == false) { .background(#141A16).border(#26302A, 1) }
                     .when(room.here) { .background(#3E5A44).border(var(accent), 2) }
             }
+            // Станции (Жн.9): открытые — зелёные огни.
+            for st in game.map.stations {
+                Rect().size(14, 14).radius(7).anchor(center)
+                    .offset(x: st.x, y: st.y)
+                    .background(#60FFB0)
+                    .border(#0A2A1A, 2)
+                    .visible(st.open)
+            }
             Rect().size(12, 12).radius(6).anchor(center)
                 .offset(x: game.map.hero.x, y: game.map.hero.y)
                 .background(var(accent))
         }
             .size(660, 360)
+        // Быстрый переход: только от станции, к другой открытой.
+        for st in game.map.stations {
+            Button("Перейти к станции «\(st.name)»", icon: "map-pin") { travel_to(st.name) }
+                .visible(st.go)
+        }
+        Text("Зелёные огни — станции. Отдохни у станции, чтобы переходить между ними.").class(note)
+            .visible(game.map.rest_hint)
         Button("Назад", icon: "arrow-left") { back() }
     }
     .class(menu, panel)

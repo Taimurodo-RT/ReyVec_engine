@@ -49,6 +49,19 @@
             player: (size: (0.14, 0.28), speed: 1.6, jump: 0.6, jump_time: 0.36, hp: 5, sprite: "../../geroy/geroy.rsprite"),
         ),
         (
+            name: "станция",
+            at: (-1.0, -0.62),
+            depth: -1,
+            touch: (0.6, 0.6),
+            station: (name: "У входа"),
+            shapes: [
+                Rect(at: (0.0, -0.1), size: (0.36, 0.12), corner: 0.03, color: "#3a5a4a"),
+                Rect(at: (0.0, 0.08), size: (0.06, 0.26), color: "#4c6a5a"),
+                Circle(at: (0.0, 0.24), r: 0.06, color: "#8af0c0"),
+            ],
+            lights: [Point(at: (0.0, 0.24), color: "#60ffb0", power: 1.2, reach: 1.4, size: 0.04)],
+        ),
+        (
             name: "табличка",
             at: (-1.9, -0.56),
             depth: -1,

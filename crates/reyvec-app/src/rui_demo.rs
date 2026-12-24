@@ -359,6 +359,19 @@ pub(crate) struct MapView {
     /// Герой в комнате карты.
     pub here: bool,
     pub seen: usize,
+    /// Станции (Жн.9): имя, место в окне карты, открыта ли, та ли, у которой герой.
+    pub stations: Vec<MapPin>,
+    /// Герой отдыхает у станции: с карты можно перейти к другой.
+    pub at_station: bool,
+}
+
+/// Станция на карте (Жн.9).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct MapPin {
+    pub name: String,
+    pub at: [f64; 2],
+    pub open: bool,
+    pub here: bool,
 }
 
 /// Карта в экраны (Жн.8): `game.map.rooms` (`.name`, `.x`, `.y`, `.w`, `.h`, `.mx`, `.my`,
@@ -384,6 +397,21 @@ fn show_map(s: &mut UiScreen, map: &MapView) {
     s.set_number("game.map.hero.my", map.mini_hero[1]);
     s.set_flag("game.map.shown", map.here);
     s.set_number("game.map.seen", map.seen as f64);
+    s.set_count("game.map.stations", map.stations.len());
+    for (i, st) in map.stations.iter().enumerate() {
+        let k = |f: &str| format!("game.map.stations.{i}.{f}");
+        s.set_text(&k("name"), &st.name);
+        s.set_number(&k("x"), st.at[0]);
+        s.set_number(&k("y"), st.at[1]);
+        s.set_flag(&k("open"), st.open);
+        s.set_flag(&k("here"), st.here);
+        s.set_flag(&k("go"), st.open && !st.here && map.at_station);
+    }
+    s.set_flag("game.map.at_station", map.at_station);
+    s.set_flag(
+        "game.map.rest_hint",
+        !map.stations.is_empty() && !map.at_station,
+    );
 }
 
 /// Вещь игрока (Жн.6): предмет из таблицы, сколько их и в руке ли он.
@@ -945,6 +973,8 @@ pub(crate) enum Request {
     StartScene(String),
     /// `hold("klyuch")` (Жн.6): взять вещь в руку, ещё раз — убрать.
     Hold(String),
+    /// `travel_to("У входа")` (Жн.9): быстрый переход к открытой станции.
+    Station(String),
     /// `game.spend(n)` из скрипта экрана (ЛЭ.3): потратить монеты героя.
     Spend(u32),
     /// Звук экрана (Вз.6): нажатие блока с `.sound(…)` или вход в состояние со звуком.
@@ -985,7 +1015,7 @@ const OPTION_IDS: &[&str] = &["aim", "camera"];
 /// Свои действия кнопок меню паузы и подсказка, как их писать.
 const PAUSE_ACTIONS: &str = "bind(jump), add_key(jump), next_option(aim), reset_controls(), \
                              save_story(), load_story(), save_slot(1), load_slot(1), main_menu(), \
-                             hold(вещь), close(), quit()";
+                             hold(вещь), travel_to(станция), close(), quit()";
 
 pub(crate) struct RuiDemo {
     dir: PathBuf,
@@ -2116,6 +2146,14 @@ impl RuiDemo {
                 }
                 "next_theme" => {
                     self.cycle_theme();
+                    continue;
+                }
+                // Быстрый переход к станции (Жн.9), экран «Карта».
+                "travel_to" => {
+                    let name = a.args.first().map(|v| script_text(&to_script(v)));
+                    if let Some(name) = name.filter(|t| !t.is_empty()) {
+                        self.requests.push(Request::Station(name));
+                    }
                     continue;
                 }
                 // Вещь в руку (Жн.6), экран «Вещи».
@@ -4702,6 +4740,27 @@ mod tests {
                 mini_hero: [3.0, 1.0],
                 here: true,
                 seen: 2,
+                stations: vec![
+                    MapPin {
+                        name: "А".into(),
+                        at: [0.0, 0.0],
+                        open: true,
+                        here: true,
+                    },
+                    MapPin {
+                        name: "Б".into(),
+                        at: [-200.0, 0.0],
+                        open: true,
+                        here: false,
+                    },
+                    MapPin {
+                        name: "В".into(),
+                        at: [200.0, 0.0],
+                        open: false,
+                        here: false,
+                    },
+                ],
+                at_station: true,
             },
             ..LevelData::default()
         });
@@ -4727,6 +4786,12 @@ mod tests {
         );
         assert!(texts.contains(&"?"), "неоткрытая — в тумане: {texts:?}");
         assert!(!texts.contains(&"комната 200"), "{texts:?}");
+        // Переход (Жн.9): только к другой открытой станции.
+        assert!(texts.contains(&"Перейти к станции «Б»"), "{texts:?}");
+        assert!(
+            !texts.iter().any(|t| t.contains("«А»") || t.contains("«В»")),
+            "{texts:?}"
+        );
         let hud = demo.hud.host.as_mut().map(ScreenHost::ui_mut).unwrap();
         assert!(hud.problem().is_none(), "{:?}", hud.problem());
     }

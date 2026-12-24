@@ -1632,6 +1632,28 @@ impl App {
                     self.new_scene = Some(path);
                 }
                 crate::rui_demo::Request::Hold(id) => hold(&self.game, &id),
+                crate::rui_demo::Request::Station(name) => {
+                    let to = self.world_map.as_ref().and_then(|m| {
+                        let st = m.stations.iter().find(|s| s.name == name)?;
+                        Some((m.rooms[st.room].path.clone(), st.point.clone()))
+                    });
+                    if let Some((level, point)) = to
+                        && self.travel.is_none()
+                    {
+                        self.game_ui
+                            .pause_command(crate::game_ui::PauseCommand::Resume);
+                        self.rui_demo.set_curtain(true);
+                        self.travel = Some((
+                            std::sync::Arc::new(reyvec_frame::Travel {
+                                level,
+                                point,
+                                finish: false,
+                            }),
+                            Instant::now(),
+                            false,
+                        ));
+                    }
+                }
                 crate::rui_demo::Request::NextLevel => self.level_go = self.level_done.is_some(),
                 crate::rui_demo::Request::LoadCheckpoint => self.load_checkpoint = true,
             }
@@ -3710,7 +3732,23 @@ fn map_view(
         .zip(hero)
         .map(|(i, p)| map.rooms[i].point([f64::from(p[0]), f64::from(p[1])]))
         .unwrap_or(mid);
+    let at_station = match memory.game.get(reyvec_scene::STATION_HERE) {
+        Some(reyvec_script::Value::Text(t)) => Some(t.clone()),
+        _ => None,
+    };
+    let stations = map
+        .stations
+        .iter()
+        .map(|s| crate::rui_demo::MapPin {
+            name: s.name.clone(),
+            at: px(s.at, big),
+            open: memory.number(&reyvec_scene::station_key(&s.name)) > 0.0,
+            here: at_station.as_deref() == Some(s.name.as_str()),
+        })
+        .collect();
     crate::rui_demo::MapView {
+        stations,
+        at_station: at_station.is_some(),
         seen: rooms.iter().filter(|r| r.seen).count(),
         rooms,
         hero: px(at, big),

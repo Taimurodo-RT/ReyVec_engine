@@ -477,6 +477,10 @@ pub struct NodeDesc {
     /// Решение задачки повторяется шаг в шаг. Нужно твёрдое (`solids`).
     #[serde(default)]
     pub block: Option<BlockDesc>,
+    /// Станция (Жн.9): «Место» «отдохнуть»: герой здоров, появляется здесь, игра
+    /// сохраняется, станция открыта для быстрого перехода с карты мира.
+    #[serde(default)]
+    pub station: Option<StationDesc>,
     /// Батут (Дм.8ц): герой, вставший на твёрдое предмета сверху, взлетает на столько
     /// единиц (0,3–5), нажат прыжок или нет.
     #[serde(default)]
@@ -1372,6 +1376,14 @@ impl Default for MapDesc {
     }
 }
 
+/// Станция (Жн.9).
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct StationDesc {
+    /// Имя станции на карте и в списке перехода: «У входа». Одно на всю игру.
+    pub name: String,
+}
+
 /// Ящик по клеткам (Жн.7).
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -1643,6 +1655,7 @@ impl NodeDesc {
             barrier: None,
             spot: None,
             block: None,
+            station: None,
             spring: None,
             parallax: None,
             crumble: None,
@@ -3660,8 +3673,8 @@ pub use tiles::TilesDesc;
 pub use world::{
     BodyState, Button, Carry, Checkpoint, Counter, DebugCommand, Door, Dynamic, GlobalPlacement,
     HeroCarry, HeroState, Hidden, ItemState, LightSource, Motion, Mover, Placement, Pointer, Props,
-    SAVE_FORMAT, SAVE_VERSION, SaveId, SaveKey, SaveState, SceneDebug, SceneTime, SceneWorld,
-    SdfShape, ShapeMail, SheetLink, SignalNote, SvgPicture, VectorShape,
+    SAVE_FORMAT, SAVE_VERSION, STATION_HERE, SaveId, SaveKey, SaveState, SceneDebug, SceneTime,
+    SceneWorld, SdfShape, ShapeMail, SheetLink, SignalNote, SvgPicture, VectorShape, station_key,
 };
 pub use world_file::{MAX_SHEETS, SheetEntry, WORLD_FORMAT, WORLD_VERSION, WorldFile};
 

@@ -43,11 +43,24 @@ pub struct MapLink {
     pub to: usize,
 }
 
+/// Станция (Жн.9): где она на карте и куда переходить к ней.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MapStation {
+    pub name: String,
+    /// Комната (номер в [`WorldMap::rooms`]).
+    pub room: usize,
+    /// Имя предмета станции в уровне: там появится герой.
+    pub point: String,
+    /// Место на карте, в клетках.
+    pub at: [f64; 2],
+}
+
 /// Граф мира.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct WorldMap {
     pub rooms: Vec<MapRoom>,
     pub links: Vec<MapLink>,
+    pub stations: Vec<MapStation>,
 }
 
 impl WorldMap {
@@ -105,9 +118,13 @@ pub fn world_map(project: &Path) -> WorldMap {
         };
         let room = map.rooms.len();
         let mut needs = Vec::new();
+        let mut stations: Vec<(String, String, [f64; 2])> = Vec::new();
         let mut lo = [f64::INFINITY; 2];
         let mut hi = [f64::NEG_INFINITY; 2];
         walk(&scene.nodes, [0.0, 0.0], &mut |n, at| {
+            if let Some(st) = &n.station {
+                stations.push((st.name.trim().to_owned(), n.name.clone(), at));
+            }
             if let Some(c) = &n.barrier {
                 needs.push(c.clone());
             }
@@ -131,14 +148,23 @@ pub fn world_map(project: &Path) -> WorldMap {
         if !lo[0].is_finite() {
             (lo, hi) = ([-1.0, -1.0], [1.0, 1.0]);
         }
-        map.rooms.push(MapRoom {
+        let r = MapRoom {
             path,
             name,
             at: [m.at.0, m.at.1],
             size: [m.size.0.max(0.1), m.size.1.max(0.1)],
             bounds: [lo, hi],
             needs,
-        });
+        };
+        for (name, point, at) in stations {
+            map.stations.push(MapStation {
+                name,
+                room,
+                point,
+                at: r.point(at),
+            });
+        }
+        map.rooms.push(r);
     }
     for (from, to) in exits {
         if let Some(to) = map.room(&to)
@@ -253,5 +279,11 @@ mod tests {
             .count();
         assert_eq!((m.links.len(), near), (3, 3), "{:?}", m.links);
         assert_eq!(m.rooms[fork].needs, ["has(\"klyuch_hody\")"]);
+        let st: Vec<(&str, usize)> = m
+            .stations
+            .iter()
+            .map(|s| (s.name.as_str(), s.room))
+            .collect();
+        assert_eq!(st, [("У входа", 0), ("У выхода", 2)]);
     }
 }

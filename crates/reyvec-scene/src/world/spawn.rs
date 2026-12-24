@@ -314,7 +314,29 @@ impl Spawner<'_> {
                 .entity_mut(me)
                 .insert((super::blocks::Block::of(b), Dynamic));
         }
-        if let Some(s) = &n.spot {
+        // Станция (Жн.9) — «Место» «отдохнуть».
+        let station_spot = n.station.as_ref().map(|st| crate::SpotDesc {
+            name: format!("«{}»", st.name.trim()),
+            verb: "отдохнуть у станции".to_owned(),
+            look: "Здоровье полное, игра сохранена. С карты (пауза) — быстрый переход".to_owned(),
+            ..crate::SpotDesc::default()
+        });
+        if let Some(st) = &n.station {
+            if n.spot.is_some() {
+                return Err(SceneError::new(format!(
+                    "{name}: station — уже «Место» само, spot у станции не нужен"
+                )));
+            }
+            if st.name.trim().is_empty() {
+                return Err(SceneError::new(format!(
+                    "{name}: station — нужно имя: station: (name: \"У входа\")"
+                )));
+            }
+            self.world.entity_mut(me).insert(super::signals::Station {
+                name: st.name.trim().to_owned(),
+            });
+        }
+        if let Some(s) = n.spot.as_ref().or(station_spot.as_ref()) {
             let spot = super::signals::Spot::of(s, n, center, half);
             if s.turn != 0.0 {
                 self.world.entity_mut(me).insert(Dynamic);
