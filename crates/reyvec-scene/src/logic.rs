@@ -309,6 +309,11 @@ impl SceneLogic {
         self.shared.input.set_aim(at);
     }
 
+    /// Правый стик геймпада (Жн.14): направление прицела героя сверху.
+    pub fn set_stick(&self, dir: Option<[f32; 2]>) {
+        self.shared.input.set_stick(dir);
+    }
+
     /// Нажатие, направленное в точку прицела (удар мышью в сторону курсора).
     pub fn press_aimed(&self, action: Action) {
         self.shared.input.press_aimed(action);

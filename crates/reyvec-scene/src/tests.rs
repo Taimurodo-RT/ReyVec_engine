@@ -5071,6 +5071,21 @@ fn showcase_arena_closes_waves_and_gives_one_reward() {
     assert_eq!(n, 1, "одна стрела");
     let vel = vel.unwrap();
     assert!(vel[1] < -3.0 && vel[0].abs() < 1e-6, "вниз: {vel:?}");
+    // Правый стик (Жн.14): стрела летит туда, куда он наклонён, — вверх-влево.
+    t = steps(&mut w, t, 40);
+    w.set_input(InputFrame::new(&[], &[Action::Attack]).with_stick([-0.7, 0.7]));
+    t = steps(&mut w, t, 1);
+    w.set_input(InputFrame::new(&[], &[]));
+    t = steps(&mut w, t, 4);
+    let (_, vel) = w
+        .world_mut()
+        .resource::<crate::world::shots::Shots>()
+        .hero_shots();
+    let vel = vel.unwrap();
+    assert!(
+        vel[0] < -2.0 && vel[1] > 2.0,
+        "по стику вверх-влево: {vel:?}"
+    );
     let _ = t;
 }
 
