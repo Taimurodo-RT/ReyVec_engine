@@ -898,7 +898,7 @@ fn wire_mistakes_are_named() {
     );
     assert!(e.contains("в 3D пока есть Pressed"), "{e}");
     let e = bad(
-        r#"(name: "к", material: "м", shape: Sphere(radius: 0.1), button: (), wires: [(on: Pressed, to: "к", do: Hide)])"#,
+        r#"(name: "к", material: "м", shape: Sphere(radius: 0.1), button: (), wires: [(on: Pressed, to: "к", do: Count)])"#,
     );
     assert!(e.contains("в 3D пока есть Open"), "{e}");
 }
@@ -1677,4 +1677,33 @@ fn hero_uses_a_spot_nearby_once() {
         reyvec_script::lock_progress(&p.memory()).number("item.klyuch"),
         1.0
     );
+}
+
+/// Жн.27: провода в 3D идут и от «Места» (`Used`), и от врага (`Broken`); показать и
+/// спрятать можно любой предмет.
+#[test]
+fn spot_and_enemy_wires_hide_and_show_objects() {
+    let s = scene(
+        r#"(name: "рычаг", material: "м", at: (1.0, 0.3, 0.0), shape: Box(size: (0.3, 0.6, 0.3)), spot: (say: "дёрнуть"), wires: [(on: Used, to: "стена", do: Hide)]),
+        (name: "слизень", material: "м", at: (0.0, 0.0, 1.2), shape: Sphere(radius: 0.3), npc: (act: Follow, speed: 0.0, sees: 0.0, health: 1), wires: [(on: Broken, to: "стена", do: Show)]),
+        (name: "стена", material: "м", at: (5.0, 1.0, 5.0), shape: Box(size: (2.0, 2.0, 0.2)))"#,
+    );
+    let mut p = SpacePhysics::build(&s).unwrap();
+    // Номера в файле: 0 — пол сцены теста.
+    p.start_walk([0.0, EYE_HEIGHT, 0.0]);
+    p.walk([0.0, 0.0, 0.5], false);
+    for _ in 0..6 {
+        p.advance(1.0 / 60.0);
+    }
+    p.walk([0.0; 3], false);
+    for _ in 0..30 {
+        p.advance(1.0 / 60.0);
+    }
+    assert!(!p.is_hidden(3));
+    assert_eq!(p.near_spot().as_deref(), Some("дёрнуть"));
+    assert!(p.use_spot().is_some());
+    assert!(p.is_hidden(3), "«Место» спрятало стену");
+    assert_eq!(p.strike(), 1);
+    assert!(p.is_hidden(2), "слизень разбит");
+    assert!(!p.is_hidden(3), "разбитый враг показал стену");
 }

@@ -99,7 +99,7 @@ pub struct SpacePhysics {
     hero_safe: f32,
     /// Кнопки и двери (9.17б).
     parts: Vec<Part>,
-    /// Провода: от детали, на сигнал, к детали или скрипту, что сделать, через сколько
+    /// Провода: от предмета (номер в файле), на сигнал, куда, что сделать, через сколько
     /// секунд.
     wires: Vec<(usize, Signal, Target, WireAction, f32)>,
     /// Отложенные провода: сколько осталось секунд, к детали, что сделать.
@@ -717,13 +717,19 @@ impl SpacePhysics {
         out.hide_pools(scene);
         out.scripts = scripts::ScriptSys::new(scene, &out);
         out.load_story(scene);
-        // Провода: от детали к двери, ленте, мотору или скрипту (имена проверил файл).
-        for (k, part) in out.parts.iter().enumerate() {
-            for w in &scene.objects()[part.object].wires {
+        // Провода: от предмета к двери, ленте, мотору, скрипту или любому предмету
+        // (показать, спрятать; имена проверил файл).
+        for (k, o) in scene.objects().iter().enumerate() {
+            for w in &o.wires {
                 let target = if let (Some(sheet), name) = reyvec_frame::split_name(&w.to) {
                     // За границу объёма (С.2): цель найдёт та часть мира.
                     out.far.push((sheet.to_owned(), name.to_owned()));
                     Some(Target::Far(out.far.len() - 1))
+                } else if matches!(w.action, WireAction::Show | WireAction::Hide) {
+                    out.names
+                        .iter()
+                        .position(|n| *n == w.to)
+                        .map(Target::Object)
                 } else if w.action == WireAction::Signal {
                     out.scripts
                         .as_ref()
@@ -1397,6 +1403,7 @@ impl SpacePhysics {
             let n = self.npcs.remove(k);
             self.world.remove_walker(n.walker);
             self.set_hidden(n.object, true);
+            self.fire(n.object, Signal::Broken);
         }
         hit
     }
@@ -1469,6 +1476,9 @@ impl SpacePhysics {
             name: name.clone(),
             signal: Signal::Used,
         });
+        if let Some(o) = self.names.iter().position(|n| *n == name) {
+            self.fire(o, Signal::Used);
+        }
         Some((name, look))
     }
 

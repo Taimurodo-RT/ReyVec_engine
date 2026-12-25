@@ -12,12 +12,14 @@ use super::SpacePhysics;
 use super::shapes::*;
 
 /// Куда идёт провод: к детали (номер в `parts`), к скрипту предмета (номер в списке
-/// скриптов, 10.4) или за границу объёма — на лист (номер в `far`, шаг С.2).
+/// скриптов, 10.4), за границу объёма — на лист (номер в `far`, шаг С.2) или к любому
+/// предмету — показать и спрятать (номер в файле, Жн.27).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Target {
     Part(usize),
     Script(usize),
     Far(usize),
+    Object(usize),
 }
 
 /// Кнопка или дверь 3D (9.17б).
@@ -235,6 +237,13 @@ impl SpacePhysics {
             signal,
         });
         self.tell_story(k, signal);
+        self.fire(self.parts[k].object, signal);
+    }
+
+    /// Провода с предмета `object` (номер в файле) на сигнал `signal`: деталь, «Место»
+    /// (`Used`) или враг (`Broken`).
+    pub(super) fn fire(&mut self, object: usize, signal: Signal) {
+        let k = object;
         self.flash.resize(self.wires.len(), 0.0);
         let wires: Vec<_> = self
             .wires
@@ -253,12 +262,16 @@ impl SpacePhysics {
         }
     }
 
-    /// Провод делает `action` с деталью или скриптом `target`.
+    /// Провод с предмета `from` (номер в файле) делает `action` с `target`.
     pub(super) fn act(&mut self, target: Target, action: WireAction, from: usize, signal: Signal) {
         let target = match target {
             Target::Part(k) => k,
+            Target::Object(o) => {
+                self.set_hidden(o, action == WireAction::Hide);
+                return;
+            }
             Target::Script(k) => {
-                let from = self.parts[from].name.clone();
+                let from = self.names[from].clone();
                 if let Some(s) = self.scripts.as_mut() {
                     s.send(k, &format!("{signal:?}"), &from);
                 }
@@ -266,7 +279,7 @@ impl SpacePhysics {
             }
             Target::Far(k) => {
                 if let (Some(mail), Some((part, to))) = (&self.mail, self.far.get(k)) {
-                    mail.send(part, to, action, signal, &self.parts[from].name);
+                    mail.send(part, to, action, signal, &self.names[from]);
                 }
                 return;
             }
@@ -501,6 +514,7 @@ impl SpacePhysics {
         for (n, w) in self.wires.iter().enumerate() {
             let to = match w.2 {
                 Target::Part(k) => at(k),
+                Target::Object(o) => Some(self.object_now(o).0.to_array()),
                 // Провод на лист: его конец рисует вид листа, а не объём.
                 Target::Far(_) => None,
                 Target::Script(k) => self.scripts.as_ref().and_then(|s| {
@@ -508,7 +522,7 @@ impl SpacePhysics {
                     Some(self.object_now(object).0.to_array())
                 }),
             };
-            let (Some(a), Some(b)) = (at(w.0), to) else {
+            let (Some(a), Some(b)) = (Some(self.object_now(w.0).0.to_array()), to) else {
                 continue;
             };
             let live = self.flash.get(n).is_some_and(|&f| f > 0.0);
