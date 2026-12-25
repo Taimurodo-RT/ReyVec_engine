@@ -136,11 +136,17 @@ impl Genre {
         }
     }
 
-    /// Герой из листов кадров (Дм.1в) для заготовок 2D: `geroy/` в папке проекта.
-    pub(crate) fn hero_files(self) -> &'static [(&'static str, &'static [u8])] {
+    /// Картинки заготовки: герой из листов кадров (Дм.1в) в `geroy/` у заготовок 2D, значки.
+    pub(crate) fn binary_files(self) -> Vec<(&'static str, &'static [u8])> {
         match self {
-            Genre::Adventure3d => &[],
-            _ => HERO,
+            Genre::Adventure3d => Vec::new(),
+            // Значок кристалла (Жн.2): кристалл в первой комнате рисуется им.
+            Genre::Metroidvania => {
+                let mut out = HERO.to_vec();
+                out.push(("ikonki/kristall.png", KRISTALL));
+                out
+            }
+            _ => HERO.to_vec(),
         }
     }
 
@@ -150,7 +156,10 @@ impl Genre {
             .extra_files()
             .into_iter()
             .map(|(rel, t)| (rel, t.into_bytes()));
-        let hero = self.hero_files().iter().map(|&(rel, b)| (rel, b.to_vec()));
+        let hero = self
+            .binary_files()
+            .into_iter()
+            .map(|(rel, b)| (rel, b.to_vec()));
         for (rel, bytes) in files.chain(hero) {
             let at = dir.join(rel);
             if let Some(up) = at.parent() {
@@ -210,6 +219,7 @@ const HERO: &[(&str, &[u8])] = &[
         include_bytes!("../../../../games/demo/geroy/povergen.png"),
     ),
 ];
+const KRISTALL: &[u8] = include_bytes!("../../../../games/demo/ikonki/kristall.png");
 const LAMPS: &str = include_str!("../../../../games/demo/scripts/vitrina-lampy.luau");
 /// Этаж по зерну (Жн.10) для рогалика: файл этажа и его комнаты из витрины «Подземные ходы».
 const FLOOR: &str = include_str!("../../../../games/demo/floors/hody.rfloor");
