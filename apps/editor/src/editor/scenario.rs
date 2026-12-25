@@ -101,6 +101,8 @@ enum Cmd {
     Wheel(f32, Option<Target>),
     Type(String),
     Press(Modifiers, Key),
+    /// Держать клавишу столько секунд (герой 3D в «Тесте» уровня, Жн.27).
+    HoldKey(Key, f64),
     Wait(f64),
     WaitFor(String),
     Check {
@@ -214,6 +216,13 @@ fn command(text: &str) -> Result<Cmd, String> {
         }
         "текст" => label().map(Cmd::Type),
         "клавиша" => key(rest).map(|(m, k)| Cmd::Press(m, k)),
+        "держать" => {
+            let (k, s) = rest
+                .rsplit_once(char::is_whitespace)
+                .ok_or("пишется как: держать W 1.5")?;
+            let (_, k) = key(k.trim())?;
+            Ok(Cmd::HoldKey(k, seconds(s)?))
+        }
         "ждать" => seconds(rest).map(Cmd::Wait),
         "дождаться" => label().map(Cmd::WaitFor),
         "есть" => check(true),
@@ -726,6 +735,22 @@ impl Runner {
             }
             Cmd::Type(text) => self.events(vec![Event::Text(text.clone())]),
             Cmd::Press(mods, key) => self.press(*mods, *key),
+            Cmd::HoldKey(key, s) => {
+                let event = |pressed| Event::Key {
+                    key: *key,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                };
+                if first {
+                    self.events(vec![event(true)]);
+                }
+                if waited < *s {
+                    return Outcome::Again;
+                }
+                self.events(vec![event(false)]);
+            }
             Cmd::Wait(s) | Cmd::Measure(s, _) => {
                 if waited < *s {
                     return Outcome::Again;
@@ -1024,6 +1049,8 @@ mod tests {
             "тащить А Б",
             "зажать",
             "отпустить Играть",
+            "держать W",
+            "держать Ы 1",
         ] {
             let e = parse(&format!("ждать 1\n{bad}")).unwrap_err();
             assert!(e.starts_with("строка 2:"), "{bad}: {e}");

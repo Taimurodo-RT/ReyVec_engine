@@ -65,10 +65,32 @@ pub struct SpacePhysics {
     hero_body: Option<usize>,
     /// Куда герой смотрит (по последнему движению), радианы вокруг Y.
     heading: f32,
+    /// Руки и ноги героя (Жн.25): предмет и как он качается.
+    hero_limbs: Vec<(usize, reyvec_space::Limb3Entry)>,
+    /// Фаза шага героя, радианы; скорость прошлого шага, м/с; где были ноги.
+    stride: f32,
+    stride_speed: f32,
+    last_feet: Option<Vec3>,
     /// Рост и умения человечка: у героя от третьего лица он лазает (Жн.24).
     walker_size: WalkerSize,
     /// Лестницы (Жн.24): коробки предметов с меткой «лестница», низ и верх.
     ladders: Vec<(Vec3, Vec3)>,
+    /// Враги и NPC объёма (Жн.26) и сетка, по которой они ходят (строится после
+    /// первого шага: до него лучи мира не видят).
+    npcs: Vec<Npc>,
+    nav: Option<crate::nav3d::NavGrid>,
+    /// Где предметы сцены (без плоскостей): по ним границы сетки навигации.
+    nav_bounds: Option<([f32; 2], [f32; 2], f32)>,
+    /// Удар героя (Жн.16 в 3D): сколько секунд ему ещё идти.
+    strike: f32,
+    /// «Места» объёма (Жн.5 в 3D): имя предмета, где стоит, что делать; `None` —
+    /// место с `once` уже использовано.
+    spots: Vec<(String, Vec3, Option<reyvec_space::Spot3Entry>)>,
+    /// Здоровье героя: сейчас, полное (0 — неуязвим), где он встаёт снова, и сколько
+    /// секунд его не бьют после удара.
+    hero_health: (u32, u32),
+    hero_home: [f32; 3],
+    hero_safe: f32,
     /// Кнопки и двери (9.17б).
     parts: Vec<Part>,
     /// Провода: от детали, на сигнал, к детали или скрипту, что сделать, через сколько
@@ -179,6 +201,137 @@ fn water_at(
     (at[1] < top).then_some((top, [0.0; 3]))
 }
 
+/// Имя героя в сигналах (удар врага — `Touched`, здоровье кончилось — `Broken`).
+pub const HERO_NAME: &str = "герой";
+/// Сколько секунд героя не бьют после удара.
+const HERO_SAFE: f32 = 1.0;
+
+/// Удар героя 3D: сколько секунд идёт, как далеко достаёт, м.
+pub const STRIKE_TIME: f32 = 0.3;
+pub const STRIKE_REACH: f32 = 1.8;
+/// Сколько секунд и как быстро (м/с) пятится задетый.
+const STAGGER_TIME: f32 = 0.35;
+const KNOCK_SPEED: f32 = 4.0;
+
+/// Враг или NPC объёма (Жн.26).
+struct Npc {
+    name: String,
+    /// Сколько ударов ещё выдержит.
+    health: u32,
+    /// Отброс после удара: секунды и скорость.
+    stagger: f32,
+    knock: Vec3,
+    object: usize,
+    walker: WalkerId,
+    entry: reyvec_space::Npc3Entry,
+    /// Точки пути по сетке; ближайшая — первая.
+    path: Vec<Vec3>,
+    /// Через сколько секунд пересчитать путь.
+    repath: f32,
+    heading: f32,
+    /// Номер точки обхода.
+    patrol: usize,
+}
+
+impl Npc {
+    /// Куда идти сейчас; `None` — стоять.
+    fn goal(&mut self, feet: Vec3, hero: Option<Vec3>) -> Option<Vec3> {
+        use reyvec_space::Npc3Act;
+        let e = &self.entry;
+        match e.act {
+            Npc3Act::Follow => {
+                let h = hero?;
+                let d = (h - feet).with_y(0.0).length();
+                (d < e.sees && d > e.keep).then_some(h)
+            }
+            Npc3Act::Flee => {
+                let h = hero?;
+                let away = (feet - h).with_y(0.0);
+                (away.length() < e.sees)
+                    .then(|| feet + away.normalize_or(Vec3::X) * (e.sees - away.length() + 1.0))
+            }
+            Npc3Act::Patrol => {
+                if e.points.is_empty() {
+                    return None;
+                }
+                let p = Vec3::from(e.points[self.patrol % e.points.len()]);
+                if (p - feet).with_y(0.0).length() < 0.3 {
+                    self.patrol = (self.patrol + 1) % e.points.len();
+                    self.path.clear();
+                }
+                Some(Vec3::from(e.points[self.patrol % e.points.len()]))
+            }
+        }
+    }
+}
+
+/// Длина полного шага героя (левая и правая нога), м (Жн.25).
+const STRIDE: f32 = 1.3;
+
+/// Как движется герой 3D в этот миг (Жн.25).
+#[derive(Clone, Copy, Debug)]
+pub struct HeroMotion {
+    pub feet: Vec3,
+    pub heading: f32,
+    /// Фаза шага, радианы.
+    pub stride: f32,
+    /// Скорость по земле, м/с.
+    pub speed: f32,
+    pub grounded: bool,
+    pub climbing: bool,
+    /// Удар (Жн.16 в 3D): сколько его осталось, от 1 (только начался) до 0.
+    pub strike: f32,
+}
+
+/// Поза героя 3D: где тело и как повёрнуто; руки и ноги — [`HeroPose::limb`].
+#[derive(Clone, Copy, Debug)]
+pub struct HeroPose {
+    pub body: Vec3,
+    pub turn: Quat,
+    motion: HeroMotion,
+}
+
+/// Поза героя по движению (Жн.25): на ходу тело чуть подпрыгивает дважды за шаг.
+pub fn hero_pose(m: HeroMotion) -> HeroPose {
+    let walk = if m.grounded && !m.climbing {
+        (m.speed / 1.6).min(1.0)
+    } else {
+        0.0
+    };
+    let bob = m.stride.sin().abs() * 0.04 * walk;
+    HeroPose {
+        body: m.feet + Vec3::Y * bob,
+        turn: Quat::from_rotation_y(m.heading),
+        motion: m,
+    }
+}
+
+impl HeroPose {
+    /// Где рука или нога и как повёрнута: качание вокруг оси X через `pivot`.
+    pub fn limb(&self, l: &reyvec_space::Limb3Entry) -> (Vec3, Quat) {
+        let m = self.motion;
+        let deg = if m.climbing {
+            l.climb
+        } else if !m.grounded {
+            l.jump
+        } else {
+            let walk = (m.speed / 1.6).min(1.0);
+            (m.stride + l.phase * std::f32::consts::TAU).sin() * l.swing * walk
+        };
+        // Удар: рука взлетает к позе `strike` и возвращается (полволны синуса).
+        let deg = if m.strike > 0.0 && l.strike != 0.0 {
+            let k = (std::f32::consts::PI * (1.0 - m.strike)).sin();
+            deg + (l.strike - deg) * k
+        } else {
+            deg
+        };
+        let swing = Quat::from_rotation_x(deg.to_radians());
+        let pivot = Vec3::from(l.pivot);
+        let at = self.body + self.turn * (pivot - swing * pivot);
+        (at, self.turn * swing)
+    }
+}
+
 /// Через сколько шагов воды собирать её карту для лучей.
 const FLOW_EVERY: u32 = 2;
 
@@ -207,6 +360,18 @@ impl SpacePhysics {
                 .as_ref()
                 .and_then(|h| scene.objects().iter().position(|o| o.name == h.body)),
             heading: 0.0,
+            hero_limbs: scene
+                .hero
+                .iter()
+                .flat_map(|h| h.limbs.iter())
+                .filter_map(|l| {
+                    let i = scene.objects().iter().position(|o| o.name == l.body)?;
+                    Some((i, l.clone()))
+                })
+                .collect(),
+            stride: 0.0,
+            stride_speed: 0.0,
+            last_feet: None,
             walker_size: WalkerSize {
                 ledge: scene.hero.as_ref().map_or(0.0, |h| h.climb.max(0.0)),
                 ..WalkerSize::default()
@@ -223,6 +388,18 @@ impl SpacePhysics {
                     _ => None,
                 })
                 .collect(),
+            npcs: Vec::new(),
+            spots: scene
+                .objects()
+                .iter()
+                .filter_map(|o| Some((o.name.clone(), Vec3::from(o.at), Some(o.spot.clone()?))))
+                .collect(),
+            strike: 0.0,
+            hero_health: scene.hero.as_ref().map_or((0, 0), |h| (h.health, h.health)),
+            hero_home: scene.hero.as_ref().map_or([0.0; 3], |h| h.at),
+            hero_safe: 0.0,
+            nav: None,
+            nav_bounds: None,
             parts: Vec::new(),
             wires: Vec::new(),
             pending: Vec::new(),
@@ -255,7 +432,33 @@ impl SpacePhysics {
             let here = |e: String| format!("{}: {e}", label(o, i));
             let at = Vec3::from(o.at);
             let rot = quat(o.turn);
-            if out.hero_body == Some(i) {
+            if !matches!(o.shape, Shape3::Plane { .. }) {
+                let b =
+                    out.nav_bounds
+                        .get_or_insert(([o.at[0], o.at[2]], [o.at[0], o.at[2]], o.at[1]));
+                b.0 = [b.0[0].min(o.at[0]), b.0[1].min(o.at[2])];
+                b.1 = [b.1[0].max(o.at[0]), b.1[1].max(o.at[2])];
+                b.2 = b.2.max(o.at[1]);
+            }
+            if let Some(npc) = &o.npc {
+                // Враг или NPC (Жн.26): свой человечек, предмет едет за ним.
+                let walker = out.world.add_walker(o.at, WalkerSize::default());
+                out.npcs.push(Npc {
+                    name: o.name.clone(),
+                    health: npc.health,
+                    stagger: 0.0,
+                    knock: Vec3::ZERO,
+                    object: i,
+                    walker,
+                    entry: npc.clone(),
+                    path: Vec::new(),
+                    repath: 0.0,
+                    heading: o.turn[1].to_radians(),
+                    patrol: 0,
+                });
+                continue;
+            }
+            if out.hero_body == Some(i) || out.hero_limbs.iter().any(|(k, _)| *k == i) {
                 // Тело героя (Жн.23) едет за человечком: в мире столкновений его нет.
                 continue;
             }
@@ -582,6 +785,17 @@ impl SpacePhysics {
                 })
             });
             self.world.set_walker_ladder(id, on_ladder);
+            // Шаг героя (Жн.25): фаза растёт с пройденным по земле.
+            if let Some((feet, _)) = self.world.walker_feet(id) {
+                let feet = Vec3::from(feet);
+                let moved = self
+                    .last_feet
+                    .map_or(0.0, |l| Vec3::new(feet.x - l.x, 0.0, feet.z - l.z).length());
+                self.last_feet = Some(feet);
+                self.stride_speed = moved / reyvec_game::physics3d::STEP;
+                self.stride =
+                    (self.stride + moved / STRIDE * std::f32::consts::TAU) % std::f32::consts::TAU;
+            }
             self.world.walk(id, wish, jump);
             if wish[0].hypot(wish[2]) > 0.1 {
                 self.heading = wish[0].atan2(wish[2]);
@@ -725,6 +939,7 @@ impl SpacePhysics {
 
     /// Прошло `dt` секунд кадра: набежавшие шаги физики.
     pub fn advance(&mut self, dt: f32) -> u32 {
+        self.npcs_step(dt);
         self.age_spawned(dt);
         self.shake[2] = (self.shake[2] - dt).max(0.0);
         self.logic(dt);
@@ -907,19 +1122,278 @@ impl SpacePhysics {
             }))
             .chain(self.scripts.iter().flat_map(|s| s.places()))
             .chain(self.hero_place())
+            .chain(self.npc_places())
             .collect()
     }
 
-    /// Тело героя (Жн.23) там, где ноги человечка, лицом туда, куда он шёл.
-    fn hero_place(&self) -> Option<ObjectPlace> {
-        let object = self.hero_body?;
-        let (feet, _) = self.world.walker_feet(self.walker?)?;
-        Some(ObjectPlace {
-            object,
-            at: feet,
-            turn: [0.0, self.heading.to_degrees(), 0.0],
-            still: false,
-        })
+    /// Враги и NPC (Жн.26): куда идти по сетке навигации; путь пересчитывается
+    /// дважды в секунду.
+    fn npcs_step(&mut self, dt: f32) {
+        if self.npcs.is_empty() {
+            return;
+        }
+        if self.nav.is_none() && self.world.steps() > 0 {
+            let (lo, hi, top) = self.nav_bounds.unwrap_or(([-10.0; 2], [10.0; 2], 2.0));
+            let m = 4.0;
+            self.nav = Some(crate::nav3d::NavGrid::build(
+                &self.world,
+                crate::nav3d::NavSettings {
+                    lo: [lo[0] - m, lo[1] - m],
+                    hi: [hi[0] + m, hi[1] + m],
+                    top: top + 6.0,
+                    cell: 0.2,
+                    radius: WalkerSize::default().radius + 0.05,
+                    tall: 1.6,
+                    step: WalkerSize::default().step,
+                },
+            ));
+        }
+        self.strike = (self.strike - dt).max(0.0);
+        self.hero_safe = (self.hero_safe - dt).max(0.0);
+        let mut hurt = 0;
+        let hero = self
+            .walker
+            .and_then(|id| self.world.walker_feet(id))
+            .map(|(f, _)| Vec3::from(f));
+        for n in &mut self.npcs {
+            let Some((feet, _)) = self.world.walker_feet(n.walker) else {
+                continue;
+            };
+            // Удар отбросил (Жн.16 в 3D): пятится, не думая, куда шёл.
+            if n.stagger > 0.0 {
+                let k = n.stagger / STAGGER_TIME;
+                n.stagger = (n.stagger - dt).max(0.0);
+                self.world.walk(n.walker, (n.knock * k).to_array(), false);
+                n.repath = 0.0;
+                continue;
+            }
+            let feet = Vec3::from(feet);
+            // Враг вплотную бьёт героя (Жн.16 в 3D).
+            if n.entry.damage > 0
+                && let Some(h) = hero
+                && (h - feet).with_y(0.0).length() < n.entry.keep.max(0.6) + 0.35
+            {
+                hurt = hurt.max(n.entry.damage);
+            }
+            let goal = n.goal(feet, hero);
+            n.repath -= dt;
+            if n.repath <= 0.0 || n.path.is_empty() != goal.is_none() {
+                n.repath = 0.5;
+                n.path = match (goal, &self.nav) {
+                    (Some(g), Some(nav)) => nav.path(feet, g).unwrap_or_default(),
+                    (Some(g), None) => vec![g],
+                    _ => Vec::new(),
+                };
+            }
+            while n
+                .path
+                .first()
+                .is_some_and(|p| (*p - feet).with_y(0.0).length() < 0.15)
+            {
+                n.path.remove(0);
+            }
+            let wish = match n.path.first() {
+                Some(p) if goal.is_some() => {
+                    let d = (*p - feet).with_y(0.0);
+                    let last = n.path.len() == 1;
+                    let slow = if last {
+                        (d.length() / 0.4).min(1.0)
+                    } else {
+                        1.0
+                    };
+                    d.normalize_or_zero() * n.entry.speed * slow
+                }
+                _ => Vec3::ZERO,
+            };
+            if wish.length() > 0.1 {
+                n.heading = wish.x.atan2(wish.z);
+            }
+            self.world.walk(n.walker, wish.to_array(), false);
+        }
+        self.hurt_hero(hurt);
+    }
+
+    /// Удар героя (Жн.16 в 3D): враги (`npc.health` больше нуля) перед ним ближе
+    /// [`STRIKE_REACH`] теряют удар и отлетают; у кого здоровье кончилось — пропадает
+    /// (сигнал `Broken`, задетым — `Touched`). Пока идёт прошлый удар, новый не
+    /// начинается. Сколько задело.
+    pub fn strike(&mut self) -> usize {
+        let Some((feet, _)) = self.walker.and_then(|id| self.world.walker_feet(id)) else {
+            return 0;
+        };
+        if self.strike > 0.0 {
+            return 0;
+        }
+        self.strike = STRIKE_TIME;
+        let feet = Vec3::from(feet);
+        let ahead = Vec3::new(self.heading.sin(), 0.0, self.heading.cos());
+        let mut hit = 0;
+        let mut gone = Vec::new();
+        for (k, n) in self.npcs.iter_mut().enumerate() {
+            if n.entry.health == 0 || n.health == 0 {
+                continue;
+            }
+            let Some((at, _)) = self.world.walker_feet(n.walker) else {
+                continue;
+            };
+            let d = (Vec3::from(at) - feet).with_y(0.0);
+            if d.length() > STRIKE_REACH || d.normalize_or_zero().dot(ahead) < 0.3 {
+                continue;
+            }
+            hit += 1;
+            n.health -= 1;
+            n.stagger = STAGGER_TIME;
+            n.knock = d.normalize_or(ahead) * KNOCK_SPEED;
+            let signal = if n.health == 0 {
+                gone.push(k);
+                Signal::Broken
+            } else {
+                Signal::Touched
+            };
+            self.events.push(Event3 {
+                name: n.name.clone(),
+                signal,
+            });
+        }
+        for k in gone.into_iter().rev() {
+            let n = self.npcs.remove(k);
+            self.world.remove_walker(n.walker);
+            self.set_hidden(n.object, true);
+        }
+        hit
+    }
+
+    /// Удар врага по герою: здоровье меньше, сигнал «герой» `Touched`; кончилось — герой
+    /// снова в начале с полным здоровьем, сигнал «герой» `Broken`.
+    fn hurt_hero(&mut self, damage: u32) {
+        let (now, full) = self.hero_health;
+        if damage == 0 || full == 0 || self.hero_safe > 0.0 || self.walker.is_none() {
+            return;
+        }
+        self.hero_safe = HERO_SAFE;
+        let left = now.saturating_sub(damage);
+        let signal = if left == 0 {
+            let h = self.hero_home;
+            self.start_walk([h[0], h[1] + EYE_HEIGHT, h[2]]);
+            self.hero_health.0 = full;
+            Signal::Broken
+        } else {
+            self.hero_health.0 = left;
+            Signal::Touched
+        };
+        self.events.push(Event3 {
+            name: HERO_NAME.into(),
+            signal,
+        });
+    }
+
+    /// Ближайшее к герою «Место» (Жн.5 в 3D), до которого он дотягивается: номер.
+    fn near_spot_index(&self) -> Option<usize> {
+        let (feet, _) = self.walker.and_then(|id| self.world.walker_feet(id))?;
+        let feet = Vec3::from(feet);
+        self.spots
+            .iter()
+            .enumerate()
+            .filter_map(|(k, (_, at, s))| {
+                let d = (*at - feet).with_y(0.0).length();
+                s.as_ref().filter(|s| d <= s.reach).map(|_| (k, d))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(k, _)| k)
+    }
+
+    /// Что сделать у «Места» рядом с героем (`say`); `None` — рядом мест нет.
+    pub fn near_spot(&self) -> Option<String> {
+        let k = self.near_spot_index()?;
+        self.spots[k].2.as_ref().map(|s| s.say.clone())
+    }
+
+    /// E у «Места» рядом с героем: сигнал `Used` по имени предмета; имя и надпись `look`.
+    pub fn use_spot(&mut self) -> Option<(String, String)> {
+        let k = self.near_spot_index()?;
+        let (name, _, spot) = &mut self.spots[k];
+        let look = spot.as_ref()?.look.clone();
+        if spot.as_ref().is_some_and(|s| s.once) {
+            *spot = None;
+        }
+        let name = name.clone();
+        self.events.push(Event3 {
+            name: name.clone(),
+            signal: Signal::Used,
+        });
+        Some((name, look))
+    }
+
+    /// Здоровье героя 3D: сейчас и полное; `None` — герой неуязвим.
+    pub fn hero_health(&self) -> Option<(u32, u32)> {
+        (self.hero_health.1 > 0).then_some(self.hero_health)
+    }
+
+    /// Предметы врагов и NPC там, где их человечки, лицом по ходу.
+    fn npc_places(&self) -> Vec<ObjectPlace> {
+        self.npcs
+            .iter()
+            .filter_map(|n| {
+                let (feet, _) = self.world.walker_feet(n.walker)?;
+                Some(ObjectPlace {
+                    object: n.object,
+                    at: feet,
+                    turn: [0.0, n.heading.to_degrees(), 0.0],
+                    still: false,
+                })
+            })
+            .collect()
+    }
+
+    /// Сетка навигации (Жн.26), если уже построена.
+    pub fn nav(&self) -> Option<&crate::nav3d::NavGrid> {
+        self.nav.as_ref()
+    }
+
+    /// Где ноги врага или NPC с этим номером предмета (Жн.26).
+    pub fn npc_feet(&self, object: usize) -> Option<[f32; 3]> {
+        let n = self.npcs.iter().find(|n| n.object == object)?;
+        self.world.walker_feet(n.walker).map(|(f, _)| f)
+    }
+
+    /// Тело героя (Жн.23) там, где ноги человечка, лицом туда, куда он шёл; руки и
+    /// ноги (Жн.25) качаются на ходу и встают в позу в прыжке и на уступе.
+    fn hero_place(&self) -> Vec<ObjectPlace> {
+        let Some(id) = self.walker else {
+            return Vec::new();
+        };
+        let Some((feet, grounded)) = self.world.walker_feet(id) else {
+            return Vec::new();
+        };
+        let climbing = self.world.walker_climbing(id);
+        let pose = hero_pose(HeroMotion {
+            feet: Vec3::from(feet),
+            heading: self.heading,
+            stride: self.stride,
+            speed: self.stride_speed,
+            grounded,
+            climbing,
+            strike: self.strike / STRIKE_TIME,
+        });
+        let mut out = Vec::new();
+        if let Some(object) = self.hero_body {
+            out.push(ObjectPlace {
+                object,
+                at: pose.body.to_array(),
+                turn: turn_of(pose.turn),
+                still: false,
+            });
+        }
+        for (object, limb) in &self.hero_limbs {
+            let (at, q) = pose.limb(limb);
+            out.push(ObjectPlace {
+                object: *object,
+                at: at.to_array(),
+                turn: turn_of(q),
+                still: false,
+            });
+        }
+        out
     }
 
     /// Взрыв в `at`: тела ближе `radius` метров разлетаются. Возвращает, сколько задело.

@@ -3982,6 +3982,7 @@ use reyvec_motif::MorphFile;
 use reyvec_svg::SvgDrawing;
 pub mod bots;
 pub mod floor;
+pub mod nav3d;
 pub mod passage;
 pub mod repeat;
 pub mod replay;

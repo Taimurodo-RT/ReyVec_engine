@@ -184,7 +184,11 @@ pub(crate) fn create(parent: &Path, name: &str, template: Template) -> Result<Pa
             Template::Novel => super::novel_template::SCENE.to_owned(),
             Template::Genre(g) => g.first_scene(),
         };
-        crate::editor::disk::write(dir.join("scenes").join(FIRST_SCENE), scene)?;
+        let first = match template {
+            Template::Genre(g) => g.first_file(),
+            _ => FIRST_SCENE,
+        };
+        crate::editor::disk::write(dir.join("scenes").join(first), scene)?;
         match template {
             Template::Novel => super::novel_template::write(&dir)?,
             Template::Genre(g) => g.write(&dir)?,
@@ -192,7 +196,7 @@ pub(crate) fn create(parent: &Path, name: &str, template: Template) -> Result<Pa
         }
         let file = ProjectFile {
             name: name.to_owned(),
-            first_scene: Some(format!("scenes/{FIRST_SCENE}")),
+            first_scene: Some(format!("scenes/{first}")),
             engine: env!("CARGO_PKG_VERSION").to_owned(),
         };
         let mut text = ron::ser::to_string_pretty(&file, ron::ser::PrettyConfig::default())
@@ -515,7 +519,15 @@ mod tests {
         for g in Genre::ALL {
             let dir = create(&parent, g.title().0, Template::Genre(g)).unwrap();
             let scene = first_scene(&dir).unwrap();
-            let file = SceneFile::parse(&std::fs::read_to_string(&scene).unwrap()).unwrap();
+            let text = std::fs::read_to_string(&scene).unwrap();
+            if g == Genre::Adventure3d {
+                // Сцена 3D: «Новая игра» открывает её (Жн.23), герой в поле hero.
+                assert!(scene.ends_with("первая сцена.rspace"));
+                let space = reyvec_space::SpaceScene::parse_in(&text, Some(&dir)).unwrap();
+                assert!(space.hero.is_some());
+                continue;
+            }
+            let file = SceneFile::parse(&text).unwrap();
             assert!(file.nodes.iter().any(|n| n.player.is_some()), "{g:?}");
             for (rel, _) in g.extra_files() {
                 assert!(dir.join(rel).is_file(), "{g:?}: {rel}");

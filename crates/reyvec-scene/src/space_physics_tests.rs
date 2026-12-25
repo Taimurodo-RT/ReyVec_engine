@@ -1295,3 +1295,214 @@ fn hero_climbs_the_ladder_and_the_ledge() {
     let (eye, _) = p.walker_eye().unwrap();
     assert!(eye[1] - EYE_HEIGHT < 0.1, "внизу: {eye:?}");
 }
+
+/// Жн.25: на ходу ноги качаются навстречу друг другу вокруг бедра (бедро стоит на
+/// месте), тело подпрыгивает; в прыжке и на уступе — позы из файла.
+#[test]
+fn hero_limbs_swing_on_the_move_and_pose_in_the_air() {
+    let leg = |phase: f32| reyvec_space::Limb3Entry {
+        body: "нога".into(),
+        pivot: [0.1, 0.7, 0.0],
+        phase,
+        ..Default::default()
+    };
+    let m = HeroMotion {
+        feet: Vec3::new(1.0, 0.0, 2.0),
+        heading: std::f32::consts::FRAC_PI_2,
+        stride: std::f32::consts::FRAC_PI_2,
+        speed: 1.6,
+        grounded: true,
+        climbing: false,
+        strike: 0.0,
+    };
+    let pose = hero_pose(m);
+    assert!(
+        (pose.body.y - 0.04).abs() < 1e-4,
+        "подпрыгнул: {:?}",
+        pose.body
+    );
+    let angle = |q: Quat| {
+        let (axis, a) = (pose.turn.inverse() * q).to_axis_angle();
+        a.to_degrees() * axis.x.signum()
+    };
+    let (at_l, q_l) = pose.limb(&leg(0.0));
+    let (_, q_r) = pose.limb(&leg(0.5));
+    assert!(
+        (angle(q_l) - 30.0).abs() < 0.5,
+        "левая вперёд: {}",
+        angle(q_l)
+    );
+    assert!(
+        (angle(q_r) + 30.0).abs() < 0.5,
+        "правая назад: {}",
+        angle(q_r)
+    );
+    // Бедро на месте: точка pivot у ноги там же, где у тела.
+    let hip = Vec3::new(0.1, 0.7, 0.0);
+    assert!((at_l + q_l * hip - (pose.body + pose.turn * hip)).length() < 1e-4);
+    // В воздухе и на уступе — позы.
+    let air = hero_pose(HeroMotion {
+        grounded: false,
+        ..m
+    });
+    assert!((angle(air.limb(&leg(0.0)).1) + 20.0).abs() < 0.5);
+    assert_eq!(air.body, m.feet);
+    let up = hero_pose(HeroMotion {
+        climbing: true,
+        ..m
+    });
+    assert!((angle(up.limb(&leg(0.0)).1).abs() - 150.0).abs() < 0.5);
+    // Стоит — ноги прямо.
+    let still = hero_pose(HeroMotion { speed: 0.0, ..m });
+    assert!(angle(still.limb(&leg(0.0)).1).abs() < 0.01);
+}
+
+/// Жн.26: враг идёт к герою в обход ящика по сетке навигации и встаёт рядом;
+/// дозорный обходит свои точки.
+#[test]
+fn npc_walks_around_the_crate_to_the_hero_and_the_guard_patrols() {
+    let s = scene(
+        r#"(name: "ящик", material: "м", at: (0.0, 0.5, 0.0), shape: Box(size: (3.0, 1.0, 1.0))),
+        (name: "враг", material: "м", at: (0.0, 0.0, -3.0), shape: Box(size: (0.4, 1.6, 0.4)), npc: (act: Follow, speed: 1.6, keep: 1.0, sees: 12.0)),
+        (name: "дозорный", material: "м", at: (6.0, 0.0, -3.0), shape: Box(size: (0.4, 1.6, 0.4)), npc: (act: Patrol, points: [(6.0, 0.0, -3.0), (6.0, 0.0, 3.0)]))"#,
+    );
+    let mut p = SpacePhysics::build(&s).unwrap();
+    p.start_walk([0.0, EYE_HEIGHT, 3.0]);
+    let mut widest = 0.0f32;
+    let mut guard_far = 0.0f32;
+    for _ in 0..(8.0 * 60.0) as usize {
+        p.walk([0.0; 3], false);
+        p.advance(1.0 / 60.0);
+        let e = p.npc_feet(2).unwrap();
+        widest = widest.max(e[0].abs());
+        guard_far = guard_far.max(p.npc_feet(3).unwrap()[2]);
+    }
+    let nav = p.nav().expect("сетка построена");
+    assert!(!nav.open(Vec3::new(1.4, 0.0, 0.0)), "у края ящика закрыто");
+    assert!(nav.open(Vec3::new(3.0, 0.0, 0.0)), "сбоку открыто");
+    let e = p.npc_feet(2).unwrap();
+    let d = Vec3::new(e[0], 0.0, e[2] - 3.0).length();
+    assert!(d < 1.6, "враг рядом с героем: {e:?}");
+    assert!(widest > 1.6, "обошёл ящик сбоку: {widest}");
+    // Предмет врага едет за ним.
+    let place = p.places().into_iter().find(|q| q.object == 2).unwrap();
+    assert!((Vec3::from(place.at) - Vec3::from(e)).length() < 1e-3);
+    assert!(
+        guard_far > 2.5,
+        "дозорный дошёл до дальней точки: {guard_far}"
+    );
+}
+
+/// Жн.16 в 3D: удар героя по врагу перед ним отбрасывает и ранит, второй удар
+/// убирает врага (сигнал `Broken`); враг сзади не задет.
+#[test]
+fn hero_strike_knocks_back_and_defeats_the_enemy_in_front() {
+    let s = scene(
+        r#"(name: "слизень", material: "м", at: (0.0, 0.0, 1.2), shape: Sphere(radius: 0.3), npc: (act: Follow, speed: 0.0, sees: 0.0, health: 2)),
+        (name: "сзади", material: "м", at: (0.0, 0.0, -1.2), shape: Sphere(radius: 0.3), npc: (act: Follow, speed: 0.0, sees: 0.0, health: 2))"#,
+    );
+    let mut p = SpacePhysics::build(&s).unwrap();
+    p.start_walk([0.0, EYE_HEIGHT, 0.0]);
+    // Шаг вперёд (+Z): герой смотрит на слизня.
+    p.walk([0.0, 0.0, 0.5], false);
+    for _ in 0..6 {
+        p.advance(1.0 / 60.0);
+    }
+    p.walk([0.0; 3], false);
+    for _ in 0..30 {
+        p.advance(1.0 / 60.0);
+    }
+    let before = p.npc_feet(1).unwrap();
+    assert_eq!(p.strike(), 1, "задет только тот, что впереди");
+    assert_eq!(p.strike(), 0, "пока идёт удар, новый не начинается");
+    for _ in 0..30 {
+        p.advance(1.0 / 60.0);
+    }
+    let after = p.npc_feet(1).unwrap();
+    assert!(
+        after[2] - before[2] > 0.5,
+        "отлетел: {before:?} → {after:?}"
+    );
+    let events = p.take_events();
+    assert!(
+        events
+            .iter()
+            .any(|e| e.name == "слизень" && e.signal == reyvec_frame::Signal::Touched)
+    );
+    // Подойти и добить.
+    p.walk([0.0, 0.0, 1.0], false);
+    for _ in 0..40 {
+        p.advance(1.0 / 60.0);
+    }
+    p.walk([0.0; 3], false);
+    for _ in 0..30 {
+        p.advance(1.0 / 60.0);
+    }
+    assert_eq!(p.strike(), 1);
+    assert!(p.npc_feet(1).is_none(), "побеждённый ушёл");
+    assert!(p.hidden().contains(&1), "и пропал с экрана");
+    assert!(
+        p.take_events()
+            .iter()
+            .any(|e| e.name == "слизень" && e.signal == reyvec_frame::Signal::Broken)
+    );
+    assert!(p.npc_feet(2).is_some(), "задний цел");
+}
+
+/// Жн.16 в 3D: враг вплотную бьёт героя раз в секунду; здоровье кончилось — герой снова
+/// в начале с полным здоровьем.
+#[test]
+fn enemy_hurts_the_hero_and_the_hero_starts_again() {
+    let mut s = scene(
+        r#"(name: "слизень", material: "м", at: (0.0, 0.0, 0.8), shape: Sphere(radius: 0.3), npc: (act: Follow, speed: 0.0, keep: 0.6, damage: 1))"#,
+    );
+    s.hero = Some(reyvec_space::Hero3Entry {
+        at: [0.0, 0.0, 0.0],
+        health: 2,
+        ..Default::default()
+    });
+    let mut p = SpacePhysics::build(&s).unwrap();
+    p.start_walk([0.0, EYE_HEIGHT, 0.0]);
+    assert_eq!(p.hero_health(), Some((2, 2)));
+    p.advance(1.0 / 60.0);
+    assert_eq!(p.hero_health(), Some((1, 2)), "первый удар");
+    for _ in 0..30 {
+        p.advance(1.0 / 60.0);
+    }
+    assert_eq!(p.hero_health(), Some((1, 2)), "секунду не бьют");
+    // Слизень рядом: через секунду второй удар, здоровье кончилось — герой в начале.
+    for _ in 0..40 {
+        p.advance(1.0 / 60.0);
+    }
+    let events = p.take_events();
+    assert!(
+        events
+            .iter()
+            .any(|e| e.name == "герой" && e.signal == reyvec_frame::Signal::Broken),
+        "{events:?}"
+    );
+    assert_eq!(p.hero_health(), Some((2, 2)), "снова полное");
+}
+
+/// Жн.5 в 3D: «Место» видно рядом с героем; E даёт сигнал `Used` и надпись, `once` —
+/// только раз.
+#[test]
+fn hero_uses_a_spot_nearby_once() {
+    let s = scene(
+        r#"(name: "сундук", material: "м", at: (0.0, 0.3, 1.0), shape: Box(size: (0.6, 0.6, 0.6)), spot: (say: "открыть сундук", look: "Внутри ключ", once: true)),
+        (name: "камень", material: "м", at: (6.0, 0.3, 0.0), shape: Box(size: (0.6, 0.6, 0.6)), spot: ())"#,
+    );
+    let mut p = SpacePhysics::build(&s).unwrap();
+    assert_eq!(p.near_spot(), None, "героя нет");
+    p.start_walk([0.0, EYE_HEIGHT, 0.0]);
+    p.advance(1.0 / 60.0);
+    assert_eq!(p.near_spot().as_deref(), Some("открыть сундук"));
+    assert_eq!(p.use_spot(), Some(("сундук".into(), "Внутри ключ".into())));
+    assert!(
+        p.take_events()
+            .iter()
+            .any(|e| e.name == "сундук" && e.signal == reyvec_frame::Signal::Used)
+    );
+    assert_eq!(p.near_spot(), None, "один раз");
+    assert_eq!(p.use_spot(), None);
+}

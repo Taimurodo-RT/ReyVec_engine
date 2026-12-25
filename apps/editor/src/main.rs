@@ -301,9 +301,21 @@ fn main() -> ExitCode {
         level_3d = Some(std::path::absolute(p).unwrap_or_else(|_| p.clone()));
         last_level = None;
     }
+    // Первая сцена проекта — сцена 3D (заготовка «3D-приключение», Жн.22): она во «Мире».
+    if level_3d.is_none()
+        && last_level.is_none()
+        && args.shape.is_none()
+        && let Some(dir) = &project
+        && let Some(p) = editor::project::first_scene(dir)
+        && editor::files::level_kind(&p) == Some(true)
+    {
+        level_3d = Some(p);
+    }
     let scene_file = match (last_level, &project) {
         (Some(p), _) => Some(p),
-        (None, Some(dir)) => editor::project::first_scene(dir),
+        (None, Some(dir)) => {
+            editor::project::first_scene(dir).filter(|p| editor::files::level_kind(p) != Some(true))
+        }
         (None, None) => {
             tracing::warn!("Папка проекта не найдена, открываю встроенный пример сцены");
             None

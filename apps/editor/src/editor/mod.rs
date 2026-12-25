@@ -398,6 +398,7 @@ pub fn run_editor(config: EditorConfig) -> Result<EditorExit, AppError> {
         shape_drag: None,
         shape_pending: None,
         shape_written: Instant::now(),
+        hero3: None,
     };
     event_loop
         .run_app(&mut editor)
@@ -557,6 +558,48 @@ struct Editor {
     /// Правка модели, которую ещё не записали (пишется не чаще [`PREVIEW_INTERVAL`]).
     shape_pending: Option<String>,
     shape_written: Instant,
+    /// «Тест» уровня 3D с героем (Жн.27): клавиши и мышь ведут героя, а не камеру.
+    hero3: Option<Hero3Play>,
+}
+
+/// Ввод героя 3D за кадр в «Тесте» уровня (Жн.27): окно сцены шлёт полёт и поворот,
+/// здесь они копятся до кадра.
+#[derive(Clone, Copy, Debug)]
+struct Hero3Play {
+    dir: [f32; 3],
+    look: [f32; 2],
+    zoom: f32,
+    last: Instant,
+}
+
+impl Hero3Play {
+    fn new() -> Self {
+        Self {
+            dir: [0.0; 3],
+            look: [0.0; 2],
+            zoom: 1.0,
+            last: Instant::now(),
+        }
+    }
+
+    /// Ввод за кадр (поворот и клавиши обнуляются: окно шлёт их каждый кадр заново).
+    fn take(&mut self) -> (reyvec_sdf::FlyInput, f32) {
+        let now = Instant::now();
+        let dt = now.duration_since(self.last).as_secs_f32().min(0.1);
+        self.last = now;
+        let [x, y, z] = self.dir;
+        let input = reyvec_sdf::FlyInput {
+            forward: z.clamp(-1.0, 1.0),
+            right: x.clamp(-1.0, 1.0),
+            up: y.clamp(-1.0, 1.0),
+            fast: x.abs().max(y.abs()).max(z.abs()) > 1.5,
+            look: self.look,
+            speed: 3.0,
+        };
+        self.dir = [0.0; 3];
+        self.look = [0.0; 2];
+        (input, dt)
+    }
 }
 
 impl Editor {
@@ -1079,6 +1122,12 @@ impl Editor {
                 );
             }
         }
+        if let Some(h) = self.hero3.as_mut() {
+            let (input, dt) = h.take();
+            if r.space_walk_step(&input, dt, &mut h.zoom) {
+                return;
+            }
+        }
         r.set_space_camera(shape.camera());
     }
 
@@ -1261,6 +1310,15 @@ impl Editor {
                     // камера летает. Спрятанное в редакторе в игре видно.
                     r.set_space_file_in(&level.text, Some(level.root.clone()));
                     self.play = PlayState::Playing;
+                    // «Тест» с героем (Жн.27): он встаёт под камерой редактора.
+                    if r.space_hero_here() {
+                        self.hero3 = Some(Hero3Play::new());
+                        tracing::info!(
+                            "Тест уровня 3D: герой под камерой. W A S D — идти, Shift — бегом, \
+                             пробел — прыжок, мышь — оглядеться, Esc или F5 — назад к правке"
+                        );
+                        return;
+                    }
                     tracing::info!(
                         "Просмотр уровня 3D: W A S D — лететь, Q и E — вниз и вверх, \
                          мышь — оглядеться, Esc или F5 — назад к правке"
@@ -1312,6 +1370,7 @@ impl Editor {
             }
             Action::Stop => {
                 self.play = PlayState::Edit;
+                self.hero3 = None;
                 self.ejected = false;
                 self.simulating = false;
                 if let Some(level) = self.shape.as_ref() {
@@ -1460,6 +1519,21 @@ impl Editor {
             Action::SpaceTriangles(on) => {
                 r.set_space_triangles(on);
                 tracing::info!("Треугольники: {}", if on { "вкл" } else { "выкл" });
+            }
+            Action::ShapeCamera(c) if self.hero3.is_some() => {
+                // В «Тесте» с героем (Жн.27) полёт ведёт героя, поворот — голову.
+                let h = self.hero3.as_mut().expect("проверено");
+                match c {
+                    ui::ShapeCam::Fly(dir, _) => h.dir = dir,
+                    ui::ShapeCam::Orbit(d) => {
+                        h.look[0] += d.x * 0.004;
+                        h.look[1] -= d.y * 0.004;
+                    }
+                    ui::ShapeCam::Zoom(steps) => {
+                        h.zoom = (h.zoom * 0.9f32.powf(steps)).clamp(0.2, 3.0);
+                    }
+                    _ => {}
+                }
             }
             Action::ShapeCamera(c) => {
                 if let Some(shape) = self.shape.as_mut() {

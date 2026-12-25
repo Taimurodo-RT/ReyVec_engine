@@ -1059,31 +1059,13 @@ impl App {
                 _ => {
                     let mut camera = renderer.space_camera();
                     let input = self.fly.take();
-                    if self.game.space_walker_eye(renderer).is_some() {
-                        // Ходим (9.17): мышь крутит голову, клавиши ведут человечка, глаза
-                        // камеры — его глаза (место с последнего шага физики).
-                        let (wish, jump) = crate::fly::walk_wish(&mut camera, &input, dt);
-                        self.game.space.walk(wish, jump);
-                        if let Some(eye) = self.game.space_walker_eye(renderer) {
-                            camera.eye = glam::Vec3::from(eye);
-                            // Герой от третьего лица (Жн.23): камера за плечом, луч от
-                            // головы к ней не пускает её за стену, колесо приближает.
-                            if let Some(h) = self.game.space.hero() {
-                                let want = (h.distance * self.fly.zoom).clamp(h.near, h.far);
-                                self.fly.zoom = want / h.distance;
-                                let lift = h.height - reyvec_scene::space_physics::EYE_HEIGHT;
-                                let head = [eye[0], eye[1] + lift, eye[2]];
-                                let forward = camera.forward();
-                                let free = self.game.space.boom((-forward).to_array(), want, lift);
-                                camera.eye = glam::Vec3::from(reyvec_scene::shoulder_eye(
-                                    head,
-                                    forward.to_array(),
-                                    want,
-                                    free,
-                                ));
-                            }
-                        }
-                    } else {
+                    if !self.game.space_walk_step(
+                        renderer,
+                        &mut camera,
+                        &input,
+                        dt,
+                        &mut self.fly.zoom,
+                    ) {
                         camera.fly(&input, dt);
                     }
                     renderer.set_space_camera(camera);
@@ -1094,6 +1076,16 @@ impl App {
             // Сигналы кнопок и дверей 3D (9.17б) — в журнал.
             for e in self.game.space_events() {
                 tracing::info!("Логика 3D: «{}» — {:?}", e.name, e.signal);
+                // Герой 3D (Жн.16 в 3D): удар врага и здоровье кончилось — на экран.
+                if e.name == reyvec_scene::space_physics::HERO_NAME {
+                    match e.signal {
+                        reyvec_frame::Signal::Touched => self.game_ui.toast("Герой ранен", true),
+                        reyvec_frame::Signal::Broken => {
+                            self.game_ui.toast("Герой упал — снова в начале", true);
+                        }
+                        _ => {}
+                    }
+                }
             }
             // Звуки из скриптов 3D (С.6в): те же отклики, что у листа, по центру.
             for cue in self.game.space.take_cues() {
@@ -1462,8 +1454,21 @@ impl App {
         }
         let debug_frame = self.debug_on.then(|| debug_frame(renderer, &mut self.game));
         let debug_rect = renderer.view_rect();
+        // Герой 3D (Жн.16 в 3D): плашки здоровья и надписи — тем же слоем, что у 2D.
+        let hero_3d = renderer.scene() == DemoScene::Space && self.game.space.hero().is_some();
         let game_view = crate::game_ui::GameView {
-            player: self.game.player_stats(renderer).map(|p| p.view),
+            player: if hero_3d {
+                self.game
+                    .space
+                    .hero_health()
+                    .map(|(hp, max_hp)| reyvec_frame::PlayerView {
+                        hp,
+                        max_hp,
+                        ..Default::default()
+                    })
+            } else {
+                self.game.player_stats(renderer).map(|p| p.view)
+            },
             center: [camera.center.x, camera.center.y],
             zoom: camera.zoom,
             solids: if self.game_ui.console.colliders() {
@@ -1478,6 +1483,7 @@ impl App {
         self.game_ui.file_story = self.rui_demo.story_ready();
         let game_ui = &mut self.game_ui;
         let in_game = renderer.scene() == DemoScene::File;
+        let show_ui = in_game || hero_3d;
         let ui = self.panel.as_mut().and_then(|panel| {
             let info = PanelInfo {
                 adapter: &self.stats.adapter,
@@ -1580,7 +1586,7 @@ impl App {
             panel.frame(
                 window,
                 &info,
-                in_game.then_some((game_ui, &game_view)),
+                show_ui.then_some((game_ui, &game_view)),
                 debug_frame.as_ref().map(|d| (d, debug_rect)),
             )
         });
@@ -1596,7 +1602,7 @@ impl App {
             game_view
                 .player
                 .as_ref()
-                .filter(|_| in_game)
+                .filter(|_| show_ui)
                 .map(|p| crate::rui_demo::HeroData {
                     hp: p.hp,
                     hp_max: p.max_hp,
@@ -1760,15 +1766,27 @@ impl App {
             .game_total
             .with_level(self.level_coins, self.level_time);
         self.rui_demo.set_level(crate::rui_demo::LevelData {
-            name: self.level_name.clone(),
+            // У героя 3D (Жн.16 в 3D) — имя сцены 3D и её клавиши, а не уровня 2D за ней.
+            name: if hero_3d {
+                self.game.space.title().unwrap_or_default().to_owned()
+            } else {
+                self.level_name.clone()
+            },
             coins,
             coins_total,
             time: self.level_time,
             total,
-            hint: renderer
-                .file_hint()
-                .filter(|_| in_game)
-                .map(|h| self.game_ui.controls().with_keys(h)),
+            hint: if hero_3d {
+                Some(match self.game.space.near_spot() {
+                    Some(say) => format!("E — {say}"),
+                    None => crate::fly::HERO_HINT.to_owned(),
+                })
+            } else {
+                renderer
+                    .file_hint()
+                    .filter(|_| in_game)
+                    .map(|h| self.game_ui.controls().with_keys(h))
+            },
             items: if in_game {
                 things(&self.game, &mut self.items, &self.config)
             } else {
@@ -2059,6 +2077,19 @@ impl App {
                     }
                     return true;
                 }
+                // Герой 3D (Жн.16 в 3D): F — удар.
+                if *code == crate::fly::STRIKE_KEY
+                    && self.game.space.hero().is_some()
+                    && self
+                        .renderer
+                        .as_ref()
+                        .is_some_and(|r| self.game.space_walker_eye(r).is_some())
+                {
+                    if down && !*repeat {
+                        self.game.space.strike();
+                    }
+                    return true;
+                }
                 // Человечек (9.17б): E — нажать кнопку, на которую смотришь.
                 if *code == crate::fly::USE_KEY
                     && self
@@ -2066,12 +2097,8 @@ impl App {
                         .as_ref()
                         .is_some_and(|r| self.game.space_walker_eye(r).is_some())
                 {
-                    if down
-                        && !*repeat
-                        && let Some(r) = self.renderer.as_mut()
-                        && let Some(name) = self.game.space_press(r)
-                    {
-                        self.game_ui.toast(&format!("Нажата «{name}»"), false);
+                    if down && !*repeat {
+                        self.space_use();
                     }
                     return true;
                 }
@@ -2611,6 +2638,21 @@ enum Open<'a> {
     Game(Box<reyvec_scene::GameSave>),
 }
 
+impl App {
+    /// E в сцене «3D»: у героя сначала «Место» рядом (Жн.5 в 3D), потом кнопка под
+    /// взглядом (9.17б). Что вышло — надписью.
+    fn space_use(&mut self) {
+        if let Some((name, look)) = self.game.space.use_spot() {
+            let text = if look.is_empty() { name } else { look };
+            self.game_ui.toast(&text, false);
+        } else if let Some(r) = self.renderer.as_mut()
+            && let Some(name) = self.game.space_press(r)
+        {
+            self.game_ui.toast(&format!("Нажата «{name}»"), false);
+        }
+    }
+}
+
 /// Название уровня для игрока (Дм.5): `title` файла сцены, без него — имя файла.
 fn level_title(path: &std::path::Path, text: &str) -> String {
     reyvec_scene::SceneFile::parse(text)
@@ -2966,6 +3008,18 @@ impl App {
                         .as_ref()
                         .is_some_and(|r| r.scene() == DemoScene::Space) =>
                 {
+                    if code == crate::fly::STRIKE_KEY && self.game.space.hero().is_some() {
+                        if down {
+                            self.game.space.strike();
+                        }
+                        continue;
+                    }
+                    if code == crate::fly::USE_KEY && self.game.space.hero().is_some() {
+                        if down {
+                            self.space_use();
+                        }
+                        continue;
+                    }
                     if !self.fly.key(code, down) && down {
                         scenario.ignored(Input::Key(code));
                     }
