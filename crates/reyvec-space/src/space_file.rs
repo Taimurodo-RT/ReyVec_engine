@@ -317,21 +317,25 @@ impl Default for Door3Entry {
 
 /// Сигналы, которые в объёме бывают: слова те же, что на листе (шаг С.0,
 /// `docs/world-merge.md`), остальные чтение файла 3D не принимает.
-const SIGNALS3: [Signal; 4] = [
+const SIGNALS3: [Signal; 6] = [
     Signal::Pressed,
     Signal::Released,
     Signal::Opened,
     Signal::Closed,
+    Signal::Used,
+    Signal::Broken,
 ];
 
 /// Действия проводов, которые в объёме бывают.
-const ACTIONS3: [WireAction; 6] = [
+const ACTIONS3: [WireAction; 8] = [
     WireAction::Open,
     WireAction::Close,
     WireAction::Toggle,
     WireAction::Start,
     WireAction::Stop,
     WireAction::Signal,
+    WireAction::Show,
+    WireAction::Hide,
 ];
 
 /// Провод: сигнал `on` этого предмета делает `do` с предметом `to` через `after` секунд.
@@ -449,7 +453,7 @@ fn check_logic(o: &ObjectEntry, label: &str, all: &[ObjectEntry]) -> Result<(), 
     for w in &o.wires {
         if !SIGNALS3.contains(&w.on) {
             return Err(format!(
-                "{label}: провод на {:?} — в 3D пока есть Pressed, Released, Opened, Closed",
+                "{label}: провод на {:?} — в 3D пока есть Pressed, Released, Opened, Closed, Used, Broken",
                 w.on
             ));
         }
@@ -458,17 +462,21 @@ fn check_logic(o: &ObjectEntry, label: &str, all: &[ObjectEntry]) -> Result<(), 
         let far = reyvec_frame::split_name(&w.to).0.is_some();
         if !far && !ACTIONS3.contains(&w.action) {
             return Err(format!(
-                "{label}: провод do: {:?} — в 3D пока есть Open, Close, Toggle, Start, Stop, Signal",
+                "{label}: провод do: {:?} — в 3D пока есть Open, Close, Toggle, Start, Stop, Signal, Show, Hide",
                 w.action
             ));
         }
         let from_ok = match w.on {
             Signal::Pressed | Signal::Released => o.button.is_some(),
+            Signal::Used => o.spot.is_some(),
+            Signal::Broken => o.npc.is_some(),
             _ => o.door.is_some(),
         };
         if !from_ok {
             let need = match w.on {
                 Signal::Pressed | Signal::Released => "button",
+                Signal::Used => "spot",
+                Signal::Broken => "npc",
                 _ => "door",
             };
             return Err(format!(
@@ -496,6 +504,8 @@ fn check_logic(o: &ObjectEntry, label: &str, all: &[ObjectEntry]) -> Result<(), 
                     w.to
                 ));
             }
+            // Показать и спрятать (Жн.27) можно любой предмет.
+            [_] if matches!(w.action, WireAction::Show | WireAction::Hide) => {}
             [t] if w.action != WireAction::Signal
                 && t.door.is_none()
                 && t.belt.is_none()
