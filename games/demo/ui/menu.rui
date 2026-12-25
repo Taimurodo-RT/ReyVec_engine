@@ -137,6 +137,11 @@ screen Showcase {
         }
             .class(menu_button)
         Text("Арену проходит бот: без окна он же гоняет её сотни раз и пишет отчёт").class(corner)
+        Button("Бот: ключ в другом зале", icon: "key-round") {
+            start_scene("scenes/vitrina/avto-2.rscene")
+        }
+            .class(menu_button)
+        Text("Выход закрыт: бот сам идёт за ключом в соседний уровень и возвращается").class(corner)
         Button("Лесная башня", icon: "castle") {
             start_scene("scenes/vitrina/bashnya-1.rspace")
         }

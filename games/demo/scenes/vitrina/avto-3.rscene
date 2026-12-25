@@ -1,0 +1,56 @@
+// Витрина «Автопрохождение: два зала», комната с ключом (Жн.20): ключ от решётки зала
+// лежит здесь; взял — память игры его помнит и в другом уровне.
+(
+    format: "reyvec-scene",
+    version: 1,
+    autoplay: 3,
+    title: "Автопрохождение: комната с ключом",
+    background: Plain,
+    ambient: "#3a3448",
+    lights: [Point(at: (0.0, 0.9), color: "#ffd8a0", power: 1.2, reach: 4.0, size: 0.06)],
+    nodes: [
+        (
+            name: "фон: камень",
+            depth: -6.0,
+            shadow: false,
+            shapes: [Rect(at: (0.0, 0.2), size: (7.6, 3.0), color: "#241e2c")],
+        ),
+        (
+            name: "стены",
+            solids: [
+                (at: (0.0, -1.08), size: (7.6, 0.6)),
+                (at: (-4.2, 0.0), size: (1.6, 3.0)),
+                (at: (4.2, 0.0), size: (1.6, 3.0)),
+                (at: (0.0, 1.25), size: (10.0, 0.4)),
+            ],
+            shapes: [
+                Rect(at: (0.0, -1.08), size: (7.6, 0.6), color: "#3d3448"),
+                Rect(at: (0.0, -0.8), size: (7.6, 0.04), color: "#5a4c66"),
+                Rect(at: (-4.2, 0.0), size: (1.6, 3.0), color: "#1b1621"),
+                Rect(at: (4.2, 0.0), size: (1.6, 3.0), color: "#1b1621"),
+                Rect(at: (0.0, 1.25), size: (10.0, 0.4), color: "#1b1621"),
+            ],
+        ),
+        (
+            name: "герой",
+            at: (2.6, -0.64),
+            depth: 3,
+            shadow: true,
+            player: (size: (0.14, 0.28), speed: 1.6, jump: 0.6, jump_time: 0.36, hp: 5, sprite: "../../geroy/geroy.rsprite"),
+        ),
+        (name: "ключ", at: (-1.6, -0.62), depth: 2, item: "klyuch_zala", touch: (0.16, 0.16),
+            bob: (by: (0.0, 0.03), period: 1.6),
+            shapes: [Circle(at: (-0.03, 0.0), r: 0.04, color: "#e0b040"), Rect(at: (0.04, 0.0), size: (0.1, 0.02), color: "#e0b040")],
+            lights: [Point(at: (0.0, 0.0), color: "#ffd060", power: 0.6, reach: 0.8, size: 0.02)]),
+        (
+            name: "назад",
+            at: (3.05, -0.48),
+            exit: (to: "scenes/vitrina/avto-2.rscene", point: "в комнату", size: (0.3, 0.6)),
+            shapes: [
+                Rect(at: (0.0, 0.0), size: (0.34, 0.6), corner: 0.04, color: "#6a7a8a"),
+                Rect(at: (0.0, -0.02), size: (0.26, 0.52), corner: 0.03, color: "#15171c"),
+            ],
+            lights: [Point(at: (0.0, 0.1), color: "#ffb060", power: 1.0, reach: 1.2, size: 0.03)],
+        ),
+    ],
+)
