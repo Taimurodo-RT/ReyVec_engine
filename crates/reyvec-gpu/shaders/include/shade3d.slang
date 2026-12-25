@@ -5,6 +5,7 @@
 // цвет текстур полигонов — mesh_tint (mesh.slang, 8.14б2).
 
 #include "mesh.slang"
+#include "solid_material.slang"
 
 // Доля дымки на расстоянии `t`: даль уходит в цвет неба. Дальность — слово 14 заголовка
 // сцены (поле `haze` файла сцены, м), 0 — обычная 63 м (как прежнее exp(−0,00025·t²)).
@@ -169,6 +170,11 @@ struct SurfaceMaterial
     bool grid_on;
     float glow;
     uint at;
+    // Нормаль для света: у сплошного материала (0028) — с его мелким рельефом.
+    float3 normal;
+    // Цвет и сила блика: 1 у обычных; у сплошных слабее на шершавом, у голого металла —
+    // цвета металла.
+    float3 spec;
 };
 
 SurfaceMaterial surface_material(float3 p, float3 dir, float mat, float3 n, float3 ax, float3 ay,
@@ -180,6 +186,16 @@ SurfaceMaterial surface_material(float3 p, float3 dir, float mat, float3 n, floa
     bool grid_on = (pc.scene[m + 3] & MATERIAL_GRID) != 0;
     if (primary && (pc.scene[m + 3] & MATERIAL_TEXTURED) != 0)
         albedo *= mesh_tint(px, sub, mat);
+    float3 normal = n;
+    float3 spec = float3(1.0);
+    if ((pc.scene[m + 3] & MATERIAL_SOLID) != 0)
+    {
+        // Ширина пикселя в метрах: мельче её узор гаснет, а не рябит.
+        SolidSurface solid = solid_surface(pc.scene[m + 5], p, n, max(length(ax), length(ay)));
+        albedo = solid.albedo;
+        normal = solid.normal;
+        spec = lerp(float3(saturate(1.15 - solid.rough)), solid.albedo * 3.0, solid.metal);
+    }
     if (grid_on)
     {
         // Сколько метров пола в пикселе: соседний луч пересекается с той же плоскостью.
@@ -201,6 +217,8 @@ SurfaceMaterial surface_material(float3 p, float3 dir, float mat, float3 n, floa
     out_.grid_on = grid_on;
     out_.glow = asfloat(pc.scene[m + 4]);
     out_.at = m;
+    out_.normal = normal;
+    out_.spec = spec;
     return out_;
 }
 
@@ -280,6 +298,7 @@ float3 shade_surface(float3 p, float3 dir, float t, float mat, float3 n, float4 
     bool grid_on = sm.grid_on;
     float glow = sm.glow;
     uint m = sm.at;
+    n = sm.normal;
 
     // Солнце с мягкой тенью; свет неба сверху и отражённый от пола снизу, их затеняют углы.
     float sun_light = saturate(dot(n, SUN)) * shadows.x;
@@ -308,7 +327,7 @@ float3 shade_surface(float3 p, float3 dir, float t, float mat, float3 n, float4 
         color = water_color(p, dir, n, color, shadows.x, water);
     // Блик у форм (не у пола с сеткой).
     if (!grid_on)
-        color += 0.25 * specular;
+        color += 0.25 * specular * sm.spec;
     // Отражение (Л1): цвет того, что видно в зеркальном направлении, уже посчитан
     // проходом «отражения 3D» для луча середины пикселя. Луч края, попавший на блестящее,
     // берёт его, если и середина пикселя попала на блестящее (иначе там пусто).

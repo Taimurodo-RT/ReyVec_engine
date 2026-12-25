@@ -144,8 +144,10 @@ pub(crate) fn set_texture_slots(words: &mut [u32], slots: &[Option<u32>]) {
     let (at, count) = (words[2] as usize, words[3] as usize);
     for m in 0..count {
         let w = at + m * 8;
+        // Слово 5 — номер текстуры только у материалов с флагом текстуры: у сплошного
+        // материала (0028) в нём адрес его записи.
         let texture = words[w + 5] as usize;
-        if texture == 0 {
+        if texture == 0 || words[w + 3] & reyvec_sdf::shape3d::MATERIAL_TEXTURED == 0 {
             continue;
         }
         match slots.get(texture - 1).copied().flatten() {
@@ -1211,6 +1213,19 @@ fn write_matrix(words: &mut [u32], at: usize, m: glam::Mat4) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Номера текстур ставятся только материалам с текстурой: у сплошного материала
+    /// (0028) слово 5 — адрес его записи, и его трогать нельзя (иначе все сплошные
+    /// материалы читали заголовок буфера и выходили сосной).
+    #[test]
+    fn texture_slots_leave_solid_records_alone() {
+        let text = include_str!("../../../scenes/3d/materials.rspace");
+        let scene = reyvec_space::SpaceScene::parse(text).unwrap();
+        let mut words = reyvec_sdf::shape3d::pack_scene(&[], &scene.materials, &[]);
+        let before = words.clone();
+        set_texture_slots(&mut words, &[Some(7)]);
+        assert_eq!(words, before);
+    }
 
     /// Стенд IsoClay кирпичами со списками (С.0ж): тяжёлые модели становятся одной
     /// программой-упаковкой, и весь стенд из 15 моделей влезает в буфер сцены.

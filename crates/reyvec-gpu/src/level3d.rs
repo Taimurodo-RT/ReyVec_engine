@@ -599,6 +599,7 @@ impl Materials {
                 shine: 0.0,
                 rough: 0.0,
                 bulb: false,
+                solid: None,
             });
             self.list.len() as u32 - 1
         })
@@ -3885,6 +3886,7 @@ mod tests {
                 shine: 0.0,
                 rough: 0.0,
                 bulb: false,
+                solid: None,
             };
             3
         ];

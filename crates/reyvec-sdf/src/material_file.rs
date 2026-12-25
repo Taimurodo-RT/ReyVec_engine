@@ -57,4 +57,8 @@ pub struct MaterialEntry {
     /// Шероховатость блеска (Л2): 0 — резкое отражение, 1 — сильно размытое.
     #[serde(default)]
     pub rough: f32,
+    /// Сплошной материал (решение 0028): цвет по точке внутри предмета из формул
+    /// Matsynth. `color` тогда — запасной вид, когда они выключены на панели.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub solid: Option<crate::solid_material::SolidEntry>,
 }

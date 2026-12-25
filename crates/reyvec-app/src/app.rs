@@ -831,6 +831,11 @@ impl App {
                     if on { "вкл" } else { "выкл" }
                 );
             }
+            PanelAction::SolidMaterials(on) => {
+                reyvec_sdf::solid_material::SOLID_MATERIALS
+                    .store(on, std::sync::atomic::Ordering::Relaxed);
+                tracing::info!("Материалы Matsynth {}", if on { "вкл" } else { "выкл" });
+            }
             PanelAction::PartBounds(on) => {
                 reyvec_sdf::shape3d::PART_BOUNDS.store(on, std::sync::atomic::Ordering::Relaxed);
                 tracing::info!(
@@ -1538,6 +1543,7 @@ impl App {
                 edge_far: renderer.edge_far(),
                 brick_shadows: renderer.brick_shadows(),
                 part_bounds: reyvec_sdf::shape3d::part_bounds(),
+                solid_materials: reyvec_sdf::solid_material::solid_materials(),
                 split_parts: reyvec_sdf::shape3d::split_parts(),
                 brick_lists: reyvec_sdf::brick_lists::brick_lists(),
                 object_boxes: renderer.space_object_boxes(),
@@ -4042,6 +4048,7 @@ fn space_file_name(path: &std::path::Path) -> String {
         "world" => "большой мир",
         "showroom" => "выставка",
         "screens" => "экраны в мире",
+        "materials" => "материалы",
         _ => return stem,
     };
     known.to_owned()

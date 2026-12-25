@@ -1,0 +1,9 @@
+[package]
+name = "gpucheck"
+version = "0.0.0"
+edition = "2024"
+[dependencies]
+matsynth = { path = "../.." }
+wgpu = { version = "30.0.2" }
+pollster = "1.0.1"
+[workspace]
