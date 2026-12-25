@@ -224,6 +224,8 @@ pub(crate) struct BuildUi {
     error: Option<String>,
     /// Последняя проверка (`None` — ещё не проверяли).
     findings: Option<Vec<Finding>>,
+    /// Карта уровней последней проверки (Жн.8).
+    map: Option<reyvec_scene::passage::LevelMap>,
     job: Option<Job>,
     log: Vec<String>,
     built: Option<Built>,
@@ -289,6 +291,7 @@ impl BuildUi {
             ),
         ));
         self.findings = Some(found);
+        self.map = Some(reyvec_scene::passage::map(&dir));
     }
 
     fn errors(&self) -> usize {
@@ -621,6 +624,18 @@ impl BuildUi {
             }),
         );
         ui.add_space(GAP_M);
+        // Карта уровней (Жн.8): уровни и выходы; щелчок по уровню открывает его.
+        if let (Some(map), Some(dir)) = (self.map.clone(), self.project.clone()) {
+            egui::CollapsingHeader::new("Карта уровней")
+                .default_open(true)
+                .show(ui, |ui| {
+                    if let Some(i) = super::level_map::show(ui, &map) {
+                        let path = dir.join(&map.levels[i].path);
+                        self.out.push(Request::Go(super::link::Link::file(path)));
+                    }
+                });
+            ui.add_space(GAP_M);
+        }
         egui::ScrollArea::vertical()
             .auto_shrink([false, true])
             .show(ui, |ui| {
@@ -753,6 +768,7 @@ impl Tool for BuildUi {
         }
         self.project = project.map(Path::to_path_buf);
         self.findings = None;
+        self.map = None;
         self.log.clear();
         self.built = None;
         if let Some(dir) = project {
