@@ -390,6 +390,8 @@ pub(crate) struct MapPin {
     pub at: [f64; 2],
     pub open: bool,
     pub here: bool,
+    /// Хаб (Жн.9): к нему с карты откуда угодно.
+    pub hub: bool,
 }
 
 /// Карта в экраны (Жн.8): `game.map.rooms` (`.name`, `.x`, `.y`, `.w`, `.h`, `.mx`, `.my`,
@@ -423,7 +425,8 @@ fn show_map(s: &mut UiScreen, map: &MapView) {
         s.set_number(&k("y"), st.at[1]);
         s.set_flag(&k("open"), st.open);
         s.set_flag(&k("here"), st.here);
-        s.set_flag(&k("go"), st.open && !st.here && map.at_station);
+        s.set_flag(&k("hub"), st.hub);
+        s.set_flag(&k("go"), st.open && !st.here && (map.at_station || st.hub));
     }
     s.set_flag("game.map.at_station", map.at_station);
     // Двери (Жн.8): `game.map.doors` (`.x`, `.y`, `.w`, `.h`, `.seen`) — проём в общей
@@ -4822,18 +4825,21 @@ mod tests {
                         at: [0.0, 0.0],
                         open: true,
                         here: true,
+                        hub: false,
                     },
                     MapPin {
                         name: "Б".into(),
                         at: [-200.0, 0.0],
                         open: true,
                         here: false,
+                        hub: false,
                     },
                     MapPin {
                         name: "В".into(),
                         at: [200.0, 0.0],
                         open: false,
                         here: false,
+                        hub: false,
                     },
                 ],
                 at_station: true,

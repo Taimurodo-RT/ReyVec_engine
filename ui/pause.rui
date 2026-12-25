@@ -331,6 +331,12 @@ screen Map {
                     .border(#0A2A1A, 2)
                     .visible(st.open)
             }
+            // Хаб (Жн.9): домик слева от его огня.
+            for st in game.map.stations {
+                Icon("house").class(hub_icon).anchor(center)
+                    .offset(x: st.x - 18, y: st.y)
+                    .visible(st.hub)
+            }
             Rect().size(12, 12).radius(6).anchor(center)
                 .offset(x: game.map.hero.x, y: game.map.hero.y)
                 .background(var(accent))
@@ -340,7 +346,7 @@ screen Map {
             Button("Перейти к станции «\(st.name)»") { travel_to(st.name) }
                 .visible(st.go)
         }
-        Text("Зелёные огни — станции. Отдохни у станции, чтобы переходить между ними.").class(note)
+        Text("Зелёные огни — станции. Отдохни у станции, чтобы переходить между ними. К хабу (домик) — откуда угодно.").class(note)
             .visible(game.map.rest_hint)
         Button(tr("controls.back")) { back() }
     }

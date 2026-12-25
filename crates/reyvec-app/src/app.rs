@@ -4036,6 +4036,7 @@ fn map_view(
             name: s.name.clone(),
             at: px(s.at, big),
             open: memory.number(&reyvec_scene::station_key(&s.name)) > 0.0,
+            hub: s.hub,
             here: at_station.as_deref() == Some(s.name.as_str()),
         })
         .collect();
