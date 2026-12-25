@@ -71,6 +71,8 @@ pub struct SpacePhysics {
     hero_model: Option<HeroModel>,
     /// Сколько секунд мир шагает: часы анимаций героя-модели.
     clock: f32,
+    /// Переход анимаций героя-модели (Жн.25).
+    hero_anim: HeroAnim,
     /// Фаза шага героя, радианы; скорость прошлого шага, м/с; где были ноги.
     stride: f32,
     stride_speed: f32,
@@ -423,6 +425,20 @@ impl HeroModel {
     }
 }
 
+/// Переход анимаций героя-модели (Жн.25): какая играет и её момент на прошлом шаге,
+/// с какой перешли и в каком её моменте, сколько перехода осталось, с.
+#[derive(Clone, Copy, Debug, Default)]
+struct HeroAnim {
+    clip: Option<usize>,
+    time: f32,
+    from: Option<usize>,
+    from_time: f32,
+    left: f32,
+}
+
+/// Сколько длится переход между анимациями героя-модели, с (Жн.25).
+const ANIM_FADE: f32 = 0.15;
+
 /// Длина полного шага героя (левая и правая нога), м (Жн.25).
 const STRIDE: f32 = 1.3;
 
@@ -529,6 +545,7 @@ impl SpacePhysics {
                 .collect(),
             hero_model: HeroModel::of(scene),
             clock: 0.0,
+            hero_anim: HeroAnim::default(),
             stride: 0.0,
             stride_speed: 0.0,
             last_feet: None,
@@ -1147,6 +1164,7 @@ impl SpacePhysics {
         // Удар идёт и в сцене без врагов (раньше часы удара шли в шаге врагов: без них
         // герой бил один раз за игру).
         self.strike = (self.strike - dt).max(0.0);
+        self.hero_anim_step(dt);
         self.npcs_step(dt);
         self.arenas_step();
         self.age_spawned(dt);
@@ -1661,13 +1679,36 @@ impl SpacePhysics {
             return Vec::new();
         };
         let (clip, time) = model.clip(&m, self.clock);
+        let a = self.hero_anim;
         vec![reyvec_space::MeshPlace {
             mesh: model.mesh,
             at: m.feet.to_array(),
             turn: turn_of(Quat::from_rotation_y(m.heading)),
             clip,
             time,
+            from: a.from,
+            from_time: a.from_time,
+            fade: (a.left / ANIM_FADE).clamp(0.0, 1.0),
         }]
+    }
+
+    /// Смена анимации героя-модели (Жн.25): прошлая застывает в своём моменте и за
+    /// [`ANIM_FADE`] уступает новой.
+    fn hero_anim_step(&mut self, dt: f32) {
+        let (Some(model), Some(m)) = (self.hero_model, self.hero_motion()) else {
+            return;
+        };
+        let (clip, time) = model.clip(&m, self.clock);
+        let a = &mut self.hero_anim;
+        if clip != a.clip {
+            a.from = a.clip;
+            a.from_time = a.time;
+            a.left = ANIM_FADE;
+        } else {
+            a.left = (a.left - dt).max(0.0);
+        }
+        a.clip = clip;
+        a.time = time;
     }
 
     /// Взрыв в `at`: тела ближе `radius` метров разлетаются. Возвращает, сколько задело.

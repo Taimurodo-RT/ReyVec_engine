@@ -160,6 +160,32 @@ impl Skeleton {
     /// вершина привязки, умноженная на матрицу своей кости, встаёт в позу в
     /// координатах модели.
     pub fn matrices(&self, clip: Option<usize>, time: f32) -> Vec<Mat4> {
+        let local = self.locals(clip, time);
+        self.bones_of(&local)
+    }
+
+    /// Переход между анимациями (Жн.25): поза `from` (анимация и её момент) с весом
+    /// `fade` и поза `to` с весом `1 − fade` — узлы смешиваются по сдвигу, повороту и
+    /// размеру, поэтому руки не проходят сквозь тело, как при смешивании вершин.
+    pub fn blended(
+        &self,
+        from: (Option<usize>, f32),
+        to: (Option<usize>, f32),
+        fade: f32,
+    ) -> Vec<Mat4> {
+        let a = self.locals(from.0, from.1);
+        let b = self.locals(to.0, to.1);
+        let k = 1.0 - fade.clamp(0.0, 1.0);
+        let local: Vec<(Vec3, Quat, Vec3)> = a
+            .iter()
+            .zip(&b)
+            .map(|(a, b)| (a.0.lerp(b.0, k), a.1.slerp(b.1, k), a.2.lerp(b.2, k)))
+            .collect();
+        self.bones_of(&local)
+    }
+
+    /// Сдвиг, поворот и размер каждого узла в момент `time` анимации `clip`.
+    fn locals(&self, clip: Option<usize>, time: f32) -> Vec<(Vec3, Quat, Vec3)> {
         let mut local: Vec<(Vec3, Quat, Vec3)> =
             self.nodes.iter().map(|n| (n.t, n.r, n.s)).collect();
         if let Some(c) = clip.and_then(|c| self.clips.get(c)) {
@@ -180,6 +206,11 @@ impl Skeleton {
                 }
             }
         }
+        local
+    }
+
+    /// Матрицы костей по сдвигам, поворотам и размерам узлов.
+    fn bones_of(&self, local: &[(Vec3, Quat, Vec3)]) -> Vec<Mat4> {
         let mut global: Vec<Option<Mat4>> = vec![None; self.nodes.len()];
         fn get(
             i: usize,
@@ -202,7 +233,7 @@ impl Skeleton {
         self.joints
             .iter()
             .map(|(node, inverse)| {
-                self.root * get(*node, &self.nodes, &local, &mut global) * *inverse
+                self.root * get(*node, &self.nodes, local, &mut global) * *inverse
             })
             .collect()
     }
@@ -924,6 +955,20 @@ mod tests {
             .map(|v| v.y)
             .fold(f32::MIN, f32::max);
         assert!(top > 1.8, "рука поднята: {top}");
+        // Переход: вес 1 — прошлая поза, 0 — новая, середина — между ними.
+        let (walk, wave) = ((sk.clip("Walk"), 0.25), (sk.clip("Wave"), 0.0));
+        let near = |a: &[Mat4], b: &[Mat4]| a.iter().zip(b).all(|(a, b)| a.abs_diff_eq(*b, 1e-4));
+        assert!(near(
+            &sk.blended(walk, wave, 1.0),
+            &sk.matrices(walk.0, walk.1)
+        ));
+        assert!(near(
+            &sk.blended(walk, wave, 0.0),
+            &sk.matrices(wave.0, wave.1)
+        ));
+        let half = sk.blended(walk, wave, 0.5);
+        assert!(!near(&half, &sk.matrices(walk.0, walk.1)));
+        assert!(!near(&half, &sk.matrices(wave.0, wave.1)));
     }
 
     #[test]

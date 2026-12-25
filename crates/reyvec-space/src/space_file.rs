@@ -615,14 +615,19 @@ pub struct SpaceMotion {
 
 /// Модель сцены, которую ведёт мир игры (Жн.25): где стоит (`at`), как повёрнута (`turn`,
 /// градусы, как [`ObjectPlace::turn`]), какая анимация (`clip`, номер в скелете модели;
-/// `None` — поза покоя) и в какой её момент (`time`, с).
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// `None` — поза покоя) и в какой её момент (`time`, с). Сразу после смены анимации
+/// прошлая (`from` в момент `from_time`) ещё видна с весом `fade` (от 1 к 0): переход
+/// плавный, а не рывком.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MeshPlace {
     pub mesh: usize,
     pub at: [f32; 3],
     pub turn: [f32; 3],
     pub clip: Option<usize>,
     pub time: f32,
+    pub from: Option<usize>,
+    pub from_time: f32,
+    pub fade: f32,
 }
 
 /// Файл объёмной сцены как он записан.
@@ -2048,6 +2053,11 @@ impl SpaceScene {
             };
             // Скелет (Жн.25): части в позе кадра.
             let bones = mesh.pose.as_ref().and_then(|p| match led {
+                Some(l) if l.fade > 0.0 => Some(p.skeleton.blended(
+                    (l.from, l.from_time),
+                    (l.clip, l.time),
+                    l.fade,
+                )),
                 Some(l) => Some(p.skeleton.matrices(l.clip, l.time)),
                 None => p.clip.map(|c| p.skeleton.matrices(Some(c), time)),
             });
