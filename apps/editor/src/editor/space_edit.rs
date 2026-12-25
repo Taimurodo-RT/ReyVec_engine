@@ -363,6 +363,92 @@ pub(crate) fn remove_role(text: &str, o: usize, r: Role) -> Result<String, EditE
     })
 }
 
+/// Провод предмета (Жн.27): скобка, сигнал, кому, что сделать.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Wire {
+    pub open: usize,
+    pub on: String,
+    pub to: String,
+    pub act: String,
+}
+
+/// Скобка `[` списка проводов предмета.
+fn wire_list(text: &str, o: usize) -> Option<usize> {
+    let s = text.as_bytes();
+    let v = fields(s, o)?
+        .into_iter()
+        .find(|f| f.name == "wires")?
+        .value
+        .start;
+    (s.get(v) == Some(&b'[')).then_some(v)
+}
+
+/// Провода предмета со скобкой `o`.
+pub(crate) fn wires(text: &str, o: usize) -> Vec<Wire> {
+    let Some(list) = wire_list(text, o) else {
+        return Vec::new();
+    };
+    items(text.as_bytes(), list)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|open| Wire {
+            open,
+            on: shape_edit::read_word(text, Some(open), "on").unwrap_or_default(),
+            to: shape_edit::read_string(text, Some(open), "to").unwrap_or_default(),
+            act: shape_edit::read_word(text, Some(open), "do").unwrap_or_default(),
+        })
+        .collect()
+}
+
+/// Новый провод в конец списка: «нажали — открыть» к предмету `to`.
+pub(crate) fn add_wire(text: &str, o: usize, to: &str) -> Result<String, EditError> {
+    let item = format!("(on: Pressed, to: {}, do: Open)", quoted(to));
+    match wire_list(text, o) {
+        Some(list) => super::ron_edit::insert_item_at(text, list, usize::MAX, &item),
+        None => set_field_at(text, o, "wires", &format!("[{item}]")),
+    }
+}
+
+/// Поле провода `i` (`on`, `to`, `do`): значение уже в записи RON.
+pub(crate) fn set_wire(
+    text: &str,
+    o: usize,
+    i: usize,
+    field: &str,
+    value: &str,
+) -> Result<String, EditError> {
+    let w = wires(text, o);
+    let open = w
+        .get(i)
+        .ok_or_else(|| EditError(format!("нет провода №{}", i + 1)))?
+        .open;
+    set_field_at(text, open, field, value)
+}
+
+/// Убрать провод `i`; последний — вместе со списком.
+pub(crate) fn remove_wire(text: &str, o: usize, i: usize) -> Result<String, EditError> {
+    let w = wires(text, o);
+    let open = w
+        .get(i)
+        .ok_or_else(|| EditError(format!("нет провода №{}", i + 1)))?
+        .open;
+    if w.len() == 1 {
+        let s = text.as_bytes();
+        let f = fields(s, o).ok_or_else(|| EditError("не разобрать поля предмета".into()))?;
+        if let Some(found) = f.iter().find(|f| f.name == "wires") {
+            return Ok(remove_span(text, found.name_start, found.value.end));
+        }
+    }
+    let end =
+        value_end(text.as_bytes(), open).ok_or_else(|| EditError("не разобрать провод".into()))?;
+    Ok(remove_span(text, open, end))
+}
+
+/// Имена предметов сцены 3D: кому можно вести провод.
+pub(crate) fn names(text: &str) -> Vec<String> {
+    object_names(text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -444,6 +530,27 @@ mod tests {
         let f = file(&t);
         assert!(f.objects[1].spot.is_none() && f.objects[1].npc.is_some());
         assert!(t.contains("// Пень."), "комментарии на месте");
+    }
+
+    /// Жн.27: провода предмета добавляются, правятся и убираются; файл читается.
+    #[test]
+    fn wires_are_added_edited_and_removed() {
+        let o = |t: &str| shape_edit::parse(t).unwrap().children[1].moved.unwrap();
+        let t = add_wire(SCENE, o(SCENE), "пол").unwrap();
+        let t = add_wire(&t, o(&t), "пень").unwrap();
+        let t = set_wire(&t, o(&t), 1, "do", "Hide").unwrap();
+        let t = set_wire(&t, o(&t), 0, "on", "Touched").unwrap();
+        let w = wires(&t, o(&t));
+        assert_eq!(w.len(), 2);
+        assert_eq!((w[0].on.as_str(), w[0].to.as_str()), ("Touched", "пол"));
+        assert_eq!((w[1].act.as_str(), w[1].to.as_str()), ("Hide", "пень"));
+        let f = file(&t);
+        assert_eq!(f.objects[1].wires.len(), 2);
+        let t = remove_wire(&t, o(&t), 0).unwrap();
+        assert_eq!(file(&t).objects[1].wires.len(), 1);
+        let t = remove_wire(&t, o(&t), 0).unwrap();
+        assert!(!t.contains("wires"), "{t}");
+        assert!(t.contains("// Пень."));
     }
 
     #[test]

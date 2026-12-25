@@ -1,12 +1,47 @@
 //! Карточка «В игре» у предмета сцены 3D (Жн.27): сделать его «Местом» (подсказка,
 //! надпись, разово, вещь) или врагом/NPC (как ходит, скорость, здоровье, удар,
-//! лазает) мышью, без правки текста. Правки — `space_edit::{add_role, set_role_field,
+//! лазает) и провести провода к другим предметам мышью, без правки текста. Правки — `space_edit::{add_role, set_role_field,
 //! remove_role}`.
 
 use super::super::*;
 use crate::editor::ron_edit::{self, num};
 use crate::editor::shape_edit::{quoted, read_num, read_string, read_word};
 use crate::editor::space_edit::{self, Role};
+
+/// Сигналы провода: слово в файле и подпись.
+const SIGNALS: [(&str, &str); 10] = [
+    ("Pressed", "нажали"),
+    ("Released", "отпустили"),
+    ("Touched", "герой коснулся"),
+    ("Entered", "герой вошёл"),
+    ("Left", "герой вышел"),
+    ("Used", "сделали действие"),
+    ("Broken", "разбит"),
+    ("Opened", "открылась"),
+    ("Closed", "закрылась"),
+    ("Arrived", "доехала"),
+];
+
+/// Что провод делает с целью.
+const ACTIONS: [(&str, &str); 9] = [
+    ("Open", "открыть"),
+    ("Close", "закрыть"),
+    ("Toggle", "открыть или закрыть"),
+    ("Show", "показать"),
+    ("Hide", "спрятать"),
+    ("Start", "пустить"),
+    ("Stop", "остановить"),
+    ("Signal", "сказать скрипту"),
+    ("Talk", "начать разговор"),
+];
+
+/// Подпись слова из таблицы (нет в таблице — само слово).
+fn label<'a>(table: &'a [(&'a str, &'a str)], word: &'a str) -> &'a str {
+    table
+        .iter()
+        .find(|(w, _)| *w == word)
+        .map_or(word, |(_, l)| l)
+}
 
 /// Как ходит враг: слово в файле и подпись.
 const ACTS: [(&str, &str); 3] = [
@@ -25,7 +60,7 @@ pub(in crate::editor::ui) fn role_card(
     let spot = space_edit::role(text, o, Role::Spot);
     let npc = space_edit::role(text, o, Role::Npc);
     card(ui, "В игре", |ui| {
-        if spot.is_none() && npc.is_none() {
+        if spot.is_none() && npc.is_none() && space_edit::wires(text, o).is_empty() {
             ui.label(
                 RichText::new("Обычный предмет. Герой может с ним что-то делать или он ходит сам:")
                     .color(MUTED)
@@ -103,6 +138,7 @@ pub(in crate::editor::ui) fn role_card(
                 );
             }
         }
+        wires_part(ui, text, o, send);
         if let Some(open) = npc {
             ui.add_space(GAP_S);
             header(ui, "Враг или NPC", || {
@@ -160,6 +196,68 @@ pub(in crate::editor::ui) fn role_card(
             }
         }
     });
+}
+
+/// Провода предмета (Жн.27): «когда … → кому: что», выбор из списков, крестик убирает.
+fn wires_part(
+    ui: &mut Ui,
+    text: &str,
+    o: usize,
+    send: &mut impl FnMut(Result<String, ron_edit::EditError>, bool),
+) {
+    let wires = space_edit::wires(text, o);
+    let me = read_string(text, Some(o), "name").unwrap_or_default();
+    let names: Vec<String> = space_edit::names(text)
+        .into_iter()
+        .filter(|n| *n != me)
+        .collect();
+    ui.add_space(GAP_S);
+    ui.label(RichText::new("Провода").color(TEXT));
+    for (i, w) in wires.iter().enumerate() {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("когда").color(MUTED).size(FONT_SMALL));
+            crate::editor::widgets::combo(("wire-on", o, i))
+                .selected_text(label(&SIGNALS, &w.on))
+                .show_ui(ui, |ui| {
+                    for (word, l) in SIGNALS {
+                        if ui.selectable_label(w.on == word, l).clicked() {
+                            send(space_edit::set_wire(text, o, i, "on", word), true);
+                        }
+                    }
+                });
+            crate::editor::widgets::combo(("wire-to", o, i))
+                .selected_text(&w.to)
+                .show_ui(ui, |ui| {
+                    for n in &names {
+                        if ui.selectable_label(w.to == *n, n).clicked() {
+                            send(space_edit::set_wire(text, o, i, "to", &quoted(n)), true);
+                        }
+                    }
+                });
+            crate::editor::widgets::combo(("wire-do", o, i))
+                .selected_text(label(&ACTIONS, &w.act))
+                .show_ui(ui, |ui| {
+                    for (word, l) in ACTIONS {
+                        if ui.selectable_label(w.act == word, l).clicked() {
+                            send(space_edit::set_wire(text, o, i, "do", word), true);
+                        }
+                    }
+                });
+            if crate::editor::icons::button(ui, "x", 22.0, "Убрать", "Убрать провод", true)
+                .clicked()
+            {
+                send(space_edit::remove_wire(text, o, i), true);
+            }
+        });
+    }
+    if let Some(first) = names.first()
+        && ui
+            .button("+ Провод")
+            .on_hover_text("Сигнал этого предмета делает что-то с другим: нажали — открыть")
+            .clicked()
+    {
+        send(space_edit::add_wire(text, o, first), true);
+    }
 }
 
 /// Заголовок роли с крестиком «убрать».
