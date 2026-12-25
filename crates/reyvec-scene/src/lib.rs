@@ -1738,6 +1738,9 @@ pub struct BlockDesc {
     pub push: f64,
     /// Падает, если под ним пусто.
     pub fall: bool,
+    /// Двигается мышью (Жн.7): взять ящик кнопкой мыши и повести в сторону — он едет
+    /// по клетке за раз, когда мышь ушла дальше полклетки, в занятое не едет.
+    pub mouse: bool,
 }
 
 impl Default for BlockDesc {
@@ -1747,6 +1750,7 @@ impl Default for BlockDesc {
             time: 0.2,
             push: 0.15,
             fall: true,
+            mouse: false,
         }
     }
 }

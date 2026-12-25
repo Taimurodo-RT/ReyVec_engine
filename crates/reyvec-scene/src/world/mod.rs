@@ -174,6 +174,7 @@ impl SceneWorld {
         world.init_resource::<signals::TravelWish>();
         world.init_resource::<signals::MenuWish>();
         world.init_resource::<puzzle::MoveMark>();
+        world.init_resource::<blocks::BlockMouse>();
         if file.puzzle.is_some() {
             world.init_resource::<puzzle::Puzzle>();
         }
@@ -800,6 +801,11 @@ impl SceneWorld {
 
     /// Мышь для физики (полигон, 6.13): захват телом и взрыв.
     pub fn set_pointer(&mut self, pointer: Pointer) {
+        {
+            let mut m = self.world.resource_mut::<blocks::BlockMouse>();
+            m.at = pointer.at;
+            m.held = pointer.held;
+        }
         self.world
             .resource_mut::<PhysicsRes>()
             .extra

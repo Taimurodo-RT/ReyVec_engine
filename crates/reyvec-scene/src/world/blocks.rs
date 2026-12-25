@@ -5,6 +5,8 @@
 //!   одну клетку, если она свободна от твёрдого уровня и других ящиков. Под ящиком пусто —
 //!   он падает по клеткам. Плиты (`button: (mode: Plate)`) ящик нажимает, как тело физики.
 //!   Ход ящика всегда ровно клетка: решение задачки повторяется шаг в шаг.
+//! - `block: (mouse: true)` — тот же ящик берётся кнопкой мыши ([`BlockMouse`]): мышь ушла
+//!   от его середины дальше полклетки вбок — ящик едет на клетку туда, если свободно.
 //! - `spot: (turn: 90)` — [`Turning`]: действие места поворачивает предмет (рычаг,
 //!   вентиль, зеркало) плавно за [`TURN_TIME`] секунд.
 //!
@@ -24,6 +26,15 @@ pub(super) const TURN_TIME: f64 = 0.25;
 const FALL_SPEEDUP: f64 = 0.5;
 /// Ниже этого ящик пропадает: упал за уровень.
 const LOST_BELOW: f64 = -60.0;
+
+/// Мышь для ящиков (Жн.7): где она в сцене, зажата ли, какой ящик держит.
+#[derive(Resource, Default, Debug)]
+pub(crate) struct BlockMouse {
+    pub(crate) at: [f64; 2],
+    pub(crate) held: bool,
+    was_held: bool,
+    grabbed: Option<Entity>,
+}
 
 /// Ящик по клеткам.
 #[derive(Component, Clone, Debug)]
@@ -132,9 +143,16 @@ pub(super) fn blocks(
     combat: Res<Combat>,
     mut events: ResMut<Events>,
     mut moved: ResMut<super::puzzle::MoveMark>,
+    mut mouse: ResMut<BlockMouse>,
 ) {
     if list.is_empty() || combat.hit_stop > 0.0 {
         return;
+    }
+    // Мышь (Жн.7): нажали над ящиком с `mouse` — взяли его, отпустили — отпустили.
+    let pressed = mouse.held && !mouse.was_held;
+    mouse.was_held = mouse.held;
+    if !mouse.held {
+        mouse.grabbed = None;
     }
     let dt = crate::STEP.as_secs_f64();
     // Чьё твёрдое: сущность с `Solid` или её родитель.
@@ -189,6 +207,13 @@ pub(super) fn blocks(
             commands.entity(e).insert((Hidden, Dynamic));
             continue;
         }
+        if pressed
+            && b.desc.mouse
+            && (me.min[0]..=me.max[0]).contains(&mouse.at[0])
+            && (me.min[1]..=me.max[1]).contains(&mouse.at[1])
+        {
+            mouse.grabbed = Some(e);
+        }
         let width = me.max[0] - me.min[0];
         let height = me.max[1] - me.min[1];
         let step = if b.desc.step > 0.0 {
@@ -217,6 +242,21 @@ pub(super) fn blocks(
             let time = b.desc.time * FALL_SPEEDUP * (drop / fall_by).sqrt();
             start(b, &mut place, g, [0.0, -drop], time);
             mark(&mut taken, e, shifted(me, [0.0, -drop]));
+            continue;
+        }
+        // Ведут мышью: дальше полклетки от середины — клетка в ту сторону.
+        if mouse.grabbed == Some(e) {
+            let off = mouse.at[0] - me.center()[0];
+            if off.abs() > step * 0.5 {
+                let d = off.signum() * step;
+                let to = shifted(me, [d, 0.0]);
+                if free(to, &taken) {
+                    start(b, &mut place, g, [d, 0.0], b.desc.time);
+                    moved.0 = true;
+                    mark(&mut taken, e, to);
+                }
+            }
+            b.pushed = (0.0, 0.0);
             continue;
         }
         // Толчок: герой на земле, вплотную сбоку, по высоте рядом с ящиком.

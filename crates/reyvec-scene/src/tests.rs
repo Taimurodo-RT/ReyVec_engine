@@ -4911,6 +4911,52 @@ fn spot_uses_only_the_right_item_from_the_hand() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Жн.7: ящик с `mouse: true` берётся мышью и едет за ней по клетке; в стену не едет,
+/// без кнопки мыши стоит; ящик без `mouse` мышь не двигает.
+#[test]
+fn block_follows_the_mouse_by_cells() {
+    let text = minimal(
+        r##"nodes: [
+    (name: "пол", solids: [(at: (0.0, -0.9), size: (6.0, 0.2))]),
+    (name: "стена", solids: [(at: (1.2, -0.5), size: (0.2, 0.6))]),
+    (name: "ящик", at: (0.0, -0.65), block: (mouse: true),
+        solids: [(at: (0.0, 0.0), size: (0.3, 0.3))]),
+    (name: "чужой", at: (-1.5, -0.65), block: (),
+        solids: [(at: (0.0, 0.0), size: (0.3, 0.3))]),
+]"##,
+    );
+    let mut w = world(&text);
+    let x = |w: &mut SceneWorld, name: &str| {
+        let e = w.find(name).unwrap();
+        w.world_mut().get::<crate::Placement>(e).unwrap().at[0]
+    };
+    let mut t = steps(&mut w, 0, 10);
+    let mut drag = |w: &mut SceneWorld, at: [f64; 2], held: bool, n: usize| {
+        w.set_pointer(crate::Pointer {
+            at,
+            held,
+            blast: false,
+        });
+        t = steps(w, t, n);
+    };
+    drag(&mut w, [0.0, -0.65], true, 2);
+    drag(&mut w, [0.4, -0.65], true, 30);
+    let one = x(&mut w, "ящик");
+    assert!((one - 0.3).abs() < 1e-6, "одна клетка вправо: {one}");
+    // Мышь далеко за стеной: ящик доезжает до стены и встаёт.
+    drag(&mut w, [3.0, -0.65], true, 120);
+    let stop = x(&mut w, "ящик");
+    assert!((stop - 0.9).abs() < 1e-6, "у стены: {stop}");
+    // Отпустили и повели обратно — стоит.
+    drag(&mut w, [3.0, -0.65], false, 2);
+    drag(&mut w, [-2.0, -0.65], false, 60);
+    assert!((x(&mut w, "ящик") - 0.9).abs() < 1e-6);
+    // Ящик без `mouse` не берётся.
+    drag(&mut w, [-1.5, -0.65], true, 2);
+    drag(&mut w, [-0.5, -0.65], true, 60);
+    assert!((x(&mut w, "чужой") + 1.5).abs() < 1e-6);
+}
+
 /// Жн.7: ящик по клеткам — герой упирается и идёт, ящик сдвигается ровно на клетку;
 /// в стену не едет; над ямой падает по клеткам; стоя на плите, нажимает её. Рычаг
 /// места поворачивается на 90° за действие.
