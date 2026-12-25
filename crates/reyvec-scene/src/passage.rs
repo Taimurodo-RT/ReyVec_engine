@@ -132,6 +132,121 @@ pub fn map(project: &Path) -> LevelMap {
     out
 }
 
+/// Карта уровней проекта для бота (Жн.20): читается один раз, дальше бот спрашивает
+/// дорогу ([`Planner::next_exit`]).
+#[derive(Clone, Debug, Default)]
+pub struct Planner {
+    levels: BTreeMap<String, Level>,
+}
+
+impl Planner {
+    pub fn new(project: &Path) -> Self {
+        Self {
+            levels: load(project).0,
+        }
+    }
+
+    /// Путь уровня с названием `title` (у уровня в файле нет своего пути), если из
+    /// него есть выход в другой уровень: одиночному уровню карта не нужна.
+    pub fn level_titled(&self, title: &str) -> Option<String> {
+        self.levels
+            .iter()
+            .find(|(_, l)| l.title == title && l.exits.iter().any(|x| !x.to.is_empty()))
+            .map(|(p, _)| p.clone())
+    }
+
+    /// Куда идти боту, который стоит в уровне `level` (путь от папки проекта) в точке
+    /// `at`, когда в памяти игры то, что говорит `have` (число по ключу памяти): имя
+    /// выхода по пути к финишу, а если финиш пока закрыт — по пути к ближайшему уровню
+    /// с находками, которых ещё нет. Ключ в одном уровне, дверь в другом: бот идёт за
+    /// ключом и возвращается. `None` — пути нет (бот решает сам).
+    pub fn next_exit(
+        &self,
+        level: &str,
+        at: [f64; 2],
+        have: &dyn Fn(&str) -> f64,
+    ) -> Option<String> {
+        next_exit(&self.levels, level, at, have)
+    }
+}
+
+fn next_exit(
+    levels: &BTreeMap<String, Level>,
+    level: &str,
+    at: [f64; 2],
+    have: &dyn Fn(&str) -> f64,
+) -> Option<String> {
+    let key = |p: [f64; 2]| {
+        (
+            (p[0] * 1000.0).round() as i64,
+            (p[1] * 1000.0).round() as i64,
+        )
+    };
+    let mut game: BTreeMap<String, reyvec_story::format::Value> = BTreeMap::new();
+    for l in levels.values() {
+        for (k, _) in &l.gives {
+            let n = have(k);
+            if n > 0.0 {
+                game.insert(k.clone(), reyvec_story::format::Value::Int(n as i64));
+            }
+        }
+        for (_, flag) in &l.flags {
+            if have(flag) > 0.0 {
+                game.insert(flag.clone(), reyvec_story::format::Value::Bool(true));
+            }
+        }
+    }
+    let state = reyvec_story::State {
+        game,
+        ..Default::default()
+    };
+    let mut cond = reyvec_story::cond::Conditions::new();
+    let untaken = |l: &Level| {
+        l.gives
+            .iter()
+            .any(|(k, n)| !k.starts_with("ability.") && have(k) < *n as f64)
+    };
+    // Поиск в ширину по (уровень, вход); у каждого — первый выход пути.
+    levels.get(level)?;
+    let mut seen: BTreeSet<(String, Spot)> = BTreeSet::new();
+    let mut queue: std::collections::VecDeque<(String, Spot, Option<String>)> =
+        std::collections::VecDeque::new();
+    seen.insert((level.to_owned(), key(at)));
+    queue.push_back((level.to_owned(), key(at), None));
+    let mut fallback: Option<String> = None;
+    while let Some((p, from, first)) = queue.pop_front() {
+        let l = &levels[&p];
+        if first.is_some() && fallback.is_none() && untaken(l) {
+            fallback.clone_from(&first);
+        }
+        for x in &l.exits {
+            let open = between(l, from, x)
+                .iter()
+                .all(|c| cond.eval(c, &state).unwrap_or(false));
+            if !open {
+                continue;
+            }
+            let first = first.clone().or_else(|| Some(x.name.clone()));
+            if x.to.is_empty() {
+                return first;
+            }
+            let Some(t) = levels.get(&x.to) else {
+                continue;
+            };
+            let spot = t
+                .points
+                .get(&x.point)
+                .copied()
+                .or(t.hero)
+                .map_or(NOWHERE, key);
+            if seen.insert((x.to.clone(), spot)) {
+                queue.push_back((x.to.clone(), spot, first));
+            }
+        }
+    }
+    fallback
+}
+
 /// Уровни проекта по путям и замечания про пол `walk`.
 fn load(project: &Path) -> (BTreeMap<String, Level>, Vec<Note>) {
     let mut notes = Vec::new();

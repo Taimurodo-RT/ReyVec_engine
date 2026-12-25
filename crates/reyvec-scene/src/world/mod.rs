@@ -345,7 +345,12 @@ impl SceneWorld {
         world.insert_resource(WaterRes::new(&file.water)?);
         world.insert_resource(walking::WalkRes::of(file));
         if let Some(seed) = file.autoplay {
-            world.insert_resource(crate::bots::Bot::new(seed));
+            let bot = crate::bots::Bot::new(seed);
+            let bot = match (&file.dir, &file.title) {
+                (Some(dir), Some(title)) => bot.in_project(dir, title),
+                _ => bot,
+            };
+            world.insert_resource(bot);
         }
         world.insert_resource(walking::ClickUse::default());
         world.insert_resource(walking::SceneCamera(
