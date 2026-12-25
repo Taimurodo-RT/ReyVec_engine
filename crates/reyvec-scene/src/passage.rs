@@ -55,8 +55,85 @@ struct Level {
     flags: Vec<(String, String)>,
 }
 
-/// Все проверки проходимости проекта в папке `project`.
-pub fn check(project: &Path) -> Vec<Note> {
+/// Уровень на карте проекта (Жн.8): путь, название, начало ли и дойти ли до него.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MapLevel {
+    pub path: String,
+    pub title: String,
+    pub start: bool,
+    pub reached: bool,
+}
+
+/// Связь на карте: выход уровня `from` в уровень `to` (`None` — финиш); чего ждёт
+/// проход (условия преград) и откроется ли оно находками игры.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MapLink {
+    pub from: usize,
+    pub to: Option<usize>,
+    pub exit: String,
+    pub wait: Vec<String>,
+    pub open: bool,
+}
+
+/// Карта уровней проекта (Жн.8): граф для редактора — уровни и выходы между ними.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LevelMap {
+    pub levels: Vec<MapLevel>,
+    pub links: Vec<MapLink>,
+}
+
+/// Карта уровней проекта в папке `project`: те же уровни, выходы и преграды, что у
+/// [`check`]. Выход в несуществующий уровень на карту не попадает.
+pub fn map(project: &Path) -> LevelMap {
+    let (levels, _) = load(project);
+    let starts = starts(project, &levels);
+    let walked = travel(&levels, &starts);
+    let paths: Vec<&String> = levels.keys().collect();
+    let index = |p: &str| paths.iter().position(|q| q.as_str() == p);
+    let mut out = LevelMap {
+        levels: levels
+            .iter()
+            .map(|(p, l)| MapLevel {
+                path: p.clone(),
+                title: if l.title.is_empty() {
+                    p.clone()
+                } else {
+                    l.title.clone()
+                },
+                start: starts.contains(p),
+                reached: walked.entered.iter().any(|(e, _)| e == p),
+            })
+            .collect(),
+        links: Vec::new(),
+    };
+    for (from, (p, l)) in levels.iter().enumerate() {
+        for x in &l.exits {
+            let to = if x.to.is_empty() {
+                None
+            } else {
+                match index(&x.to) {
+                    Some(i) => Some(i),
+                    None => continue,
+                }
+            };
+            let gate = walked
+                .gates
+                .iter()
+                .find(|g| &g.0 == p && g.1.name == x.name);
+            out.links.push(MapLink {
+                from,
+                to,
+                exit: x.name.clone(),
+                wait: gate.map(|g| g.2.clone()).unwrap_or_default(),
+                open: gate.is_none_or(|g| g.3),
+            });
+        }
+    }
+    out
+}
+
+/// Уровни проекта по путям и замечания про пол `walk`.
+fn load(project: &Path) -> (BTreeMap<String, Level>, Vec<Note>) {
     let mut notes = Vec::new();
     let mut files = Vec::new();
     collect(&project.join("scenes"), &mut files);
@@ -74,6 +151,12 @@ pub fn check(project: &Path) -> Vec<Note> {
         let items = crate::project_items(file.parent().unwrap_or(project));
         levels.insert(path, level(&scene, &items));
     }
+    (levels, notes)
+}
+
+/// Все проверки проходимости проекта в папке `project`.
+pub fn check(project: &Path) -> Vec<Note> {
+    let (levels, mut notes) = load(project);
     if levels.is_empty() {
         return notes;
     }
@@ -530,6 +613,29 @@ mod tests {
                 && t.contains("klyuch_hody")
                 && t.contains("ни один уровень")),
             "{text:#?}"
+        );
+    }
+
+    /// Жн.8: карта уровней демо — уровни с началом, связи «Кладовой» вперёд, проход
+    /// ходов с ключом, которого нет, закрыт, а его комната недостижима.
+    #[test]
+    fn demo_level_map_shows_links_and_closed_gates() {
+        let m = map(&demo());
+        let at = |p: &str| m.levels.iter().position(|l| l.path.ends_with(p)).unwrap();
+        assert!(m.levels.iter().any(|l| l.start), "есть начало");
+        let (k1, k2) = (at("kladovaya-1.rscene"), at("kladovaya-2.rscene"));
+        assert!(
+            m.links.iter().any(|l| l.from == k1 && l.to == Some(k2)),
+            "{:#?}",
+            m.links
+        );
+        assert!(!m.levels[at("hody-4.rscene")].reached);
+        assert!(
+            m.links
+                .iter()
+                .any(|l| l.from == at("hody-2.rscene") && !l.open && !l.wait.is_empty()),
+            "{:#?}",
+            m.links
         );
     }
 
