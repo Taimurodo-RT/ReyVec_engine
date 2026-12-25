@@ -974,6 +974,19 @@ pub struct MeshEntry {
     /// ([`SpaceScene::set_hand`]). Тени у неё нет.
     #[serde(default)]
     pub held: bool,
+    /// Модель со скелетом (Жн.25): какая анимация файла играет по кругу (`play:
+    /// "Walk"`). Пусто — модель стоит в позе покоя. Тень — от позы покоя.
+    #[serde(default)]
+    pub play: String,
+}
+
+/// Модель со скелетом в сцене (Жн.25): скелет, играющая анимация и части с привязкой к
+/// костям (в том же порядке, что части [`SceneMesh::parts`]).
+#[derive(Clone, Debug, PartialEq)]
+struct MeshPose {
+    skeleton: std::sync::Arc<reyvec_sdf::model3d::Skeleton>,
+    clip: usize,
+    parts: Vec<reyvec_sdf::model3d::ModelPart>,
 }
 
 /// Модель в один момент: треугольники в мире и номер материала.
@@ -1001,6 +1014,8 @@ struct SceneMesh {
     brick: Option<Shape3>,
     /// Середина верха модели в её координатах (И.9б: значок над станком).
     top: Vec3,
+    /// Скелет и анимация (Жн.25).
+    pose: Option<MeshPose>,
 }
 
 /// Экран интерфейса в мире (И.7): какой экран `ui/<ui>.rui`, в картинку какого размера и
@@ -1476,6 +1491,7 @@ impl SpaceScene {
                 }
                 mesh => format!("{mesh:?}"),
             };
+            let mut pose = None;
             let (parts, proxies) = match &m.mesh {
                 Mesh3::Model { file: path, scale } => {
                     let full = reyvec_files::path_of(dir, path);
@@ -1485,6 +1501,28 @@ impl SpaceScene {
                     let z_up = note.up == reyvec_files::import::Up::Z;
                     let model = reyvec_sdf::model3d::load_turned(&full, *scale * note.scale, z_up)
                         .map_err(|e| format!("{label}: {e}"))?;
+                    if !m.play.is_empty() {
+                        let Some(skeleton) = &model.skeleton else {
+                            return Err(format!(
+                                "{label}: в файле нет скелета, анимацию «{}» (play) играть нечем",
+                                m.play
+                            ));
+                        };
+                        let Some(clip) = skeleton.clip(&m.play) else {
+                            let list: Vec<&str> =
+                                skeleton.clips.iter().map(|c| c.name.as_str()).collect();
+                            return Err(format!(
+                                "{label}: нет анимации «{}» (есть: {})",
+                                m.play,
+                                list.join(", ")
+                            ));
+                        };
+                        pose = Some(MeshPose {
+                            skeleton: skeleton.clone(),
+                            clip,
+                            parts: model.parts.clone(),
+                        });
+                    }
                     let mut parts = Vec::new();
                     let mut all = Vec::new();
                     for part in model.parts {
@@ -1667,6 +1705,7 @@ impl SpaceScene {
                 proxies,
                 brick,
                 top,
+                pose,
             });
         }
         let terrain = file
@@ -1793,7 +1832,11 @@ impl SpaceScene {
             + self
                 .meshes
                 .iter()
-                .filter(|m| m.entry.held || moves(&m.entry.bob, &m.entry.circle, &m.entry.spin))
+                .filter(|m| {
+                    m.entry.held
+                        || m.pose.is_some()
+                        || moves(&m.entry.bob, &m.entry.circle, &m.entry.spin)
+                })
                 .count()
     }
 
@@ -1900,18 +1943,27 @@ impl SpaceScene {
         let shapes_count = still.len();
         for mesh in &self.meshes {
             let m = &mesh.entry;
-            let mesh_still = !moves(&m.bob, &m.circle, &m.spin) && !m.held;
+            let mesh_still = !moves(&m.bob, &m.circle, &m.spin) && !m.held && mesh.pose.is_none();
             let turn = [0, 1, 2].map(|i| m.turn[i] + m.spin[i] * time);
             let (at, r) = self.mesh_place(m, time);
-            for part in &mesh.parts {
+            // Скелет (Жн.25): части в позе кадра.
+            let bones = mesh
+                .pose
+                .as_ref()
+                .map(|p| p.skeleton.matrices(Some(p.clip), time));
+            for (k, part) in mesh.parts.iter().enumerate() {
+                let posed =
+                    mesh.pose.as_ref().zip(bones.as_ref()).and_then(|(p, b)| {
+                        Some(reyvec_sdf::model3d::pose_part(p.parts.get(k)?, b))
+                    });
+                let (tris, normals) = match &posed {
+                    Some((t, n)) => (t.as_slice(), n.as_slice()),
+                    None => (part.triangles.as_slice(), part.normals.as_slice()),
+                };
                 meshes.push(MeshFrame {
-                    triangles: part
-                        .triangles
-                        .iter()
-                        .map(|t| t.map(|v| at + r * v))
-                        .collect(),
+                    triangles: tris.iter().map(|t| t.map(|v| at + r * v)).collect(),
                     material: part.material,
-                    normals: part.normals.iter().map(|t| t.map(|n| r * n)).collect(),
+                    normals: normals.iter().map(|t| t.map(|n| r * n)).collect(),
                     uvs: part.uvs.clone(),
                 });
             }
@@ -2865,6 +2917,40 @@ mod tests {
         )
         .unwrap_err();
         assert!(e.contains("модель «нет»") && e.contains("нет.glb"), "{e}");
+    }
+
+    /// Жн.25: модель со скелетом играет анимацию `play` — кадры в разные моменты
+    /// разные, без `play` модель стоит; чужое имя анимации — ошибка со списком.
+    #[test]
+    fn skinned_model_plays_its_clip() {
+        let dir = std::path::PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../games/demo/modeli"
+        ));
+        let scene = |play: &str| {
+            SpaceScene::parse_in(
+                &format!(
+                    r#"(format: "reyvec-space", version: 1,
+                    meshes: [(name: "страж", mesh: Model(file: "strazh.glb"), play: "{play}")])"#
+                ),
+                Some(&dir),
+            )
+        };
+        let walk = scene("Walk").unwrap();
+        let tris = |s: &SpaceScene, t: f32| -> Vec<[Vec3; 3]> {
+            s.frame(t)
+                .meshes
+                .iter()
+                .flat_map(|m| m.triangles.clone())
+                .collect()
+        };
+        assert_ne!(tris(&walk, 0.0), tris(&walk, 0.25));
+        assert_eq!(tris(&walk, 0.25), tris(&walk, 1.25));
+        assert!(walk.frame(0.0).still.iter().all(|s| !s));
+        let rest = scene("").unwrap();
+        assert_eq!(tris(&rest, 0.0), tris(&rest, 0.25));
+        let e = scene("Бег").unwrap_err();
+        assert!(e.contains("Бег") && e.contains("Idle, Walk, Wave"), "{e}");
     }
 
     /// Настройки импорта модели (записка `.rset`) читает загрузчик сцены.
