@@ -22,6 +22,7 @@
         (id: "palka", values: {"name": "Палка", "vid": "oruzhie", "opisanie": "Бьёт вблизи", "uron": 1, "dlina": 0.22}),
         (id: "mech", values: {"name": "Меч", "vid": "oruzhie", "opisanie": "Бьёт дальше и сильнее", "uron": 2, "dlina": 0.34}),
         (id: "luk", values: {"name": "Лук", "vid": "oruzhie", "opisanie": "Стреляет по прицелу", "uron": 1, "vystrel": 4.0}),
+        (id: "topor", values: {"name": "Топор", "vid": "oruzhie", "opisanie": "Оружие героя «Лесной башни»: в 3D длина в метрах", "uron": 2, "dlina": 2.2}),
         (id: "svetloe_pero", values: {"name": "Светящееся перо", "vid": "osoboe", "opisanie": "Перо и кристалл вместе: светится в темноте"}),
     ],
 )
