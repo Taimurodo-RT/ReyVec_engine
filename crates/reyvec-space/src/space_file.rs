@@ -140,6 +140,9 @@ pub struct Spot3Entry {
     pub once: bool,
     /// Как близко подойти, м.
     pub reach: f32,
+    /// Вещь из таблицы предметов (Жн.5 в 3D): действие кладёт её игроку — `item.<id>`
+    /// в памяти игры на 1 больше. Пусто — ничего не даёт.
+    pub item: String,
 }
 
 impl Default for Spot3Entry {
@@ -149,6 +152,7 @@ impl Default for Spot3Entry {
             look: String::new(),
             once: false,
             reach: 1.6,
+            item: String::new(),
         }
     }
 }

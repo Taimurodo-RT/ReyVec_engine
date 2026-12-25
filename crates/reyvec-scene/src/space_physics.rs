@@ -75,6 +75,8 @@ pub struct SpacePhysics {
     walker_size: WalkerSize,
     /// Умения героя из файла (Жн.24): что закрыто и чего сколько, когда открыто.
     hero_abilities: Option<HeroAbilities>,
+    /// Память игры, когда скриптов в сцене нет.
+    own_memory: reyvec_script::SharedProgress,
     /// Лестницы (Жн.24): коробки предметов с меткой «лестница», низ и верх.
     ladders: Vec<(Vec3, Vec3)>,
     /// Враги и NPC объёма (Жн.26) и сетка, по которой они ходят (строится после
@@ -404,6 +406,7 @@ impl SpacePhysics {
                 air_jumps: scene.hero.as_ref().map_or(0, |h| h.air_jumps),
                 ..WalkerSize::default()
             },
+            own_memory: Default::default(),
             hero_abilities: scene.hero.as_ref().map(|h| HeroAbilities {
                 ledge: h.climb.max(0.0),
                 air_jumps: h.air_jumps,
@@ -820,10 +823,8 @@ impl SpacePhysics {
             self.world.set_walker_ladder(id, on_ladder);
             // Умения героя (Жн.24): закрытые ждут памяти игры, как у героя 2D.
             if let Some(hero) = &self.hero_abilities {
-                let (ledge, air) = match self.scripts.as_ref() {
-                    Some(s) => hero.limits(&reyvec_script::lock_progress(s.progress())),
-                    None => hero.limits(&reyvec_script::Progress::default()),
-                };
+                let memory = self.memory();
+                let (ledge, air) = hero.limits(&reyvec_script::lock_progress(&memory));
                 self.world.set_walker_abilities(id, ledge, air);
             }
             // Шаг героя (Жн.25): фаза растёт с пройденным по земле.
@@ -1354,15 +1355,32 @@ impl SpacePhysics {
         let k = self.near_spot_index()?;
         let (name, _, spot) = &mut self.spots[k];
         let look = spot.as_ref()?.look.clone();
+        let item = spot.as_ref().map(|s| s.item.trim().to_owned());
         if spot.as_ref().is_some_and(|s| s.once) {
             *spot = None;
         }
         let name = name.clone();
+        if let Some(id) = item.filter(|i| !i.is_empty()) {
+            let memory = self.memory();
+            let mut memory = reyvec_script::lock_progress(&memory);
+            let _ = memory.add(
+                reyvec_script::Layer::Game,
+                &reyvec_data::items::memory_key(&id),
+                1.0,
+            );
+        }
         self.events.push(Event3 {
             name: name.clone(),
             signal: Signal::Used,
         });
         Some((name, look))
+    }
+
+    /// Память игры сцены (Жн.1 в 3D): скриптов, если они есть, иначе своя.
+    pub fn memory(&self) -> reyvec_script::SharedProgress {
+        self.scripts
+            .as_ref()
+            .map_or_else(|| self.own_memory.clone(), |s| s.progress().clone())
     }
 
     /// Здоровье героя 3D: сейчас и полное; `None` — герой неуязвим.

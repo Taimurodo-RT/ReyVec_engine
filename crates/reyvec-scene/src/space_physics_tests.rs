@@ -1525,7 +1525,7 @@ fn enemy_hurts_the_hero_and_the_hero_starts_again() {
 #[test]
 fn hero_uses_a_spot_nearby_once() {
     let s = scene(
-        r#"(name: "сундук", material: "м", at: (0.0, 0.3, 1.0), shape: Box(size: (0.6, 0.6, 0.6)), spot: (say: "открыть сундук", look: "Внутри ключ", once: true)),
+        r#"(name: "сундук", material: "м", at: (0.0, 0.3, 1.0), shape: Box(size: (0.6, 0.6, 0.6)), spot: (say: "открыть сундук", look: "Внутри ключ", once: true, item: "klyuch")),
         (name: "камень", material: "м", at: (6.0, 0.3, 0.0), shape: Box(size: (0.6, 0.6, 0.6)), spot: ())"#,
     );
     let mut p = SpacePhysics::build(&s).unwrap();
@@ -1541,4 +1541,9 @@ fn hero_uses_a_spot_nearby_once() {
     );
     assert_eq!(p.near_spot(), None, "один раз");
     assert_eq!(p.use_spot(), None);
+    // Вещь из «Места» — в памяти игры (своей: скриптов в сцене нет).
+    assert_eq!(
+        reyvec_script::lock_progress(&p.memory()).number("item.klyuch"),
+        1.0
+    );
 }
