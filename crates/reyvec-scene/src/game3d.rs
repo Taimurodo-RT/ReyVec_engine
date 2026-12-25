@@ -209,6 +209,7 @@ impl Game3d {
             hidden: logic.hidden(),
             shake: logic.shake(),
             flow: logic.flow(),
+            meshes: logic.mesh_places(f64::from(time)),
         })
     }
 

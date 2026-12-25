@@ -1492,6 +1492,96 @@ fn hero_limbs_swing_on_the_move_and_pose_in_the_air() {
     assert!(angle(still.limb(&leg(0.0)).1).abs() < 0.01);
 }
 
+/// Жн.25: герой-модель со скелетом едет за человечком и играет анимацию того, что
+/// делает: стоит — `Idle` по часам, идёт — `Walk` в такт шагам, в воздухе — `Jump`.
+/// Без человечка модель стоит, где записана.
+#[test]
+fn hero_model_plays_what_the_hero_does() {
+    let dir = std::path::PathBuf::from(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../games/demo/modeli"
+    ));
+    let s = SpaceScene::parse_in(
+        r#"(format: "reyvec-space", version: 1,
+        hero: (at: (0.0, 0.0, 0.0), model: (mesh: "страж", idle: "Idle", walk: "Walk", air: "Jump", strike: "Strike")),
+        materials: [(name: "м", color: (0.5, 0.5, 0.5))],
+        objects: [(name: "пол", material: "м", shape: Plane(normal: (0.0, 1.0, 0.0), offset: 0.0))],
+        meshes: [(name: "страж", mesh: Model(file: "strazh.glb"), at: (5.0, 0.0, 5.0))])"#,
+        Some(&dir),
+    )
+    .unwrap();
+    let clip = |name: &str| s.mesh_clip(0, name).unwrap().0;
+    let mut p = SpacePhysics::build(&s).unwrap();
+    assert!(p.mesh_places().is_empty(), "без человечка модель стоит");
+    p.start_walk([0.0, EYE_HEIGHT, 0.0]);
+    for _ in 0..30 {
+        p.advance(1.0 / 60.0);
+    }
+    let idle = p.mesh_places()[0];
+    assert_eq!(idle.clip, Some(clip("Idle")));
+    assert!(Vec3::from(idle.at).length() < 0.05, "у ног: {:?}", idle.at);
+    // Идёт к +X: лицом туда, анимация ходьбы, её момент растёт с пройденным.
+    let mut times = Vec::new();
+    for _ in 0..30 {
+        // Рисование зовёт `walk` каждый кадр: шаг считается там.
+        p.walk([1.0, 0.0, 0.0], false);
+        p.advance(1.0 / 60.0);
+        times.push(p.mesh_places()[0].time);
+    }
+    let walk = p.mesh_places()[0];
+    assert_eq!(walk.clip, Some(clip("Walk")));
+    assert!(walk.at[0] > 0.3, "ушёл: {:?}", walk.at);
+    assert!(
+        (walk.turn[1] - 90.0).abs() < 5.0,
+        "лицом к +X: {:?}",
+        walk.turn
+    );
+    assert!(times[29] != times[10], "шаги идут: {times:?}");
+    // Прыжок — Jump.
+    for k in 0..10 {
+        p.walk([0.0; 3], k == 0);
+        p.advance(1.0 / 60.0);
+    }
+    assert_eq!(p.mesh_places()[0].clip, Some(clip("Jump")));
+    // Удар — Strike, его момент растёт за время удара.
+    for _ in 0..60 {
+        p.walk([0.0; 3], false);
+        p.advance(1.0 / 60.0);
+    }
+    p.strike();
+    p.advance(1.0 / 60.0);
+    let first = p.mesh_places()[0];
+    assert_eq!(first.clip, Some(clip("Strike")));
+    p.advance(1.0 / 60.0);
+    assert!(p.mesh_places()[0].time > first.time);
+    // Удар кончился (врагов в сцене нет) — снова стоит, и можно бить ещё раз.
+    for _ in 0..30 {
+        p.advance(1.0 / 60.0);
+    }
+    assert_eq!(p.mesh_places()[0].clip, Some(clip("Idle")));
+    p.strike();
+    p.advance(1.0 / 60.0);
+    assert_eq!(p.mesh_places()[0].clip, Some(clip("Strike")), "второй удар");
+    // В кадре модель там, где герой, а не в (5, 0, 5).
+    let mut s = s;
+    s.set_mesh_places(&p.mesh_places());
+    let frame = s.frame(0.0);
+    let x = frame
+        .meshes
+        .iter()
+        .flat_map(|m| m.triangles.iter().flatten())
+        .map(|v| v.x);
+    assert!(x.fold(f32::MIN, f32::max) < 2.0);
+    // Чужая анимация — ошибка сцены со списком.
+    let e = SpaceScene::parse_in(
+        r#"(format: "reyvec-space", version: 1, hero: (model: (mesh: "страж", walk: "Бег")),
+        meshes: [(name: "страж", mesh: Model(file: "strazh.glb"))])"#,
+        Some(&dir),
+    )
+    .unwrap_err();
+    assert!(e.contains("Бег") && e.contains("Walk"), "{e}");
+}
+
 /// Жн.26: враг идёт к герою в обход ящика по сетке навигации и встаёт рядом;
 /// дозорный обходит свои точки.
 #[test]

@@ -111,6 +111,8 @@ pub(crate) struct BotSight {
     pub(crate) chests: Vec<[f64; 2]>,
     pub(crate) locks: Vec<[f64; 2]>,
     pub(crate) exits: Vec<(String, [f64; 2])>,
+    /// Находки (`item`) на виду: где и берутся ли действием (у «Места»).
+    pub(crate) items: Vec<([f64; 2], bool)>,
 }
 
 pub(crate) fn bot_sight(w: &mut World) -> BotSight {
@@ -118,9 +120,14 @@ pub(crate) fn bot_sight(w: &mut World) -> BotSight {
         let p = g.affine * reyvec_vector::Point::new(c[0], c[1]);
         [p.x, p.y]
     };
-    let mut q = w.query::<(&KeyItem, &GlobalPlacement)>();
-    let (mut keys, mut chests) = (Vec::new(), Vec::new());
-    for (k, g) in q.iter(w) {
+    let mut q = w.query::<(&KeyItem, &GlobalPlacement, Option<&Name>)>();
+    let (mut keys, mut chests, mut items) = (Vec::new(), Vec::new(), Vec::new());
+    for (k, g, n) in q.iter(w) {
+        // Награды арены («награда: …») бот выбирает сам, одну: в находки не идут.
+        let reward = n.is_some_and(|n| n.as_str().starts_with("награда: "));
+        if !g.hidden && k.item.is_some() && !reward {
+            items.push((center(g, k.center), k.by_hand));
+        }
         if !g.hidden && !k.coin && k.heal == 0 && k.remember.is_none() && k.item.is_none() {
             // Ключ у «Места» (сундук): берётся действием «взять» рядом.
             let list = if k.by_hand { &mut chests } else { &mut keys };
@@ -147,6 +154,7 @@ pub(crate) fn bot_sight(w: &mut World) -> BotSight {
         chests,
         locks,
         exits,
+        items,
     }
 }
 

@@ -523,7 +523,8 @@ mod tests {
             if g == Genre::Adventure3d {
                 // Сцена 3D: «Новая игра» открывает её (Жн.23), герой в поле hero.
                 assert!(scene.ends_with("первая сцена.rspace"));
-                let space = reyvec_space::SpaceScene::parse_in(&text, Some(&dir)).unwrap();
+                // Пути моделей — от папки сцены (стражи — modeli/strazh.glb проекта).
+                let space = reyvec_space::SpaceScene::parse_in(&text, scene.parent()).unwrap();
                 assert!(space.hero.is_some());
                 continue;
             }

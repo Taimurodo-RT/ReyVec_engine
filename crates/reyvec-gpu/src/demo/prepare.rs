@@ -489,6 +489,8 @@ impl Demo {
                         for edit in &game.terrain_edits {
                             self.space3d.space.edit_terrain(edit);
                         }
+                        // Модели, которые ведёт мир (Жн.25: герой-модель).
+                        self.space3d.space.set_mesh_places(&game.meshes);
                         let mut frame = self.space3d.space.frame_with(time, &game.places);
                         // Спрятанное скриптом (С.6) в кадр не идёт.
                         space_gone = frame.remove_objects(&game.hidden);

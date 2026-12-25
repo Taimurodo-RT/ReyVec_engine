@@ -609,6 +609,20 @@ pub struct SpaceMotion {
     pub shake: f32,
     pub terrain_edits: Vec<reyvec_terrain::TerrainEdit>,
     pub flow: Option<std::sync::Arc<reyvec_terrain::TerrainRays>>,
+    /// Модели, которые ведёт мир (Жн.25: герой-модель со скелетом): место и поза.
+    pub meshes: Vec<MeshPlace>,
+}
+
+/// Модель сцены, которую ведёт мир игры (Жн.25): где стоит (`at`), как повёрнута (`turn`,
+/// градусы, как [`ObjectPlace::turn`]), какая анимация (`clip`, номер в скелете модели;
+/// `None` — поза покоя) и в какой её момент (`time`, с).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MeshPlace {
+    pub mesh: usize,
+    pub at: [f32; 3],
+    pub turn: [f32; 3],
+    pub clip: Option<usize>,
+    pub time: f32,
 }
 
 /// Файл объёмной сцены как он записан.
@@ -856,6 +870,9 @@ pub struct Hero3Entry {
     /// `uron` и длиной удара `dlina` (м). Пусто — урон 1 и 1,8 м.
     pub weapon: String,
     pub limbs: Vec<Limb3Entry>,
+    /// Герой — модель со скелетом (Жн.25): модель сцены `mesh` едет за героем, а
+    /// анимации файла играют по тому, что он делает.
+    pub model: HeroModel3,
     /// Здоровье героя (Жн.16 в 3D): сколько ударов врагов выдержит; 0 — неуязвим.
     /// Кончилось — герой снова в `at`, здоровье полное.
     pub health: u32,
@@ -941,9 +958,26 @@ impl Default for Hero3Entry {
             zones: Vec::new(),
             weapon: String::new(),
             limbs: Vec::new(),
+            model: HeroModel3::default(),
             health: 0,
         }
     }
+}
+
+/// Герой-модель со скелетом (Жн.25): какая модель сцены (`mesh`, имя из `meshes`) и
+/// какие анимации её файла играют: стоит (`idle`), идёт (`walk`, один круг анимации —
+/// полный шаг левой и правой, шаги идут с землёй, а не с часами), в воздухе (`air`), на
+/// уступе и лестнице (`climb`), удар (`strike`, за время удара — один раз). Пустое имя —
+/// вместо него `idle`. Пустой `mesh` — героя-модели нет.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct HeroModel3 {
+    pub mesh: String,
+    pub idle: String,
+    pub walk: String,
+    pub air: String,
+    pub climb: String,
+    pub strike: String,
 }
 
 /// Полигональная модель (7.6ж): многогранник, материал, место, поворот, движение.
@@ -974,6 +1008,20 @@ pub struct MeshEntry {
     /// ([`SpaceScene::set_hand`]). Тени у неё нет.
     #[serde(default)]
     pub held: bool,
+    /// Модель со скелетом (Жн.25): какая анимация файла играет по кругу (`play:
+    /// "Walk"`). Пусто — модель стоит в позе покоя. Тень — от позы покоя.
+    #[serde(default)]
+    pub play: String,
+}
+
+/// Модель со скелетом в сцене (Жн.25): скелет, играющая анимация и части с привязкой к
+/// костям (в том же порядке, что части [`SceneMesh::parts`]).
+#[derive(Clone, Debug, PartialEq)]
+struct MeshPose {
+    skeleton: std::sync::Arc<reyvec_sdf::model3d::Skeleton>,
+    /// Анимация из `play`; `None` — поза покоя.
+    clip: Option<usize>,
+    parts: Vec<reyvec_sdf::model3d::ModelPart>,
 }
 
 /// Модель в один момент: треугольники в мире и номер материала.
@@ -1001,6 +1049,8 @@ struct SceneMesh {
     brick: Option<Shape3>,
     /// Середина верха модели в её координатах (И.9б: значок над станком).
     top: Vec3,
+    /// Скелет и анимация (Жн.25).
+    pose: Option<MeshPose>,
 }
 
 /// Экран интерфейса в мире (И.7): какой экран `ui/<ui>.rui`, в картинку какого размера и
@@ -1099,6 +1149,8 @@ pub struct SpaceScene {
     pub hero: Option<Hero3Entry>,
     /// Название для игрока.
     pub title: Option<String>,
+    /// Модели, которые ведёт мир игры (Жн.25), до следующего кадра.
+    mesh_places: Vec<MeshPlace>,
 }
 
 /// Камера и руки для моделей «в руке» (И.7г, [`MeshEntry::held`]).
@@ -1260,6 +1312,12 @@ impl Sight<'_> {
 }
 
 /// Двигается ли предмет с такими покачиванием, кругом и вращением.
+/// Ошибка «нет такой анимации» со списком тех, что есть.
+fn no_clip(label: &str, name: &str, skeleton: &reyvec_sdf::model3d::Skeleton) -> String {
+    let list: Vec<&str> = skeleton.clips.iter().map(|c| c.name.as_str()).collect();
+    format!("{label}: нет анимации «{name}» (есть: {})", list.join(", "))
+}
+
 fn moves(bob: &Bob, circle: &Circle, spin: &[f32; 3]) -> bool {
     bob.period != 0.0 && bob.by != [0.0; 3]
         || circle.period != 0.0 && circle.radius != [0.0; 2]
@@ -1309,6 +1367,12 @@ impl SpaceScene {
                 return Err(format!(
                     "герой (hero): нет предмета «{}» для тела (body)",
                     h.body
+                ));
+            }
+            if !h.model.mesh.is_empty() && !file.meshes.iter().any(|m| m.name == h.model.mesh) {
+                return Err(format!(
+                    "герой (hero): нет модели «{}» (model: (mesh)) среди meshes",
+                    h.model.mesh
                 ));
             }
             for l in &h.limbs {
@@ -1476,6 +1540,7 @@ impl SpaceScene {
                 }
                 mesh => format!("{mesh:?}"),
             };
+            let mut pose = None;
             let (parts, proxies) = match &m.mesh {
                 Mesh3::Model { file: path, scale } => {
                     let full = reyvec_files::path_of(dir, path);
@@ -1485,6 +1550,28 @@ impl SpaceScene {
                     let z_up = note.up == reyvec_files::import::Up::Z;
                     let model = reyvec_sdf::model3d::load_turned(&full, *scale * note.scale, z_up)
                         .map_err(|e| format!("{label}: {e}"))?;
+                    if !m.play.is_empty() && model.skeleton.is_none() {
+                        return Err(format!(
+                            "{label}: в файле нет скелета, анимацию «{}» (play) играть нечем",
+                            m.play
+                        ));
+                    }
+                    if let Some(skeleton) = &model.skeleton {
+                        let clip = if m.play.is_empty() {
+                            None
+                        } else {
+                            Some(
+                                skeleton
+                                    .clip(&m.play)
+                                    .ok_or_else(|| no_clip(&label, &m.play, skeleton))?,
+                            )
+                        };
+                        pose = Some(MeshPose {
+                            skeleton: skeleton.clone(),
+                            clip,
+                            parts: model.parts.clone(),
+                        });
+                    }
                     let mut parts = Vec::new();
                     let mut all = Vec::new();
                     for part in model.parts {
@@ -1667,6 +1754,7 @@ impl SpaceScene {
                 proxies,
                 brick,
                 top,
+                pose,
             });
         }
         let terrain = file
@@ -1701,7 +1789,7 @@ impl SpaceScene {
                 materials.len()
             ));
         }
-        Ok(Self {
+        let scene = Self {
             materials,
             lamps: file.lamps,
             lamp_colors,
@@ -1731,7 +1819,49 @@ impl SpaceScene {
             hand: Hand::default(),
             dir: dir.map(Path::to_path_buf),
             terrain,
-        })
+            mesh_places: Vec::new(),
+        };
+        scene.check_hero_model()?;
+        Ok(scene)
+    }
+
+    /// Герой-модель (Жн.25): у модели есть скелет и все названные анимации.
+    fn check_hero_model(&self) -> Result<(), String> {
+        let Some(h) = &self.hero else { return Ok(()) };
+        let m = &h.model;
+        let Some(k) = self.mesh_index(&m.mesh) else {
+            return Ok(());
+        };
+        let Some(pose) = &self.meshes[k].pose else {
+            return Err(format!(
+                "герой (hero): у модели «{}» нет скелета — анимации играть нечем",
+                m.mesh
+            ));
+        };
+        let label = format!("герой (hero), модель «{}»", m.mesh);
+        for name in [&m.idle, &m.walk, &m.air, &m.climb, &m.strike] {
+            if !name.is_empty() && pose.skeleton.clip(name).is_none() {
+                return Err(no_clip(&label, name, &pose.skeleton));
+            }
+        }
+        Ok(())
+    }
+
+    /// Номер модели сцены по имени.
+    pub fn mesh_index(&self, name: &str) -> Option<usize> {
+        self.meshes.iter().position(|m| m.entry.name == name)
+    }
+
+    /// Анимация `name` модели `mesh` (Жн.25): номер в скелете и длина, с.
+    pub fn mesh_clip(&self, mesh: usize, name: &str) -> Option<(usize, f32)> {
+        let pose = self.meshes.get(mesh)?.pose.as_ref()?;
+        let k = pose.skeleton.clip(name)?;
+        Some((k, pose.skeleton.clips[k].length))
+    }
+
+    /// Места и позы моделей, которые ведёт мир (Жн.25), для следующих кадров.
+    pub fn set_mesh_places(&mut self, places: &[MeshPlace]) {
+        places.clone_into(&mut self.mesh_places);
     }
 
     /// Земля картой высот (10.13): высота, наклон и материал в точке.
@@ -1793,7 +1923,11 @@ impl SpaceScene {
             + self
                 .meshes
                 .iter()
-                .filter(|m| m.entry.held || moves(&m.entry.bob, &m.entry.circle, &m.entry.spin))
+                .filter(|m| {
+                    m.entry.held
+                        || m.pose.as_ref().is_some_and(|p| p.clip.is_some())
+                        || moves(&m.entry.bob, &m.entry.circle, &m.entry.spin)
+                })
                 .count()
     }
 
@@ -1898,20 +2032,38 @@ impl SpaceScene {
         let mut meshes = Vec::new();
         let mut proxies = Vec::new();
         let shapes_count = still.len();
-        for mesh in &self.meshes {
+        for (index, mesh) in self.meshes.iter().enumerate() {
             let m = &mesh.entry;
-            let mesh_still = !moves(&m.bob, &m.circle, &m.spin) && !m.held;
-            let turn = [0, 1, 2].map(|i| m.turn[i] + m.spin[i] * time);
-            let (at, r) = self.mesh_place(m, time);
-            for part in &mesh.parts {
+            // Модель, которую ведёт мир (Жн.25: герой): его место, поворот и анимация.
+            let led = self.mesh_places.iter().find(|p| p.mesh == index);
+            let playing = mesh.pose.as_ref().is_some_and(|p| p.clip.is_some());
+            let mesh_still =
+                !moves(&m.bob, &m.circle, &m.spin) && !m.held && !playing && led.is_none();
+            let (turn, (at, r)) = match led {
+                Some(p) => (p.turn, (Vec3::from(p.at), rotation(p.turn))),
+                None => (
+                    [0, 1, 2].map(|i| m.turn[i] + m.spin[i] * time),
+                    self.mesh_place(m, time),
+                ),
+            };
+            // Скелет (Жн.25): части в позе кадра.
+            let bones = mesh.pose.as_ref().and_then(|p| match led {
+                Some(l) => Some(p.skeleton.matrices(l.clip, l.time)),
+                None => p.clip.map(|c| p.skeleton.matrices(Some(c), time)),
+            });
+            for (k, part) in mesh.parts.iter().enumerate() {
+                let posed =
+                    mesh.pose.as_ref().zip(bones.as_ref()).and_then(|(p, b)| {
+                        Some(reyvec_sdf::model3d::pose_part(p.parts.get(k)?, b))
+                    });
+                let (tris, normals) = match &posed {
+                    Some((t, n)) => (t.as_slice(), n.as_slice()),
+                    None => (part.triangles.as_slice(), part.normals.as_slice()),
+                };
                 meshes.push(MeshFrame {
-                    triangles: part
-                        .triangles
-                        .iter()
-                        .map(|t| t.map(|v| at + r * v))
-                        .collect(),
+                    triangles: tris.iter().map(|t| t.map(|v| at + r * v)).collect(),
                     material: part.material,
-                    normals: part.normals.iter().map(|t| t.map(|n| r * n)).collect(),
+                    normals: normals.iter().map(|t| t.map(|n| r * n)).collect(),
                     uvs: part.uvs.clone(),
                 });
             }
@@ -2865,6 +3017,40 @@ mod tests {
         )
         .unwrap_err();
         assert!(e.contains("модель «нет»") && e.contains("нет.glb"), "{e}");
+    }
+
+    /// Жн.25: модель со скелетом играет анимацию `play` — кадры в разные моменты
+    /// разные, без `play` модель стоит; чужое имя анимации — ошибка со списком.
+    #[test]
+    fn skinned_model_plays_its_clip() {
+        let dir = std::path::PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../games/demo/modeli"
+        ));
+        let scene = |play: &str| {
+            SpaceScene::parse_in(
+                &format!(
+                    r#"(format: "reyvec-space", version: 1,
+                    meshes: [(name: "страж", mesh: Model(file: "strazh.glb"), play: "{play}")])"#
+                ),
+                Some(&dir),
+            )
+        };
+        let walk = scene("Walk").unwrap();
+        let tris = |s: &SpaceScene, t: f32| -> Vec<[Vec3; 3]> {
+            s.frame(t)
+                .meshes
+                .iter()
+                .flat_map(|m| m.triangles.clone())
+                .collect()
+        };
+        assert_ne!(tris(&walk, 0.0), tris(&walk, 0.25));
+        assert_eq!(tris(&walk, 0.25), tris(&walk, 1.25));
+        assert!(walk.frame(0.0).still.iter().all(|s| !s));
+        let rest = scene("").unwrap();
+        assert_eq!(tris(&rest, 0.0), tris(&rest, 0.25));
+        let e = scene("Бег").unwrap_err();
+        assert!(e.contains("Бег") && e.contains("Idle, Walk, Wave"), "{e}");
     }
 
     /// Настройки импорта модели (записка `.rset`) читает загрузчик сцены.

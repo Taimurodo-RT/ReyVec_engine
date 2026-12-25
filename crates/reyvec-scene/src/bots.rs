@@ -78,6 +78,8 @@ struct View {
     /// Ключи в сундуках у «Мест»: подойти и нажать «взять».
     chests: Vec<[f64; 2]>,
     locks: Vec<[f64; 2]>,
+    /// Находки на виду: где и берутся ли действием.
+    items: Vec<([f64; 2], bool)>,
 }
 
 fn look(world: &mut SceneWorld) -> Option<View> {
@@ -123,6 +125,7 @@ fn look(world: &mut SceneWorld) -> Option<View> {
         keys: sight.keys,
         chests: sight.chests,
         locks: sight.locks,
+        items: sight.items,
     })
 }
 
@@ -153,6 +156,12 @@ pub struct Bot {
     start: Option<[f64; 2]>,
     /// Герой по щелчку: куда щёлкнул в последний раз и сколько шагов назад.
     clicked: Option<([f64; 2], u32)>,
+    /// Путь по уровням (Жн.20): собирать находки уровня и идти в этот выход.
+    collect: bool,
+    exit: Option<String>,
+    /// Карта проекта и путь уровня: выход — по ней, заново раз в секунду (`replan`).
+    plan: Option<(std::sync::Arc<crate::passage::Planner>, String)>,
+    replan: u32,
 }
 
 impl Bot {
@@ -171,7 +180,33 @@ impl Bot {
             jump: 0,
             start: None,
             clicked: None,
+            collect: false,
+            exit: None,
+            plan: None,
+            replan: 0,
         }
+    }
+
+    /// Автопрохождение по уровням проекта (Жн.20): бот уровня из папки `dir` с
+    /// названием `title` собирает находки и выбирает выход по карте проекта. Уровень
+    /// вне проекта — бот как был.
+    pub(crate) fn in_project(mut self, dir: &std::path::Path, title: &str) -> Self {
+        let Some(root) = reyvec_files::project::root_of(&dir.join("_")) else {
+            return self;
+        };
+        let planner = crate::passage::Planner::new(&root);
+        if let Some(level) = planner.level_titled(title) {
+            self.collect = true;
+            self.plan = Some((std::sync::Arc::new(planner), level));
+        }
+        self
+    }
+
+    /// Бот пути по уровням: собирает находки и уходит в выход `exit` (если он виден).
+    pub fn on_journey(mut self, exit: Option<String>) -> Self {
+        self.collect = true;
+        self.exit = exit;
+        self
     }
 
     /// Время сцены ушло вперёд с прошлого решения.
@@ -184,6 +219,15 @@ impl Bot {
     /// Что нажать на этом шаге; нет героя — ничего.
     pub(crate) fn think(&mut self, world: &mut SceneWorld) -> Option<InputFrame> {
         let v = look(world)?;
+        if let Some((planner, level)) = &self.plan {
+            if self.replan == 0 {
+                let progress = world.progress();
+                let have = |key: &str| reyvec_script::lock_progress(&progress).number(key);
+                self.exit = planner.next_exit(level, v.hero, &have);
+                self.replan = 60;
+            }
+            self.replan -= 1;
+        }
         // Здоровье выросло больше чем на сердце — погиб и появился снова.
         if self.last_hp.is_some_and(|h| v.hp > h + 1) {
             self.deaths += 1;
@@ -257,11 +301,10 @@ impl Bot {
             if v.click {
                 return self.click(x);
             }
-            // У сундука с ключом: «взять», раз в треть секунды.
-            if v.chests.iter().any(|c| dist(*c, x) < 1e-6)
-                && dist(x, v.hero) < 0.2
-                && self.cool == 0
-            {
+            // У сундука с ключом или находкой «Места»: «взять», раз в треть секунды.
+            let by_hand = v.chests.iter().any(|c| dist(*c, x) < 1e-6)
+                || v.items.iter().any(|(c, h)| *h && dist(*c, x) < 1e-6);
+            if by_hand && dist(x, v.hero) < 0.2 && self.cool == 0 {
                 pressed.push(Action::Grab);
                 self.cool = 20;
             }
@@ -315,9 +358,19 @@ impl Bot {
                 return goal;
             }
         }
+        if self.collect
+            && let Some((at, _)) = v
+                .items
+                .iter()
+                .min_by(|a, b| dist(a.0, v.hero).total_cmp(&dist(b.0, v.hero)))
+        {
+            return Some(*at);
+        }
+        let wanted = self.exit.as_deref();
         v.exits
             .iter()
-            .find(|(n, _)| n == "выход")
+            .find(|(n, _)| Some(n.as_str()) == wanted)
+            .or_else(|| v.exits.iter().find(|(n, _)| n == "выход"))
             .or_else(|| {
                 v.exits
                     .iter()
@@ -400,6 +453,89 @@ pub fn run(
         },
         replay,
     ))
+}
+
+/// Путь бота по уровням проекта (Жн.20): какие уровни прошёл и дошёл ли до финиша.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Journey {
+    pub levels: Vec<String>,
+    pub finished: bool,
+    pub seconds: f64,
+}
+
+/// Бот идёт по уровням проекта `project` с уровня `first` (путь от папки проекта):
+/// память игры одна на все уровни, выход выбирает [`crate::passage::next_exit`] —
+/// за ключом в другой уровень и назад к двери. Не больше `max` переходов и `seconds`
+/// секунд на уровень.
+pub fn journey(
+    project: &std::path::Path,
+    first: &str,
+    seed: u64,
+    seconds: f64,
+    max: usize,
+) -> Result<Journey, String> {
+    let step = STEP.as_secs_f64();
+    let mut level = first.to_owned();
+    let mut point: Option<String> = None;
+    let mut out = Journey {
+        levels: Vec::new(),
+        finished: false,
+        seconds: 0.0,
+    };
+    let mut old: Option<SceneWorld> = None;
+    let planner = crate::passage::Planner::new(project);
+    for k in 0..max {
+        let mut file = read_scene(&project.join(&level))?;
+        // Бот пути свой: бот уровня (`autoplay`) ему не мешает.
+        file.autoplay = None;
+        let mut world =
+            SceneWorld::new(&file, &mut ShapeLibrary::new(0.001), &mut ShapeCache::new())
+                .map_err(|e| e.to_string())?;
+        if let Some(o) = &old {
+            world.keep_progress_from(o);
+        }
+        if let Some(p) = &point {
+            world.arrive(p);
+        }
+        world.update_at(0.0);
+        out.levels.push(level.clone());
+        let mut bot = Bot::new(seed.wrapping_add(k as u64)).on_journey(None);
+        let mut replan = 0u32;
+        let mut travel = None;
+        for i in 1..=(seconds / step) as u64 {
+            // Выход — заново раз в секунду: находки уровня меняют путь.
+            if replan == 0 {
+                let progress = world.progress();
+                let hero = look(&mut world).map_or([0.0; 2], |v| v.hero);
+                let have = |key: &str| reyvec_script::lock_progress(&progress).number(key);
+                bot.exit = planner.next_exit(&level, hero, &have);
+                replan = 60;
+            }
+            replan -= 1;
+            let Some(input) = bot.think(&mut world) else {
+                return Err(format!("в уровне {level} нет героя"));
+            };
+            world.set_input(input);
+            world.set_pointer(Pointer::default());
+            world.update_at(i as f64 * step);
+            out.seconds += step;
+            if let Some(t) = world.travel() {
+                travel = Some(t);
+                break;
+            }
+        }
+        let Some(t) = travel else {
+            return Ok(out);
+        };
+        if t.level.is_empty() {
+            out.finished = true;
+            return Ok(out);
+        }
+        level.clone_from(&t.level);
+        point = Some(t.point.clone());
+        old = Some(world);
+    }
+    Ok(out)
 }
 
 /// Забеги с зёрнами `1..=n` на всех ядрах; итоги по порядку зёрен.
@@ -514,6 +650,24 @@ mod tests {
         };
         let a = play().expect("бот дошёл до выхода за минуту");
         assert_eq!(play(), Some(a), "тот же забег");
+    }
+
+    /// Жн.20: ключ в одном уровне, дверь в другом. Бот в «Двух залах» видит закрытый
+    /// финиш, идёт за ключом в комнату, возвращается и выходит.
+    #[test]
+    fn bot_fetches_a_key_from_another_level() {
+        let project =
+            std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../games/demo"));
+        let j = journey(project, "scenes/vitrina/avto-2.rscene", 1, 30.0, 6).unwrap();
+        assert!(j.finished, "{j:?}");
+        assert_eq!(
+            j.levels,
+            [
+                "scenes/vitrina/avto-2.rscene",
+                "scenes/vitrina/avto-3.rscene",
+                "scenes/vitrina/avto-2.rscene"
+            ]
+        );
     }
 
     /// Жн.20: в платформере бот перепрыгивает уступ на пути к выходу.

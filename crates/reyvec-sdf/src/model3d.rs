@@ -5,7 +5,10 @@
 //! масштабами), нормали вершин (если они есть — грани гладкие, 8.14б) и цвет каждого
 //! материала (`baseColorFactor`), а у материала с текстурой цвета (`baseColorTexture`,
 //! 8.14б2) — сама картинка (PNG или JPEG, в `.glb` или файлом рядом) и точки текстуры
-//! вершин (`TEXCOORD`). Анимация и кости пока не читаются.
+//! вершин (`TEXCOORD`). Скелет (Жн.25): у сетки со `skin` вершины привязаны к костям
+//! (`JOINTS_0`, `WEIGHTS_0`), анимации файла двигают кости ([`Skeleton`]), а
+//! [`pose_part`] ставит треугольники в позу кадра. Без анимации модель стоит в позе
+//! покоя: так её видят тени и всё, что не знает про кости.
 //!
 //! Тень модели бросает «кирпич поля» ([`crate::brick3d`], 8.15). Прежние заменители
 //! ([`convex_proxies`]: на каждый выпуклый связный кусок — пересечение плоскостей его
@@ -15,7 +18,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use glam::{Mat4, Vec2, Vec3};
+use glam::{Mat4, Quat, Vec2, Vec3, Vec4};
 
 use crate::mesh3d::convex_proxy;
 use crate::shape3d::Shape3;
@@ -36,6 +39,8 @@ pub struct ModelPart {
     /// нормалей в файле нет, грани плоские. Если нормали есть только у части сеток этого
     /// материала, у остальных треугольников здесь нормаль их грани.
     pub normals: Vec<[Vec3; 3]>,
+    /// Привязка к костям (Жн.25), если часть сидит на скелете.
+    pub skin: Option<PartSkin>,
     /// Точки текстуры вершин тех же треугольников (только у части с текстурой; если у
     /// сетки их нет — нули).
     pub uvs: Vec<[Vec2; 3]>,
@@ -47,6 +52,207 @@ pub struct Model {
     pub parts: Vec<ModelPart>,
     /// Текстуры цвета (на них ссылаются части по номеру).
     pub textures: Vec<Arc<ModelTexture>>,
+    /// Скелет и анимации (Жн.25), если в файле есть сетка со `skin`.
+    pub skeleton: Option<Arc<Skeleton>>,
+}
+
+/// Кости одной вершины: до четырёх номеров костей скелета и их веса (сумма 1). Номер
+/// [`NO_BONE`] — вершина ни к чему не привязана, стоит, как в [`ModelPart::triangles`].
+pub type Influence = ([u16; 4], [f32; 4]);
+
+/// Номер кости «нет кости» у треугольников без скелета в части со скелетом.
+pub const NO_BONE: u16 = u16::MAX;
+
+/// Привязка части к скелету (Жн.25): вершины в позе привязки (как в файле) и кости
+/// каждой вершины, по треугольникам, как [`ModelPart::triangles`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct PartSkin {
+    pub bind: Vec<[Vec3; 3]>,
+    /// Нормали в позе привязки; пусто — у части нет нормалей.
+    pub bind_normals: Vec<[Vec3; 3]>,
+    pub influence: Vec<[Influence; 3]>,
+}
+
+/// Скелет модели (Жн.25): узлы файла в покое, кости (узел и обратная матрица привязки)
+/// и анимации.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Skeleton {
+    nodes: Vec<RestNode>,
+    joints: Vec<(usize, Mat4)>,
+    /// Размер и поворот модели (масштаб сцены, `up: z`): после костей.
+    root: Mat4,
+    pub clips: Vec<Clip>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct RestNode {
+    parent: Option<usize>,
+    t: Vec3,
+    r: Quat,
+    s: Vec3,
+}
+
+/// Анимация файла: имя, длина (с) и дорожки узлов.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Clip {
+    pub name: String,
+    pub length: f32,
+    tracks: Vec<Track>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum TrackPath {
+    Move,
+    Turn,
+    Size,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Track {
+    node: usize,
+    path: TrackPath,
+    times: Vec<f32>,
+    values: Vec<Vec4>,
+    step: bool,
+}
+
+impl Track {
+    /// Значение дорожки в момент `t` (секунды от начала, внутри анимации).
+    fn at(&self, t: f32) -> Vec4 {
+        let n = self.times.len().min(self.values.len());
+        if n == 0 {
+            return Vec4::ZERO;
+        }
+        let k = self.times[..n].partition_point(|x| *x <= t);
+        if k == 0 {
+            return self.values[0];
+        }
+        if k >= n {
+            return self.values[n - 1];
+        }
+        let (a, b) = (self.values[k - 1], self.values[k]);
+        if self.step {
+            return a;
+        }
+        let span = self.times[k] - self.times[k - 1];
+        let f = if span > 0.0 {
+            (t - self.times[k - 1]) / span
+        } else {
+            0.0
+        };
+        match self.path {
+            TrackPath::Turn => {
+                let q = Quat::from_vec4(a).slerp(Quat::from_vec4(b), f);
+                Vec4::from(q)
+            }
+            _ => a.lerp(b, f),
+        }
+    }
+}
+
+impl Skeleton {
+    /// Номер анимации по имени.
+    pub fn clip(&self, name: &str) -> Option<usize> {
+        self.clips.iter().position(|c| c.name == name)
+    }
+
+    /// Матрицы костей в момент `time` анимации `clip` (по кругу; `None` — поза покоя):
+    /// вершина привязки, умноженная на матрицу своей кости, встаёт в позу в
+    /// координатах модели.
+    pub fn matrices(&self, clip: Option<usize>, time: f32) -> Vec<Mat4> {
+        let mut local: Vec<(Vec3, Quat, Vec3)> =
+            self.nodes.iter().map(|n| (n.t, n.r, n.s)).collect();
+        if let Some(c) = clip.and_then(|c| self.clips.get(c)) {
+            let t = if c.length > 0.0 {
+                time.rem_euclid(c.length)
+            } else {
+                0.0
+            };
+            for track in &c.tracks {
+                let Some(l) = local.get_mut(track.node) else {
+                    continue;
+                };
+                let v = track.at(t);
+                match track.path {
+                    TrackPath::Move => l.0 = v.truncate(),
+                    TrackPath::Turn => l.1 = Quat::from_vec4(v).normalize(),
+                    TrackPath::Size => l.2 = v.truncate(),
+                }
+            }
+        }
+        let mut global: Vec<Option<Mat4>> = vec![None; self.nodes.len()];
+        fn get(
+            i: usize,
+            nodes: &[RestNode],
+            local: &[(Vec3, Quat, Vec3)],
+            global: &mut [Option<Mat4>],
+        ) -> Mat4 {
+            if let Some(m) = global[i] {
+                return m;
+            }
+            let (t, r, s) = local[i];
+            let own = Mat4::from_scale_rotation_translation(s, r, t);
+            let m = match nodes[i].parent {
+                Some(p) => get(p, nodes, local, global) * own,
+                None => own,
+            };
+            global[i] = Some(m);
+            m
+        }
+        self.joints
+            .iter()
+            .map(|(node, inverse)| {
+                self.root * get(*node, &self.nodes, &local, &mut global) * *inverse
+            })
+            .collect()
+    }
+}
+
+/// Треугольники и нормали части `part` в позе с матрицами костей `matrices`
+/// ([`Skeleton::matrices`]). Часть без скелета — как есть.
+pub fn pose_part(part: &ModelPart, matrices: &[Mat4]) -> (Vec<[Vec3; 3]>, Vec<[Vec3; 3]>) {
+    let Some(skin) = &part.skin else {
+        return (part.triangles.clone(), part.normals.clone());
+    };
+    let blend = |inf: &Influence| -> Option<Mat4> {
+        if inf.0[0] == NO_BONE {
+            return None;
+        }
+        let mut m = Mat4::ZERO;
+        for k in 0..4 {
+            if inf.1[k] > 0.0
+                && let Some(j) = matrices.get(inf.0[k] as usize)
+            {
+                m += *j * inf.1[k];
+            }
+        }
+        Some(m)
+    };
+    let mut tris = Vec::with_capacity(skin.bind.len());
+    let mut normals = Vec::with_capacity(part.normals.len());
+    for (k, t) in skin.bind.iter().enumerate() {
+        let inf = &skin.influence[k];
+        let mats = [blend(&inf[0]), blend(&inf[1]), blend(&inf[2])];
+        let mut out = part.triangles[k];
+        for v in 0..3 {
+            if let Some(m) = mats[v] {
+                out[v] = m.transform_point3(t[v]);
+            }
+        }
+        tris.push(out);
+        if let Some(rest) = part.normals.get(k) {
+            let mut nn = *rest;
+            if let Some(n) = skin.bind_normals.get(k) {
+                for v in 0..3 {
+                    if let Some(m) = mats[v] {
+                        nn[v] = m.transform_vector3(n[v]).normalize_or_zero();
+                    }
+                }
+            }
+            normals.push(nn);
+        }
+    }
+    (tris, normals)
 }
 
 /// Текстура цвета (8.14б2): точки RGBA по 4 байта, цвет в sRGB, как в файле. Уровни
@@ -141,6 +347,12 @@ pub fn from_bytes_turned(
         .default_scene()
         .or_else(|| gltf.document.scenes().next())
         .ok_or("в файле нет сцены")?;
+    // Скелет: первый `skin` файла (сетки с другим скелетом стоят в позе покоя).
+    let skeleton = read_skeleton(&gltf.document, &buffers, root);
+    let rest = skeleton
+        .as_ref()
+        .map(|s| s.matrices(None, 0.0))
+        .unwrap_or_default();
     // Части по номеру материала (None — материал по умолчанию), в порядке появления.
     let mut parts: Vec<(Option<usize>, ModelPart)> = Vec::new();
     let mut stack: Vec<(gltf::Node, Mat4)> = scene.nodes().map(|n| (n, root)).collect();
@@ -156,12 +368,53 @@ pub fn from_bytes_turned(
             let Some(positions) = reader.read_positions() else {
                 continue;
             };
-            let points: Vec<Vec3> = positions
-                .map(|p| world.transform_point3(Vec3::from(p)))
-                .collect();
+            let raw: Vec<Vec3> = positions.map(Vec3::from).collect();
+            // Сетка на скелете (Жн.25): вершины в позе покоя — через кости, а в
+            // привязке они остаются как в файле (узел сетки со скелетом не двигает).
+            let skinned = node.skin().is_some() && skeleton.is_some();
+            let influence: Option<Vec<Influence>> = if skinned {
+                let joints: Vec<[u16; 4]> = reader
+                    .read_joints(0)
+                    .map(|j| j.into_u16().collect())
+                    .unwrap_or_default();
+                let weights: Vec<[f32; 4]> = reader
+                    .read_weights(0)
+                    .map(|w| w.into_f32().collect())
+                    .unwrap_or_default();
+                Some(
+                    (0..raw.len())
+                        .map(|i| {
+                            let j = joints.get(i).copied().unwrap_or([0; 4]);
+                            let mut w = weights.get(i).copied().unwrap_or([1.0, 0.0, 0.0, 0.0]);
+                            let sum: f32 = w.iter().sum();
+                            if sum > 0.0 {
+                                w = w.map(|x| x / sum);
+                            }
+                            (j, w)
+                        })
+                        .collect(),
+                )
+            } else {
+                None
+            };
+            let pose = |p: Vec3, inf: &Influence| -> Vec3 {
+                let mut out = Vec3::ZERO;
+                for k in 0..4 {
+                    if let Some(m) = rest.get(inf.0[k] as usize) {
+                        out += m.transform_point3(p) * inf.1[k];
+                    }
+                }
+                out
+            };
+            let points: Vec<Vec3> = match &influence {
+                Some(inf) => raw.iter().zip(inf).map(|(p, i)| pose(*p, i)).collect(),
+                None => raw.iter().map(|p| world.transform_point3(*p)).collect(),
+            };
             // Нормали поворачиваются обратной транспонированной матрицей: так они остаются
             // перпендикулярны граням и при неравном масштабе по осям.
             let normal_matrix = world.inverse().transpose();
+            let raw_normals: Option<Vec<Vec3>> =
+                reader.read_normals().map(|n| n.map(Vec3::from).collect());
             let normals: Option<Vec<Vec3>> = reader.read_normals().map(|n| {
                 n.map(|n| {
                     normal_matrix
@@ -209,6 +462,7 @@ pub fn from_bytes_turned(
                             texture,
                             triangles: Vec::new(),
                             normals: Vec::new(),
+                            skin: None,
                             uvs: Vec::new(),
                         },
                     ));
@@ -259,6 +513,37 @@ pub fn from_bytes_turned(
                     None if !part.normals.is_empty() => part.normals.push([face_normal(&t); 3]),
                     None => {}
                 }
+                // Привязка к костям: у части со скелетом — у каждого треугольника.
+                if influence.is_some() || part.skin.is_some() {
+                    let done = part.triangles.len();
+                    let skin = part.skin.get_or_insert_with(|| PartSkin {
+                        bind: part.triangles.clone(),
+                        bind_normals: Vec::new(),
+                        influence: vec![[([NO_BONE; 4], [0.0; 4]); 3]; done],
+                    });
+                    match &influence {
+                        Some(inf) => {
+                            skin.bind.push(i.map(|i| raw[i as usize]));
+                            skin.influence.push(i.map(|i| inf[i as usize]));
+                        }
+                        None => {
+                            skin.bind.push(t);
+                            skin.influence.push([([NO_BONE; 4], [0.0; 4]); 3]);
+                        }
+                    }
+                    if let Some(rn) = &raw_normals {
+                        if skin.bind_normals.len() < done {
+                            let fill = part.normals[skin.bind_normals.len()..done].to_vec();
+                            skin.bind_normals.extend(fill);
+                        }
+                        let get = |i: u32| rn.get(i as usize).copied().unwrap_or(Vec3::Y);
+                        skin.bind_normals.push(if influence.is_some() {
+                            [get(i[0]), get(i[1]), get(i[2])]
+                        } else {
+                            part.normals.last().copied().unwrap_or([Vec3::Y; 3])
+                        });
+                    }
+                }
                 if part.texture.is_some() {
                     let get = |i: u32| {
                         uvs.as_ref()
@@ -278,6 +563,93 @@ pub fn from_bytes_turned(
     Ok(Model {
         parts: parts.into_iter().map(|(_, p)| p).collect(),
         textures,
+        skeleton: skeleton.map(Arc::new),
+    })
+}
+
+/// Скелет первого `skin` файла и все анимации (Жн.25). `root` — размер и поворот
+/// модели. Нет `skin` — `None`.
+fn read_skeleton(doc: &gltf::Document, buffers: &[Vec<u8>], root: Mat4) -> Option<Skeleton> {
+    let skin = doc.skins().next()?;
+    let mut nodes: Vec<RestNode> = doc
+        .nodes()
+        .map(|n| {
+            let (t, r, s) = n.transform().decomposed();
+            RestNode {
+                parent: None,
+                t: Vec3::from(t),
+                r: Quat::from_array(r),
+                s: Vec3::from(s),
+            }
+        })
+        .collect();
+    for n in doc.nodes() {
+        for c in n.children() {
+            nodes[c.index()].parent = Some(n.index());
+        }
+    }
+    let reader = skin.reader(|b| buffers.get(b.index()).map(Vec::as_slice));
+    let inverse: Vec<Mat4> = reader
+        .read_inverse_bind_matrices()
+        .map(|m| m.map(|m| Mat4::from_cols_array_2d(&m)).collect())
+        .unwrap_or_default();
+    let joints = skin
+        .joints()
+        .enumerate()
+        .map(|(k, j)| (j.index(), inverse.get(k).copied().unwrap_or(Mat4::IDENTITY)))
+        .collect();
+    let mut clips = Vec::new();
+    for (k, a) in doc.animations().enumerate() {
+        let mut tracks = Vec::new();
+        let mut length = 0.0f32;
+        for ch in a.channels() {
+            let r = ch.reader(|b| buffers.get(b.index()).map(Vec::as_slice));
+            let Some(times) = r.read_inputs() else {
+                continue;
+            };
+            let times: Vec<f32> = times.collect();
+            let cubic = ch.sampler().interpolation() == gltf::animation::Interpolation::CubicSpline;
+            let (path, mut values): (TrackPath, Vec<Vec4>) = match r.read_outputs() {
+                Some(gltf::animation::util::ReadOutputs::Translations(v)) => (
+                    TrackPath::Move,
+                    v.map(|v| Vec3::from(v).extend(0.0)).collect(),
+                ),
+                Some(gltf::animation::util::ReadOutputs::Scales(v)) => (
+                    TrackPath::Size,
+                    v.map(|v| Vec3::from(v).extend(0.0)).collect(),
+                ),
+                Some(gltf::animation::util::ReadOutputs::Rotations(v)) => {
+                    (TrackPath::Turn, v.into_f32().map(Vec4::from).collect())
+                }
+                _ => continue,
+            };
+            // Кубические дорожки: у каждого ключа касательные до и после — берём само
+            // значение (середину тройки), между ключами — прямая.
+            if cubic {
+                values = values.chunks_exact(3).map(|c| c[1]).collect();
+            }
+            length = length.max(times.last().copied().unwrap_or(0.0));
+            tracks.push(Track {
+                node: ch.target().node().index(),
+                path,
+                times,
+                values,
+                step: ch.sampler().interpolation() == gltf::animation::Interpolation::Step,
+            });
+        }
+        clips.push(Clip {
+            name: a
+                .name()
+                .map_or_else(|| format!("анимация {}", k + 1), str::to_owned),
+            length,
+            tracks,
+        });
+    }
+    Some(Skeleton {
+        nodes,
+        joints,
+        root,
+        clips,
     })
 }
 
@@ -507,6 +879,51 @@ mod tests {
         assert_eq!(count("труба"), 48);
         let body = m.parts.iter().find(|p| p.material == "корпус").unwrap();
         assert!((body.color[0] - 0.80).abs() < 1e-6);
+    }
+
+    /// Жн.25: «Страж» демо — коробки на скелете. В покое нога стоит как в файле, в
+    /// середине шага (`Walk`, четверть круга) левая нога качнулась вперёд, правая назад,
+    /// а в `Wave` правая рука поднята выше головы.
+    #[test]
+    fn skinned_model_poses_its_bones() {
+        let path = Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../games/demo/modeli/strazh.glb"
+        ));
+        let m = load(path, 1.0).unwrap();
+        let sk = m.skeleton.as_ref().expect("скелет");
+        let names: Vec<&str> = sk.clips.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["Idle", "Walk", "Wave", "Jump", "Climb", "Strike"]);
+        assert!((sk.clips[1].length - 1.0).abs() < 1e-5);
+        let lowest = |tris: &[[Vec3; 3]], x: std::ops::Range<f32>| {
+            tris.iter()
+                .flatten()
+                .filter(|v| x.contains(&v.x))
+                .min_by(|a, b| a.y.total_cmp(&b.y))
+                .copied()
+                .unwrap()
+        };
+        let legs = m.parts.iter().find(|p| p.material == "shtany").unwrap();
+        // Покой: низ левой ноги на земле, прямо под бедром.
+        let rest = lowest(&legs.triangles, 0.0..0.3);
+        assert!(rest.y.abs() < 1e-4 && rest.z.abs() < 0.08, "{rest}");
+        let (posed, normals) = pose_part(legs, &sk.matrices(sk.clip("Walk"), 0.25));
+        assert_eq!(normals.len(), posed.len());
+        let left = lowest(&posed, 0.0..0.3);
+        let right = lowest(&posed, -0.3..0.0);
+        assert!(left.z < -0.2 && right.z > 0.2, "{left} {right}");
+        // Круг: через длину анимации — та же поза.
+        let again = pose_part(legs, &sk.matrices(sk.clip("Walk"), 1.25)).0;
+        assert!((lowest(&again, 0.0..0.3) - left).length() < 1e-4);
+        let coat = m.parts.iter().find(|p| p.material == "odezhda").unwrap();
+        let (waved, _) = pose_part(coat, &sk.matrices(sk.clip("Wave"), 0.0));
+        let top = waved
+            .iter()
+            .flatten()
+            .filter(|v| v.x < -0.25)
+            .map(|v| v.y)
+            .fold(f32::MIN, f32::max);
+        assert!(top > 1.8, "рука поднята: {top}");
     }
 
     #[test]
