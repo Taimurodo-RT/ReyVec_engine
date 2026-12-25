@@ -1439,6 +1439,7 @@ impl App {
                 [p.x, p.y]
             });
             logic.set_aim(aim);
+            logic.set_stick(self.gamepads.aim().filter(|_| playing));
         }
         // Отладочный показ (9.19): поток логики 2D собирает его, только пока включён и
         // открыта сцена из файла.

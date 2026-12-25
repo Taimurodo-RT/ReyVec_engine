@@ -33,6 +33,8 @@ const REPEAT_NEXT: Duration = Duration::from_millis(120);
 
 /// Насколько наклонить стик, чтобы считалось нажатием.
 const STICK: f32 = 0.5;
+/// Правый стик (Жн.14) — прицел, когда наклонён больше этого.
+const AIM_DEAD: f32 = 0.35;
 
 pub(crate) struct Gamepads {
     gilrs: Option<Gilrs>,
@@ -44,6 +46,8 @@ pub(crate) struct Gamepads {
     dpad: [bool; 4],
     /// Зажатая стрелка меню и когда повторить её.
     repeat: Option<(usize, Instant)>,
+    /// Правый стик: x и y (вверх — плюс).
+    right: [f32; 2],
 }
 
 impl Gamepads {
@@ -69,7 +73,13 @@ impl Gamepads {
             stick: [false; 4],
             dpad: [false; 4],
             repeat: None,
+            right: [0.0; 2],
         }
+    }
+
+    /// Куда наклонён правый стик (Жн.14), если наклонён заметно.
+    pub(crate) fn aim(&self) -> Option<[f32; 2]> {
+        aim_of(self.right)
     }
 
     pub(crate) fn name(&self) -> Option<&str> {
@@ -115,6 +125,8 @@ impl Gamepads {
                         self.dpad[i] = false;
                     }
                 }
+                EventType::AxisChanged(Axis::RightStickX, v, _) => self.right[0] = v,
+                EventType::AxisChanged(Axis::RightStickY, v, _) => self.right[1] = v,
                 EventType::AxisChanged(axis, v, _) => {
                     let (neg, pos, a_neg, a_pos) = match axis {
                         Axis::LeftStickX => (0, 1, Action::Left, Action::Right),
@@ -145,6 +157,7 @@ impl Gamepads {
                     }
                     self.stick = [false; 4];
                     self.dpad = [false; 4];
+                    self.right = [0.0; 2];
                 }
                 _ => {}
             }
@@ -152,6 +165,11 @@ impl Gamepads {
         let after = held(&self.stick, &self.dpad);
         self.repeat = repeat(before, after, self.repeat, now, menu);
     }
+}
+
+/// Прицел правым стиком: направление, если стик наклонён дальше мёртвой зоны.
+fn aim_of(right: [f32; 2]) -> Option<[f32; 2]> {
+    (right[0].hypot(right[1]) > AIM_DEAD).then_some(right)
 }
 
 /// Стрелки меню: только что наклонённая — сразу, зажатая — повтором.
@@ -209,6 +227,12 @@ fn button_action(b: Button) -> Option<Action> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn right_stick_aims_past_the_dead_zone() {
+        assert_eq!(aim_of([0.1, 0.2]), None);
+        assert_eq!(aim_of([0.0, -0.9]), Some([0.0, -0.9]));
+    }
 
     #[test]
     fn buttons_map_to_actions() {
