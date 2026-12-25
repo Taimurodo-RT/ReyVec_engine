@@ -62,6 +62,15 @@ overlay Hud {
                 Text("\(game.hero.keys)").class(counter)
             }
         }
+        // Найденные умения (Жн.3): значок на каждое, пока их нет — ряда нет.
+        if game.abilities.count > 0 {
+            Row(spacing: 6, align: center) {
+                if game.abilities.dash { Icon("zap").class(skill_icon) }
+                if game.abilities.double_jump { Icon("chevrons-up").class(skill_icon) }
+                if game.abilities.wall_jump { Icon("brick-wall").class(skill_icon) }
+                if game.abilities.ledge { Icon("hand-grab").class(skill_icon) }
+            }
+        }
     }
     .class(hud)
     .anchor(top_left, margin: 20)
