@@ -5337,9 +5337,16 @@ fn puzzle_counts_moves_and_undoes_them() {
     ));
     let text = std::fs::read_to_string(dir.join("masterskaya-1.rscene")).unwrap();
     let file = SceneFile::parse_in(&text, Some(dir)).unwrap();
-    assert_eq!(file.puzzle.as_ref().unwrap().stars(12), 3);
-    assert_eq!(file.puzzle.as_ref().unwrap().stars(18), 2);
-    assert_eq!(file.puzzle.as_ref().unwrap().stars(19), 1);
+    let p = file.puzzle.as_ref().unwrap();
+    assert_eq!(p.stars(12, 0.0), 3);
+    assert_eq!(p.stars(18, 0.0), 2);
+    assert_eq!(p.stars(19, 0.0), 1);
+    // Время (45 с на три звезды): медленное решение теряет звёзды и при малых ходах.
+    assert_eq!(p.time, 45.0);
+    assert_eq!(p.stars(12, 45.0), 3);
+    assert_eq!(p.stars(12, 60.0), 2);
+    assert_eq!(p.stars(12, 70.0), 1);
+    assert_eq!(p.stars(18, 10.0), 2, "меньшее из двух");
     let mut w = SceneWorld::new(&file, &mut library(), &mut ShapeCache::new()).unwrap();
     let at = |w: &mut SceneWorld| {
         let e = w.find("ящик 1").unwrap();

@@ -347,6 +347,9 @@ pub(crate) struct PuzzleView {
     pub moves: u32,
     pub par: u32,
     pub stars: u32,
+    /// Секунд на три звезды (0 — время не считается) и сколько уже идёт.
+    pub time: u32,
+    pub seconds: u32,
 }
 
 /// Комната на карте (Жн.8), в точках экрана от середины окна карты (y вниз): `x`, `y` —
@@ -2731,6 +2734,8 @@ impl RuiDemo {
             s.set_number("game.puzzle.moves", f64::from(p.moves));
             s.set_number("game.puzzle.par", f64::from(p.par));
             s.set_number("game.puzzle.stars", f64::from(p.stars));
+            s.set_number("game.puzzle.time", f64::from(p.time));
+            s.set_number("game.puzzle.seconds", f64::from(p.seconds));
         }
         if let Some(s) = self.pause.host.as_mut().map(ScreenHost::ui_mut) {
             show_things(s, &self.level.items);
