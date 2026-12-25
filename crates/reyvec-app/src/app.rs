@@ -213,6 +213,7 @@ pub fn run_with(
         dragging: false,
         grabbing: false,
         debug_on: false,
+        hand_cursor: false,
         save_reply: None,
         replay_reply: None,
         own_actions: std::sync::Arc::default(),
@@ -377,6 +378,8 @@ struct App {
     grabbing: bool,
     /// Отладочный показ физики и логики (9.19, F6, «физика» в консоли).
     debug_on: bool,
+    /// Курсор окна — рука (Жн.14): мышь над «Местом» у героя по щелчку.
+    hand_cursor: bool,
     /// Ждём ответа потока логики на F5 или F9 (9.12).
     save_reply: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
     /// Ответ потока логики на «запись» в консоли (Дт.2).
@@ -1742,6 +1745,16 @@ impl App {
             Vec::new()
         };
         self.rui_demo.set_spots(spots);
+        // Рука над «Местом» (Жн.14): курсор окна меняется, только когда надо.
+        let hand = in_game && renderer.cursor_on_spot();
+        if hand != self.hand_cursor {
+            self.hand_cursor = hand;
+            window.set_cursor(if hand {
+                winit::window::CursorIcon::Pointer
+            } else {
+                winit::window::CursorIcon::Default
+            });
+        }
         // Точка над говорящим (МС.4): пузырь реплики идёт за его предметом.
         let speaker = self
             .game_ui
