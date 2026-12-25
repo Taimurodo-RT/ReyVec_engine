@@ -5133,6 +5133,11 @@ fn showcase_click_hero_walks_around_the_table_and_opens_the_chest() {
         w.snapshot().hint.as_deref(),
         Some("Старый сундук, крышка в пыли")
     );
+    // Курсор над местом (Жн.14) — окно покажет руку; мимо — нет.
+    assert!(w.snapshot().cursor_on_spot);
+    w.set_input(InputFrame::new(&[], &[]).with_aim([c.x + 1.5, c.y], &[]));
+    t = steps(&mut w, t, 1);
+    assert!(!w.snapshot().cursor_on_spot);
     let p = w.player_body().unwrap().pos;
     assert!(
         (p[0] - start[0]).abs() < 1e-3,

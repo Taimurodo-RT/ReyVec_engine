@@ -669,6 +669,11 @@ impl WindowRenderer {
         self.demo.as_ref().map_or(&[], Demo::file_spots)
     }
 
+    /// Курсор над «Местом» у героя по щелчку (Жн.14): показать руку.
+    pub fn cursor_on_spot(&self) -> bool {
+        self.demo.as_ref().is_some_and(Demo::cursor_on_spot)
+    }
+
     /// Скрипты сцены из файла (6.9).
     pub fn script_info(&self) -> Option<reyvec_frame::ScriptInfo> {
         self.demo.as_ref().and_then(Demo::script_info)

@@ -284,6 +284,18 @@ pub(super) fn collect(
                 }
             })
             .collect(),
+        // Герой по щелчку (Жн.14): курсор над готовым «Местом» — окно покажет руку.
+        cursor_on_spot: players
+            .iter()
+            .any(|p| p.controlled && p.view == crate::HeroView::Click)
+            && input.0.aim().is_some_and(|at| {
+                hints.iter().any(|(_, area, g, spot)| {
+                    let b = super::props::area_in(g, area.0, area.1);
+                    spot.is_some_and(|s| s.ready())
+                        && (b.min[0]..=b.max[0]).contains(&at[0])
+                        && (b.min[1]..=b.max[1]).contains(&at[1])
+                })
+            }),
         // Герой по щелчку (Жн.5): пока зажат Пробел, над всеми «Местами» — подписи.
         spots: players
             .iter()

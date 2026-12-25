@@ -297,6 +297,11 @@ impl Demo {
         &self.scene.spots
     }
 
+    /// Курсор над «Местом» (Жн.14).
+    pub fn cursor_on_spot(&self) -> bool {
+        self.scene.cursor_on_spot
+    }
+
     /// Снимок сцены из файла, который рисуется сейчас.
     pub fn file_player(&self) -> Option<reyvec_frame::PlayerView> {
         self.scene.player
