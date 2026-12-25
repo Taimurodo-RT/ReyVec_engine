@@ -335,6 +335,8 @@ pub(crate) struct LevelData {
     pub hint: Option<String>,
     /// Вещи игрока (Жн.6, `game.items.*`): предметы таблицы `predmety`, которые у него есть.
     pub items: Vec<Thing>,
+    /// Найденные умения героя (Жн.3, `game.abilities.*`): имена из `ABILITIES`.
+    pub abilities: Vec<&'static str>,
     /// Карта мира (Жн.8).
     pub map: MapView,
     /// Уровень-задачка (Жн.11): ходы, за сколько — три звезды, звёзды сейчас.
@@ -472,6 +474,15 @@ fn show_things(s: &mut UiScreen, items: &[Thing]) {
     let hand = items.iter().find(|t| t.held);
     s.set_flag("game.hand.shown", hand.is_some());
     s.set_text("game.hand.name", hand.map_or("", |t| t.name.as_str()));
+}
+
+/// Умения в экраны (Жн.3): `game.abilities.<имя>` — найдено ли (`dash`, `double_jump`,
+/// `wall_jump`, `ledge`), `game.abilities.count` — сколько найдено.
+fn show_abilities(s: &mut UiScreen, found: &[&str]) {
+    for (name, _) in reyvec_script::progress::ABILITIES {
+        s.set_flag(&format!("game.abilities.{name}"), found.contains(name));
+    }
+    s.set_number("game.abilities.count", found.len() as f64);
 }
 
 /// Итог игры (Дм.8х): монеты [взято, всего] и время пройденных уровней. В сохранение
@@ -2732,6 +2743,7 @@ impl RuiDemo {
             s.set_flag("game.travel", self.curtain);
             show_plates(s, &self.plates);
             show_things(s, &self.level.items);
+            show_abilities(s, &self.level.abilities);
             show_map(s, &self.level.map);
             let p = self.level.puzzle.unwrap_or_default();
             s.set_flag("game.puzzle.shown", self.level.puzzle.is_some());
@@ -2743,6 +2755,7 @@ impl RuiDemo {
         }
         if let Some(s) = self.pause.host.as_mut().map(ScreenHost::ui_mut) {
             show_things(s, &self.level.items);
+            show_abilities(s, &self.level.abilities);
             show_map(s, &self.level.map);
         }
         let story_on = match self.talk.take() {

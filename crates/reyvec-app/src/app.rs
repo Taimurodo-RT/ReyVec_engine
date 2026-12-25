@@ -1787,6 +1787,11 @@ impl App {
                     .filter(|_| in_game)
                     .map(|h| self.game_ui.controls().with_keys(h))
             },
+            abilities: if in_game {
+                found_abilities(&self.game)
+            } else {
+                Vec::new()
+            },
             items: if in_game {
                 things(&self.game, &mut self.items, &self.config)
             } else {
@@ -4104,6 +4109,19 @@ fn things(
                 held: hand == i.id,
             })
         })
+        .collect()
+}
+
+/// Найденные умения героя (Жн.3): `ability.<имя>` — да в памяти игры.
+fn found_abilities(game: &crate::GameHost) -> Vec<&'static str> {
+    let Some(logic) = game.logic() else {
+        return Vec::new();
+    };
+    let memory = reyvec_script::lock_progress(logic.progress());
+    reyvec_script::progress::ABILITIES
+        .iter()
+        .map(|(n, _)| *n)
+        .filter(|n| reyvec_scene::abilities::unlocked(&memory, n))
         .collect()
 }
 
