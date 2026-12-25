@@ -246,6 +246,16 @@ impl Game3d {
         self.logic.as_ref()?.hero_health()
     }
 
+    /// «Место» рядом с героем (Жн.5 в 3D): что там сделать.
+    pub fn near_spot(&self) -> Option<String> {
+        self.logic.as_ref()?.near_spot()
+    }
+
+    /// E у «Места» рядом с героем: имя предмета и надпись.
+    pub fn use_spot(&self) -> Option<(String, String)> {
+        self.logic.as_ref()?.use_spot()
+    }
+
     /// Удар героя (Жн.16 в 3D): сколько врагов задело.
     pub fn strike(&self) -> usize {
         self.logic.as_ref().map_or(0, SpaceLogic::strike)

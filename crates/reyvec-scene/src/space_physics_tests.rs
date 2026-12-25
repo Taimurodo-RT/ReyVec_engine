@@ -1483,3 +1483,26 @@ fn enemy_hurts_the_hero_and_the_hero_starts_again() {
     );
     assert_eq!(p.hero_health(), Some((2, 2)), "снова полное");
 }
+
+/// Жн.5 в 3D: «Место» видно рядом с героем; E даёт сигнал `Used` и надпись, `once` —
+/// только раз.
+#[test]
+fn hero_uses_a_spot_nearby_once() {
+    let s = scene(
+        r#"(name: "сундук", material: "м", at: (0.0, 0.3, 1.0), shape: Box(size: (0.6, 0.6, 0.6)), spot: (say: "открыть сундук", look: "Внутри ключ", once: true)),
+        (name: "камень", material: "м", at: (6.0, 0.3, 0.0), shape: Box(size: (0.6, 0.6, 0.6)), spot: ())"#,
+    );
+    let mut p = SpacePhysics::build(&s).unwrap();
+    assert_eq!(p.near_spot(), None, "героя нет");
+    p.start_walk([0.0, EYE_HEIGHT, 0.0]);
+    p.advance(1.0 / 60.0);
+    assert_eq!(p.near_spot().as_deref(), Some("открыть сундук"));
+    assert_eq!(p.use_spot(), Some(("сундук".into(), "Внутри ключ".into())));
+    assert!(
+        p.take_events()
+            .iter()
+            .any(|e| e.name == "сундук" && e.signal == reyvec_frame::Signal::Used)
+    );
+    assert_eq!(p.near_spot(), None, "один раз");
+    assert_eq!(p.use_spot(), None);
+}

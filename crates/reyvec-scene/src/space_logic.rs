@@ -38,6 +38,7 @@ enum Command {
     Blast([f32; 3], f32, f32, Sender<usize>),
     Press([f32; 3], [f32; 3], Sender<Option<String>>),
     Strike(Sender<usize>),
+    UseSpot(Sender<Option<(String, String)>>),
     StartWalk([f32; 3], Sender<()>),
     StopWalk(Sender<()>),
     /// Правка земли от рисования (10.17); ответа не ждёт.
@@ -83,6 +84,8 @@ struct Shared {
     boom: Mutex<Option<f32>>,
     /// Здоровье героя (Жн.16 в 3D) после последнего шага: сейчас и полное.
     hero_health: Mutex<Option<(u32, u32)>>,
+    /// «Место» рядом с героем (Жн.5 в 3D): что там сделать.
+    near_spot: Mutex<Option<String>>,
     steps: AtomicU64,
     /// Последние часы, которые поток уже взял в расчёт (биты `f64`; `NaN` — ещё ни одних).
     seen: AtomicU64,
@@ -113,6 +116,7 @@ impl SpaceLogic {
             boom_ask: Mutex::new(None),
             boom: Mutex::new(None),
             hero_health: Mutex::new(None),
+            near_spot: Mutex::new(None),
             steps: AtomicU64::new(0),
             seen: AtomicU64::new(f64::NAN.to_bits()),
         });
@@ -244,6 +248,16 @@ impl SpaceLogic {
     /// не шагал.
     pub fn hero_health(&self) -> Option<(u32, u32)> {
         *lock(&self.shared.hero_health)
+    }
+
+    /// «Место» рядом с героем (Жн.5 в 3D): что там сделать; `None` — рядом нет.
+    pub fn near_spot(&self) -> Option<String> {
+        lock(&self.shared.near_spot).clone()
+    }
+
+    /// E у «Места» рядом с героем: имя предмета и надпись.
+    pub fn use_spot(&self) -> Option<(String, String)> {
+        self.call(Command::UseSpot).flatten()
     }
 
     /// Удар героя (Жн.16 в 3D): сколько врагов задело.
@@ -396,6 +410,12 @@ fn run(mut physics: SpacePhysics, commands: &Receiver<Command>, shared: &Shared)
                         let _ = tx.send(name);
                     }));
                 }
+                Command::UseSpot(tx) => {
+                    let used = physics.use_spot();
+                    replies.push(Box::new(move || {
+                        let _ = tx.send(used);
+                    }));
+                }
                 Command::Strike(tx) => {
                     let hit = physics.strike();
                     replies.push(Box::new(move || {
@@ -452,6 +472,7 @@ fn run(mut physics: SpacePhysics, commands: &Receiver<Command>, shared: &Shared)
                     *lock(&shared.boom) = Some(physics.boom(from, dir, max));
                 }
                 *lock(&shared.hero_health) = physics.hero_health();
+                *lock(&shared.near_spot) = physics.near_spot();
                 let snap = snapshot(&physics, now);
                 {
                     let mut snaps = lock(&shared.snaps);

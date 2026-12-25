@@ -1777,7 +1777,10 @@ impl App {
             time: self.level_time,
             total,
             hint: if hero_3d {
-                Some(crate::fly::HERO_HINT.to_owned())
+                Some(match self.game.space.near_spot() {
+                    Some(say) => format!("E — {say}"),
+                    None => crate::fly::HERO_HINT.to_owned(),
+                })
             } else {
                 renderer
                     .file_hint()
@@ -2094,12 +2097,8 @@ impl App {
                         .as_ref()
                         .is_some_and(|r| self.game.space_walker_eye(r).is_some())
                 {
-                    if down
-                        && !*repeat
-                        && let Some(r) = self.renderer.as_mut()
-                        && let Some(name) = self.game.space_press(r)
-                    {
-                        self.game_ui.toast(&format!("Нажата «{name}»"), false);
+                    if down && !*repeat {
+                        self.space_use();
                     }
                     return true;
                 }
@@ -2639,6 +2638,21 @@ enum Open<'a> {
     Game(Box<reyvec_scene::GameSave>),
 }
 
+impl App {
+    /// E в сцене «3D»: у героя сначала «Место» рядом (Жн.5 в 3D), потом кнопка под
+    /// взглядом (9.17б). Что вышло — надписью.
+    fn space_use(&mut self) {
+        if let Some((name, look)) = self.game.space.use_spot() {
+            let text = if look.is_empty() { name } else { look };
+            self.game_ui.toast(&text, false);
+        } else if let Some(r) = self.renderer.as_mut()
+            && let Some(name) = self.game.space_press(r)
+        {
+            self.game_ui.toast(&format!("Нажата «{name}»"), false);
+        }
+    }
+}
+
 /// Название уровня для игрока (Дм.5): `title` файла сцены, без него — имя файла.
 fn level_title(path: &std::path::Path, text: &str) -> String {
     reyvec_scene::SceneFile::parse(text)
@@ -2997,6 +3011,12 @@ impl App {
                     if code == crate::fly::STRIKE_KEY && self.game.space.hero().is_some() {
                         if down {
                             self.game.space.strike();
+                        }
+                        continue;
+                    }
+                    if code == crate::fly::USE_KEY && self.game.space.hero().is_some() {
+                        if down {
+                            self.space_use();
                         }
                         continue;
                     }

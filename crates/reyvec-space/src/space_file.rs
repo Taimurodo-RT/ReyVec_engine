@@ -125,6 +125,32 @@ pub struct ObjectEntry {
     /// `Flee` — убегает от героя.
     #[serde(default)]
     pub npc: Option<Npc3Entry>,
+    /// «Место» объёма (Жн.5 в 3D): герой рядом — внизу «E — {say}», E — сигнал `Used`
+    /// по имени предмета и надпись `look`. `once` — только один раз.
+    #[serde(default)]
+    pub spot: Option<Spot3Entry>,
+}
+
+/// «Место» объёма (Жн.5 в 3D).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Spot3Entry {
+    pub say: String,
+    pub look: String,
+    pub once: bool,
+    /// Как близко подойти, м.
+    pub reach: f32,
+}
+
+impl Default for Spot3Entry {
+    fn default() -> Self {
+        Self {
+            say: "осмотреть".into(),
+            look: String::new(),
+            once: false,
+            reach: 1.6,
+        }
+    }
 }
 
 /// Что делает враг или NPC объёма (Жн.26), как деталь `steer` листа.

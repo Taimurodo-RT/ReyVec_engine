@@ -83,6 +83,9 @@ pub struct SpacePhysics {
     nav_bounds: Option<([f32; 2], [f32; 2], f32)>,
     /// Удар героя (Жн.16 в 3D): сколько секунд ему ещё идти.
     strike: f32,
+    /// «Места» объёма (Жн.5 в 3D): имя предмета, где стоит, что делать; `None` —
+    /// место с `once` уже использовано.
+    spots: Vec<(String, Vec3, Option<reyvec_space::Spot3Entry>)>,
     /// Здоровье героя: сейчас, полное (0 — неуязвим), где он встаёт снова, и сколько
     /// секунд его не бьют после удара.
     hero_health: (u32, u32),
@@ -386,6 +389,11 @@ impl SpacePhysics {
                 })
                 .collect(),
             npcs: Vec::new(),
+            spots: scene
+                .objects()
+                .iter()
+                .filter_map(|o| Some((o.name.clone(), Vec3::from(o.at), Some(o.spot.clone()?))))
+                .collect(),
             strike: 0.0,
             hero_health: scene.hero.as_ref().map_or((0, 0), |h| (h.health, h.health)),
             hero_home: scene.hero.as_ref().map_or([0.0; 3], |h| h.at),
@@ -1277,6 +1285,43 @@ impl SpacePhysics {
             name: HERO_NAME.into(),
             signal,
         });
+    }
+
+    /// Ближайшее к герою «Место» (Жн.5 в 3D), до которого он дотягивается: номер.
+    fn near_spot_index(&self) -> Option<usize> {
+        let (feet, _) = self.walker.and_then(|id| self.world.walker_feet(id))?;
+        let feet = Vec3::from(feet);
+        self.spots
+            .iter()
+            .enumerate()
+            .filter_map(|(k, (_, at, s))| {
+                let d = (*at - feet).with_y(0.0).length();
+                s.as_ref().filter(|s| d <= s.reach).map(|_| (k, d))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(k, _)| k)
+    }
+
+    /// Что сделать у «Места» рядом с героем (`say`); `None` — рядом мест нет.
+    pub fn near_spot(&self) -> Option<String> {
+        let k = self.near_spot_index()?;
+        self.spots[k].2.as_ref().map(|s| s.say.clone())
+    }
+
+    /// E у «Места» рядом с героем: сигнал `Used` по имени предмета; имя и надпись `look`.
+    pub fn use_spot(&mut self) -> Option<(String, String)> {
+        let k = self.near_spot_index()?;
+        let (name, _, spot) = &mut self.spots[k];
+        let look = spot.as_ref()?.look.clone();
+        if spot.as_ref().is_some_and(|s| s.once) {
+            *spot = None;
+        }
+        let name = name.clone();
+        self.events.push(Event3 {
+            name: name.clone(),
+            signal: Signal::Used,
+        });
+        Some((name, look))
     }
 
     /// Здоровье героя 3D: сейчас и полное; `None` — герой неуязвим.
