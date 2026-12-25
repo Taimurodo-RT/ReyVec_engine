@@ -8,22 +8,18 @@ use crate::editor::ron_edit::{self, num};
 use crate::editor::shape_edit::{quoted, read_num, read_string, read_word};
 use crate::editor::space_edit::{self, Role};
 
-/// Сигналы провода: слово в файле и подпись.
-const SIGNALS: [(&str, &str); 10] = [
-    ("Pressed", "нажали"),
-    ("Released", "отпустили"),
-    ("Touched", "герой коснулся"),
-    ("Entered", "герой вошёл"),
-    ("Left", "герой вышел"),
-    ("Used", "сделали действие"),
-    ("Broken", "разбит"),
-    ("Opened", "открылась"),
-    ("Closed", "закрылась"),
-    ("Arrived", "доехала"),
+/// Сигналы провода в 3D: слово в файле, подпись и поле предмета, которое его подаёт.
+const SIGNALS: [(&str, &str, &str); 6] = [
+    ("Pressed", "нажали", "button"),
+    ("Released", "отпустили", "button"),
+    ("Opened", "открылась", "door"),
+    ("Closed", "закрылась", "door"),
+    ("Used", "сделали действие", "spot"),
+    ("Broken", "разбит", "npc"),
 ];
 
-/// Что провод делает с целью.
-const ACTIONS: [(&str, &str); 9] = [
+/// Что провод делает с целью (в 3D).
+const ACTIONS: [(&str, &str); 8] = [
     ("Open", "открыть"),
     ("Close", "закрыть"),
     ("Toggle", "открыть или закрыть"),
@@ -32,7 +28,6 @@ const ACTIONS: [(&str, &str); 9] = [
     ("Start", "пустить"),
     ("Stop", "остановить"),
     ("Signal", "сказать скрипту"),
-    ("Talk", "начать разговор"),
 ];
 
 /// Подпись слова из таблицы (нет в таблице — само слово).
@@ -206,6 +201,18 @@ fn wires_part(
     send: &mut impl FnMut(Result<String, ron_edit::EditError>, bool),
 ) {
     let wires = space_edit::wires(text, o);
+    // Сигналы, которые этот предмет умеет подавать.
+    let signals: Vec<(&str, &str)> = SIGNALS
+        .iter()
+        .filter(|(_, _, f)| space_edit::has_field(text, o, f))
+        .map(|&(w, l, _)| (w, l))
+        .collect();
+    let on_label = |w: &str| {
+        SIGNALS
+            .iter()
+            .find(|s| s.0 == w)
+            .map_or(w.to_owned(), |s| s.1.to_owned())
+    };
     let me = read_string(text, Some(o), "name").unwrap_or_default();
     let names: Vec<String> = space_edit::names(text)
         .into_iter()
@@ -217,9 +224,9 @@ fn wires_part(
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("когда").color(MUTED).size(FONT_SMALL));
             crate::editor::widgets::combo(("wire-on", o, i))
-                .selected_text(label(&SIGNALS, &w.on))
+                .selected_text(on_label(&w.on))
                 .show_ui(ui, |ui| {
-                    for (word, l) in SIGNALS {
+                    for &(word, l) in &signals {
                         if ui.selectable_label(w.on == word, l).clicked() {
                             send(space_edit::set_wire(text, o, i, "on", word), true);
                         }
@@ -250,13 +257,23 @@ fn wires_part(
             }
         });
     }
+    if signals.is_empty() {
+        if wires.is_empty() {
+            ui.label(
+                RichText::new("Провод идёт от кнопки, двери, места действия или врага.")
+                    .color(MUTED)
+                    .size(FONT_SMALL),
+            );
+        }
+        return;
+    }
     if let Some(first) = names.first()
         && ui
             .button("+ Провод")
             .on_hover_text("Сигнал этого предмета делает что-то с другим: нажали — открыть")
             .clicked()
     {
-        send(space_edit::add_wire(text, o, first), true);
+        send(space_edit::add_wire(text, o, first, signals[0].0), true);
     }
 }
 

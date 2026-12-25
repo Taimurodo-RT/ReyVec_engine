@@ -400,9 +400,9 @@ pub(crate) fn wires(text: &str, o: usize) -> Vec<Wire> {
         .collect()
 }
 
-/// Новый провод в конец списка: «нажали — открыть» к предмету `to`.
-pub(crate) fn add_wire(text: &str, o: usize, to: &str) -> Result<String, EditError> {
-    let item = format!("(on: Pressed, to: {}, do: Open)", quoted(to));
+/// Новый провод в конец списка: на сигнал `on` показать предмет `to`.
+pub(crate) fn add_wire(text: &str, o: usize, to: &str, on: &str) -> Result<String, EditError> {
+    let item = format!("(on: {on}, to: {}, do: Show)", quoted(to));
     match wire_list(text, o) {
         Some(list) => super::ron_edit::insert_item_at(text, list, usize::MAX, &item),
         None => set_field_at(text, o, "wires", &format!("[{item}]")),
@@ -442,6 +442,11 @@ pub(crate) fn remove_wire(text: &str, o: usize, i: usize) -> Result<String, Edit
     let end =
         value_end(text.as_bytes(), open).ok_or_else(|| EditError("не разобрать провод".into()))?;
     Ok(remove_span(text, open, end))
+}
+
+/// Есть ли у предмета со скобкой `o` поле `name` (`button`, `door`, `spot`, `npc`…).
+pub(crate) fn has_field(text: &str, o: usize, name: &str) -> bool {
+    fields(text.as_bytes(), o).is_some_and(|f| f.iter().any(|f| f.name == name))
 }
 
 /// Имена предметов сцены 3D: кому можно вести провод.
@@ -536,8 +541,8 @@ mod tests {
     #[test]
     fn wires_are_added_edited_and_removed() {
         let o = |t: &str| shape_edit::parse(t).unwrap().children[1].moved.unwrap();
-        let t = add_wire(SCENE, o(SCENE), "пол").unwrap();
-        let t = add_wire(&t, o(&t), "пень").unwrap();
+        let t = add_wire(SCENE, o(SCENE), "пол", "Pressed").unwrap();
+        let t = add_wire(&t, o(&t), "пень", "Pressed").unwrap();
         let t = set_wire(&t, o(&t), 1, "do", "Hide").unwrap();
         let t = set_wire(&t, o(&t), 0, "on", "Touched").unwrap();
         let w = wires(&t, o(&t));
