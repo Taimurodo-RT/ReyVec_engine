@@ -335,8 +335,8 @@ pub(crate) struct LevelData {
     pub hint: Option<String>,
     /// Вещи игрока (Жн.6, `game.items.*`): предметы таблицы `predmety`, которые у него есть.
     pub items: Vec<Thing>,
-    /// Найденные умения героя (Жн.3, `game.abilities.*`): имена из `ABILITIES`.
-    pub abilities: Vec<&'static str>,
+    /// Найденные умения героя (Жн.3, `game.abilities.*`): имена из `ABILITIES` и уровни.
+    pub abilities: Vec<(&'static str, u32)>,
     /// Карта мира (Жн.8).
     pub map: MapView,
     /// Уровень-задачка (Жн.11): ходы, за сколько — три звезды, звёзды сейчас.
@@ -486,10 +486,13 @@ fn show_things(s: &mut UiScreen, items: &[Thing], said: &str) {
 }
 
 /// Умения в экраны (Жн.3): `game.abilities.<имя>` — найдено ли (`dash`, `double_jump`,
-/// `wall_jump`, `ledge`), `game.abilities.count` — сколько найдено.
-fn show_abilities(s: &mut UiScreen, found: &[&str]) {
+/// `wall_jump`, `ledge`), `game.abilities.<имя>_level` — уровень (0 — не найдено),
+/// `game.abilities.count` — сколько найдено.
+fn show_abilities(s: &mut UiScreen, found: &[(&str, u32)]) {
     for (name, _) in reyvec_script::progress::ABILITIES {
-        s.set_flag(&format!("game.abilities.{name}"), found.contains(name));
+        let level = found.iter().find(|(n, _)| n == name).map_or(0, |(_, l)| *l);
+        s.set_flag(&format!("game.abilities.{name}"), level > 0);
+        s.set_number(&format!("game.abilities.{name}_level"), f64::from(level));
     }
     s.set_number("game.abilities.count", found.len() as f64);
 }
