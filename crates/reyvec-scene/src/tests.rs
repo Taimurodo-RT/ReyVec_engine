@@ -4581,6 +4581,70 @@ fn showcase_storeroom_needs_the_found_abilities() {
     );
 }
 
+/// Жн.2: предмет без фигур рисуется значком из столбца `znachok`; взятый — пропадает.
+#[test]
+fn item_without_shapes_is_drawn_by_its_icon() {
+    let dir = std::env::temp_dir().join(format!("reyvec-icon-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("data")).unwrap();
+    std::fs::create_dir_all(dir.join("ikonki")).unwrap();
+    let mut bytes = Vec::new();
+    {
+        let mut enc = png::Encoder::new(&mut bytes, 2, 4);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        let mut w = enc.write_header().unwrap();
+        w.write_image_data(&[200; 32]).unwrap();
+    }
+    std::fs::write(dir.join("ikonki/kamen.png"), &bytes).unwrap();
+    std::fs::write(
+        dir.join("data/predmety.rtable"),
+        r#"(format: "reyvec-table", version: 1, title: "Предметы",
+    columns: [
+        (id: "name", title: "Название", kind: Text, required: true),
+        (id: "znachok", title: "Значок", kind: Asset),
+    ],
+    rows: [(id: "kamen", values: {"name": "Камень", "znachok": "ikonki/kamen.png"})],
+)"#,
+    )
+    .unwrap();
+    let text = minimal(
+        r##"nodes: [
+    (name: "пол", solids: [(at: (0.0, -0.9), size: (8.0, 0.2))]),
+    (name: "герой", at: (-2.0, -0.7), player: (size: (0.1, 0.2)),
+        shapes: [Rect(at: (0.0, 0.0), size: (0.1, 0.2), color: "#fff")]),
+    (name: "камень", at: (1.0, -0.7), item: "kamen", touch: (0.2, 0.2)),
+    (name: "второй", at: (1.5, -0.7), item: "kamen", touch: (0.2, 0.2)),
+]"##,
+    );
+    let file = SceneFile::parse_in(&text, Some(&dir)).unwrap();
+    let mut w = SceneWorld::new(&file, &mut library(), &mut ShapeCache::new()).unwrap();
+    steps(&mut w, 0, 5);
+    let icons = |w: &mut SceneWorld| {
+        let scene = w.snapshot();
+        let out: Vec<_> = scene
+            .items
+            .iter()
+            .filter_map(|i| match i {
+                SceneItem::Image(img) => Some(*img),
+                _ => None,
+            })
+            .collect();
+        (out, scene.images.len())
+    };
+    let (shown, kinds) = icons(&mut w);
+    assert_eq!((shown.len(), kinds), (2, 1), "два значка одной картинки");
+    // Высота — по касанию (0,2), ширина — по сторонам картинки (2×4).
+    let t = shown[0].transform.as_coeffs();
+    let (sx, sy) = (t[0], t[3]);
+    assert!((sy - 0.2).abs() < 1e-6 && (sx - 0.1).abs() < 1e-6, "{t:?}");
+    // Герой берёт камень — значок пропадает.
+    w.set_player_body(reyvec_game::Body::new([1.0, -0.7]));
+    steps(&mut w, 5, 10);
+    assert_eq!(icons(&mut w).0.len(), 1, "взятый камень не рисуется");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Жн.2, Жн.4: предмет из таблицы `predmety` подбирается в память игры (`item.<имя>`,
 /// умение строки — тоже), преграда с условием `has("klyuch")` стоит, пока ключа нет.
 #[test]

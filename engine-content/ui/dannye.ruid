@@ -98,6 +98,8 @@ game.puzzles[].name: текст     // название
 game.puzzles[].scene: текст    // уровень (для start_scene)
 game.puzzles[].stars: число    // лучшие звёзды (0 — не решена)
 game.puzzles[].open: да/нет    // открыта (прошлая решена)
+game.puzzles[].puzzle: да/нет  // задачка со звёздами (иначе глава или этаж)
+game.puzzles[].done: да/нет    // пройдена
 game.saves: список             // ячейки сохранений (Нв.3в)
 game.saves[].used: да/нет      // ячейка занята
 game.saves[].number: число     // номер ячейки с 1

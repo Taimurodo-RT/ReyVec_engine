@@ -542,6 +542,26 @@ mod tests {
         }
         let room = parent.join("Метроидвания/scenes/вторая комната.rscene");
         assert!(room.is_file());
+        // Рогалик: выход арены ведёт на этаж по зерну, этаж раскладывается из своих комнат.
+        let rogue = parent.join("Рогалик");
+        let floor = reyvec_scene::floor::Floor::load(&rogue, "floors/etazh.rfloor", Some(7))
+            .expect("этаж рогалика читается");
+        assert!(floor.rooms.len() >= 8, "{}", floor.rooms.len());
+        for piece in ["nachalo", "konec", "zal", "sklad", "peshera"] {
+            let p = rogue.join(format!("scenes/etazh/{piece}.rscene"));
+            let file = SceneFile::parse(&std::fs::read_to_string(&p).unwrap()).unwrap();
+            let sprite = file
+                .nodes
+                .iter()
+                .find_map(|n| n.player.as_ref()?.sprite.clone());
+            let sprite = sprite.expect("герой с листами");
+            assert!(
+                p.parent().unwrap().join(&sprite).is_file(),
+                "{piece}: {sprite}"
+            );
+        }
+        let arena = std::fs::read_to_string(first_scene(&rogue).unwrap()).unwrap();
+        assert!(arena.contains("floors/etazh.rfloor"));
         let _ = std::fs::remove_dir_all(&parent);
     }
 

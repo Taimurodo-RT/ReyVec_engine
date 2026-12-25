@@ -2249,6 +2249,7 @@ impl App {
                     self.level_done = Some(Arc::clone(&wish));
                     self.level_go = false;
                     self.puzzle_solved();
+                    self.level_passed();
                     return;
                 }
                 if !self.level_go {
@@ -2573,6 +2574,24 @@ impl App {
                 reyvec_script::Value::Int(i64::from(view.stars)),
             );
         }
+    }
+
+    /// Уровень пройден (Жн.11): отметка в профиль — экран выбора открывает следующую
+    /// главу или этаж.
+    fn level_passed(&mut self) {
+        let level = self.game.flat.level_name().to_owned();
+        let Some(logic) = self.game.logic() else {
+            return;
+        };
+        if level.is_empty() {
+            return;
+        }
+        let mut m = reyvec_script::lock_progress(logic.progress());
+        m.set(
+            reyvec_script::Layer::Profile,
+            &reyvec_scene::level_done_key(&level),
+            reyvec_script::Value::Bool(true),
+        );
     }
 
     /// Уровень этажа (Жн.10): `floors/x.rfloor[@зерно][#комната]` — разложить этаж
@@ -4080,7 +4099,11 @@ fn things(
             let mut list = reyvec_scene::project_items(&d);
             for i in &mut list {
                 if !i.icon.trim().is_empty() {
-                    i.icon = d.join(i.icon.trim()).to_string_lossy().into_owned();
+                    // Папка проекта бывает относительной (`games/demo`): экран считает
+                    // относительный путь от своей папки `ui/` — нужен полный.
+                    let at = d.join(i.icon.trim());
+                    let at = std::path::absolute(&at).unwrap_or(at);
+                    i.icon = at.to_string_lossy().into_owned();
                 }
             }
             list

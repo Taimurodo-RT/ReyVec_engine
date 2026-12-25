@@ -1548,6 +1548,13 @@ pub fn puzzle_stars_key(id: &str) -> String {
     format!("puzzle.{id}.stars")
 }
 
+/// Ключ профиля «уровень пройден» (Жн.11): экран выбора открывает следующий за ним.
+/// Комната этажа (`floors/x.rfloor@42#3`) считается этажом целиком.
+pub fn level_done_key(level: &str) -> String {
+    let file = level.split(['@', '#']).next().unwrap_or(level);
+    format!("level.{}.done", file.replace('\\', "/"))
+}
+
 /// Камера сцены (Жн.15): упреждение по ходу героя, приближение, скорость и зоны.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]

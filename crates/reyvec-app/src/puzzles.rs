@@ -1,8 +1,10 @@
-//! Экран выбора задачек (Жн.11): список задачек проекта, замки и лучшие звёзды.
+//! Экран выбора (Жн.11): список задачек, глав или этажей проекта, замки и звёзды.
 //!
 //! Список — файл проекта `zadachki.rpuzzles`: `[(name, scene, puzzle)]`, по порядку.
-//! Задачка открыта, если решена прошлая (первая — всегда). Звёзды — лучший результат
-//! из профиля игрока (`puzzle.<имя>.stars`, пишет программа на «Уровень пройден»).
+//! Строка открыта, если пройдена прошлая (первая — всегда). У задачки (`puzzle`) «пройдена»
+//! — есть звёзды, лучший результат из профиля игрока (`puzzle.<имя>.stars`); у строки без
+//! `puzzle` — глава, этаж (`floors/x.rfloor`) или обычный уровень — отметка профиля
+//! `level.<путь>.done`. Обе пишет программа на «Уровень пройден».
 
 use serde::Deserialize;
 
@@ -13,7 +15,8 @@ pub(crate) struct PuzzleEntry {
     pub name: String,
     /// Уровень, путь от папки проекта.
     pub scene: String,
-    /// Имя задачки (`puzzle: (id: …)` в уровне).
+    /// Имя задачки (`puzzle: (id: …)` в уровне); пусто — глава или этаж без звёзд.
+    #[serde(default)]
     pub puzzle: String,
 }
 
@@ -24,6 +27,10 @@ pub(crate) struct PuzzleCard {
     pub scene: String,
     pub stars: u32,
     pub open: bool,
+    /// Задачка со звёздами (иначе глава или этаж).
+    pub puzzle: bool,
+    /// Пройдена.
+    pub done: bool,
 }
 
 /// Прочитать список задачек проекта (`zadachki.rpuzzles`); нет файла — пусто.
@@ -48,17 +55,27 @@ pub(crate) fn cards(
         Some(reyvec_script::Value::Float(n)) => n.clamp(0.0, 3.0) as u32,
         _ => 0,
     };
+    let passed = |scene: &str| {
+        matches!(
+            profile.get(&reyvec_scene::level_done_key(scene)),
+            Some(reyvec_script::Value::Bool(true))
+        )
+    };
     let mut open = true;
     list.iter()
         .map(|e| {
-            let s = stars(&e.puzzle);
+            let puzzle = !e.puzzle.trim().is_empty();
+            let s = if puzzle { stars(&e.puzzle) } else { 0 };
+            let done = if puzzle { s > 0 } else { passed(&e.scene) };
             let card = PuzzleCard {
                 name: e.name.clone(),
                 scene: e.scene.clone(),
                 stars: s,
                 open,
+                puzzle,
+                done,
             };
-            open = s > 0;
+            open = done;
             card
         })
         .collect()
@@ -67,6 +84,41 @@ pub(crate) fn cards(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Строка без `puzzle` (этаж, глава) открывает следующую, когда уровень пройден —
+    /// комната этажа считается этажом.
+    #[test]
+    fn floor_and_chapter_open_the_next_when_passed() {
+        let list: Vec<PuzzleEntry> = ron::from_str(
+            r#"[
+                (name: "Глава 1", scene: "scenes/glava-1.rscene"),
+                (name: "Этаж", scene: "floors/etazh.rfloor"),
+                (name: "Глава 2", scene: "scenes/glava-2.rscene"),
+            ]"#,
+        )
+        .unwrap();
+        let mut profile = reyvec_script::progress::Values::new();
+        let open = |p: &reyvec_script::progress::Values| -> Vec<bool> {
+            cards(&list, p).iter().map(|c| c.open).collect()
+        };
+        assert_eq!(open(&profile), [true, false, false]);
+        profile.insert(
+            reyvec_scene::level_done_key("scenes/glava-1.rscene"),
+            reyvec_script::Value::Bool(true),
+        );
+        assert_eq!(open(&profile), [true, true, false]);
+        // Финиш — в последней комнате этажа: её имя уровня с зерном и номером.
+        profile.insert(
+            reyvec_scene::level_done_key("floors/etazh.rfloor@42#7"),
+            reyvec_script::Value::Bool(true),
+        );
+        assert_eq!(open(&profile), [true, true, true]);
+        assert!(
+            cards(&list, &profile)
+                .iter()
+                .all(|c| !c.puzzle && c.stars == 0)
+        );
+    }
 
     #[test]
     fn next_puzzle_opens_when_the_last_is_solved() {
@@ -82,7 +134,8 @@ mod tests {
         );
         let c = cards(&list, &profile);
         assert_eq!((c[0].stars, c[1].open), (2, true));
-        for e in &list {
+        assert!(c[0].puzzle && c[0].done);
+        for e in list.iter().filter(|e| !e.puzzle.is_empty()) {
             let text = std::fs::read_to_string(dir.join(&e.scene)).unwrap();
             let f = reyvec_scene::SceneFile::parse(&text).unwrap();
             assert_eq!(f.puzzle.unwrap().id, e.puzzle, "{}", e.scene);

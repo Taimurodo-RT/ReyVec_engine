@@ -96,9 +96,9 @@
                 Rect(at: (2.7, -0.04), size: (1.4, 0.04), color: "#7a6044"),
             ],
         ),
+        // Кристалл без фигур: рисуется значком из столбца «Значок» таблицы (Жн.2).
         (name: "кристалл", at: (2.3, 0.12), depth: 2, item: "kristall", touch: (0.16, 0.16),
             bob: (by: (0.0, 0.03), period: 1.6),
-            shapes: [Circle(at: (0.0, 0.0), r: 0.05, color: "#ff9adf"), Circle(at: (0.0, 0.0), r: 0.025, color: "#ffffff")],
             lights: [Point(at: (0.0, 0.0), color: "#ff9ad8", power: 0.6, reach: 0.8, size: 0.02)]),
         (
             name: "дверь дальше",

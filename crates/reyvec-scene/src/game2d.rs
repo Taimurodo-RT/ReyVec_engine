@@ -169,6 +169,11 @@ impl Game2d {
         level.clone_into(&mut self.level);
     }
 
+    /// Имя открытого уровня (путь от папки проекта); пусто — уровни без имён.
+    pub fn level_name(&self) -> &str {
+        &self.level
+    }
+
     /// Загрузить всю игру (Пр.5): `text` — файл уровня `save.level`; мир строится из
     /// него, сохранение кладётся поверх. Итог — в [`Self::take_game_reply`].
     pub fn load_game(

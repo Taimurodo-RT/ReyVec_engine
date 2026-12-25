@@ -152,7 +152,8 @@ screen Showcase {
 }.tier(menu)
 
 // Выбор задачек (Жн.11): список zadachki.rpuzzles, game.puzzles — name, scene, stars,
-// open. Следующая открывается, когда решена прошлая; звёзды — лучший результат.
+// open, puzzle, done. Следующая открывается, когда пройдена прошлая; звёзды — лучший
+// результат задачки. Строка без puzzle (глава, этаж) — галочка, когда пройдена.
 screen Puzzles {
     Rect().size(100%, 100%).class(backdrop)
 
@@ -171,9 +172,14 @@ screen Puzzles {
                 }
                     .grow()
                     .visible(p.open == false)
-                Icon("star").class(corner).opacity(0.2).when(p.stars >= 1) { .opacity(1) }
-                Icon("star").class(corner).opacity(0.2).when(p.stars >= 2) { .opacity(1) }
-                Icon("star").class(corner).opacity(0.2).when(p.stars >= 3) { .opacity(1) }
+                Row(spacing: 8, align: center) {
+                    Icon("star").class(corner).opacity(0.2).when(p.stars >= 1) { .opacity(1) }
+                    Icon("star").class(corner).opacity(0.2).when(p.stars >= 2) { .opacity(1) }
+                    Icon("star").class(corner).opacity(0.2).when(p.stars >= 3) { .opacity(1) }
+                }
+                    .visible(p.puzzle)
+                Icon("circle-check").class(corner).opacity(0.2).when(p.done) { .opacity(1) }
+                    .visible(p.puzzle == false)
             }
         }
         Button(tr("settings.back"), icon: "arrow-left") { back() }.class(menu_button)

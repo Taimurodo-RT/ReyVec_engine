@@ -115,7 +115,18 @@ pub(crate) fn load_data(scripts: &mut reyvec_script::Scripts, dir: &Path) -> Ite
         tracing::warn!("данные: {} {}: {}", p.file, p.place, p.text);
     }
     scripts.set_data(&data);
-    Items::of(&data)
+    let mut items = Items::of(&data);
+    // Значок (столбец `znachok`) — путь в проекте: папка проекта над папкой данных.
+    if let Some(root) = dir.parent() {
+        for item in std::sync::Arc::make_mut(&mut items.0).values_mut() {
+            if !item.icon.is_empty() {
+                let at = root.join(&item.icon);
+                let at = std::path::absolute(&at).unwrap_or(at);
+                item.icon = at.to_string_lossy().into_owned();
+            }
+        }
+    }
+    items
 }
 
 /// Предметы проекта (Жн.2): таблица `predmety` из «Данных» по именам строк.

@@ -2682,6 +2682,8 @@ impl RuiDemo {
                     s.set_text(&k("scene"), &p.scene);
                     s.set_number(&k("stars"), f64::from(p.stars));
                     s.set_flag(&k("open"), p.open);
+                    s.set_flag(&k("puzzle"), p.puzzle);
+                    s.set_flag(&k("done"), p.done);
                 }
                 show_extras(
                     s,
@@ -4947,6 +4949,8 @@ mod tests {
             scene: format!("scenes/{name}.rscene"),
             stars,
             open,
+            puzzle: true,
+            done: stars > 0,
         };
         demo.set_puzzles(vec![card("первая", 2, true), card("вторая", 0, false)]);
         demo.frame([1920.0, 1080.0], None, sound(), None);
