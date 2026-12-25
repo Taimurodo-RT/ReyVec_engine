@@ -1141,6 +1141,14 @@ impl Spot {
             .to_owned()
     }
 
+    /// Подсказка героя по щелчку (Жн.14), когда курсор над местом: «Щелчок — открыть
+    /// сундук».
+    pub(super) fn click_prompt(&self) -> String {
+        format!("Щелчок — {} {}", self.verb, self.name)
+            .trim_end()
+            .to_owned()
+    }
+
     /// Что сейчас видно у места: текст «смотреть», подсказка или ничего.
     pub(super) fn text(&self, now: f64) -> Option<String> {
         if now < self.look_until {

@@ -5054,6 +5054,17 @@ fn showcase_click_hero_walks_around_the_table_and_opens_the_chest() {
     let c = w.world_mut().get::<crate::Placement>(cat).unwrap().at;
     let d = (c[0] - p[0]).hypot(c[1] - p[1]);
     assert!(d < 0.4, "кот рядом: {c:?} и {p:?}");
+    // Курсор над сундуком: подсказка, что сделает щелчок; мимо — подсказки нет.
+    w.set_input(InputFrame::new(&[], &[]).with_aim([-1.0, -0.38], &[]));
+    t = steps(&mut w, t, 1);
+    let hint = w.snapshot().hint.clone().unwrap_or_default();
+    assert!(
+        hint.starts_with("Щелчок — ") && hint.contains("сундук"),
+        "{hint:?}"
+    );
+    w.set_input(InputFrame::new(&[], &[]).with_aim([0.9, 0.9], &[]));
+    t = steps(&mut w, t, 1);
+    assert_eq!(w.snapshot().hint, None, "курсор не над местом");
     // Щелчок по сундуку: подошёл и открыл (сказал, что внутри).
     t = click(&mut w, t, [-1.0, -0.38]);
     steps(&mut w, t, 400);

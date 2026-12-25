@@ -82,7 +82,7 @@ pub(super) fn collect(
     players: Query<&Player>,
     (targets, talkers, coins, hints): (Targets, Talkers, Coins, Hints),
     (solids, camera): (Res<Solids>, Res<super::walking::SceneCamera>),
-    press: Res<LastPress>,
+    (press, input): (Res<LastPress>, Res<GameInput>),
     combat: Res<Combat>,
     (events, sounds, (travel, menu), music, images, shots): GameRes,
     scripts: Res<ScriptRes>,
@@ -272,7 +272,7 @@ pub(super) fn collect(
             .collect(),
         hint: players.iter().max_by_key(|p| p.controlled).and_then(|p| {
             let body = p.body.bounds(&p.tuning);
-            hints.iter().find_map(|(h, area, g, spot)| {
+            let near = hints.iter().find_map(|(h, area, g, spot)| {
                 if !super::props::area_in(g, area.0, area.1).overlaps(&body) {
                     return None;
                 }
@@ -280,6 +280,17 @@ pub(super) fn collect(
                     Some(s) => s.text(time.0),
                     None => Some(h.0.clone()),
                 }
+            });
+            if near.is_some() || !p.controlled || p.view != crate::HeroView::Click {
+                return near;
+            }
+            // Герой по щелчку (Жн.14): курсор над «Местом» — что сделает щелчок.
+            let at = input.0.aim()?;
+            hints.iter().find_map(|(_, area, g, spot)| {
+                let s = spot.filter(|s| s.ready())?;
+                let b = super::props::area_in(g, area.0, area.1);
+                ((b.min[0]..=b.max[0]).contains(&at[0]) && (b.min[1]..=b.max[1]).contains(&at[1]))
+                    .then(|| s.click_prompt())
             })
         }),
         coins: coins
