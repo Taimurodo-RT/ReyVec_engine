@@ -76,6 +76,7 @@ style thing {
     .focus   { .border(var(accent), 2) }
 }
 style thing_icon { .size(40, 40).color(var(ember)) }
+style hub_icon { .text_size(20).color(#60FFB0) }
 style thing_name { .text_size(18).color(var(text)).text_align(center) }
 
 // Кнопка геймпада в подсказке (И.12): кружок с буквой цвета кнопки Xbox.
