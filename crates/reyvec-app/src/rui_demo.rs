@@ -373,6 +373,9 @@ pub(crate) struct MapView {
     pub stations: Vec<MapPin>,
     /// Герой отдыхает у станции: с карты можно перейти к другой.
     pub at_station: bool,
+    /// Двери между комнатами (Жн.8): место в окне карты, стоит ли стена вертикально,
+    /// открыта ли хоть одна из двух комнат.
+    pub doors: Vec<([f64; 2], bool, bool)>,
 }
 
 /// Станция на карте (Жн.9).
@@ -418,6 +421,18 @@ fn show_map(s: &mut UiScreen, map: &MapView) {
         s.set_flag(&k("go"), st.open && !st.here && map.at_station);
     }
     s.set_flag("game.map.at_station", map.at_station);
+    // Двери (Жн.8): `game.map.doors` (`.x`, `.y`, `.w`, `.h`, `.seen`) — проём в общей
+    // стене двух связанных комнат.
+    s.set_count("game.map.doors", map.doors.len());
+    for (i, (at, upright, seen)) in map.doors.iter().enumerate() {
+        let k = |f: &str| format!("game.map.doors.{i}.{f}");
+        s.set_number(&k("x"), at[0]);
+        s.set_number(&k("y"), at[1]);
+        let (w, h) = if *upright { (10.0, 18.0) } else { (18.0, 10.0) };
+        s.set_number(&k("w"), w);
+        s.set_number(&k("h"), h);
+        s.set_flag(&k("seen"), *seen);
+    }
     s.set_flag(
         "game.map.rest_hint",
         !map.stations.is_empty() && !map.at_station,
@@ -4799,6 +4814,7 @@ mod tests {
                     },
                 ],
                 at_station: true,
+                doors: vec![([-100.0, 0.0], true, true), ([100.0, 0.0], true, false)],
             },
             ..LevelData::default()
         });

@@ -4027,7 +4027,16 @@ fn map_view(
             here: at_station.as_deref() == Some(s.name.as_str()),
         })
         .collect();
+    let doors = map
+        .links
+        .iter()
+        .filter_map(|l| {
+            let (at, upright) = map.door(l)?;
+            Some((px(at, big), upright, rooms[l.from].seen || rooms[l.to].seen))
+        })
+        .collect();
     crate::rui_demo::MapView {
+        doors,
         stations,
         at_station: at_station.is_some(),
         seen: rooms.iter().filter(|r| r.seen).count(),

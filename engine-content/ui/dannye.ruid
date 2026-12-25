@@ -65,6 +65,12 @@ game.map.stations[].y: число
 game.map.stations[].open: да/нет // открыта (у неё отдыхали)
 game.map.stations[].here: да/нет // герой у неё сейчас
 game.map.stations[].go: да/нет // можно перейти к ней сейчас
+game.map.doors: список         // двери между связанными комнатами (Жн.8)
+game.map.doors[].x: число      // середина проёма в окне карты, пиксели от середины
+game.map.doors[].y: число
+game.map.doors[].w: число      // размер проёма: вертикальная стена — узкий и высокий
+game.map.doors[].h: число
+game.map.doors[].seen: да/нет  // хоть одна из двух комнат открыта
 game.boss.shown: да/нет        // на уровне есть живой хозяин
 game.boss.name: текст          // имя хозяина
 game.boss.hp: число            // здоровье хозяина
