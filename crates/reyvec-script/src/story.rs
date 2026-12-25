@@ -328,6 +328,7 @@ impl StoryHost {
             heard,
             back,
             play,
+            progress,
             ..
         } = self;
         // Время игры идёт и без разговора: слабые факты памяти забываются.
@@ -418,6 +419,19 @@ impl StoryHost {
                 }
                 Step::Event { name, args } => {
                     back.clear();
+                    // Вещи (Жн.6): `item.give("ключ")` — выдать игроку, `item.take("ключ")` —
+                    // забрать (отдал персонажу). Память игры меняется сразу.
+                    if let Some(p) = progress.as_ref() {
+                        // Замок памяти — только на это время (иначе второй замок ниже
+                        // ждал бы первого вечно).
+                        let mut memory = crate::lock_progress(p);
+                        if let Some(r) = item_event(&mut memory, &name, &args) {
+                            if let Err(e) = r {
+                                keep(problems, format!("диалог «{}»: {e}", t.dialog));
+                            }
+                            state.game.clone_from(&memory.game);
+                        }
+                    }
                     let args: Vec<String> = args.iter().map(Value::show).collect();
                     let text = format!("{name}({})", args.join(", "));
                     tracing::info!("событие сюжета: {text}");
@@ -810,11 +824,60 @@ pub(crate) fn install(lua: &Lua, host: &SharedStory) -> mlua::Result<()> {
     Ok(())
 }
 
+/// События вещей сюжета (Жн.6): `item.give(id, n)` прибавляет игроку `n` (по умолчанию 1)
+/// вещей `id`, `item.take(id, n)` забирает (не меньше нуля; кончилась — из руки тоже).
+/// `None` — событие не про вещи.
+pub(crate) fn item_event(
+    memory: &mut crate::Progress,
+    name: &str,
+    args: &[Value],
+) -> Option<Result<(), String>> {
+    let sign = match name {
+        "item.give" => 1.0,
+        "item.take" => -1.0,
+        _ => return None,
+    };
+    let Some(Value::Text(id)) = args.first() else {
+        return Some(Err(format!("{name}: первым нужно имя вещи")));
+    };
+    let n = args.get(1).and_then(Value::number).unwrap_or(1.0).max(0.0);
+    let key = format!("item.{id}");
+    let now = (memory.number(&key) + sign * n).max(0.0);
+    memory.set(crate::Layer::Game, &key, Value::Int(now.round() as i64));
+    if now < 1.0 && matches!(memory.game.get("hand"), Some(Value::Text(h)) if h == id) {
+        memory.remove(crate::Layer::Game, "hand");
+    }
+    Some(Ok(()))
+}
+
 #[cfg(test)]
 mod tests {
     use crate::{ActorIn, HeroIn, Scripts};
 
     use super::*;
+
+    /// Жн.6: сюжет выдаёт и забирает вещи; забранная из руки уходит и из руки.
+    #[test]
+    fn story_gives_and_takes_items() {
+        let mut m = crate::Progress::default();
+        let text = |s: &str| Value::Text(s.into());
+        assert!(item_event(&mut m, "quest.start", &[]).is_none());
+        item_event(&mut m, "item.give", &[text("yabloko"), Value::Int(2)])
+            .unwrap()
+            .unwrap();
+        assert_eq!(m.number("item.yabloko"), 2.0);
+        m.set(crate::Layer::Game, "hand", text("yabloko"));
+        item_event(&mut m, "item.take", &[text("yabloko")])
+            .unwrap()
+            .unwrap();
+        assert!(m.game.contains_key("hand"));
+        item_event(&mut m, "item.take", &[text("yabloko"), Value::Int(5)])
+            .unwrap()
+            .unwrap();
+        assert_eq!(m.number("item.yabloko"), 0.0);
+        assert!(!m.game.contains_key("hand"));
+        assert!(item_event(&mut m, "item.give", &[]).unwrap().is_err());
+    }
 
     fn scripts() -> (Scripts, SharedStory) {
         let mut s = Scripts::new();
@@ -834,6 +897,37 @@ mod tests {
             ..ActorIn::default()
         };
         s.run(&actor, &input, &HeroIn::default(), 0.016);
+    }
+
+    /// Жн.6: карточка-событие `item.give` в разговоре меняет память игры (и не виснет на
+    /// замке памяти), условия видят вещь сразу.
+    #[test]
+    fn item_event_card_changes_game_memory() {
+        use reyvec_story::format::Node;
+        let mut h = StoryHost::new(Story::from_texts(reyvec_story::EXAMPLE).0);
+        let memory: crate::SharedProgress = Default::default();
+        h.progress = Some(memory.clone());
+        let mut d = h.story.dialogs["kuznec.privet"].clone();
+        d.id = "dar".into();
+        d.nodes = vec![
+            Node::Event {
+                id: "e".into(),
+                at: (0.0, 0.0),
+                name: "item.give".into(),
+                args: vec![Value::Text("yabloko".into())],
+                next: "z".into(),
+            },
+            Node::End {
+                id: "z".into(),
+                at: (0.0, 0.0),
+                ending: String::new(),
+            },
+        ];
+        h.story.dialogs.insert("dar".into(), d);
+        assert!(h.talk("dar").unwrap());
+        h.advance(0.016);
+        assert_eq!(crate::lock_progress(&memory).number("item.yabloko"), 1.0);
+        assert!(h.state.game.contains_key("item.yabloko"));
     }
 
     /// Нв.8: карточка «Игра» прячет окно (на экране ничего), разговор ждёт, пока скрипт
