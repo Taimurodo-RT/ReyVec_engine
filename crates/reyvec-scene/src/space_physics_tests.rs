@@ -1543,6 +1543,13 @@ fn hero_model_plays_what_the_hero_does() {
         p.advance(1.0 / 60.0);
     }
     assert_eq!(p.mesh_places()[0].clip, Some(clip("Jump")));
+    // Переход плавный: прошлая анимация ещё видна и гаснет.
+    let j = p.mesh_places()[0];
+    assert!(j.from.is_some() && j.fade < 1.0);
+    for _ in 0..12 {
+        p.advance(1.0 / 60.0);
+    }
+    assert_eq!(p.mesh_places()[0].fade, 0.0, "переход кончился");
     // Удар — Strike, его момент растёт за время удара.
     for _ in 0..60 {
         p.walk([0.0; 3], false);
