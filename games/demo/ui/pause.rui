@@ -85,6 +85,13 @@ screen Map {
                     .when(room.seen == false) { .background(#141A16).border(#26302A, 1) }
                     .when(room.here) { .background(#3E5A44).border(var(accent), 2) }
             }
+            // Двери (Жн.8): проём в общей стене связанных комнат.
+            for door in game.map.doors {
+                Rect().size(door.w, door.h).anchor(center)
+                    .offset(x: door.x, y: door.y)
+                    .background(#8FB89A)
+                    .visible(door.seen)
+            }
             // Станции (Жн.9): открытые — зелёные огни.
             for st in game.map.stations {
                 Rect().size(14, 14).radius(7).anchor(center)
