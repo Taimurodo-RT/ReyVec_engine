@@ -999,6 +999,8 @@ pub(crate) struct Spot {
     pub(crate) name: String,
     pub(crate) verb: String,
     pub(crate) look: String,
+    /// Что видно по «смотреть» (правая кнопка у героя по щелчку).
+    pub(crate) see: String,
     pub(crate) once: bool,
     /// Остаётся, когда из него взяли предмет (сундук).
     pub(crate) stays: bool,
@@ -1113,10 +1115,15 @@ impl Spot {
             ("", false) => "осмотреть".to_owned(),
             (v, _) => v.to_owned(),
         };
+        let see = match d.see.trim() {
+            "" => format!("Это {name}"),
+            s => s.to_owned(),
+        };
         Self {
             name,
             verb,
             look: d.look.trim().to_owned(),
+            see,
             once: d.once || (d.stays && n.item.is_some()),
             stays: d.stays,
             uses: d.uses.clone(),
@@ -1148,6 +1155,16 @@ impl Spot {
         format!("{} {}", self.verb, self.name).trim().to_owned()
     }
 
+    /// Курсор над местом у героя по щелчку: что видно после «смотреть», иначе что сделает
+    /// щелчок (`None` — делать нечего).
+    pub(super) fn hover_text(&self, now: f64) -> Option<String> {
+        if now < self.look_until {
+            Some(self.said.clone())
+        } else {
+            self.ready().then(|| self.click_prompt())
+        }
+    }
+
     pub(super) fn click_prompt(&self) -> String {
         format!("Щелчок — {} {}", self.verb, self.name)
             .trim_end()
@@ -1168,6 +1185,35 @@ impl Spot {
     /// Можно ли действовать сейчас.
     pub(super) fn ready(&self) -> bool {
         !(self.once && self.used)
+    }
+}
+
+/// «Смотреть» (Жн.5): у героя по щелчку правая кнопка (действие «рывок») над «Местом» —
+/// его описание `see`, без действия и без подхода.
+pub(super) fn look_at_spots(world: &mut World) {
+    let input = world.resource::<GameInput>().0;
+    let Some(at) = input.aim().filter(|_| input.pressed(Action::Dash)) else {
+        return;
+    };
+    let mut heroes = world.query::<&Player>();
+    if !heroes
+        .iter(world)
+        .any(|p| p.controlled && p.view == crate::HeroView::Click)
+    {
+        return;
+    }
+    let now = world.resource::<SceneTime>().0;
+    let mut q = world.query::<(&mut Spot, &GlobalPlacement)>();
+    for (mut s, g) in q.iter_mut(world) {
+        let b = area_in(g, s.center, s.half);
+        if !g.hidden
+            && (b.min[0]..=b.max[0]).contains(&at[0])
+            && (b.min[1]..=b.max[1]).contains(&at[1])
+        {
+            s.said = s.see.clone();
+            s.look_until = now + LOOK_SECONDS;
+            return;
+        }
     }
 }
 
@@ -1335,6 +1381,7 @@ pub(super) fn check_talkers(world: &mut World) -> Result<(), SceneError> {
 /// «Взять» — начинается его диалог, а «Взять» в этом шаге больше ничего не делает
 /// (разговор идёт — шаг героя ввод не получает).
 pub(super) fn talk_by_key(world: &mut World) {
+    look_at_spots(world);
     if use_spots(world) || !world.resource::<GameInput>().0.pressed(Action::Grab) {
         return;
     }

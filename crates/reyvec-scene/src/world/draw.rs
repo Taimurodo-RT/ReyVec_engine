@@ -323,10 +323,11 @@ pub(super) fn collect(
             // Герой по щелчку (Жн.14): курсор над «Местом» — что сделает щелчок.
             let at = input.0.aim()?;
             hints.iter().find_map(|(_, area, g, spot)| {
-                let s = spot.filter(|s| s.ready())?;
+                let s = spot?;
                 let b = super::props::area_in(g, area.0, area.1);
                 ((b.min[0]..=b.max[0]).contains(&at[0]) && (b.min[1]..=b.max[1]).contains(&at[1]))
-                    .then(|| s.click_prompt())
+                    .then(|| s.hover_text(time.0))
+                    .flatten()
             })
         }),
         coins: coins

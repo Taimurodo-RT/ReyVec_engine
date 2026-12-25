@@ -195,7 +195,8 @@ pub(super) fn play(
                     jump_pressed: first && presses.jump,
                     jump_held: input.held(Action::Jump),
                     down: input.held(Action::Down),
-                    dash_pressed: first && presses.dash,
+                    // У героя по щелчку правая кнопка — «смотреть» (Жн.5), не рывок.
+                    dash_pressed: first && presses.dash && view != crate::HeroView::Click,
                     up: input.held(Action::Up),
                 }
             } else {
