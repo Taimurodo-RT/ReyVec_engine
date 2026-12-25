@@ -213,6 +213,7 @@ fn hero_weapon(scene: &SpaceScene) -> (u32, f32) {
 struct HeroAbilities {
     ledge: f32,
     air_jumps: u32,
+    dash: f32,
     locked: Vec<String>,
 }
 
@@ -230,6 +231,18 @@ impl HeroAbilities {
             self.air_jumps + crate::abilities::level(memory, "double_jump").saturating_sub(1)
         };
         (ledge, air)
+    }
+
+    /// Длина рывка сейчас, секунды: закрыт — 0; уровни выше первого — длиннее, как
+    /// `abilities::upgrade` у героя 2D.
+    fn dash(&self, memory: &reyvec_script::Progress) -> f32 {
+        let shut =
+            self.locked.iter().any(|l| l == "dash") && !crate::abilities::unlocked(memory, "dash");
+        if shut || self.dash <= 0.0 {
+            return 0.0;
+        }
+        let up = crate::abilities::level(memory, "dash").saturating_sub(1) as f32;
+        self.dash * (1.0 + crate::abilities::DASH_PER_LEVEL as f32 * up)
     }
 }
 
@@ -437,6 +450,7 @@ impl SpacePhysics {
             walker_size: WalkerSize {
                 ledge: scene.hero.as_ref().map_or(0.0, |h| h.climb.max(0.0)),
                 air_jumps: scene.hero.as_ref().map_or(0, |h| h.air_jumps),
+                dash: scene.hero.as_ref().map_or(0.0, |h| h.dash.max(0.0)),
                 ..WalkerSize::default()
             },
             own_memory: Default::default(),
@@ -444,6 +458,7 @@ impl SpacePhysics {
             hero_abilities: scene.hero.as_ref().map(|h| HeroAbilities {
                 ledge: h.climb.max(0.0),
                 air_jumps: h.air_jumps,
+                dash: h.dash.max(0.0),
                 locked: h.locked.clone(),
             }),
             ladders: scene
@@ -858,8 +873,10 @@ impl SpacePhysics {
             // Умения героя (Жн.24): закрытые ждут памяти игры, как у героя 2D.
             if let Some(hero) = &self.hero_abilities {
                 let memory = self.memory();
-                let (ledge, air) = hero.limits(&reyvec_script::lock_progress(&memory));
+                let memory = reyvec_script::lock_progress(&memory);
+                let (ledge, air) = hero.limits(&memory);
                 self.world.set_walker_abilities(id, ledge, air);
+                self.world.set_walker_dash(id, hero.dash(&memory));
             }
             // Шаг героя (Жн.25): фаза растёт с пройденным по земле.
             if let Some((feet, _)) = self.world.walker_feet(id) {
@@ -877,6 +894,21 @@ impl SpacePhysics {
                 self.heading = wish[0].atan2(wish[2]);
             }
         }
+    }
+
+    /// Рывок героя 3D (Жн.24) туда, куда он смотрит; `false` — рывка нет (закрыт,
+    /// только что был, уже был в воздухе).
+    pub fn dash(&mut self) -> bool {
+        let Some(id) = self.walker else {
+            return false;
+        };
+        let dir = [self.heading.sin(), 0.0, self.heading.cos()];
+        self.world.dash_walker(id, dir)
+    }
+
+    /// Рвётся ли герой 3D сейчас.
+    pub fn dashing(&self) -> bool {
+        self.walker.is_some_and(|id| self.world.walker_dashing(id))
     }
 
     /// Камера за плечом героя (Жн.23): сколько метров свободно от `from` по `dir` (не

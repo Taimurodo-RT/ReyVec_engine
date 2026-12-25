@@ -56,6 +56,10 @@ const LEDGE_LOW: f32 = 0.45;
 pub const HANG_ABOVE: f32 = 1.2;
 /// Как быстро человечек идёт вдоль края на руках, м/с.
 pub const HANG_SPEED: f32 = 1.0;
+/// Скорость рывка человечка, м/с (Жн.24, как рывок героя 2D): за 0,2 с — 2,4 м.
+pub const DASH_SPEED: f32 = 12.0;
+/// Сколько секунд после рывка новый не начинается.
+pub const DASH_COOL: f32 = 0.35;
 
 /// Форма столкновения.
 #[derive(Clone, Debug, PartialEq)]
@@ -243,6 +247,8 @@ pub struct WalkerSize {
     /// Сколько раз прыгает ещё раз в воздухе (Жн.24, умение «прыжок в воздухе» как у
     /// героя 2D); 0 — нет.
     pub air_jumps: u32,
+    /// Сколько секунд длится рывок (Жн.24); 0 — нет рывка. В воздухе — один до земли.
+    pub dash: f32,
 }
 
 impl Default for WalkerSize {
@@ -255,6 +261,7 @@ impl Default for WalkerSize {
             step: 0.25,
             ledge: 0.0,
             air_jumps: 0,
+            dash: 0.0,
         }
     }
 }
@@ -293,6 +300,11 @@ struct Walker {
     air_left: u32,
     /// Висит на краю (Жн.24): куда стена (вдоль земли, единичный) и высота края.
     hang: Option<(Vector, f32)>,
+    /// Рывок (Жн.24): скорость вдоль земли и сколько секунд ещё.
+    dash: Option<(Vector, f32)>,
+    /// Сколько секунд до нового рывка; рывок в воздухе уже был.
+    dash_cool: f32,
+    air_dashed: bool,
 }
 
 impl Walker {
@@ -1052,6 +1064,9 @@ impl Physics3D {
             ladder: false,
             air_left: 0,
             hang: None,
+            dash: None,
+            dash_cool: 0.0,
+            air_dashed: false,
         }));
         WalkerId(self.walkers.len() - 1)
     }
@@ -1108,6 +1123,46 @@ impl Physics3D {
             w.size.air_jumps = air_jumps;
             w.air_left = w.air_left.min(air_jumps);
         }
+    }
+
+    /// Длина рывка человечка в секундах (Жн.24); 0 — рывка нет (умение закрыто).
+    pub fn set_walker_dash(&mut self, id: WalkerId, time: f32) {
+        if let Some(Some(w)) = self.walkers.get_mut(id.0) {
+            w.size.dash = time.max(0.0);
+        }
+    }
+
+    /// Рывок человечка (Жн.24) по `dir` вдоль земли: `DASH_SPEED` м/с на `dash` секунд,
+    /// без падения. Нет умения, рывок только что был, уже был в воздухе, висит, лезет
+    /// или плывёт — `false`.
+    pub fn dash_walker(&mut self, id: WalkerId, dir: [f32; 3]) -> bool {
+        let Some(Some(w)) = self.walkers.get_mut(id.0) else {
+            return false;
+        };
+        let flat = Vector::new(dir[0], 0.0, dir[2]);
+        let swim = w.water.is_some_and(|(d, _)| d > SWIM_DEPTH * w.size.height);
+        if w.size.dash <= 0.0
+            || w.dash_cool > 0.0
+            || w.dash.is_some()
+            || (!w.grounded && w.air_dashed)
+            || w.climb.is_some()
+            || w.hang.is_some()
+            || swim
+            || flat.length() < 1e-3
+        {
+            return false;
+        }
+        w.dash = Some((flat.normalize() * DASH_SPEED, w.size.dash));
+        w.air_dashed |= !w.grounded;
+        true
+    }
+
+    /// Рвётся ли человечек сейчас (Жн.24).
+    pub fn walker_dashing(&self, id: WalkerId) -> bool {
+        self.walkers
+            .get(id.0)
+            .and_then(Option::as_ref)
+            .is_some_and(|w| w.dash.is_some())
     }
 
     /// Человечек у лестницы (Жн.24): пока `true`, идти вперёд — лезть вверх, без
@@ -1209,6 +1264,7 @@ impl Physics3D {
             // после края, и если нажат чуть раньше касания.
             if w.grounded {
                 w.air_left = w.size.air_jumps;
+                w.air_dashed = false;
             }
             if w.buffered > 0.0 && (w.grounded || w.air < COYOTE) && w.fall <= 0.0 {
                 w.fall = w.size.jump;
@@ -1222,7 +1278,18 @@ impl Physics3D {
                 w.buffered = 0.0;
             }
             w.fall = (w.fall + self.gravity.y * STEP).max(-50.0);
+            // Рывок (Жн.24): скорость рывка вместо ходьбы, по вертикали не падает.
+            if let Some((speed, left)) = w.dash {
+                wish = speed;
+                w.fall = 0.0;
+                let left = left - STEP;
+                w.dash = (left > 0.0).then_some((speed, left));
+                if w.dash.is_none() {
+                    w.dash_cool = DASH_COOL;
+                }
+            }
         }
+        w.dash_cool = (w.dash_cool - STEP).max(0.0);
         w.jump = false;
         w.buffered = (w.buffered - STEP).max(0.0);
         let desired = (wish + w.carried) * STEP + Vector::Y * (w.fall * STEP);
@@ -1674,6 +1741,51 @@ mod tests {
         assert!(two > one + 0.4, "второй прыжок выше: {one} → {two}");
         let three = peak(2, 3);
         assert!(three > two + 0.3, "два в воздухе: {two} → {three}");
+    }
+
+    /// Жн.24: рывок уносит дальше ходьбы и не падает; без умения рывка нет; в воздухе —
+    /// один до земли, на земле снова можно после паузы.
+    #[test]
+    fn walker_dashes_once_in_the_air_and_again_on_the_ground() {
+        let mut w = Physics3D::new(9.81);
+        floor(&mut w);
+        let id = w.add_walker([0.0, 0.0, 0.0], WalkerSize::default());
+        walk_for(&mut w, id, [0.0; 3], 0.3);
+        assert!(!w.dash_walker(id, [1.0, 0.0, 0.0]), "без умения рывка нет");
+        w.set_walker_dash(id, 0.2);
+        let x0 = w.walker_feet(id).unwrap().0[0];
+        assert!(w.dash_walker(id, [1.0, 0.0, 0.0]));
+        assert!(!w.dash_walker(id, [1.0, 0.0, 0.0]), "второй сразу — нет");
+        walk_for(&mut w, id, [0.0; 3], 0.5);
+        let moved = w.walker_feet(id).unwrap().0[0] - x0;
+        assert!(moved > 2.0 && moved < 3.0, "рывок на ~2,4 м: {moved}");
+        assert!(!w.walker_dashing(id));
+        // В воздухе: прыжок, рывок держит высоту, второго нет; на земле — снова.
+        w.walk(id, [0.0; 3], true);
+        for _ in 0..12 {
+            w.step();
+        }
+        let y = w.walker_feet(id).unwrap().0[1];
+        assert!(y > 0.3, "в воздухе: {y}");
+        assert!(w.dash_walker(id, [0.0, 0.0, 1.0]));
+        for _ in 0..6 {
+            w.walk(id, [0.0; 3], false);
+            w.step();
+        }
+        let (at, ground) = w.walker_feet(id).unwrap();
+        assert!(
+            !ground && (at[1] - y).abs() < 0.05,
+            "высота держится: {y} → {}",
+            at[1]
+        );
+        walk_for(&mut w, id, [0.0; 3], 0.3);
+        assert!(
+            !w.dash_walker(id, [0.0, 0.0, 1.0]),
+            "второй в воздухе — нет"
+        );
+        walk_for(&mut w, id, [0.0; 3], 1.5);
+        assert!(w.walker_feet(id).unwrap().1, "приземлился");
+        assert!(w.dash_walker(id, [0.0, 0.0, 1.0]), "на земле снова можно");
     }
 
     /// Жн.24: прыжок срабатывает чуть после края («время койота») и если нажат чуть

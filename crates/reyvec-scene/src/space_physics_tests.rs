@@ -1382,6 +1382,55 @@ fn locked_ledge_opens_from_game_memory() {
     );
 }
 
+/// Жн.24: рывок героя 3D закрыт, пока память игры не даст `ability.dash`; открытый
+/// уносит туда, куда герой смотрит, а второй уровень — дальше первого.
+#[test]
+fn hero_dash_opens_from_memory_and_grows_with_level() {
+    let text = r#"(format: "reyvec-space", version: 1,
+        hero: (at: (0.0, 0.0, 0.0), dash: 0.2, locked: ["dash"]),
+        materials: [(name: "м", color: (0.5, 0.5, 0.5))],
+        objects: [
+            (name: "пол", material: "м", shape: Plane(normal: (0.0, 1.0, 0.0), offset: 0.0)),
+        ])"#;
+    let s = SpaceScene::parse_in(text, None).unwrap();
+    let run = |level: i64| {
+        let mut p = SpacePhysics::build(&s).unwrap();
+        if level > 0 {
+            let memory = p.memory();
+            let mut m = reyvec_script::lock_progress(&memory);
+            m.set(
+                reyvec_script::Layer::Game,
+                "ability.dash",
+                reyvec_script::Value::Int(level),
+            );
+        }
+        p.start_walk([0.0, EYE_HEIGHT, 0.0]);
+        // Шаг вдоль +x, чтобы герой смотрел туда, и стоп.
+        for _ in 0..20 {
+            p.walk([1.0, 0.0, 0.0], false);
+            p.advance(1.0 / 60.0);
+        }
+        for _ in 0..30 {
+            p.walk([0.0; 3], false);
+            p.advance(1.0 / 60.0);
+        }
+        let x0 = p.walker_eye().unwrap().0[0];
+        let ok = p.dash();
+        for _ in 0..40 {
+            p.walk([0.0; 3], false);
+            p.advance(1.0 / 60.0);
+        }
+        (ok, p.walker_eye().unwrap().0[0] - x0)
+    };
+    let (shut, _) = run(0);
+    assert!(!shut, "закрыт — нет рывка");
+    let (one, d1) = run(1);
+    let (two, d2) = run(2);
+    assert!(one && two);
+    assert!(d1 > 2.0, "рывок вдоль взгляда: {d1}");
+    assert!(d2 > d1 + 0.5, "второй уровень дальше: {d1} → {d2}");
+}
+
 /// Жн.25: на ходу ноги качаются навстречу друг другу вокруг бедра (бедро стоит на
 /// месте), тело подпрыгивает; в прыжке и на уступе — позы из файла.
 #[test]
