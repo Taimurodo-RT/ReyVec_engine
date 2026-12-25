@@ -893,7 +893,7 @@ mod tests {
         let m = load(path, 1.0).unwrap();
         let sk = m.skeleton.as_ref().expect("скелет");
         let names: Vec<&str> = sk.clips.iter().map(|c| c.name.as_str()).collect();
-        assert_eq!(names, ["Idle", "Walk", "Wave"]);
+        assert_eq!(names, ["Idle", "Walk", "Wave", "Jump", "Climb", "Strike"]);
         assert!((sk.clips[1].length - 1.0).abs() < 1e-5);
         let lowest = |tris: &[[Vec3; 3]], x: std::ops::Range<f32>| {
             tris.iter()
