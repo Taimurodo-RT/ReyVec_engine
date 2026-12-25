@@ -1296,6 +1296,56 @@ fn hero_climbs_the_ladder_and_the_ledge() {
     assert!(eye[1] - EYE_HEIGHT < 0.1, "внизу: {eye:?}");
 }
 
+/// Жн.16 в 3D: оружие героя из таблицы предметов — урон `uron` и длина `dlina`: меч
+/// достаёт врага в 2,5 м и убивает его с двух жизней одним ударом.
+#[test]
+fn hero_weapon_comes_from_the_items_table() {
+    let dir = std::env::temp_dir().join(format!("reyvec-weapon3-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("data")).unwrap();
+    std::fs::write(
+        dir.join("data/predmety.rtable"),
+        r#"(format: "reyvec-table", version: 1, title: "Предметы",
+        columns: [(id: "name", title: "Название", kind: Text),
+            (id: "uron", title: "Урон", kind: Int(min: 0)),
+            (id: "dlina", title: "Длина", kind: Float(min: 0))],
+        rows: [(id: "mech", values: {"name": "Меч", "uron": 2, "dlina": 3.0})])"#,
+    )
+    .unwrap();
+    let text = |weapon: &str| {
+        format!(
+            r#"(format: "reyvec-space", version: 1, hero: (at: (0.0, 0.0, 0.0), weapon: "{weapon}"),
+            materials: [(name: "м", color: (0.5, 0.5, 0.5))],
+            objects: [
+                (name: "пол", material: "м", shape: Plane(normal: (0.0, 1.0, 0.0), offset: 0.0)),
+                (name: "слизень", material: "м", at: (0.0, 0.0, 2.5), shape: Sphere(radius: 0.3),
+                 npc: (act: Follow, speed: 0.0, sees: 0.0, health: 2)),
+            ])"#
+        )
+    };
+    let strike = |weapon: &str| {
+        let s = SpaceScene::parse_in(&text(weapon), Some(&dir)).unwrap();
+        let mut p = SpacePhysics::build(&s).unwrap();
+        p.start_walk([0.0, EYE_HEIGHT, 0.0]);
+        p.walk([0.0, 0.0, 0.3], false);
+        for _ in 0..4 {
+            p.advance(1.0 / 60.0);
+        }
+        p.walk([0.0; 3], false);
+        for _ in 0..20 {
+            p.advance(1.0 / 60.0);
+        }
+        let hit = p.strike();
+        let broken = p
+            .take_events()
+            .iter()
+            .any(|e| e.name == "слизень" && e.signal == reyvec_frame::Signal::Broken);
+        (hit, broken)
+    };
+    assert_eq!(strike(""), (0, false), "руками не достаёт");
+    assert_eq!(strike("mech"), (1, true), "меч достаёт и убивает");
+}
+
 /// Жн.24: закрытый уступ у героя 3D открывает память игры, как у героя 2D: пока
 /// скрипт не записал `ability.ledge`, герой стоит у уступа внизу.
 #[test]

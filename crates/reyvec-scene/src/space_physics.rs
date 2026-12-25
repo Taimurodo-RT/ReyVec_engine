@@ -75,6 +75,8 @@ pub struct SpacePhysics {
     walker_size: WalkerSize,
     /// Умения героя из файла (Жн.24): что закрыто и чего сколько, когда открыто.
     hero_abilities: Option<HeroAbilities>,
+    /// Удар героя (Жн.16 в 3D): урон и длина, м — из оружия `hero.weapon` или как есть.
+    weapon: (u32, f32),
     /// Память игры, когда скриптов в сцене нет.
     own_memory: reyvec_script::SharedProgress,
     /// Лестницы (Жн.24): коробки предметов с меткой «лестница», низ и верх.
@@ -173,6 +175,37 @@ struct SheetSide {
     plates: Vec<(BodyId3, [f32; 3])>,
     /// Кусок сечения → его тело (куда идут толчки героя).
     bodies: std::collections::HashMap<u64, BodyId3>,
+}
+
+/// Урон и длина удара героя 3D (Жн.16): строка `hero.weapon` таблицы предметов
+/// проекта, её `uron` и `dlina`; нет оружия или столбца — 1 и [`STRIKE_REACH`].
+fn hero_weapon(scene: &SpaceScene) -> (u32, f32) {
+    let base = (1, STRIKE_REACH);
+    let Some(id) = scene
+        .hero
+        .as_ref()
+        .map(|h| h.weapon.trim())
+        .filter(|w| !w.is_empty())
+    else {
+        return base;
+    };
+    let items = scene
+        .dir
+        .as_deref()
+        .map(crate::project_items)
+        .unwrap_or_default();
+    let Some(w) = items.iter().find(|i| i.id == id).and_then(|i| i.weapon) else {
+        tracing::warn!("Герой 3D: оружия «{id}» нет в таблице предметов");
+        return base;
+    };
+    (
+        if w.damage > 0 { w.damage } else { base.0 },
+        if w.reach > 0.0 {
+            w.reach as f32
+        } else {
+            base.1
+        },
+    )
 }
 
 /// Умения героя 3D (Жн.24): сколько чего у него в файле и что закрыто до памяти игры.
@@ -407,6 +440,7 @@ impl SpacePhysics {
                 ..WalkerSize::default()
             },
             own_memory: Default::default(),
+            weapon: hero_weapon(scene),
             hero_abilities: scene.hero.as_ref().map(|h| HeroAbilities {
                 ledge: h.climb.max(0.0),
                 air_jumps: h.air_jumps,
@@ -1279,11 +1313,11 @@ impl SpacePhysics {
                 continue;
             };
             let d = (Vec3::from(at) - feet).with_y(0.0);
-            if d.length() > STRIKE_REACH || d.normalize_or_zero().dot(ahead) < 0.3 {
+            if d.length() > self.weapon.1 || d.normalize_or_zero().dot(ahead) < 0.3 {
                 continue;
             }
             hit += 1;
-            n.health -= 1;
+            n.health = n.health.saturating_sub(self.weapon.0);
             n.stagger = STAGGER_TIME;
             n.knock = d.normalize_or(ahead) * KNOCK_SPEED;
             let signal = if n.health == 0 {

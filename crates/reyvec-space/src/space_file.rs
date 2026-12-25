@@ -791,6 +791,9 @@ pub struct Hero3Entry {
     /// Зоны камеры (Жн.15 в 3D): в коробке зоны камера за плечом встаёт на свои
     /// расстояние и высоту (в тесной комнате — ближе, на поляне — дальше).
     pub zones: Vec<CameraZone3>,
+    /// Оружие героя (Жн.16 в 3D): строка таблицы предметов `predmety` с уроном
+    /// `uron` и длиной удара `dlina` (м). Пусто — урон 1 и 1,8 м.
+    pub weapon: String,
     pub limbs: Vec<Limb3Entry>,
     /// Здоровье героя (Жн.16 в 3D): сколько ударов врагов выдержит; 0 — неуязвим.
     /// Кончилось — герой снова в `at`, здоровье полное.
@@ -874,6 +877,7 @@ impl Default for Hero3Entry {
             air_jumps: 0,
             locked: Vec::new(),
             zones: Vec::new(),
+            weapon: String::new(),
             limbs: Vec::new(),
             health: 0,
         }
