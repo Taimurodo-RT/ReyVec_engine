@@ -52,7 +52,7 @@ screen Things {
 
     Column(align: stretch) {
         Text("Вещи").class(title)
-        Text("Выбери вещь, она будет в руке. У места нажми «взять», чтобы применить её.").class(note)
+        Text("Выбери вещь, она будет в руке. У места нажми «взять», чтобы применить её. Щелчок по другой вещи с вещью в руке — соединить их.").class(note)
         // Ячейки сеткой: картинка из столбца «Значок» таблицы, без неё — значок вида.
         Grid(columns: 3, spacing: 10) {
             for item in game.items {
@@ -81,6 +81,8 @@ screen Things {
             }
         }
         Text("В руке: \(game.hand.name)").class(note).visible(game.hand.shown)
+        // Сочетание вещей (Жн.6): в руке одна, щелчок по другой — что получилось.
+        Text("\(game.hand.said)").class(note).visible(game.hand.said != "")
         Button("Назад", icon: "arrow-left") { back() }
     }
     .class(menu, panel)

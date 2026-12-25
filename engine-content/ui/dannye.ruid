@@ -40,6 +40,7 @@ game.abilities.wall_jump: да/нет // прыжок от стены
 game.abilities.ledge: да/нет   // цепляться за край
 game.abilities.count: число    // сколько умений найдено
 game.hand.name: текст          // её название
+game.hand.said: текст          // что сказало сочетание вещей (Жн.6, таблица sochetaniya); пусто — ничего
 game.puzzle.shown: да/нет      // уровень-задачка (Жн.11)
 game.puzzle.moves: число       // ходов сделано
 game.puzzle.par: число         // за сколько ходов три звезды

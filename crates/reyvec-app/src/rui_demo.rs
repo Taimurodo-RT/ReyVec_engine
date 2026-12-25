@@ -468,7 +468,8 @@ pub(crate) struct Thing {
 
 /// Вещи в экраны (Жн.6): `game.items` — сколько, `game.items.N.id`, `.name`, `.about`,
 /// `.icon`, `.count`, `.held`; `game.hand.shown` и `game.hand.name` — что в руке.
-fn show_things(s: &mut UiScreen, items: &[Thing]) {
+fn show_things(s: &mut UiScreen, items: &[Thing], said: &str) {
+    s.set_text("game.hand.said", said);
     s.set_count("game.items", items.len());
     for (i, t) in items.iter().enumerate() {
         s.set_text(&format!("game.items.{i}.id"), &t.id);
@@ -1126,6 +1127,8 @@ pub(crate) struct RuiDemo {
     bag: Vec<(String, u32)>,
     /// Плашки над целями сцены с героем (И.9) для этого кадра.
     plates: Vec<Plate>,
+    /// Что сказало последнее сочетание вещей (Жн.6, `game.hand.said`).
+    things_note: String,
     /// Подписи над «Местами» (Жн.5): текст и точка на картинке сцены.
     spots: Vec<(String, Option<[f32; 2]>)>,
     /// Значки над станками в сцене «3D» (И.9б): `None` — сцена не «3D», экрана нет.
@@ -1199,6 +1202,7 @@ impl RuiDemo {
             world_focus: None,
             bag: vec![("Меч".into(), 1), ("Зелье".into(), 3), ("Руда".into(), 12)],
             plates: Vec::new(),
+            things_note: String::new(),
             spots: Vec::new(),
             space: Page::new("space.rui", 4),
             machines: None,
@@ -2646,6 +2650,11 @@ impl RuiDemo {
         plates.clone_into(&mut self.plates);
     }
 
+    /// Что сказало сочетание вещей (Жн.6); пусто — ничего.
+    pub(crate) fn set_things_note(&mut self, note: String) {
+        self.things_note = note;
+    }
+
     /// Подписи над «Местами» для этого кадра (Жн.5, `game.spots`).
     pub(crate) fn set_spots(&mut self, spots: Vec<(String, Option<[f32; 2]>)>) {
         self.spots = spots;
@@ -2775,7 +2784,7 @@ impl RuiDemo {
                 s.set_text(&format!("game.spots.{i}.text"), text);
                 s.set_point(&format!("game.spots.{i}"), *at);
             }
-            show_things(s, &self.level.items);
+            show_things(s, &self.level.items, &self.things_note);
             show_abilities(s, &self.level.abilities);
             show_map(s, &self.level.map);
             let p = self.level.puzzle.unwrap_or_default();
@@ -2787,7 +2796,7 @@ impl RuiDemo {
             s.set_number("game.puzzle.seconds", f64::from(p.seconds));
         }
         if let Some(s) = self.pause.host.as_mut().map(ScreenHost::ui_mut) {
-            show_things(s, &self.level.items);
+            show_things(s, &self.level.items, &self.things_note);
             show_abilities(s, &self.level.abilities);
             show_map(s, &self.level.map);
         }

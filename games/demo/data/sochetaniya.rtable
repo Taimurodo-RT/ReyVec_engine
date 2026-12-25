@@ -1,0 +1,18 @@
+// Сочетания вещей демо (Жн.6): в паузе на экране «Вещи» взять одну вещь в руку и
+// щёлкнуть по другой. Обе тратятся по одной, результат — в руку, внизу фраза say.
+// a и b — имена строк таблицы predmety, порядок не важен.
+(
+    format: "reyvec-table",
+    version: 1,
+    title: "Сочетания",
+    note: "Какие две вещи соединяются и что получается.",
+    columns: [
+        (id: "a", title: "Вещь 1", kind: Text, required: true),
+        (id: "b", title: "Вещь 2", kind: Text, required: true),
+        (id: "result", title: "Получится", kind: Text, required: true),
+        (id: "say", title: "Сказать", kind: Text),
+    ],
+    rows: [
+        (id: "svetloe_pero", values: {"a": "pero", "b": "kristall", "result": "svetloe_pero", "say": "Кристалл прирос к перу: оно светится"}),
+    ],
+)
