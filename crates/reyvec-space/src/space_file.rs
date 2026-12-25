@@ -129,6 +129,23 @@ pub struct ObjectEntry {
     /// по имени предмета и надпись `look`. `once` — только один раз.
     #[serde(default)]
     pub spot: Option<Spot3Entry>,
+    /// Арена объёма (Жн.17 в 3D): коробка `size` вокруг места предмета. Герой вошёл —
+    /// встают двери `doors`, выходят враги первой волны `waves`; волна разбита —
+    /// следующая; последняя — двери прячутся, видны награды `reward`. `pick` — награда
+    /// одна на выбор (награды — «Места»: E у одной, остальные пропадают).
+    #[serde(default)]
+    pub arena: Option<Arena3Entry>,
+}
+
+/// Арена объёма (Жн.17 в 3D).
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Arena3Entry {
+    pub size: [f32; 3],
+    pub waves: Vec<Vec<String>>,
+    pub doors: Vec<String>,
+    pub reward: Vec<String>,
+    pub pick: bool,
 }
 
 /// «Место» объёма (Жн.5 в 3D).
@@ -179,6 +196,9 @@ pub struct Npc3Entry {
     pub health: u32,
     /// Бьёт героя, подойдя вплотную (раз в секунду); 0 — не бьёт.
     pub damage: u32,
+    /// Лазает (Жн.26): влезает на уступ до такой высоты, м, и по лестницам-предметам
+    /// (метка `"лестница"`); путь по сетке идёт через них. 0 — не лазает.
+    pub climb: f32,
 }
 
 impl Default for Npc3Entry {
@@ -191,6 +211,7 @@ impl Default for Npc3Entry {
             points: Vec::new(),
             health: 0,
             damage: 0,
+            climb: 0.0,
         }
     }
 }
@@ -313,21 +334,25 @@ impl Default for Door3Entry {
 
 /// Сигналы, которые в объёме бывают: слова те же, что на листе (шаг С.0,
 /// `docs/world-merge.md`), остальные чтение файла 3D не принимает.
-const SIGNALS3: [Signal; 4] = [
+const SIGNALS3: [Signal; 6] = [
     Signal::Pressed,
     Signal::Released,
     Signal::Opened,
     Signal::Closed,
+    Signal::Used,
+    Signal::Broken,
 ];
 
 /// Действия проводов, которые в объёме бывают.
-const ACTIONS3: [WireAction; 6] = [
+const ACTIONS3: [WireAction; 8] = [
     WireAction::Open,
     WireAction::Close,
     WireAction::Toggle,
     WireAction::Start,
     WireAction::Stop,
     WireAction::Signal,
+    WireAction::Show,
+    WireAction::Hide,
 ];
 
 /// Провод: сигнал `on` этого предмета делает `do` с предметом `to` через `after` секунд.
@@ -365,6 +390,34 @@ impl Default for BodyEntry {
 /// Кнопки, двери и провода предмета (9.17б): понятные ошибки вместо тихо не работающей
 /// логики.
 fn check_logic(o: &ObjectEntry, label: &str, all: &[ObjectEntry]) -> Result<(), String> {
+    if let Some(a) = &o.arena {
+        if !a.size.iter().all(|v| v.is_finite() && *v > 0.0) {
+            return Err(format!("{label}: arena: size — три размера больше нуля"));
+        }
+        let find = |n: &String| all.iter().filter(|t| t.name == *n).count();
+        for n in a.waves.iter().flatten() {
+            if !all.iter().any(|t| t.name == *n && t.npc.is_some()) {
+                return Err(format!(
+                    "{label}: arena: в волне «{n}» — нужен враг (npc) с таким именем"
+                ));
+            }
+        }
+        for n in a.doors.iter().chain(&a.reward) {
+            if find(n) == 0 {
+                return Err(format!("{label}: arena: предмета «{n}» нет"));
+            }
+        }
+        if a.pick
+            && !a
+                .reward
+                .iter()
+                .all(|n| all.iter().any(|t| t.name == *n && t.spot.is_some()))
+        {
+            return Err(format!(
+                "{label}: arena: pick — награды берут E, у каждой нужен spot"
+            ));
+        }
+    }
     o.behaviour_list().map_err(|m| format!("{label}: {m}"))?;
     let kinds = [
         o.button.is_some(),
@@ -445,7 +498,7 @@ fn check_logic(o: &ObjectEntry, label: &str, all: &[ObjectEntry]) -> Result<(), 
     for w in &o.wires {
         if !SIGNALS3.contains(&w.on) {
             return Err(format!(
-                "{label}: провод на {:?} — в 3D пока есть Pressed, Released, Opened, Closed",
+                "{label}: провод на {:?} — в 3D пока есть Pressed, Released, Opened, Closed, Used, Broken",
                 w.on
             ));
         }
@@ -454,17 +507,21 @@ fn check_logic(o: &ObjectEntry, label: &str, all: &[ObjectEntry]) -> Result<(), 
         let far = reyvec_frame::split_name(&w.to).0.is_some();
         if !far && !ACTIONS3.contains(&w.action) {
             return Err(format!(
-                "{label}: провод do: {:?} — в 3D пока есть Open, Close, Toggle, Start, Stop, Signal",
+                "{label}: провод do: {:?} — в 3D пока есть Open, Close, Toggle, Start, Stop, Signal, Show, Hide",
                 w.action
             ));
         }
         let from_ok = match w.on {
             Signal::Pressed | Signal::Released => o.button.is_some(),
+            Signal::Used => o.spot.is_some(),
+            Signal::Broken => o.npc.is_some(),
             _ => o.door.is_some(),
         };
         if !from_ok {
             let need = match w.on {
                 Signal::Pressed | Signal::Released => "button",
+                Signal::Used => "spot",
+                Signal::Broken => "npc",
                 _ => "door",
             };
             return Err(format!(
@@ -492,6 +549,8 @@ fn check_logic(o: &ObjectEntry, label: &str, all: &[ObjectEntry]) -> Result<(), 
                     w.to
                 ));
             }
+            // Показать и спрятать (Жн.27) можно любой предмет.
+            [_] if matches!(w.action, WireAction::Show | WireAction::Hide) => {}
             [t] if w.action != WireAction::Signal
                 && t.door.is_none()
                 && t.belt.is_none()
@@ -773,9 +832,10 @@ pub struct CameraEntry {
 /// Предмет с меткой `"лестница"` (коробка) — лестница: у неё «вперёд» ведёт вверх.
 /// `limbs` — руки и ноги отдельными предметами (Жн.25): на ходу качаются, в прыжке и
 /// на уступе встают в позу; тело `body` на ходу чуть подпрыгивает. `air_jumps` —
-/// прыжки в воздухе. `locked` — какие умения закрыты, пока их не откроет память игры,
-/// как у героя 2D (Жн.24): `"ledge"` (уступы), `"double_jump"` (прыжки в воздухе);
-/// уровни выше первого у прыжка в воздухе дают ещё прыжок.
+/// прыжки в воздухе. `dash` — сколько секунд длится рывок (клавиша X, 12 м/с; 0 — нет).
+/// `locked` — какие умения закрыты, пока их не откроет память игры, как у героя 2D
+/// (Жн.24): `"ledge"` (уступы), `"double_jump"` (прыжки в воздухе), `"dash"` (рывок);
+/// уровни выше первого у прыжка в воздухе дают ещё прыжок, у рывка — рывок длиннее.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Hero3Entry {
@@ -787,10 +847,14 @@ pub struct Hero3Entry {
     pub far: f32,
     pub climb: f32,
     pub air_jumps: u32,
+    pub dash: f32,
     pub locked: Vec<String>,
     /// Зоны камеры (Жн.15 в 3D): в коробке зоны камера за плечом встаёт на свои
     /// расстояние и высоту (в тесной комнате — ближе, на поляне — дальше).
     pub zones: Vec<CameraZone3>,
+    /// Оружие героя (Жн.16 в 3D): строка таблицы предметов `predmety` с уроном
+    /// `uron` и длиной удара `dlina` (м). Пусто — урон 1 и 1,8 м.
+    pub weapon: String,
     pub limbs: Vec<Limb3Entry>,
     /// Здоровье героя (Жн.16 в 3D): сколько ударов врагов выдержит; 0 — неуязвим.
     /// Кончилось — герой снова в `at`, здоровье полное.
@@ -872,8 +936,10 @@ impl Default for Hero3Entry {
             far: 9.0,
             climb: 1.6,
             air_jumps: 0,
+            dash: 0.0,
             locked: Vec::new(),
             zones: Vec::new(),
+            weapon: String::new(),
             limbs: Vec::new(),
             health: 0,
         }

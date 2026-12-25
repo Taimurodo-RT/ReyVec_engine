@@ -485,7 +485,12 @@ impl SpacePhysics {
                         (_, reyvec_frame::WireAction::Close) => reyvec_frame::WireAction::Stop,
                         (_, a) => a,
                     };
-                    self.act(Target::Part(k), action, k, reyvec_frame::Signal::Pressed);
+                    self.act(
+                        Target::Part(k),
+                        action,
+                        id as usize,
+                        reyvec_frame::Signal::Pressed,
+                    );
                 }
                 SceneCommand::Ride { id, run } => {
                     let Some(k) = self.parts.iter().position(|p| p.object as u64 == id) else {
@@ -496,7 +501,12 @@ impl SpacePhysics {
                     } else {
                         reyvec_frame::WireAction::Stop
                     };
-                    self.act(Target::Part(k), action, k, reyvec_frame::Signal::Pressed);
+                    self.act(
+                        Target::Part(k),
+                        action,
+                        id as usize,
+                        reyvec_frame::Signal::Pressed,
+                    );
                 }
                 SceneCommand::Push { id, vel } => {
                     if let Some(&(_, body)) = self.bodies.iter().find(|(o, _)| *o as u64 == id) {

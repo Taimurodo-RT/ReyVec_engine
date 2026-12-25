@@ -43,10 +43,13 @@ pub(crate) const USE_KEY: KeyCode = KeyCode::KeyE;
 
 /// Подсказка героя 3D внизу экрана (Жн.23, Жн.16 в 3D).
 pub(crate) const HERO_HINT: &str =
-    "W A S D — идти, Shift — бегом, Пробел — прыжок, F — удар, мышь — оглядеться";
+    "W A S D — идти, Shift — бегом, Пробел — прыжок, X — рывок, F — удар, мышь — оглядеться";
 
 /// Удар героя 3D (Жн.16 в 3D).
 pub(crate) const STRIKE_KEY: KeyCode = KeyCode::KeyF;
+
+/// Рывок героя 3D (Жн.24), та же клавиша, что у рывка героя 2D.
+pub(crate) const DASH_KEY: KeyCode = KeyCode::KeyX;
 
 /// Шаг и бег человечка, м/с (9.17).
 pub(crate) const WALK_SPEED: f32 = 1.6;

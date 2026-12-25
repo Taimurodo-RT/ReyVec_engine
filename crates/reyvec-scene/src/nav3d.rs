@@ -8,6 +8,11 @@
 //! ближе радиуса тела к обрыву или стене (перепад больше ступеньки) закрыты: путь не
 //! жмётся к ящику, а обходит его. Поиск пути — A* по восьми соседям, потом лишние
 //! точки выбрасываются, пока прямая между точками идёт по открытым клеткам.
+//!
+//! Переходы (`links`) связывают узлы не по соседству: уступ, на который тело влезает
+//! (`NavSettings::climb`, связь от пола внизу к полу наверху рядом и обратно), и
+//! лестница-предмет ([`NavGrid::link`]). Путь через переход не выпрямляется: тело
+//! сначала доходит до его начала.
 
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
@@ -32,6 +37,8 @@ pub struct NavGrid {
     /// Клетка узла.
     owner: Vec<usize>,
     step: f32,
+    /// Переходы из узла: уступы и лестницы.
+    links: std::collections::HashMap<usize, Vec<usize>>,
 }
 
 /// Из чего строить сетку.
@@ -47,6 +54,8 @@ pub struct NavSettings {
     pub radius: f32,
     pub tall: f32,
     pub step: f32,
+    /// На уступ какой высоты тело влезает (Жн.24 у врагов); не выше ступеньки — нет.
+    pub climb: f32,
 }
 
 /// Больше стольких этажей в клетке не ищется.
@@ -87,6 +96,7 @@ impl NavGrid {
             floor,
             owner,
             step: s.step,
+            links: Default::default(),
         };
         // Закрыть узлы у стен и обрывов: в радиусе тела у соседней клетки нет пола в
         // пределах ступеньки.
@@ -113,7 +123,54 @@ impl NavGrid {
                 }
             }
         }
+        if s.climb > s.step {
+            grid.ledges(s);
+        }
         grid
+    }
+
+    /// Уступы: открытый пол выше на ступеньку–`climb` в пределах двух радиусов тела и
+    /// клетки — переход наверх и обратно вниз.
+    fn ledges(&mut self, s: NavSettings) {
+        let reach_m = 2.0 * s.radius + 2.0 * self.cell;
+        let reach = (reach_m / self.cell).ceil() as isize;
+        for n in 0..self.floor.len() {
+            let Some(h) = self.floor[n] else { continue };
+            let (i, j) = self.cell_xy(n);
+            for dj in -reach..=reach {
+                for di in -reach..=reach {
+                    let (a, b) = (i as isize + di, j as isize + dj);
+                    if a < 0 || b < 0 || a >= self.size[0] as isize || b >= self.size[1] as isize {
+                        continue;
+                    }
+                    if ((di * di + dj * dj) as f32).sqrt() * self.cell > reach_m {
+                        continue;
+                    }
+                    for m in self.nodes((a as usize, b as usize)) {
+                        let Some(top) = self.floor[m] else { continue };
+                        let up = top - h;
+                        if up > s.step && up <= s.climb {
+                            self.links.entry(n).or_default().push(m);
+                            self.links.entry(m).or_default().push(n);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Переход между точками (лестница-предмет): ближайшие к ним открытые узлы связаны
+    /// в обе стороны. `false` — у точки нет открытого пола рядом.
+    pub fn link(&mut self, a: Vec3, b: Vec3) -> bool {
+        let (Some(na), Some(nb)) = (self.nearest(a), self.nearest(b)) else {
+            return false;
+        };
+        if na == nb {
+            return false;
+        }
+        self.links.entry(na).or_default().push(nb);
+        self.links.entry(nb).or_default().push(na);
+        true
     }
 
     /// Клетка точки (x, z), если она в сетке.
@@ -236,6 +293,18 @@ impl NavGrid {
                     1.0
                 };
                 let next = cost[k] + step;
+                if next < cost[n] {
+                    cost[n] = next;
+                    came[n] = k;
+                    open.push(Node(next + guess(nc), n));
+                }
+            }
+            // Переходы: влезть дороже, чем пройти то же по полу.
+            for &n in self.links.get(&k).into_iter().flatten() {
+                let nc = self.cell_xy(n);
+                let d = ((nc.0 as f32 - c.0 as f32).powi(2) + (nc.1 as f32 - c.1 as f32).powi(2))
+                    .sqrt();
+                let next = cost[k] + d + 3.0;
                 if next < cost[n] {
                     cost[n] = next;
                     came[n] = k;
@@ -370,6 +439,7 @@ mod tests {
                 radius: 0.35,
                 tall: 1.6,
                 step: 0.25,
+                climb: 0.0,
             },
         )
     }

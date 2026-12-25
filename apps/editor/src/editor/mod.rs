@@ -48,6 +48,7 @@ pub(crate) mod journal;
 mod labels;
 mod launch;
 mod layout;
+mod level_map;
 mod link;
 mod logic_arrange;
 mod logic_library;

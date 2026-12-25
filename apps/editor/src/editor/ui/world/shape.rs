@@ -628,6 +628,7 @@ impl EditorUi {
                 &materials,
                 &mut send,
             );
+            super::role3d::role_card(ui, &mut self.world.object_name, text, o, &mut send);
         }
         if part.kind == "Use" {
             use_card(ui, text, part, shape.root, &mut send, &mut end);

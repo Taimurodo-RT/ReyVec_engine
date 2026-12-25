@@ -251,11 +251,16 @@ impl StoryUi {
             .at()
             .filter(|(dlg, _)| *dlg == id)
             .map(|(_, n)| n.to_string());
+        let open = std::cell::Cell::new(None);
         let around = Around {
             speakers: &speakers,
             dialogs: &dialogs,
+            open: &open,
         };
         let changed = self.graph.draw(ui, d, &around);
+        if let Some(scene) = open.take() {
+            self.out.push(StoryOut::Go(Link::file(scene)));
+        }
         if let Some(node) = self.graph.play_from.take() {
             self.play_from(id, Some(&node));
         }

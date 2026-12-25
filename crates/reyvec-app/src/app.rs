@@ -2138,6 +2138,19 @@ impl App {
                     }
                     return true;
                 }
+                // Герой 3D (Жн.24): X — рывок, если умение есть.
+                if *code == crate::fly::DASH_KEY
+                    && self.game.space.hero().is_some()
+                    && self
+                        .renderer
+                        .as_ref()
+                        .is_some_and(|r| self.game.space_walker_eye(r).is_some())
+                {
+                    if down && !*repeat {
+                        self.game.space.dash();
+                    }
+                    return true;
+                }
                 // Человечек (9.17б): E — нажать кнопку, на которую смотришь.
                 if *code == crate::fly::USE_KEY
                     && self
@@ -2412,7 +2425,13 @@ impl App {
                     }
                 }
                 self.fly.release();
-                self.game.set_space_file(r, &text);
+                // Папка файла: от неё скрипты, модели и таблица предметов проекта (оружие
+                // героя), а не от прошлой сцены 3D.
+                self.game.set_space_file_in(
+                    r,
+                    &text,
+                    path.parent().map(std::path::Path::to_path_buf),
+                );
                 r.set_scene(DemoScene::Space);
                 true
             }
@@ -3075,6 +3094,16 @@ impl App {
                     }
                     continue;
                 }
+                // Q в игре 2D: мышь берёт тело или ящик с `mouse` под собой (как в окне).
+                Act::Key(Input::Key(KeyCode::KeyQ), down)
+                    if self
+                        .renderer
+                        .as_ref()
+                        .is_some_and(|r| r.scene() == DemoScene::File) =>
+                {
+                    self.grabbing = down;
+                    continue;
+                }
                 // В сцене «3D» клавиши ведут камеру и героя 3D (Жн.23).
                 Act::Key(Input::Key(code), down)
                     if self
@@ -3085,6 +3114,12 @@ impl App {
                     if code == crate::fly::STRIKE_KEY && self.game.space.hero().is_some() {
                         if down {
                             self.game.space.strike();
+                        }
+                        continue;
+                    }
+                    if code == crate::fly::DASH_KEY && self.game.space.hero().is_some() {
+                        if down {
+                            self.game.space.dash();
                         }
                         continue;
                     }

@@ -324,6 +324,11 @@ impl Game3d {
         self.logic.as_ref().map_or(0, SpaceLogic::strike)
     }
 
+    /// Рывок героя (Жн.24): `false` — рывка нет (закрыт или только что был).
+    pub fn dash(&self) -> bool {
+        self.logic.as_ref().is_some_and(SpaceLogic::dash)
+    }
+
     /// Звуки из скриптов с прошлого вызова (С.6в).
     pub fn take_cues(&self) -> Vec<crate::GameEvent> {
         self.logic

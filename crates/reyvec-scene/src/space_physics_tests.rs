@@ -898,7 +898,7 @@ fn wire_mistakes_are_named() {
     );
     assert!(e.contains("в 3D пока есть Pressed"), "{e}");
     let e = bad(
-        r#"(name: "к", material: "м", shape: Sphere(radius: 0.1), button: (), wires: [(on: Pressed, to: "к", do: Hide)])"#,
+        r#"(name: "к", material: "м", shape: Sphere(radius: 0.1), button: (), wires: [(on: Pressed, to: "к", do: Count)])"#,
     );
     assert!(e.contains("в 3D пока есть Open"), "{e}");
 }
@@ -1296,6 +1296,56 @@ fn hero_climbs_the_ladder_and_the_ledge() {
     assert!(eye[1] - EYE_HEIGHT < 0.1, "внизу: {eye:?}");
 }
 
+/// Жн.16 в 3D: оружие героя из таблицы предметов — урон `uron` и длина `dlina`: меч
+/// достаёт врага в 2,5 м и убивает его с двух жизней одним ударом.
+#[test]
+fn hero_weapon_comes_from_the_items_table() {
+    let dir = std::env::temp_dir().join(format!("reyvec-weapon3-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("data")).unwrap();
+    std::fs::write(
+        dir.join("data/predmety.rtable"),
+        r#"(format: "reyvec-table", version: 1, title: "Предметы",
+        columns: [(id: "name", title: "Название", kind: Text),
+            (id: "uron", title: "Урон", kind: Int(min: 0)),
+            (id: "dlina", title: "Длина", kind: Float(min: 0))],
+        rows: [(id: "mech", values: {"name": "Меч", "uron": 2, "dlina": 3.0})])"#,
+    )
+    .unwrap();
+    let text = |weapon: &str| {
+        format!(
+            r#"(format: "reyvec-space", version: 1, hero: (at: (0.0, 0.0, 0.0), weapon: "{weapon}"),
+            materials: [(name: "м", color: (0.5, 0.5, 0.5))],
+            objects: [
+                (name: "пол", material: "м", shape: Plane(normal: (0.0, 1.0, 0.0), offset: 0.0)),
+                (name: "слизень", material: "м", at: (0.0, 0.0, 2.5), shape: Sphere(radius: 0.3),
+                 npc: (act: Follow, speed: 0.0, sees: 0.0, health: 2)),
+            ])"#
+        )
+    };
+    let strike = |weapon: &str| {
+        let s = SpaceScene::parse_in(&text(weapon), Some(&dir)).unwrap();
+        let mut p = SpacePhysics::build(&s).unwrap();
+        p.start_walk([0.0, EYE_HEIGHT, 0.0]);
+        p.walk([0.0, 0.0, 0.3], false);
+        for _ in 0..4 {
+            p.advance(1.0 / 60.0);
+        }
+        p.walk([0.0; 3], false);
+        for _ in 0..20 {
+            p.advance(1.0 / 60.0);
+        }
+        let hit = p.strike();
+        let broken = p
+            .take_events()
+            .iter()
+            .any(|e| e.name == "слизень" && e.signal == reyvec_frame::Signal::Broken);
+        (hit, broken)
+    };
+    assert_eq!(strike(""), (0, false), "руками не достаёт");
+    assert_eq!(strike("mech"), (1, true), "меч достаёт и убивает");
+}
+
 /// Жн.24: закрытый уступ у героя 3D открывает память игры, как у героя 2D: пока
 /// скрипт не записал `ability.ledge`, герой стоит у уступа внизу.
 #[test]
@@ -1330,6 +1380,55 @@ fn locked_ledge_opens_from_game_memory() {
         (eye[1] - EYE_HEIGHT - 1.2).abs() < 0.08,
         "открыто — на уступе: {eye:?}"
     );
+}
+
+/// Жн.24: рывок героя 3D закрыт, пока память игры не даст `ability.dash`; открытый
+/// уносит туда, куда герой смотрит, а второй уровень — дальше первого.
+#[test]
+fn hero_dash_opens_from_memory_and_grows_with_level() {
+    let text = r#"(format: "reyvec-space", version: 1,
+        hero: (at: (0.0, 0.0, 0.0), dash: 0.2, locked: ["dash"]),
+        materials: [(name: "м", color: (0.5, 0.5, 0.5))],
+        objects: [
+            (name: "пол", material: "м", shape: Plane(normal: (0.0, 1.0, 0.0), offset: 0.0)),
+        ])"#;
+    let s = SpaceScene::parse_in(text, None).unwrap();
+    let run = |level: i64| {
+        let mut p = SpacePhysics::build(&s).unwrap();
+        if level > 0 {
+            let memory = p.memory();
+            let mut m = reyvec_script::lock_progress(&memory);
+            m.set(
+                reyvec_script::Layer::Game,
+                "ability.dash",
+                reyvec_script::Value::Int(level),
+            );
+        }
+        p.start_walk([0.0, EYE_HEIGHT, 0.0]);
+        // Шаг вдоль +x, чтобы герой смотрел туда, и стоп.
+        for _ in 0..20 {
+            p.walk([1.0, 0.0, 0.0], false);
+            p.advance(1.0 / 60.0);
+        }
+        for _ in 0..30 {
+            p.walk([0.0; 3], false);
+            p.advance(1.0 / 60.0);
+        }
+        let x0 = p.walker_eye().unwrap().0[0];
+        let ok = p.dash();
+        for _ in 0..40 {
+            p.walk([0.0; 3], false);
+            p.advance(1.0 / 60.0);
+        }
+        (ok, p.walker_eye().unwrap().0[0] - x0)
+    };
+    let (shut, _) = run(0);
+    assert!(!shut, "закрыт — нет рывка");
+    let (one, d1) = run(1);
+    let (two, d2) = run(2);
+    assert!(one && two);
+    assert!(d1 > 2.0, "рывок вдоль взгляда: {d1}");
+    assert!(d2 > d1 + 0.5, "второй уровень дальше: {d1} → {d2}");
 }
 
 /// Жн.25: на ходу ноги качаются навстречу друг другу вокруг бедра (бедро стоит на
@@ -1427,6 +1526,38 @@ fn npc_walks_around_the_crate_to_the_hero_and_the_guard_patrols() {
         guard_far > 2.5,
         "дозорный дошёл до дальней точки: {guard_far}"
     );
+}
+
+/// Жн.26: враг с `climb` идёт к герою на высоком ящике — влезает на уступ, а по
+/// лестнице-предмету — на площадку; враг без `climb` остаётся внизу.
+#[test]
+fn climbing_enemy_reaches_the_hero_on_a_ledge_and_up_a_ladder() {
+    let run = |climb: f32, ladder: bool| {
+        let extra = if ladder {
+            r#"(name: "площадка", material: "м", at: (0.0, 1.25, 3.0), shape: Box(size: (3.0, 2.5, 2.0))),
+            (name: "лестница", material: "м", tags: ["лестница"], at: (0.0, 1.25, 1.8), shape: Box(size: (0.8, 2.5, 0.4))),"#
+        } else {
+            r#"(name: "уступ", material: "м", at: (0.0, 0.5, 3.0), shape: Box(size: (3.0, 1.0, 2.0))),"#
+        };
+        let s = scene(&format!(
+            r#"{extra}
+            (name: "враг", material: "м", at: (0.0, 0.0, -2.0), shape: Box(size: (0.4, 1.6, 0.4)), npc: (act: Follow, speed: 1.6, keep: 0.6, sees: 12.0, climb: {climb}))"#
+        ));
+        let mut p = SpacePhysics::build(&s).unwrap();
+        let top = if ladder { 2.5 } else { 1.0 };
+        p.start_walk([0.0, top + EYE_HEIGHT + 0.05, 3.3]);
+        for _ in 0..(12.0 * 60.0) as usize {
+            p.walk([0.0; 3], false);
+            p.advance(1.0 / 60.0);
+        }
+        (p.npc_feet(if ladder { 3 } else { 2 }).unwrap(), top)
+    };
+    let (low, _) = run(0.0, false);
+    assert!(low[1] < 0.2, "не лазает — внизу: {low:?}");
+    let (up, top) = run(1.2, false);
+    assert!(up[1] > top - 0.1, "влез на уступ: {up:?}");
+    let (up, top) = run(1.2, true);
+    assert!(up[1] > top - 0.1, "поднялся по лестнице: {up:?}");
 }
 
 /// Жн.16 в 3D: удар героя по врагу перед ним отбрасывает и ранит, второй удар
@@ -1545,5 +1676,82 @@ fn hero_uses_a_spot_nearby_once() {
     assert_eq!(
         reyvec_script::lock_progress(&p.memory()).number("item.klyuch"),
         1.0
+    );
+}
+
+/// Жн.27: провода в 3D идут и от «Места» (`Used`), и от врага (`Broken`); показать и
+/// спрятать можно любой предмет.
+#[test]
+fn spot_and_enemy_wires_hide_and_show_objects() {
+    let s = scene(
+        r#"(name: "рычаг", material: "м", at: (1.0, 0.3, 0.0), shape: Box(size: (0.3, 0.6, 0.3)), spot: (say: "дёрнуть"), wires: [(on: Used, to: "стена", do: Hide)]),
+        (name: "слизень", material: "м", at: (0.0, 0.0, 1.2), shape: Sphere(radius: 0.3), npc: (act: Follow, speed: 0.0, sees: 0.0, health: 1), wires: [(on: Broken, to: "стена", do: Show)]),
+        (name: "стена", material: "м", at: (5.0, 1.0, 5.0), shape: Box(size: (2.0, 2.0, 0.2)))"#,
+    );
+    let mut p = SpacePhysics::build(&s).unwrap();
+    // Номера в файле: 0 — пол сцены теста.
+    p.start_walk([0.0, EYE_HEIGHT, 0.0]);
+    p.walk([0.0, 0.0, 0.5], false);
+    for _ in 0..6 {
+        p.advance(1.0 / 60.0);
+    }
+    p.walk([0.0; 3], false);
+    for _ in 0..30 {
+        p.advance(1.0 / 60.0);
+    }
+    assert!(!p.is_hidden(3));
+    assert_eq!(p.near_spot().as_deref(), Some("дёрнуть"));
+    assert!(p.use_spot().is_some());
+    assert!(p.is_hidden(3), "«Место» спрятало стену");
+    assert_eq!(p.strike(), 1);
+    assert!(p.is_hidden(2), "слизень разбит");
+    assert!(!p.is_hidden(3), "разбитый враг показал стену");
+}
+
+/// Жн.17 в 3D: герой вошёл в арену — встают двери, выходят волны; все разбиты — двери
+/// пропадают, видны награды; `pick` — взял одну, вторая пропала.
+#[test]
+fn arena_waves_doors_and_one_reward() {
+    let s = scene(
+        r#"(name: "арена", material: "м", at: (0.0, 0.0, 0.0), shape: Box(size: (0.1, 0.1, 0.1)),
+            arena: (size: (6.0, 3.0, 6.0), waves: [["слизень 1"], ["слизень 2"]], doors: ["дверь"], reward: ["меч", "щит"], pick: true)),
+        (name: "слизень 1", material: "м", at: (0.0, 0.0, 1.2), shape: Sphere(radius: 0.3), npc: (act: Follow, speed: 0.0, sees: 0.0, health: 1)),
+        (name: "слизень 2", material: "м", at: (0.0, 0.0, 1.2), shape: Sphere(radius: 0.3), npc: (act: Follow, speed: 0.0, sees: 0.0, health: 1)),
+        (name: "дверь", material: "м", at: (0.0, 1.0, -3.0), shape: Box(size: (2.0, 2.0, 0.2))),
+        (name: "меч", material: "м", at: (0.8, 0.2, 0.0), shape: Box(size: (0.2, 0.2, 0.2)), spot: (say: "взять меч")),
+        (name: "щит", material: "м", at: (-0.8, 0.2, 0.0), shape: Box(size: (0.2, 0.2, 0.2)), spot: (say: "взять щит"))"#,
+    );
+    // Номера в файле: 0 — пол сцены теста.
+    let (s1, s2, door, sword, shield) = (2, 3, 4, 5, 6);
+    let mut p = SpacePhysics::build(&s).unwrap();
+    let wait = |p: &mut SpacePhysics, n: usize| {
+        for _ in 0..n {
+            p.advance(1.0 / 60.0);
+        }
+    };
+    wait(&mut p, 5);
+    assert!(p.is_hidden(door) && p.is_hidden(sword) && p.is_hidden(s1) && p.is_hidden(s2));
+    assert_eq!(p.npc_feet(s1), None, "враг спит без человечка");
+    // Герой входит и смотрит на +Z.
+    p.start_walk([0.0, EYE_HEIGHT, 0.0]);
+    p.walk([0.0, 0.0, 0.5], false);
+    wait(&mut p, 6);
+    p.walk([0.0; 3], false);
+    wait(&mut p, 30);
+    assert!(!p.is_hidden(door), "дверь встала");
+    assert!(!p.is_hidden(s1) && p.is_hidden(s2), "вышла первая волна");
+    assert_eq!(p.near_spot(), None, "награды ещё не видны");
+    assert_eq!(p.strike(), 1);
+    wait(&mut p, 40);
+    assert!(!p.is_hidden(s2), "вторая волна");
+    assert_eq!(p.strike(), 1);
+    wait(&mut p, 5);
+    assert!(p.is_hidden(door), "победа: двери нет");
+    assert!(!p.is_hidden(sword) && !p.is_hidden(shield), "награды видны");
+    assert!(p.use_spot().is_some());
+    assert_eq!(
+        (p.is_hidden(sword), p.is_hidden(shield)),
+        (true, true),
+        "взял одну — обе пропали из мира"
     );
 }

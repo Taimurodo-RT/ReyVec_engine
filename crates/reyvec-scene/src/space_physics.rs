@@ -75,6 +75,8 @@ pub struct SpacePhysics {
     walker_size: WalkerSize,
     /// Умения героя из файла (Жн.24): что закрыто и чего сколько, когда открыто.
     hero_abilities: Option<HeroAbilities>,
+    /// Удар героя (Жн.16 в 3D): урон и длина, м — из оружия `hero.weapon` или как есть.
+    weapon: (u32, f32),
     /// Память игры, когда скриптов в сцене нет.
     own_memory: reyvec_script::SharedProgress,
     /// Лестницы (Жн.24): коробки предметов с меткой «лестница», низ и верх.
@@ -82,6 +84,10 @@ pub struct SpacePhysics {
     /// Враги и NPC объёма (Жн.26) и сетка, по которой они ходят (строится после
     /// первого шага: до него лучи мира не видят).
     npcs: Vec<Npc>,
+    /// Враги арен, которые ждут своей волны (Жн.17 в 3D).
+    sleepers: Vec<Npc>,
+    /// Арены (Жн.17 в 3D).
+    arenas: Vec<arena::Arena>,
     nav: Option<crate::nav3d::NavGrid>,
     /// Где предметы сцены (без плоскостей): по ним границы сетки навигации.
     nav_bounds: Option<([f32; 2], [f32; 2], f32)>,
@@ -97,7 +103,7 @@ pub struct SpacePhysics {
     hero_safe: f32,
     /// Кнопки и двери (9.17б).
     parts: Vec<Part>,
-    /// Провода: от детали, на сигнал, к детали или скрипту, что сделать, через сколько
+    /// Провода: от предмета (номер в файле), на сигнал, куда, что сделать, через сколько
     /// секунд.
     wires: Vec<(usize, Signal, Target, WireAction, f32)>,
     /// Отложенные провода: сколько осталось секунд, к детали, что сделать.
@@ -175,11 +181,43 @@ struct SheetSide {
     bodies: std::collections::HashMap<u64, BodyId3>,
 }
 
+/// Урон и длина удара героя 3D (Жн.16): строка `hero.weapon` таблицы предметов
+/// проекта, её `uron` и `dlina`; нет оружия или столбца — 1 и [`STRIKE_REACH`].
+fn hero_weapon(scene: &SpaceScene) -> (u32, f32) {
+    let base = (1, STRIKE_REACH);
+    let Some(id) = scene
+        .hero
+        .as_ref()
+        .map(|h| h.weapon.trim())
+        .filter(|w| !w.is_empty())
+    else {
+        return base;
+    };
+    let items = scene
+        .dir
+        .as_deref()
+        .map(crate::project_items)
+        .unwrap_or_default();
+    let Some(w) = items.iter().find(|i| i.id == id).and_then(|i| i.weapon) else {
+        tracing::warn!("Герой 3D: оружия «{id}» нет в таблице предметов");
+        return base;
+    };
+    (
+        if w.damage > 0 { w.damage } else { base.0 },
+        if w.reach > 0.0 {
+            w.reach as f32
+        } else {
+            base.1
+        },
+    )
+}
+
 /// Умения героя 3D (Жн.24): сколько чего у него в файле и что закрыто до памяти игры.
 #[derive(Clone, Debug)]
 struct HeroAbilities {
     ledge: f32,
     air_jumps: u32,
+    dash: f32,
     locked: Vec<String>,
 }
 
@@ -198,6 +236,18 @@ impl HeroAbilities {
         };
         (ledge, air)
     }
+
+    /// Длина рывка сейчас, секунды: закрыт — 0; уровни выше первого — длиннее, как
+    /// `abilities::upgrade` у героя 2D.
+    fn dash(&self, memory: &reyvec_script::Progress) -> f32 {
+        let shut =
+            self.locked.iter().any(|l| l == "dash") && !crate::abilities::unlocked(memory, "dash");
+        if shut || self.dash <= 0.0 {
+            return 0.0;
+        }
+        let up = crate::abilities::level(memory, "dash").saturating_sub(1) as f32;
+        self.dash * (1.0 + crate::abilities::DASH_PER_LEVEL as f32 * up)
+    }
 }
 
 #[path = "space_parts.rs"]
@@ -210,6 +260,9 @@ mod scripts;
 
 #[path = "space_save.rs"]
 mod save;
+
+#[path = "space_arena.rs"]
+mod arena;
 pub use save::{Body3State, Part3State, SpaceSave};
 
 pub use parts::{Event3, REACH, SpaceDebug, WIRE_FLASH};
@@ -242,6 +295,20 @@ pub const STRIKE_REACH: f32 = 1.8;
 const STAGGER_TIME: f32 = 0.35;
 const KNOCK_SPEED: f32 = 4.0;
 
+/// У лестницы ли ступни `feet` тела радиуса `radius` (Жн.24): ниже её верха, капсула
+/// касается коробки.
+fn at_ladder(ladders: &[(Vec3, Vec3)], feet: [f32; 3], radius: f32) -> bool {
+    let r = radius + 0.15;
+    ladders.iter().any(|(lo, hi)| {
+        feet[0] > lo.x - r
+            && feet[0] < hi.x + r
+            && feet[2] > lo.z - r
+            && feet[2] < hi.z + r
+            && feet[1] > lo.y - 0.3
+            && feet[1] < hi.y - 0.05
+    })
+}
+
 /// Враг или NPC объёма (Жн.26).
 struct Npc {
     name: String,
@@ -251,6 +318,8 @@ struct Npc {
     stagger: f32,
     knock: Vec3,
     object: usize,
+    /// Где стоит в файле: здесь просыпается на арене (Жн.17 в 3D).
+    home: [f32; 3],
     walker: WalkerId,
     entry: reyvec_space::Npc3Entry,
     /// Точки пути по сетке; ближайшая — первая.
@@ -404,12 +473,15 @@ impl SpacePhysics {
             walker_size: WalkerSize {
                 ledge: scene.hero.as_ref().map_or(0.0, |h| h.climb.max(0.0)),
                 air_jumps: scene.hero.as_ref().map_or(0, |h| h.air_jumps),
+                dash: scene.hero.as_ref().map_or(0.0, |h| h.dash.max(0.0)),
                 ..WalkerSize::default()
             },
             own_memory: Default::default(),
+            weapon: hero_weapon(scene),
             hero_abilities: scene.hero.as_ref().map(|h| HeroAbilities {
                 ledge: h.climb.max(0.0),
                 air_jumps: h.air_jumps,
+                dash: h.dash.max(0.0),
                 locked: h.locked.clone(),
             }),
             ladders: scene
@@ -425,6 +497,8 @@ impl SpacePhysics {
                 })
                 .collect(),
             npcs: Vec::new(),
+            sleepers: Vec::new(),
+            arenas: Vec::new(),
             spots: scene
                 .objects()
                 .iter()
@@ -478,13 +552,20 @@ impl SpacePhysics {
             }
             if let Some(npc) = &o.npc {
                 // Враг или NPC (Жн.26): свой человечек, предмет едет за ним.
-                let walker = out.world.add_walker(o.at, WalkerSize::default());
+                let walker = out.world.add_walker(
+                    o.at,
+                    WalkerSize {
+                        ledge: npc.climb.max(0.0),
+                        ..WalkerSize::default()
+                    },
+                );
                 out.npcs.push(Npc {
                     name: o.name.clone(),
                     health: npc.health,
                     stagger: 0.0,
                     knock: Vec3::ZERO,
                     object: i,
+                    home: o.at,
                     walker,
                     entry: npc.clone(),
                     path: Vec::new(),
@@ -646,15 +727,22 @@ impl SpacePhysics {
             }
         }
         out.hide_pools(scene);
+        out.build_arenas(scene);
         out.scripts = scripts::ScriptSys::new(scene, &out);
         out.load_story(scene);
-        // Провода: от детали к двери, ленте, мотору или скрипту (имена проверил файл).
-        for (k, part) in out.parts.iter().enumerate() {
-            for w in &scene.objects()[part.object].wires {
+        // Провода: от предмета к двери, ленте, мотору, скрипту или любому предмету
+        // (показать, спрятать; имена проверил файл).
+        for (k, o) in scene.objects().iter().enumerate() {
+            for w in &o.wires {
                 let target = if let (Some(sheet), name) = reyvec_frame::split_name(&w.to) {
                     // За границу объёма (С.2): цель найдёт та часть мира.
                     out.far.push((sheet.to_owned(), name.to_owned()));
                     Some(Target::Far(out.far.len() - 1))
+                } else if matches!(w.action, WireAction::Show | WireAction::Hide) {
+                    out.names
+                        .iter()
+                        .position(|n| *n == w.to)
+                        .map(Target::Object)
                 } else if w.action == WireAction::Signal {
                     out.scripts
                         .as_ref()
@@ -805,27 +893,24 @@ impl SpacePhysics {
         self.walker.is_some()
     }
 
+    fn on_ladder(&self, id: WalkerId, radius: f32) -> bool {
+        self.world
+            .walker_feet(id)
+            .is_some_and(|(feet, _)| at_ladder(&self.ladders, feet, radius))
+    }
+
     /// Куда идти (м/с вдоль земли) и прыгнуть ли.
     pub fn walk(&mut self, wish: [f32; 3], jump: bool) {
         if let Some(id) = self.walker {
-            // У лестницы (Жн.24): ноги ниже её верха, капсула касается коробки.
-            let on_ladder = self.world.walker_feet(id).is_some_and(|(feet, _)| {
-                let r = self.walker_size.radius + 0.15;
-                self.ladders.iter().any(|(lo, hi)| {
-                    feet[0] > lo.x - r
-                        && feet[0] < hi.x + r
-                        && feet[2] > lo.z - r
-                        && feet[2] < hi.z + r
-                        && feet[1] > lo.y - 0.3
-                        && feet[1] < hi.y - 0.05
-                })
-            });
+            let on_ladder = self.on_ladder(id, self.walker_size.radius);
             self.world.set_walker_ladder(id, on_ladder);
             // Умения героя (Жн.24): закрытые ждут памяти игры, как у героя 2D.
             if let Some(hero) = &self.hero_abilities {
                 let memory = self.memory();
-                let (ledge, air) = hero.limits(&reyvec_script::lock_progress(&memory));
+                let memory = reyvec_script::lock_progress(&memory);
+                let (ledge, air) = hero.limits(&memory);
                 self.world.set_walker_abilities(id, ledge, air);
+                self.world.set_walker_dash(id, hero.dash(&memory));
             }
             // Шаг героя (Жн.25): фаза растёт с пройденным по земле.
             if let Some((feet, _)) = self.world.walker_feet(id) {
@@ -843,6 +928,21 @@ impl SpacePhysics {
                 self.heading = wish[0].atan2(wish[2]);
             }
         }
+    }
+
+    /// Рывок героя 3D (Жн.24) туда, куда он смотрит; `false` — рывка нет (закрыт,
+    /// только что был, уже был в воздухе).
+    pub fn dash(&mut self) -> bool {
+        let Some(id) = self.walker else {
+            return false;
+        };
+        let dir = [self.heading.sin(), 0.0, self.heading.cos()];
+        self.world.dash_walker(id, dir)
+    }
+
+    /// Рвётся ли герой 3D сейчас.
+    pub fn dashing(&self) -> bool {
+        self.walker.is_some_and(|id| self.world.walker_dashing(id))
     }
 
     /// Камера за плечом героя (Жн.23): сколько метров свободно от `from` по `dir` (не
@@ -982,6 +1082,7 @@ impl SpacePhysics {
     /// Прошло `dt` секунд кадра: набежавшие шаги физики.
     pub fn advance(&mut self, dt: f32) -> u32 {
         self.npcs_step(dt);
+        self.arenas_step();
         self.age_spawned(dt);
         self.shake[2] = (self.shake[2] - dt).max(0.0);
         self.logic(dt);
@@ -1177,7 +1278,8 @@ impl SpacePhysics {
         if self.nav.is_none() && self.world.steps() > 0 {
             let (lo, hi, top) = self.nav_bounds.unwrap_or(([-10.0; 2], [10.0; 2], 2.0));
             let m = 4.0;
-            self.nav = Some(crate::nav3d::NavGrid::build(
+            let climb = self.npcs.iter().map(|n| n.entry.climb).fold(0.0, f32::max);
+            let mut nav = crate::nav3d::NavGrid::build(
                 &self.world,
                 crate::nav3d::NavSettings {
                     lo: [lo[0] - m, lo[1] - m],
@@ -1187,8 +1289,17 @@ impl SpacePhysics {
                     radius: WalkerSize::default().radius + 0.05,
                     tall: 1.6,
                     step: WalkerSize::default().step,
+                    climb,
                 },
-            ));
+            );
+            // Лестницы-предметы (Жн.26): переход от пола у низа к полу у верха.
+            if climb > 0.0 {
+                for (lo, hi) in &self.ladders {
+                    let mid = (*lo + *hi) * 0.5;
+                    nav.link(Vec3::new(mid.x, lo.y, mid.z), Vec3::new(mid.x, hi.y, mid.z));
+                }
+            }
+            self.nav = Some(nav);
         }
         self.strike = (self.strike - dt).max(0.0);
         self.hero_safe = (self.hero_safe - dt).max(0.0);
@@ -1210,6 +1321,11 @@ impl SpacePhysics {
                 continue;
             }
             let feet = Vec3::from(feet);
+            if n.entry.climb > 0.0 {
+                let ladder =
+                    at_ladder(&self.ladders, feet.to_array(), WalkerSize::default().radius);
+                self.world.set_walker_ladder(n.walker, ladder);
+            }
             // Враг вплотную бьёт героя (Жн.16 в 3D).
             if n.entry.damage > 0
                 && let Some(h) = hero
@@ -1279,11 +1395,11 @@ impl SpacePhysics {
                 continue;
             };
             let d = (Vec3::from(at) - feet).with_y(0.0);
-            if d.length() > STRIKE_REACH || d.normalize_or_zero().dot(ahead) < 0.3 {
+            if d.length() > self.weapon.1 || d.normalize_or_zero().dot(ahead) < 0.3 {
                 continue;
             }
             hit += 1;
-            n.health -= 1;
+            n.health = n.health.saturating_sub(self.weapon.0);
             n.stagger = STAGGER_TIME;
             n.knock = d.normalize_or(ahead) * KNOCK_SPEED;
             let signal = if n.health == 0 {
@@ -1301,6 +1417,7 @@ impl SpacePhysics {
             let n = self.npcs.remove(k);
             self.world.remove_walker(n.walker);
             self.set_hidden(n.object, true);
+            self.fire(n.object, Signal::Broken);
         }
         hit
     }
@@ -1318,6 +1435,7 @@ impl SpacePhysics {
             let h = self.hero_home;
             self.start_walk([h[0], h[1] + EYE_HEIGHT, h[2]]);
             self.hero_health.0 = full;
+            self.arenas_reset();
             Signal::Broken
         } else {
             self.hero_health.0 = left;
@@ -1336,9 +1454,17 @@ impl SpacePhysics {
         self.spots
             .iter()
             .enumerate()
-            .filter_map(|(k, (_, at, s))| {
+            .filter_map(|(k, (name, at, s))| {
+                // Спрятанное «Место» (награда арены до победы) не трогают.
+                let hidden = self
+                    .names
+                    .iter()
+                    .position(|n| n == name)
+                    .is_some_and(|o| self.is_hidden(o));
                 let d = (*at - feet).with_y(0.0).length();
-                s.as_ref().filter(|s| d <= s.reach).map(|_| (k, d))
+                s.as_ref()
+                    .filter(|s| d <= s.reach && !hidden)
+                    .map(|_| (k, d))
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(k, _)| k)
@@ -1373,6 +1499,10 @@ impl SpacePhysics {
             name: name.clone(),
             signal: Signal::Used,
         });
+        if let Some(o) = self.names.iter().position(|n| *n == name) {
+            self.fire(o, Signal::Used);
+            self.arena_picked(o);
+        }
         Some((name, look))
     }
 

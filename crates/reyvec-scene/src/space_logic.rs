@@ -38,6 +38,7 @@ enum Command {
     Blast([f32; 3], f32, f32, Sender<usize>),
     Press([f32; 3], [f32; 3], Sender<Option<String>>),
     Strike(Sender<usize>),
+    Dash(Sender<bool>),
     UseSpot(Sender<Option<(String, String)>>),
     StartWalk([f32; 3], Sender<()>),
     StopWalk(Sender<()>),
@@ -265,6 +266,11 @@ impl SpaceLogic {
         self.call(Command::Strike).unwrap_or(0)
     }
 
+    /// Рывок героя (Жн.24): `false` — рывка нет.
+    pub fn dash(&self) -> bool {
+        self.call(Command::Dash).unwrap_or(false)
+    }
+
     /// Сигналы деталей с прошлого вызова.
     pub fn take_events(&self) -> Vec<Event3> {
         std::mem::take(&mut *lock(&self.shared.events))
@@ -414,6 +420,12 @@ fn run(mut physics: SpacePhysics, commands: &Receiver<Command>, shared: &Shared)
                     let used = physics.use_spot();
                     replies.push(Box::new(move || {
                         let _ = tx.send(used);
+                    }));
+                }
+                Command::Dash(tx) => {
+                    let ok = physics.dash();
+                    replies.push(Box::new(move || {
+                        let _ = tx.send(ok);
                     }));
                 }
                 Command::Strike(tx) => {

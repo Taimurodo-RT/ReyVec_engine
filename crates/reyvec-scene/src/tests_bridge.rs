@@ -140,20 +140,20 @@ fn a_wire_across_the_border_does_not_break_a_lone_sheet() {
 
 #[test]
 fn a_volume_file_accepts_any_word_across_the_border() {
-    // Show — слово листа: объём его не умеет, но провод на лист с ним — можно.
+    // Count — слово листа: объём его не умеет, но провод на лист с ним — можно.
     space(
         r#"(name: "кнопка", material: "м", at: (0.0, 1.0, 0.0), shape: Box(size: (0.2, 0.2, 0.2)),
-            button: (), wires: [(on: Pressed, to: "цех/лампа", do: Show)])"#,
+            button: (), wires: [(on: Pressed, to: "цех/лампа", do: Count)])"#,
     );
     let e = SpaceScene::parse(
         r#"(format: "reyvec-space", version: 1,
             materials: [(name: "м", color: (0.5, 0.5, 0.5))],
             objects: [(name: "кнопка", material: "м", shape: Box(size: (0.2, 0.2, 0.2)),
-                button: (), wires: [(on: Pressed, to: "лампа", do: Show)])])"#,
+                button: (), wires: [(on: Pressed, to: "лампа", do: Count)])])"#,
     )
     .unwrap_err()
     .to_string();
-    assert!(e.contains("Show"), "{e}");
+    assert!(e.contains("Count"), "{e}");
 }
 
 #[test]

@@ -51,6 +51,15 @@ pub const CLIMB_TIME: f32 = 0.45;
 pub const LADDER_SPEED: f32 = 2.0;
 /// Уступ ниже этого (м над ступнями) — просто ступенька или прыжок, не лазание.
 const LEDGE_LOW: f32 = 0.45;
+/// Край выше стольких метров над ступнями человечек в воздухе не влезает сразу, а
+/// повисает на нём (Жн.24).
+pub const HANG_ABOVE: f32 = 1.2;
+/// Как быстро человечек идёт вдоль края на руках, м/с.
+pub const HANG_SPEED: f32 = 1.0;
+/// Скорость рывка человечка, м/с (Жн.24, как рывок героя 2D): за 0,2 с — 2,4 м.
+pub const DASH_SPEED: f32 = 12.0;
+/// Сколько секунд после рывка новый не начинается.
+pub const DASH_COOL: f32 = 0.35;
 
 /// Форма столкновения.
 #[derive(Clone, Debug, PartialEq)]
@@ -238,6 +247,8 @@ pub struct WalkerSize {
     /// Сколько раз прыгает ещё раз в воздухе (Жн.24, умение «прыжок в воздухе» как у
     /// героя 2D); 0 — нет.
     pub air_jumps: u32,
+    /// Сколько секунд длится рывок (Жн.24); 0 — нет рывка. В воздухе — один до земли.
+    pub dash: f32,
 }
 
 impl Default for WalkerSize {
@@ -250,6 +261,7 @@ impl Default for WalkerSize {
             step: 0.25,
             ledge: 0.0,
             air_jumps: 0,
+            dash: 0.0,
         }
     }
 }
@@ -286,6 +298,13 @@ struct Walker {
     ladder: bool,
     /// Сколько прыжков в воздухе ещё осталось до земли.
     air_left: u32,
+    /// Висит на краю (Жн.24): куда стена (вдоль земли, единичный) и высота края.
+    hang: Option<(Vector, f32)>,
+    /// Рывок (Жн.24): скорость вдоль земли и сколько секунд ещё.
+    dash: Option<(Vector, f32)>,
+    /// Сколько секунд до нового рывка; рывок в воздухе уже был.
+    dash_cool: f32,
+    air_dashed: bool,
 }
 
 impl Walker {
@@ -1044,6 +1063,10 @@ impl Physics3D {
             climb: None,
             ladder: false,
             air_left: 0,
+            hang: None,
+            dash: None,
+            dash_cool: 0.0,
+            air_dashed: false,
         }));
         WalkerId(self.walkers.len() - 1)
     }
@@ -1102,6 +1125,46 @@ impl Physics3D {
         }
     }
 
+    /// Длина рывка человечка в секундах (Жн.24); 0 — рывка нет (умение закрыто).
+    pub fn set_walker_dash(&mut self, id: WalkerId, time: f32) {
+        if let Some(Some(w)) = self.walkers.get_mut(id.0) {
+            w.size.dash = time.max(0.0);
+        }
+    }
+
+    /// Рывок человечка (Жн.24) по `dir` вдоль земли: `DASH_SPEED` м/с на `dash` секунд,
+    /// без падения. Нет умения, рывок только что был, уже был в воздухе, висит, лезет
+    /// или плывёт — `false`.
+    pub fn dash_walker(&mut self, id: WalkerId, dir: [f32; 3]) -> bool {
+        let Some(Some(w)) = self.walkers.get_mut(id.0) else {
+            return false;
+        };
+        let flat = Vector::new(dir[0], 0.0, dir[2]);
+        let swim = w.water.is_some_and(|(d, _)| d > SWIM_DEPTH * w.size.height);
+        if w.size.dash <= 0.0
+            || w.dash_cool > 0.0
+            || w.dash.is_some()
+            || (!w.grounded && w.air_dashed)
+            || w.climb.is_some()
+            || w.hang.is_some()
+            || swim
+            || flat.length() < 1e-3
+        {
+            return false;
+        }
+        w.dash = Some((flat.normalize() * DASH_SPEED, w.size.dash));
+        w.air_dashed |= !w.grounded;
+        true
+    }
+
+    /// Рвётся ли человечек сейчас (Жн.24).
+    pub fn walker_dashing(&self, id: WalkerId) -> bool {
+        self.walkers
+            .get(id.0)
+            .and_then(Option::as_ref)
+            .is_some_and(|w| w.dash.is_some())
+    }
+
     /// Человечек у лестницы (Жн.24): пока `true`, идти вперёд — лезть вверх, без
     /// падения; прыжок отпускает лестницу. Звать каждый шаг логики.
     pub fn set_walker_ladder(&mut self, id: WalkerId, on: bool) {
@@ -1110,12 +1173,20 @@ impl Physics3D {
         }
     }
 
-    /// Влезает ли человечек на уступ сейчас (Жн.24).
+    /// Влезает ли человечек на уступ или висит на краю сейчас (Жн.24).
     pub fn walker_climbing(&self, id: WalkerId) -> bool {
         self.walkers
             .get(id.0)
             .and_then(Option::as_ref)
-            .is_some_and(|w| w.climb.is_some())
+            .is_some_and(|w| w.climb.is_some() || w.hang.is_some())
+    }
+
+    /// Висит ли человечек на краю (Жн.24).
+    pub fn walker_hanging(&self, id: WalkerId) -> bool {
+        self.walkers
+            .get(id.0)
+            .and_then(Option::as_ref)
+            .is_some_and(|w| w.hang.is_some())
     }
 
     /// Где ступни человечка и стоит ли он на земле.
@@ -1159,6 +1230,10 @@ impl Physics3D {
             }
             return;
         }
+        if w.hang.is_some() {
+            self.hang_step(k, pos.translation);
+            return;
+        }
         let mut wish = w.wish;
         let swim = w.water.filter(|&(d, _)| d > SWIM_DEPTH * w.size.height);
         if let Some((depth, flow)) = swim {
@@ -1189,6 +1264,7 @@ impl Physics3D {
             // после края, и если нажат чуть раньше касания.
             if w.grounded {
                 w.air_left = w.size.air_jumps;
+                w.air_dashed = false;
             }
             if w.buffered > 0.0 && (w.grounded || w.air < COYOTE) && w.fall <= 0.0 {
                 w.fall = w.size.jump;
@@ -1202,7 +1278,18 @@ impl Physics3D {
                 w.buffered = 0.0;
             }
             w.fall = (w.fall + self.gravity.y * STEP).max(-50.0);
+            // Рывок (Жн.24): скорость рывка вместо ходьбы, по вертикали не падает.
+            if let Some((speed, left)) = w.dash {
+                wish = speed;
+                w.fall = 0.0;
+                let left = left - STEP;
+                w.dash = (left > 0.0).then_some((speed, left));
+                if w.dash.is_none() {
+                    w.dash_cool = DASH_COOL;
+                }
+            }
         }
+        w.dash_cool = (w.dash_cool - STEP).max(0.0);
         w.jump = false;
         w.buffered = (w.buffered - STEP).max(0.0);
         let desired = (wish + w.carried) * STEP + Vector::Y * (w.fall * STEP);
@@ -1316,8 +1403,90 @@ impl Physics3D {
             return;
         }
         let to = Vector::new(over.x, top + size.height * 0.5 + 0.02, over.z);
+        let airborne = !w.grounded;
         if let Some(w) = self.walkers[k].as_mut() {
-            w.climb = Some((center, to, 0.0));
+            if airborne && top - feet > HANG_ABOVE {
+                // Высокий край в прыжке: повиснуть на руках, а не влезть сразу.
+                w.hang = Some((dir, top));
+                w.fall = 0.0;
+                w.air_left = w.size.air_jumps;
+            } else {
+                w.climb = Some((center, to, 0.0));
+            }
+        }
+    }
+
+    /// Шаг на краю (Жн.24): вперёд к стене или прыжок — влезть, назад — отпустить,
+    /// вбок — идти вдоль края, пока край есть. Капсула висит: макушка у края.
+    fn hang_step(&mut self, k: usize, center: Vector) {
+        let Some(w) = self.walkers[k].as_ref() else {
+            return;
+        };
+        let Some((dir, top)) = w.hang else { return };
+        let size = w.size;
+        let (wish, jump, body) = (w.wish, w.jump, w.body);
+        let ahead = wish.dot(dir);
+        let filter = QueryFilter::default()
+            .exclude_rigid_body(body)
+            .exclude_sensors();
+        let queries = self.broad.as_query_pipeline(
+            self.narrow.query_dispatcher(),
+            &self.bodies,
+            &self.colliders,
+            filter,
+        );
+        // Край в точке `c` (середина капсулы): стена впереди и верх за ней на высоте `top`.
+        let edge = |c: Vector| -> Option<f32> {
+            let chest = Vector::new(c.x, top - 0.15, c.z);
+            let (_, wall) = queries.cast_ray(&Ray::new(chest, dir), size.radius + 0.35, true)?;
+            let over = chest + dir * (wall + size.radius * 0.8);
+            let from = Vector::new(over.x, top + 0.3, over.z);
+            let (_, down) = queries.cast_ray(&Ray::new(from, -Vector::Y), 0.6, true)?;
+            let y = from.y - down;
+            ((y - top).abs() < 0.12).then_some(wall)
+        };
+        let mut next = Vector::new(center.x, top - size.height * 0.5 + 0.1, center.z);
+        let mut state = Some((dir, top));
+        let mut climb = None;
+        if jump || ahead > 0.5 {
+            // Влезть: та же дуга, что у уступа.
+            if let Some(wall) = edge(center) {
+                let over = Vector::new(center.x, 0.0, center.z) + dir * (wall + size.radius * 1.8);
+                climb = Some((
+                    center,
+                    Vector::new(over.x, top + size.height * 0.5 + 0.02, over.z),
+                ));
+            }
+            state = None;
+        } else if ahead < -0.5 {
+            state = None;
+        } else {
+            let side = wish - dir * ahead;
+            if side.length() > 0.1 {
+                let step = side.normalize() * HANG_SPEED * STEP;
+                let moved = next + step;
+                if edge(moved).is_some() {
+                    next = moved;
+                }
+            }
+        }
+        let Some(w) = self.walkers[k].as_mut() else {
+            return;
+        };
+        w.hang = state;
+        w.jump = false;
+        w.buffered = 0.0;
+        w.fall = 0.0;
+        w.grounded = false;
+        w.air = COYOTE;
+        if let Some((from, to)) = climb {
+            w.climb = Some((from, to, 0.0));
+            return;
+        }
+        if state.is_some()
+            && let Some(b) = self.bodies.get_mut(body)
+        {
+            b.set_next_kinematic_translation(next);
         }
     }
 
@@ -1574,6 +1743,51 @@ mod tests {
         assert!(three > two + 0.3, "два в воздухе: {two} → {three}");
     }
 
+    /// Жн.24: рывок уносит дальше ходьбы и не падает; без умения рывка нет; в воздухе —
+    /// один до земли, на земле снова можно после паузы.
+    #[test]
+    fn walker_dashes_once_in_the_air_and_again_on_the_ground() {
+        let mut w = Physics3D::new(9.81);
+        floor(&mut w);
+        let id = w.add_walker([0.0, 0.0, 0.0], WalkerSize::default());
+        walk_for(&mut w, id, [0.0; 3], 0.3);
+        assert!(!w.dash_walker(id, [1.0, 0.0, 0.0]), "без умения рывка нет");
+        w.set_walker_dash(id, 0.2);
+        let x0 = w.walker_feet(id).unwrap().0[0];
+        assert!(w.dash_walker(id, [1.0, 0.0, 0.0]));
+        assert!(!w.dash_walker(id, [1.0, 0.0, 0.0]), "второй сразу — нет");
+        walk_for(&mut w, id, [0.0; 3], 0.5);
+        let moved = w.walker_feet(id).unwrap().0[0] - x0;
+        assert!(moved > 2.0 && moved < 3.0, "рывок на ~2,4 м: {moved}");
+        assert!(!w.walker_dashing(id));
+        // В воздухе: прыжок, рывок держит высоту, второго нет; на земле — снова.
+        w.walk(id, [0.0; 3], true);
+        for _ in 0..12 {
+            w.step();
+        }
+        let y = w.walker_feet(id).unwrap().0[1];
+        assert!(y > 0.3, "в воздухе: {y}");
+        assert!(w.dash_walker(id, [0.0, 0.0, 1.0]));
+        for _ in 0..6 {
+            w.walk(id, [0.0; 3], false);
+            w.step();
+        }
+        let (at, ground) = w.walker_feet(id).unwrap();
+        assert!(
+            !ground && (at[1] - y).abs() < 0.05,
+            "высота держится: {y} → {}",
+            at[1]
+        );
+        walk_for(&mut w, id, [0.0; 3], 0.3);
+        assert!(
+            !w.dash_walker(id, [0.0, 0.0, 1.0]),
+            "второй в воздухе — нет"
+        );
+        walk_for(&mut w, id, [0.0; 3], 1.5);
+        assert!(w.walker_feet(id).unwrap().1, "приземлился");
+        assert!(w.dash_walker(id, [0.0, 0.0, 1.0]), "на земле снова можно");
+    }
+
     /// Жн.24: прыжок срабатывает чуть после края («время койота») и если нажат чуть
     /// раньше касания земли.
     #[test]
@@ -1660,6 +1874,56 @@ mod tests {
                 assert!(feet[1] < 0.05 && feet[0] < 1.3, "внизу у стены: {feet:?}");
             }
         }
+    }
+
+    /// Жн.24: высокий край в прыжке — человечек повисает на нём, идёт вдоль края на
+    /// руках (дальше края не уходит), вперёд — влезает; назад — отпускает край.
+    #[test]
+    fn walker_hangs_on_a_high_edge_and_moves_along_it() {
+        let setup = || {
+            let mut w = Physics3D::new(9.81);
+            floor(&mut w);
+            // Стена 2,3 м: x от 1,0, вдоль z от -2 до 2.
+            boxed(&mut w, [2.0, 1.15, 0.0], [1.0, 1.15, 2.0]);
+            let id = w.add_walker([0.3, 0.0, 0.0], climber());
+            walk_for(&mut w, id, [0.0; 3], 0.3);
+            w.walk(id, [2.0, 0.0, 0.0], true);
+            for _ in 0..60 {
+                w.walk(id, [2.0, 0.0, 0.0], false);
+                w.step();
+                if w.walker_hanging(id) {
+                    break;
+                }
+            }
+            (w, id)
+        };
+        let (mut w, id) = setup();
+        assert!(w.walker_hanging(id), "повис");
+        walk_for(&mut w, id, [0.0; 3], 1.0);
+        let (feet, grounded) = w.walker_feet(id).unwrap();
+        assert!(!grounded && feet[1] > 0.6, "висит, не падает: {feet:?}");
+        // Вдоль края — к концу стены, но не дальше.
+        walk_for(&mut w, id, [0.0, 0.0, 1.0], 4.0);
+        let (side, _) = w.walker_feet(id).unwrap();
+        assert!(w.walker_hanging(id), "всё ещё висит");
+        assert!(
+            side[2] > 1.2 && side[2] < 2.1,
+            "дошёл до конца края: {side:?}"
+        );
+        assert!((side[1] - feet[1]).abs() < 0.02, "на той же высоте");
+        // Вперёд — наверх.
+        walk_for(&mut w, id, [1.0, 0.0, 0.0], 1.0);
+        walk_for(&mut w, id, [0.0; 3], 0.3);
+        let (up, grounded) = w.walker_feet(id).unwrap();
+        assert!(grounded && (up[1] - 2.3).abs() < 0.06, "наверху: {up:?}");
+        // Назад — отпустил и упал.
+        let (mut w, id) = setup();
+        walk_for(&mut w, id, [-1.0, 0.0, 0.0], 1.0);
+        let (down, grounded) = w.walker_feet(id).unwrap();
+        assert!(
+            !w.walker_hanging(id) && grounded && down[1] < 0.05,
+            "{down:?}"
+        );
     }
 
     /// Жн.24: у лестницы вперёд — вверх, отпустил — висит; без лестницы падает.

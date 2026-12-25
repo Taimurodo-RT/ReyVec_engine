@@ -7,11 +7,11 @@
 
 use std::path::Path;
 
-use reyvec_space::space_file::{Color3, LampEntry, MaterialEntry};
+use reyvec_space::space_file::{Arena3Entry, Color3, LampEntry, MaterialEntry};
 
 use super::ron_edit::{
-    EditError, fields, insert_item, items, num, remove_item, set_field_at, set_item_field, skip_ws,
-    value_end,
+    EditError, fields, insert_item, items, num, remove_item, remove_span, set_field_at,
+    set_item_field, skip_ws, value_end,
 };
 use super::shape_edit::{self, quoted, triple};
 
@@ -300,6 +300,225 @@ pub(crate) fn rounded(p: glam::Vec3) -> [f64; 3] {
         .map(|v| (f64::from(v) * 1000.0).round() / 1000.0)
 }
 
+/// Роль предмета в игре (Жн.27): «Место» (`spot`) или враг/NPC (`npc`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Role {
+    Spot,
+    Npc,
+}
+
+impl Role {
+    pub(crate) fn field(self) -> &'static str {
+        match self {
+            Role::Spot => "spot",
+            Role::Npc => "npc",
+        }
+    }
+
+    /// Что ставится кнопкой «+»: «Место» с подсказкой, враг, который идёт за героем.
+    fn fresh(self) -> &'static str {
+        match self {
+            Role::Spot => "(say: \"Осмотреть\", look: \"\")",
+            Role::Npc => "(act: Follow)",
+        }
+    }
+}
+
+/// Скобка роли у предмета со скобкой `o`; `None` — роли нет.
+pub(crate) fn role(text: &str, o: usize, r: Role) -> Option<usize> {
+    let s = text.as_bytes();
+    let f = fields(s, o)?;
+    let v = f.iter().find(|f| f.name == r.field())?.value.start;
+    (s.get(v) == Some(&b'(')).then_some(v)
+}
+
+/// Дать предмету роль (уже есть — текст как был).
+pub(crate) fn add_role(text: &str, o: usize, r: Role) -> Result<String, EditError> {
+    if role(text, o, r).is_some() {
+        return Ok(text.to_owned());
+    }
+    set_field_at(text, o, r.field(), r.fresh())
+}
+
+/// Поле `sub` роли (`say`, `speed`…): значение уже в записи RON.
+pub(crate) fn set_role_field(
+    text: &str,
+    o: usize,
+    r: Role,
+    sub: &str,
+    value: &str,
+) -> Result<String, EditError> {
+    let open =
+        role(text, o, r).ok_or_else(|| EditError(format!("у предмета нет {}", r.field())))?;
+    set_field_at(text, open, sub, value)
+}
+
+/// Убрать роль у предмета.
+pub(crate) fn remove_role(text: &str, o: usize, r: Role) -> Result<String, EditError> {
+    let s = text.as_bytes();
+    let f = fields(s, o).ok_or_else(|| EditError("не разобрать поля предмета".into()))?;
+    Ok(match f.iter().find(|f| f.name == r.field()) {
+        Some(found) => remove_span(text, found.name_start, found.value.end),
+        None => text.to_owned(),
+    })
+}
+
+/// Арена предмета (Жн.17 в 3D), если она есть и читается.
+pub(crate) fn arena(text: &str, o: usize) -> Option<Arena3Entry> {
+    let s = text.as_bytes();
+    let f = fields(s, o)?.into_iter().find(|f| f.name == "arena")?;
+    ron::Options::default()
+        .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
+        .from_str(&text[f.value.start..f.value.end])
+        .ok()
+}
+
+/// Арена `a` у предмета целиком (новая или вместо старой).
+pub(crate) fn set_arena(text: &str, o: usize, a: &Arena3Entry) -> Result<String, EditError> {
+    let names = |l: &[String]| {
+        let inner: Vec<String> = l.iter().map(|n| quoted(n)).collect();
+        format!("[{}]", inner.join(", "))
+    };
+    let waves: Vec<String> = a.waves.iter().map(|w| names(w)).collect();
+    let value = format!(
+        "(size: ({}, {}, {}), waves: [{}], doors: {}, reward: {}, pick: {})",
+        num(f64::from(a.size[0])),
+        num(f64::from(a.size[1])),
+        num(f64::from(a.size[2])),
+        waves.join(", "),
+        names(&a.doors),
+        names(&a.reward),
+        a.pick
+    );
+    set_field_at(text, o, "arena", &value)
+}
+
+/// Новая арена: коробка 6×3×6 м, одна пустая волна.
+pub(crate) fn add_arena(text: &str, o: usize) -> Result<String, EditError> {
+    set_arena(
+        text,
+        o,
+        &Arena3Entry {
+            size: [6.0, 3.0, 6.0],
+            waves: vec![Vec::new()],
+            ..Arena3Entry::default()
+        },
+    )
+}
+
+/// Убрать арену.
+pub(crate) fn remove_arena(text: &str, o: usize) -> Result<String, EditError> {
+    let s = text.as_bytes();
+    let f = fields(s, o).ok_or_else(|| EditError("не разобрать поля предмета".into()))?;
+    Ok(match f.iter().find(|f| f.name == "arena") {
+        Some(found) => remove_span(text, found.name_start, found.value.end),
+        None => text.to_owned(),
+    })
+}
+
+/// Имена врагов (`npc`) сцены 3D: кого ставить в волны арены.
+pub(crate) fn enemy_names(text: &str) -> Vec<String> {
+    let Ok(t) = shape_edit::parse(text) else {
+        return Vec::new();
+    };
+    t.children
+        .into_iter()
+        .filter(|c| c.moved.is_some_and(|o| has_field(text, o, "npc")))
+        .filter_map(|c| c.name)
+        .collect()
+}
+
+/// Провод предмета (Жн.27): скобка, сигнал, кому, что сделать.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Wire {
+    pub open: usize,
+    pub on: String,
+    pub to: String,
+    pub act: String,
+}
+
+/// Скобка `[` списка проводов предмета.
+fn wire_list(text: &str, o: usize) -> Option<usize> {
+    let s = text.as_bytes();
+    let v = fields(s, o)?
+        .into_iter()
+        .find(|f| f.name == "wires")?
+        .value
+        .start;
+    (s.get(v) == Some(&b'[')).then_some(v)
+}
+
+/// Провода предмета со скобкой `o`.
+pub(crate) fn wires(text: &str, o: usize) -> Vec<Wire> {
+    let Some(list) = wire_list(text, o) else {
+        return Vec::new();
+    };
+    items(text.as_bytes(), list)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|open| Wire {
+            open,
+            on: shape_edit::read_word(text, Some(open), "on").unwrap_or_default(),
+            to: shape_edit::read_string(text, Some(open), "to").unwrap_or_default(),
+            act: shape_edit::read_word(text, Some(open), "do").unwrap_or_default(),
+        })
+        .collect()
+}
+
+/// Новый провод в конец списка: на сигнал `on` показать предмет `to`.
+pub(crate) fn add_wire(text: &str, o: usize, to: &str, on: &str) -> Result<String, EditError> {
+    let item = format!("(on: {on}, to: {}, do: Show)", quoted(to));
+    match wire_list(text, o) {
+        Some(list) => super::ron_edit::insert_item_at(text, list, usize::MAX, &item),
+        None => set_field_at(text, o, "wires", &format!("[{item}]")),
+    }
+}
+
+/// Поле провода `i` (`on`, `to`, `do`): значение уже в записи RON.
+pub(crate) fn set_wire(
+    text: &str,
+    o: usize,
+    i: usize,
+    field: &str,
+    value: &str,
+) -> Result<String, EditError> {
+    let w = wires(text, o);
+    let open = w
+        .get(i)
+        .ok_or_else(|| EditError(format!("нет провода №{}", i + 1)))?
+        .open;
+    set_field_at(text, open, field, value)
+}
+
+/// Убрать провод `i`; последний — вместе со списком.
+pub(crate) fn remove_wire(text: &str, o: usize, i: usize) -> Result<String, EditError> {
+    let w = wires(text, o);
+    let open = w
+        .get(i)
+        .ok_or_else(|| EditError(format!("нет провода №{}", i + 1)))?
+        .open;
+    if w.len() == 1 {
+        let s = text.as_bytes();
+        let f = fields(s, o).ok_or_else(|| EditError("не разобрать поля предмета".into()))?;
+        if let Some(found) = f.iter().find(|f| f.name == "wires") {
+            return Ok(remove_span(text, found.name_start, found.value.end));
+        }
+    }
+    let end =
+        value_end(text.as_bytes(), open).ok_or_else(|| EditError("не разобрать провод".into()))?;
+    Ok(remove_span(text, open, end))
+}
+
+/// Есть ли у предмета со скобкой `o` поле `name` (`button`, `door`, `spot`, `npc`…).
+pub(crate) fn has_field(text: &str, o: usize, name: &str) -> bool {
+    fields(text.as_bytes(), o).is_some_and(|f| f.iter().any(|f| f.name == name))
+}
+
+/// Имена предметов сцены 3D: кому можно вести провод.
+pub(crate) fn names(text: &str) -> Vec<String> {
+    object_names(text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -351,6 +570,80 @@ mod tests {
         let f = file(&t);
         assert_eq!(f.materials[0].name, FALLBACK);
         assert_eq!(f.objects[0].material, FALLBACK);
+    }
+
+    /// Жн.27: «Место» и враг ставятся, правятся и убираются в тексте; файл читается.
+    #[test]
+    fn spot_and_enemy_roles_are_added_edited_and_removed() {
+        let file = |t: &str| -> SpaceFile {
+            ron::Options::default()
+                .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
+                .from_str(t)
+                .unwrap_or_else(|e| panic!("{e}\n{t}"))
+        };
+        let o = shape_edit::parse(SCENE).unwrap().children[1].moved.unwrap();
+        let t = add_role(SCENE, o, Role::Spot).unwrap();
+        let o = shape_edit::parse(&t).unwrap().children[1].moved.unwrap();
+        let t = set_role_field(&t, o, Role::Spot, "look", &quoted("Старый пень")).unwrap();
+        let t = add_role(&t, o, Role::Npc).unwrap();
+        let o = shape_edit::parse(&t).unwrap().children[1].moved.unwrap();
+        let t = set_role_field(&t, o, Role::Npc, "climb", &num(1.0)).unwrap();
+        let f = file(&t);
+        let spot = f.objects[1].spot.clone().expect("место");
+        assert_eq!(
+            (spot.say.as_str(), spot.look.as_str()),
+            ("Осмотреть", "Старый пень")
+        );
+        assert_eq!(f.objects[1].npc.as_ref().unwrap().climb, 1.0);
+        let o = shape_edit::parse(&t).unwrap().children[1].moved.unwrap();
+        let t = remove_role(&t, o, Role::Spot).unwrap();
+        let f = file(&t);
+        assert!(f.objects[1].spot.is_none() && f.objects[1].npc.is_some());
+        assert!(t.contains("// Пень."), "комментарии на месте");
+    }
+
+    /// Жн.27: провода предмета добавляются, правятся и убираются; файл читается.
+    #[test]
+    fn wires_are_added_edited_and_removed() {
+        let o = |t: &str| shape_edit::parse(t).unwrap().children[1].moved.unwrap();
+        let t = add_wire(SCENE, o(SCENE), "пол", "Pressed").unwrap();
+        let t = add_wire(&t, o(&t), "пень", "Pressed").unwrap();
+        let t = set_wire(&t, o(&t), 1, "do", "Hide").unwrap();
+        let t = set_wire(&t, o(&t), 0, "on", "Touched").unwrap();
+        let w = wires(&t, o(&t));
+        assert_eq!(w.len(), 2);
+        assert_eq!((w[0].on.as_str(), w[0].to.as_str()), ("Touched", "пол"));
+        assert_eq!((w[1].act.as_str(), w[1].to.as_str()), ("Hide", "пень"));
+        let f = file(&t);
+        assert_eq!(f.objects[1].wires.len(), 2);
+        let t = remove_wire(&t, o(&t), 0).unwrap();
+        assert_eq!(file(&t).objects[1].wires.len(), 1);
+        let t = remove_wire(&t, o(&t), 0).unwrap();
+        assert!(!t.contains("wires"), "{t}");
+        assert!(t.contains("// Пень."));
+    }
+
+    /// Жн.17 в 3D: арена добавляется, правится целиком и убирается; файл читается.
+    #[test]
+    fn arena_is_added_edited_and_removed() {
+        let file = |t: &str| -> SpaceFile {
+            ron::Options::default()
+                .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
+                .from_str(t)
+                .unwrap_or_else(|e| panic!("{e}\n{t}"))
+        };
+        let o = |t: &str| shape_edit::parse(t).unwrap().children[1].moved.unwrap();
+        let t = add_arena(SCENE, o(SCENE)).unwrap();
+        let mut a = arena(&t, o(&t)).unwrap();
+        assert_eq!(a.size, [6.0, 3.0, 6.0]);
+        a.waves[0].push("пень".into());
+        a.doors.push("пол".into());
+        a.pick = true;
+        let t = set_arena(&t, o(&t), &a).unwrap();
+        assert_eq!(arena(&t, o(&t)), Some(a));
+        assert!(file(&t).objects[1].arena.is_some());
+        let t = remove_arena(&t, o(&t)).unwrap();
+        assert!(!t.contains("arena"), "{t}");
     }
 
     #[test]

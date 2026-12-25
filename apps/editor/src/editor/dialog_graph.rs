@@ -83,6 +83,9 @@ pub(crate) struct Speaker {
 pub(crate) struct Around<'a> {
     pub speakers: &'a [Speaker],
     pub dialogs: &'a [String],
+    /// Карточка просит открыть сцену проекта (путь от папки проекта, Жн.21): нарисовать
+    /// в ней пол, преграды и места.
+    pub open: &'a std::cell::Cell<Option<String>>,
 }
 
 /// Выход карточки.
@@ -1670,6 +1673,20 @@ fn mood_row(ui: &mut Ui, who: &str, mood: &mut Option<String>, around: &Around) 
 }
 
 /// Тело карточки «Сцена» (Сю.24): фон, три места, музыка, затемнение.
+/// «Открыть сцену»: пол, преграды и места рисуются в «Мире» (инструмент «Пол», Y).
+fn open_scene_button(ui: &mut Ui, scene: &str, around: &Around) {
+    if scene.trim().is_empty() {
+        return;
+    }
+    if ui
+        .button("Открыть сцену")
+        .on_hover_text("В «Мире»: пол и преграды — инструмент «Пол» (Y), места — модулем")
+        .clicked()
+    {
+        around.open.set(Some(scene.trim().to_owned()));
+    }
+}
+
 fn scene_body(ui: &mut Ui, shot: &mut reyvec_story::Shot, around: &Around) -> bool {
     let mut changed = false;
     let path_field = |ui: &mut Ui, label: &str, hint: &str, path: &mut String| {
@@ -1687,6 +1704,9 @@ fn scene_body(ui: &mut Ui, shot: &mut reyvec_story::Shot, around: &Around) -> bo
         .inner
     };
     changed |= path_field(ui, "фон", "assets/pictures/….png", &mut shot.background);
+    if reyvec_story::format::is_live(&shot.background) {
+        open_scene_button(ui, &shot.background, around);
+    }
     for spot in reyvec_story::Spot::ALL {
         ui.push_id(spot.name(), |ui| {
             ui.horizontal(|ui| {
@@ -2034,6 +2054,7 @@ fn card_body(ui: &mut Ui, n: &mut Node, around: &Around) -> bool {
             ui.label(
                 RichText::new("Вернуться в сюжет: story.resume() в скрипте сцены").color(MUTED),
             );
+            open_scene_button(ui, scene, around);
         }
         Node::Jump { dialog, node, .. } => {
             crate::editor::widgets::combo("jump")
@@ -2627,6 +2648,46 @@ fn edit_label(before: &Dialog, after: &Dialog) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Жн.21: карточка «Игра» и «Сцена» с живым фоном открывают свою сцену — там
+    /// рисуют пол, преграды и места.
+    #[test]
+    fn play_card_opens_its_scene() {
+        let ctx = egui::Context::default();
+        let open = std::cell::Cell::new(None);
+        let around = Around {
+            speakers: &[],
+            dialogs: &[],
+            open: &open,
+        };
+        let mut rect = Rect::NOTHING;
+        let frame = |events: Vec<egui::Event>, rect: &mut Rect| {
+            let raw = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(600.0, 400.0))),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |u| {
+                egui::CentralPanel::default().show(u, |ui| {
+                    let r = ui.scope(|ui| open_scene_button(ui, "scenes/les-1.rscene", &around));
+                    *rect = r.response.rect;
+                });
+            });
+            out.textures_delta.clear();
+        };
+        frame(Vec::new(), &mut rect);
+        let at = rect.center();
+        let press = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(vec![egui::Event::PointerMoved(at), press(true)], &mut rect);
+        frame(vec![press(false)], &mut rect);
+        assert_eq!(open.take().as_deref(), Some("scenes/les-1.rscene"));
+    }
+
     use reyvec_story::Story;
 
     fn privet() -> Dialog {
@@ -2777,6 +2838,7 @@ mod tests {
         let around = Around {
             speakers: &[],
             dialogs: &[],
+            open: &std::cell::Cell::new(None),
         };
         let raw = || egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1400.0, 900.0))),
@@ -2883,6 +2945,7 @@ mod tests {
         let around = Around {
             speakers: &[],
             dialogs: &[],
+            open: &std::cell::Cell::new(None),
         };
         let mut view = CanvasView::default();
         let mut c = Canvas {
