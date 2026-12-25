@@ -284,6 +284,28 @@ pub(super) fn collect(
                 }
             })
             .collect(),
+        // Герой по щелчку (Жн.5): пока зажат Пробел, над всеми «Местами» — подписи.
+        spots: players
+            .iter()
+            .find(|p| {
+                p.controlled
+                    && p.view == crate::HeroView::Click
+                    && input.0.held(reyvec_game::Action::Jump)
+            })
+            .map(|_| {
+                hints
+                    .iter()
+                    .filter_map(|(_, area, g, spot)| {
+                        let s = spot.filter(|s| s.ready())?;
+                        let b = super::props::area_in(g, area.0, area.1);
+                        Some(reyvec_frame::SpotView {
+                            text: s.label(),
+                            at: [((b.min[0] + b.max[0]) * 0.5) as f32, b.max[1] as f32],
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
         hint: players.iter().max_by_key(|p| p.controlled).and_then(|p| {
             let body = p.body.bounds(&p.tuning);
             let near = hints.iter().find_map(|(h, area, g, spot)| {

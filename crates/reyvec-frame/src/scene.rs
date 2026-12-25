@@ -129,6 +129,8 @@ pub struct Scene {
     pub targets: Vec<TargetView>,
     /// Предметы с разговором (поле `talk`, МС.4): над кем рисовать пузырь реплики.
     pub talkers: Vec<TalkerView>,
+    /// «Места», подсвеченные по Пробелу у героя по щелчку (Жн.5): подписи над ними.
+    pub spots: Vec<SpotView>,
     /// Хозяин уровня (Дм.8, `boss: true` у врага): первый целый — для большой полоски
     /// здоровья; разбит или его нет — `None`.
     pub boss: Option<BossView>,
@@ -208,6 +210,15 @@ pub struct TalkerView {
     /// Его диалог (`uchenik.privet`).
     pub dialog: String,
     /// Точка над предметом: середина верхнего края области касания, единицы сцены.
+    pub at: [f32; 2],
+}
+
+/// «Место» (Жн.5) с подписью над ним: что с ним сделать и где.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SpotView {
+    /// «открыть сундук».
+    pub text: String,
+    /// Середина верхнего края области касания, единицы сцены.
     pub at: [f32; 2],
 }
 

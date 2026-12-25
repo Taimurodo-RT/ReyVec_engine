@@ -664,6 +664,11 @@ impl WindowRenderer {
         self.demo.as_ref().map_or(&[], Demo::file_talkers)
     }
 
+    /// «Места» с подписями в рисуемом кадре (Жн.5).
+    pub fn file_spots(&self) -> &[reyvec_frame::SpotView] {
+        self.demo.as_ref().map_or(&[], Demo::file_spots)
+    }
+
     /// Скрипты сцены из файла (6.9).
     pub fn script_info(&self) -> Option<reyvec_frame::ScriptInfo> {
         self.demo.as_ref().and_then(Demo::script_info)

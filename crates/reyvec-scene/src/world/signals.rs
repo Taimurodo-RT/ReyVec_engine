@@ -1143,6 +1143,11 @@ impl Spot {
 
     /// Подсказка героя по щелчку (Жн.14), когда курсор над местом: «Щелчок — открыть
     /// сундук».
+    /// Подпись над местом (Жн.5): «открыть сундук».
+    pub(super) fn label(&self) -> String {
+        format!("{} {}", self.verb, self.name).trim().to_owned()
+    }
+
     pub(super) fn click_prompt(&self) -> String {
         format!("Щелчок — {} {}", self.verb, self.name)
             .trim_end()

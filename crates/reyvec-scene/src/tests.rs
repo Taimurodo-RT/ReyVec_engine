@@ -5108,6 +5108,14 @@ fn showcase_click_hero_walks_around_the_table_and_opens_the_chest() {
         t
     };
     let mut t = steps(&mut w, 0, 10);
+    // Пробел зажат (Жн.5) — над «Местами» подписи; отпущен — нет.
+    w.set_input(InputFrame::new(&[Action::Jump], &[]));
+    t = steps(&mut w, t, 1);
+    let spots: Vec<String> = w.snapshot().spots.iter().map(|s| s.text.clone()).collect();
+    assert!(spots.iter().any(|s| s == "открыть сундук"), "{spots:?}");
+    w.set_input(InputFrame::new(&[], &[]));
+    t = steps(&mut w, t, 1);
+    assert!(w.snapshot().spots.is_empty());
     let start = w.player_body().unwrap().pos;
     // За столом (стол — дыра в полу от −0,55 до 0,15 по x, от −0,62 до −0,46 по y).
     t = click(&mut w, t, [-0.2, -0.35]);
