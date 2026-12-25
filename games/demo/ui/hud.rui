@@ -89,6 +89,13 @@ overlay Hud {
         .offset(0, -8)
     }
 
+    // «Места» (Жн.5): у героя по щелчку, пока зажат Пробел, над каждым — что с ним сделать.
+    for spot in game.spots {
+        Text("\(spot.text)").class(spot_label)
+            .follow(spot)
+            .offset(0, -6)
+    }
+
     // Вещь в руке (Жн.6): слева снизу, пока она есть. Выбирают в паузе, «Вещи».
     if game.hand.shown {
         Row(spacing: 8, align: center) {

@@ -1126,6 +1126,8 @@ pub(crate) struct RuiDemo {
     bag: Vec<(String, u32)>,
     /// Плашки над целями сцены с героем (И.9) для этого кадра.
     plates: Vec<Plate>,
+    /// Подписи над «Местами» (Жн.5): текст и точка на картинке сцены.
+    spots: Vec<(String, Option<[f32; 2]>)>,
     /// Значки над станками в сцене «3D» (И.9б): `None` — сцена не «3D», экрана нет.
     space: Page,
     machines: Option<Vec<Machine>>,
@@ -1197,6 +1199,7 @@ impl RuiDemo {
             world_focus: None,
             bag: vec![("Меч".into(), 1), ("Зелье".into(), 3), ("Руда".into(), 12)],
             plates: Vec::new(),
+            spots: Vec::new(),
             space: Page::new("space.rui", 4),
             machines: None,
             started: Instant::now(),
@@ -2643,6 +2646,11 @@ impl RuiDemo {
         plates.clone_into(&mut self.plates);
     }
 
+    /// Подписи над «Местами» для этого кадра (Жн.5, `game.spots`).
+    pub(crate) fn set_spots(&mut self, spots: Vec<(String, Option<[f32; 2]>)>) {
+        self.spots = spots;
+    }
+
     /// Станки сцены «3D» для этого кадра (И.9б); `None` — сцена не «3D».
     pub(crate) fn set_machines(&mut self, machines: Option<Vec<Machine>>) {
         self.machines = machines;
@@ -2762,6 +2770,11 @@ impl RuiDemo {
             s.set_number("game.boss.hp_max", f64::from(boss.hp_max.max(1)));
             s.set_flag("game.travel", self.curtain);
             show_plates(s, &self.plates);
+            s.set_count("game.spots", self.spots.len());
+            for (i, (text, at)) in self.spots.iter().enumerate() {
+                s.set_text(&format!("game.spots.{i}.text"), text);
+                s.set_point(&format!("game.spots.{i}"), *at);
+            }
             show_things(s, &self.level.items);
             show_abilities(s, &self.level.abilities);
             show_map(s, &self.level.map);

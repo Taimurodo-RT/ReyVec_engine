@@ -1725,6 +1725,23 @@ impl App {
             Vec::new()
         };
         self.rui_demo.set_plates(&plates);
+        // Подписи над «Местами» (Жн.5): Пробел у героя по щелчку.
+        let spots = if in_game {
+            let aspect = picture[0] / picture[1].max(1.0);
+            renderer
+                .file_spots()
+                .iter()
+                .map(|s| {
+                    let at = renderer
+                        .level_point(s.at, aspect)
+                        .and_then(|p| plate_point(p, picture));
+                    (s.text.clone(), at)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        self.rui_demo.set_spots(spots);
         // Точка над говорящим (МС.4): пузырь реплики идёт за его предметом.
         let speaker = self
             .game_ui
