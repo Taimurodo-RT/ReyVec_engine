@@ -11,6 +11,7 @@ pub(crate) mod module_look;
 pub(crate) mod modules;
 pub(crate) mod notes;
 pub(crate) mod record;
+pub(crate) mod role3d;
 pub(crate) mod shape;
 pub(crate) mod walk_tool;
 

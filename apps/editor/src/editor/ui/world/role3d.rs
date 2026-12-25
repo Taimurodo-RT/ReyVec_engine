@@ -1,0 +1,176 @@
+//! Карточка «В игре» у предмета сцены 3D (Жн.27): сделать его «Местом» (подсказка,
+//! надпись, разово, вещь) или врагом/NPC (как ходит, скорость, здоровье, удар,
+//! лазает) мышью, без правки текста. Правки — `space_edit::{add_role, set_role_field,
+//! remove_role}`.
+
+use super::super::*;
+use crate::editor::ron_edit::{self, num};
+use crate::editor::shape_edit::{quoted, read_num, read_string, read_word};
+use crate::editor::space_edit::{self, Role};
+
+/// Как ходит враг: слово в файле и подпись.
+const ACTS: [(&str, &str); 3] = [
+    ("Follow", "идёт за героем"),
+    ("Flee", "убегает"),
+    ("Patrol", "обходит точки"),
+];
+
+pub(in crate::editor::ui) fn role_card(
+    ui: &mut Ui,
+    naming: &mut Option<(usize, String)>,
+    text: &str,
+    o: usize,
+    send: &mut impl FnMut(Result<String, ron_edit::EditError>, bool),
+) {
+    let spot = space_edit::role(text, o, Role::Spot);
+    let npc = space_edit::role(text, o, Role::Npc);
+    card(ui, "В игре", |ui| {
+        if spot.is_none() && npc.is_none() {
+            ui.label(
+                RichText::new("Обычный предмет. Герой может с ним что-то делать или он ходит сам:")
+                    .color(MUTED)
+                    .size(FONT_SMALL),
+            );
+        }
+        ui.horizontal_wrapped(|ui| {
+            if spot.is_none()
+                && ui
+                    .button("+ Место действия")
+                    .on_hover_text("Рядом с ним внизу «E — Осмотреть», E — надпись и сигнал Used")
+                    .clicked()
+            {
+                send(space_edit::add_role(text, o, Role::Spot), true);
+            }
+            if npc.is_none()
+                && ui
+                    .button("+ Враг или NPC")
+                    .on_hover_text("Ходит сам по сетке навигации: за героем, от него или по точкам")
+                    .clicked()
+            {
+                send(space_edit::add_role(text, o, Role::Npc), true);
+            }
+        });
+        if let Some(open) = spot {
+            ui.add_space(GAP_S);
+            header(ui, "Место действия (E)", || {
+                send(space_edit::remove_role(text, o, Role::Spot), true)
+            });
+            for (sub, label, width) in [
+                ("say", "Подсказка", 170.0),
+                ("look", "Надпись", 170.0),
+                ("item", "Вещь", 120.0),
+            ] {
+                let now = read_string(text, Some(open), sub).unwrap_or_default();
+                ui.horizontal(|ui| {
+                    prop(ui, label);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let key = open * 8 + sub.len();
+                        let mut buf = match naming {
+                            Some((at, b)) if *at == key => b.clone(),
+                            _ => now.clone(),
+                        };
+                        let r = ui.add(crate::editor::widgets::line(&mut buf).desired_width(width));
+                        if r.has_focus() {
+                            *naming = Some((key, buf.clone()));
+                        }
+                        if r.lost_focus() {
+                            *naming = None;
+                            if buf != now {
+                                send(
+                                    space_edit::set_role_field(
+                                        text,
+                                        o,
+                                        Role::Spot,
+                                        sub,
+                                        &quoted(&buf),
+                                    ),
+                                    true,
+                                );
+                            }
+                        }
+                    });
+                });
+            }
+            let mut once = read_word(text, Some(open), "once").as_deref() == Some("true");
+            if ui
+                .checkbox(&mut once, "только раз")
+                .on_hover_text("После первого действия подсказка пропадает")
+                .changed()
+            {
+                send(
+                    space_edit::set_role_field(text, o, Role::Spot, "once", &once.to_string()),
+                    true,
+                );
+            }
+        }
+        if let Some(open) = npc {
+            ui.add_space(GAP_S);
+            header(ui, "Враг или NPC", || {
+                send(space_edit::remove_role(text, o, Role::Npc), true)
+            });
+            let act = read_word(text, Some(open), "act").unwrap_or_else(|| "Follow".into());
+            ui.horizontal(|ui| {
+                prop(ui, "Ходит");
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let shown = ACTS
+                        .iter()
+                        .find(|(w, _)| *w == act)
+                        .map_or(act.as_str(), |(_, l)| l);
+                    crate::editor::widgets::combo("npc-act")
+                        .selected_text(shown)
+                        .show_ui(ui, |ui| {
+                            for (word, label) in ACTS {
+                                if ui.selectable_label(act == word, label).clicked() {
+                                    send(
+                                        space_edit::set_role_field(text, o, Role::Npc, "act", word),
+                                        true,
+                                    );
+                                }
+                            }
+                        });
+                });
+            });
+            // Числа: поле, подпись, по умолчанию, шаг протяжки, шаг кнопок, целое ли.
+            for (sub, label, default, speed, step, whole) in [
+                ("speed", "Скорость, м/с", 1.4, 0.05, 0.1, false),
+                ("sees", "Видит на, м", 8.0, 0.1, 0.5, false),
+                ("health", "Здоровье", 0.0, 0.1, 1.0, true),
+                ("damage", "Удар", 0.0, 0.1, 1.0, true),
+                ("climb", "Лазает до, м", 0.0, 0.05, 0.1, false),
+            ] {
+                let v = read_num(text, Some(open), sub, default);
+                ui.horizontal(|ui| {
+                    prop(ui, label);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if let Some(FieldEdit::Value(x, commit)) =
+                            step_field(ui, v, speed, step, 0.0, None)
+                        {
+                            let value = if whole {
+                                format!("{}", x.round().max(0.0) as u32)
+                            } else {
+                                num(x.max(0.0))
+                            };
+                            send(
+                                space_edit::set_role_field(text, o, Role::Npc, sub, &value),
+                                commit,
+                            );
+                        }
+                    });
+                });
+            }
+        }
+    });
+}
+
+/// Заголовок роли с крестиком «убрать».
+fn header(ui: &mut Ui, title: &str, remove: impl FnOnce()) {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(title).color(TEXT));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if crate::editor::icons::button(ui, "x", 22.0, "Убрать", "Убрать роль", true).clicked()
+            {
+                remove();
+            }
+        });
+    });
+}

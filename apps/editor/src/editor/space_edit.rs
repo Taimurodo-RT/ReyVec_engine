@@ -10,8 +10,8 @@ use std::path::Path;
 use reyvec_space::space_file::{Color3, LampEntry, MaterialEntry};
 
 use super::ron_edit::{
-    EditError, fields, insert_item, items, num, remove_item, set_field_at, set_item_field, skip_ws,
-    value_end,
+    EditError, fields, insert_item, items, num, remove_item, remove_span, set_field_at,
+    set_item_field, skip_ws, value_end,
 };
 use super::shape_edit::{self, quoted, triple};
 
@@ -300,6 +300,69 @@ pub(crate) fn rounded(p: glam::Vec3) -> [f64; 3] {
         .map(|v| (f64::from(v) * 1000.0).round() / 1000.0)
 }
 
+/// Роль предмета в игре (Жн.27): «Место» (`spot`) или враг/NPC (`npc`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Role {
+    Spot,
+    Npc,
+}
+
+impl Role {
+    pub(crate) fn field(self) -> &'static str {
+        match self {
+            Role::Spot => "spot",
+            Role::Npc => "npc",
+        }
+    }
+
+    /// Что ставится кнопкой «+»: «Место» с подсказкой, враг, который идёт за героем.
+    fn fresh(self) -> &'static str {
+        match self {
+            Role::Spot => "(say: \"Осмотреть\", look: \"\")",
+            Role::Npc => "(act: Follow)",
+        }
+    }
+}
+
+/// Скобка роли у предмета со скобкой `o`; `None` — роли нет.
+pub(crate) fn role(text: &str, o: usize, r: Role) -> Option<usize> {
+    let s = text.as_bytes();
+    let f = fields(s, o)?;
+    let v = f.iter().find(|f| f.name == r.field())?.value.start;
+    (s.get(v) == Some(&b'(')).then_some(v)
+}
+
+/// Дать предмету роль (уже есть — текст как был).
+pub(crate) fn add_role(text: &str, o: usize, r: Role) -> Result<String, EditError> {
+    if role(text, o, r).is_some() {
+        return Ok(text.to_owned());
+    }
+    set_field_at(text, o, r.field(), r.fresh())
+}
+
+/// Поле `sub` роли (`say`, `speed`…): значение уже в записи RON.
+pub(crate) fn set_role_field(
+    text: &str,
+    o: usize,
+    r: Role,
+    sub: &str,
+    value: &str,
+) -> Result<String, EditError> {
+    let open =
+        role(text, o, r).ok_or_else(|| EditError(format!("у предмета нет {}", r.field())))?;
+    set_field_at(text, open, sub, value)
+}
+
+/// Убрать роль у предмета.
+pub(crate) fn remove_role(text: &str, o: usize, r: Role) -> Result<String, EditError> {
+    let s = text.as_bytes();
+    let f = fields(s, o).ok_or_else(|| EditError("не разобрать поля предмета".into()))?;
+    Ok(match f.iter().find(|f| f.name == r.field()) {
+        Some(found) => remove_span(text, found.name_start, found.value.end),
+        None => text.to_owned(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -351,6 +414,36 @@ mod tests {
         let f = file(&t);
         assert_eq!(f.materials[0].name, FALLBACK);
         assert_eq!(f.objects[0].material, FALLBACK);
+    }
+
+    /// Жн.27: «Место» и враг ставятся, правятся и убираются в тексте; файл читается.
+    #[test]
+    fn spot_and_enemy_roles_are_added_edited_and_removed() {
+        let file = |t: &str| -> SpaceFile {
+            ron::Options::default()
+                .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
+                .from_str(t)
+                .unwrap_or_else(|e| panic!("{e}\n{t}"))
+        };
+        let o = shape_edit::parse(SCENE).unwrap().children[1].moved.unwrap();
+        let t = add_role(SCENE, o, Role::Spot).unwrap();
+        let o = shape_edit::parse(&t).unwrap().children[1].moved.unwrap();
+        let t = set_role_field(&t, o, Role::Spot, "look", &quoted("Старый пень")).unwrap();
+        let t = add_role(&t, o, Role::Npc).unwrap();
+        let o = shape_edit::parse(&t).unwrap().children[1].moved.unwrap();
+        let t = set_role_field(&t, o, Role::Npc, "climb", &num(1.0)).unwrap();
+        let f = file(&t);
+        let spot = f.objects[1].spot.clone().expect("место");
+        assert_eq!(
+            (spot.say.as_str(), spot.look.as_str()),
+            ("Осмотреть", "Старый пень")
+        );
+        assert_eq!(f.objects[1].npc.as_ref().unwrap().climb, 1.0);
+        let o = shape_edit::parse(&t).unwrap().children[1].moved.unwrap();
+        let t = remove_role(&t, o, Role::Spot).unwrap();
+        let f = file(&t);
+        assert!(f.objects[1].spot.is_none() && f.objects[1].npc.is_some());
+        assert!(t.contains("// Пень."), "комментарии на месте");
     }
 
     #[test]
