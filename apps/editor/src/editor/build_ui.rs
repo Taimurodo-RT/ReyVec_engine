@@ -626,7 +626,7 @@ impl BuildUi {
         ui.add_space(GAP_M);
         // Карта уровней (Жн.8): уровни и выходы; щелчок по уровню открывает его.
         if let (Some(map), Some(dir)) = (self.map.clone(), self.project.clone()) {
-            egui::CollapsingHeader::new("Карта уровней")
+            widgets::fold("Карта уровней")
                 .default_open(true)
                 .show(ui, |ui| {
                     if let Some(i) = super::level_map::show(ui, &map) {
