@@ -42,9 +42,41 @@ overlay Hud {
                 Text("\(game.hero.keys)").class(counter)
             }
         }
+        // Найденные умения (Жн.3): значок на каждое, пока их нет — ряда нет.
+        if game.abilities.count > 0 {
+            Row(spacing: 6, align: center) {
+                if game.abilities.dash { Icon("zap").class(skill_icon) }
+                if game.abilities.double_jump { Icon("chevrons-up").class(skill_icon) }
+                if game.abilities.wall_jump { Icon("brick-wall").class(skill_icon) }
+                if game.abilities.ledge { Icon("hand-grab").class(skill_icon) }
+            }
+        }
     }
     .class(hud)
     .anchor(top_left, margin: 20)
+
+    // Вещь в руке (Жн.6): слева снизу, пока она есть. Выбирают в паузе, «Вещи».
+    if game.hand.shown {
+        Row(spacing: 8, align: center) {
+            Icon("hand").class(key_icon)
+            Text("\(game.hand.name)").class(counter)
+        }
+        .class(hud)
+        .anchor(bottom_left, margin: 20)
+    }
+
+    // Задачка (Жн.11): ходы сверху посередине, время, если оно считается, и клавиши.
+    if game.puzzle.shown {
+        Column(spacing: 4, align: center) {
+            Text("Ходов: \(game.puzzle.moves) · на три звезды: \(game.puzzle.par)").class(counter)
+            Text("Время: \(game.puzzle.seconds) с · на три звезды: \(game.puzzle.time) с").class(counter)
+                .visible(game.puzzle.time > 0)
+                .when(game.puzzle.seconds > game.puzzle.time) { .color(var(danger)) }
+            Text("R — сначала · Z — отменить ход").class(label)
+        }
+        .class(hud)
+        .anchor(top, margin: 20)
+    }
 
     // Плашки над целями и врагами (И.9): по одной на каждую. .follow(target) вешает блок
     // над целью — серединой нижнего края на её макушку; цель за краем экрана или

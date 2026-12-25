@@ -43,6 +43,9 @@ screen Pause {
         Rect().height(4)
         Button(tr("pause.resume")) { close() }
         Button(tr("pause.controls")) { open(Controls) }
+        // Вещи (Жн.6) — когда у игрока что-то есть; карта (Жн.8) — в уровне с полем map.
+        Button("Вещи") { open(Things) }.visible(game.items.count > 0)
+        Button("Карта") { open(Map) }.visible(game.map.shown)
         Button(tr("pause.save_game")) { open(SaveGame) }.visible(game.menu)
         Button(tr("pause.load_game")) { open(LoadGame) }.visible(game.menu)
         // В игре с главным меню сюжет сохраняется вместе с игрой — в ячейках выше.
@@ -249,6 +252,97 @@ screen LoadGame {
             Spacer()
             Button(tr("saves.back")) { back() }
         }
+    }
+    .class(menu, panel)
+}.tier(menu)
+
+// Вещи игрока (Жн.6): ячейки сеткой, картинка из столбца «Значок» таблицы predmety,
+// без неё — значок вида. Щелчок по ячейке — вещь в руку (hold), ещё раз — рука пуста.
+screen Things {
+    Rect().size(100%, 100%).background(#00000096)
+
+    Column(align: stretch) {
+        Text("Вещи").class(title)
+        Text("Выбери вещь, она будет в руке. У места нажми «взять», чтобы применить её.").class(note)
+        Grid(columns: 3, spacing: 10) {
+            for item in game.items {
+                Column(spacing: 4, align: center) {
+                    if item.icon != "" {
+                        Rect().size(48, 48).background(image("\(item.icon)", fit: contain))
+                    }
+                    if item.icon == "" {
+                        Stack {
+                            Icon("key-round").class(thing_icon).visible(item.kind == "klyuch")
+                            Icon("sword").class(thing_icon).visible(item.kind == "oruzhie")
+                            Icon("gift").class(thing_icon).visible(item.kind == "nagrada")
+                            Icon("flask-conical").class(thing_icon).visible(item.kind == "rashodnik")
+                            Icon("sparkles").class(thing_icon).visible(item.kind == "umenie")
+                            Icon("star").class(thing_icon).visible(item.kind == "osoboe")
+                            Icon("package").class(thing_icon).visible(item.kind == "")
+                        }
+                    }
+                    Text("\(item.name)").class(thing_name)
+                    Text("× \(item.count)").class(note)
+                    hold(item.id)
+                }
+                    .press()
+                    .class(thing)
+                    .when(item.held) { .border(var(accent), 2) }
+            }
+        }
+        Text("В руке: \(game.hand.name)").class(note).visible(game.hand.shown)
+        Button(tr("controls.back")) { back() }
+    }
+    .class(menu, panel)
+}.tier(menu)
+
+// Карта мира (Жн.8): комнаты уровней с полем map, открытые — где герой уже был;
+// между связанными — проёмы дверей, зелёные огни — станции (Жн.9).
+screen Map {
+    Rect().size(100%, 100%).background(#00000096)
+
+    Column(align: stretch) {
+        Text("Карта").class(title)
+        Text("Открыто комнат: \(game.map.seen) из \(game.map.rooms.count)").class(note)
+        Rect() {
+            for room in game.map.rooms {
+                Rect() {
+                    Text("\(room.name)").class(note).anchor(center).visible(room.seen)
+                    Text("?").class(note).anchor(center).visible(room.seen == false)
+                }
+                    .size(room.w - 4, room.h - 4)
+                    .anchor(center)
+                    .offset(x: room.x, y: room.y)
+                    .background(#2A3340)
+                    .border(#5C6A80, 1)
+                    .when(room.seen == false) { .background(#12161C).border(#262C36, 1) }
+                    .when(room.here) { .background(#3A4A60).border(var(accent), 2) }
+            }
+            for door in game.map.doors {
+                Rect().size(door.w, door.h).anchor(center)
+                    .offset(x: door.x, y: door.y)
+                    .background(#9AB0C8)
+                    .visible(door.seen)
+            }
+            for st in game.map.stations {
+                Rect().size(14, 14).radius(7).anchor(center)
+                    .offset(x: st.x, y: st.y)
+                    .background(#60FFB0)
+                    .border(#0A2A1A, 2)
+                    .visible(st.open)
+            }
+            Rect().size(12, 12).radius(6).anchor(center)
+                .offset(x: game.map.hero.x, y: game.map.hero.y)
+                .background(var(accent))
+        }
+            .size(660, 360)
+        for st in game.map.stations {
+            Button("Перейти к станции «\(st.name)»") { travel_to(st.name) }
+                .visible(st.go)
+        }
+        Text("Зелёные огни — станции. Отдохни у станции, чтобы переходить между ними.").class(note)
+            .visible(game.map.rest_hint)
+        Button(tr("controls.back")) { back() }
     }
     .class(menu, panel)
 }.tier(menu)
