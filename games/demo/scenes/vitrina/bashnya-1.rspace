@@ -13,6 +13,7 @@
 (
     format: "reyvec-space",
     version: 1,
+    title: "Лесная башня",
     camera: Some((eye: (0.0, 2.6, 9.0), look_at: (0.0, 1.4, 4.0))),
     haze: 60.0,
     hero: Some((at: (0.0, 0.0, 5.0), body: "герой", distance: 4.5, height: 1.5, health: 3, limbs: [
