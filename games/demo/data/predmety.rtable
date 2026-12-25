@@ -17,7 +17,7 @@
     ],
     rows: [
         (id: "pero", values: {"name": "Перо", "vid": "umenie", "opisanie": "Лёгкое: можно прыгнуть ещё раз в воздухе", "umenie": "double_jump"}),
-        (id: "kristall", values: {"name": "Кристалл", "vid": "umenie", "opisanie": "Рывок вперёд: Shift или X", "umenie": "dash"}),
+        (id: "kristall", values: {"name": "Кристалл", "vid": "umenie", "znachok": "ikonki/kristall.png", "opisanie": "Рывок вперёд: Shift или X", "umenie": "dash"}),
         (id: "klyuch_sklad", values: {"name": "Ключ от склада", "vid": "klyuch", "opisanie": "Открывает решётку у двери"}),
         (id: "palka", values: {"name": "Палка", "vid": "oruzhie", "opisanie": "Бьёт вблизи", "uron": 1, "dlina": 0.22}),
         (id: "mech", values: {"name": "Меч", "vid": "oruzhie", "opisanie": "Бьёт дальше и сильнее", "uron": 2, "dlina": 0.34}),
