@@ -55,8 +55,9 @@ impl Genre {
             Genre::Metroidvania => scene(
                 "Метроидвания: первая комната. Перо даёт двойной прыжок, кристалл — рывок\n\
                  (умения — строки таблицы data/predmety.rtable). Ключ открывает решётку у\n\
-                 двери во вторую комнату. Лампы горят по числу заходов (scripts/lampy.luau).",
-                KLADOVAYA_1,
+                 двери во вторую комнату. Лампы горят по числу заходов (scripts/lampy.luau).\n\
+                 Обе комнаты — на карте мира (поле map): пауза → «Карта».",
+                &on_map(KLADOVAYA_1, "Кладовая: находки", "(0, 0)", "Первая комната"),
             ),
             Genre::Quest => scene(
                 "Квест: герой ходит туда, куда щёлкнули (player: (view: Click)), по полу walk\n\
@@ -97,7 +98,7 @@ impl Genre {
                     scene(
                         "Метроидвания: вторая комната. Дверь слева ведёт обратно, выход справа\n\
                          кончает уровень.",
-                        KLADOVAYA_2,
+                        &on_map(KLADOVAYA_2, "Кладовая: память", "(2, 0)", "Вторая комната"),
                     ),
                 ),
                 ("data/predmety.rtable", ITEMS.to_owned()),
@@ -108,10 +109,25 @@ impl Genre {
         }
     }
 
+    /// Герой из листов кадров (Дм.1в) для заготовок 2D: `geroy/` в папке проекта.
+    pub(crate) fn hero_files(self) -> &'static [(&'static str, &'static [u8])] {
+        match self {
+            Genre::Adventure3d => &[],
+            _ => HERO,
+        }
+    }
+
     /// Пишет прочие файлы в папку проекта `dir`.
     pub(crate) fn write(self, dir: &Path) -> std::io::Result<()> {
         for (rel, text) in self.extra_files() {
             crate::editor::disk::write(dir.join(rel), text)?;
+        }
+        for (rel, bytes) in self.hero_files() {
+            let at = dir.join(rel);
+            if let Some(up) = at.parent() {
+                std::fs::create_dir_all(up)?;
+            }
+            crate::editor::disk::write(at, bytes)?;
         }
         Ok(())
     }
@@ -125,7 +141,57 @@ const MASTERSKAYA: &str =
 const ARENA: &str = include_str!("../../../../games/demo/scenes/vitrina/arena-1.rscene");
 const BASHNYA: &str = include_str!("../../../../games/demo/scenes/vitrina/bashnya-1.rspace");
 const ITEMS: &str = include_str!("../../../../games/demo/data/predmety.rtable");
+/// Герой демо: описание и листы кадров. Сцены витрины ссылаются на `../../geroy/…`,
+/// в проекте он лежит в `geroy/` рядом с `scenes/`.
+const HERO: &[(&str, &[u8])] = &[
+    (
+        "geroy/geroy.rsprite",
+        include_bytes!("../../../../games/demo/geroy/geroy.rsprite"),
+    ),
+    (
+        "geroy/stoit.png",
+        include_bytes!("../../../../games/demo/geroy/stoit.png"),
+    ),
+    (
+        "geroy/bezhit.png",
+        include_bytes!("../../../../games/demo/geroy/bezhit.png"),
+    ),
+    (
+        "geroy/pryzhok.png",
+        include_bytes!("../../../../games/demo/geroy/pryzhok.png"),
+    ),
+    (
+        "geroy/padaet.png",
+        include_bytes!("../../../../games/demo/geroy/padaet.png"),
+    ),
+    (
+        "geroy/ryvok.png",
+        include_bytes!("../../../../games/demo/geroy/ryvok.png"),
+    ),
+    (
+        "geroy/byot.png",
+        include_bytes!("../../../../games/demo/geroy/byot.png"),
+    ),
+    (
+        "geroy/uron.png",
+        include_bytes!("../../../../games/demo/geroy/uron.png"),
+    ),
+    (
+        "geroy/povergen.png",
+        include_bytes!("../../../../games/demo/geroy/povergen.png"),
+    ),
+];
 const LAMPS: &str = include_str!("../../../../games/demo/scripts/vitrina-lampy.luau");
+
+/// Уровень метроидвании на карте мира (Жн.8): строка `map` после названия.
+fn on_map(text: &str, title: &str, at: &str, name: &str) -> String {
+    let line = format!("    title: \"{title}\",");
+    text.replace("\r\n", "\n").replacen(
+        &line,
+        &format!("{line}\n    map: (at: {at}, size: (2, 1), name: \"{name}\"),"),
+        1,
+    )
+}
 
 /// Сцена витрины в новом проекте: свой заголовок вместо шапки витрины, пути — внутри
 /// проекта.
@@ -141,7 +207,8 @@ fn scene(about: &str, text: &str) -> String {
             "scenes/vitrina/kladovaya-2.rscene",
             "scenes/вторая комната.rscene",
         )
-        .replace("../../scripts/vitrina-lampy.luau", "scripts/lampy.luau");
+        .replace("../../scripts/vitrina-lampy.luau", "scripts/lampy.luau")
+        .replace("../../geroy/geroy.rsprite", "../geroy/geroy.rsprite");
     let head: String = about
         .lines()
         .map(|l| format!("// {}\n", l.trim()))
@@ -180,6 +247,10 @@ mod tests {
                     file.nodes.iter().any(|n| n.player.is_some()),
                     "{g:?} {name}: нет героя"
                 );
+                // Комнаты метроидвании — на карте мира (Жн.22).
+                if g == Genre::Metroidvania {
+                    assert!(file.map.is_some(), "{g:?} {name}: нет map");
+                }
             }
         }
     }
