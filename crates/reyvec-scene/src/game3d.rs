@@ -47,6 +47,17 @@ pub fn ease_boom(prev: Option<f32>, target: f32, dt: f32) -> f32 {
     }
 }
 
+/// За сколько секунд камера примерно переходит к расстоянию новой зоны.
+const ZONE_EASE: f32 = 2.5;
+
+/// Зоны камеры (Жн.15 в 3D): расстояние и высота плавно идут к зоне, где герой, за
+/// доли секунды, без скачка на границе.
+pub fn ease_zone(prev: Option<(f32, f32)>, target: (f32, f32), dt: f32) -> (f32, f32) {
+    let Some(p) = prev else { return target };
+    let k = 1.0 - (-ZONE_EASE * dt.max(0.0)).exp();
+    (p.0 + (target.0 - p.0) * k, p.1 + (target.1 - p.1) * k)
+}
+
 /// Игра сцены «3D»: поток физики и логики, если в сцене есть тела (или человечек
 /// попросил мир столкновений), и ошибка последнего файла.
 #[derive(Default)]
@@ -63,6 +74,8 @@ pub struct Game3d {
     title: Option<String>,
     /// Длина «палки» камеры за плечом прошлого кадра (Жн.23, [`ease_boom`]).
     boom_len: Option<f32>,
+    /// Расстояние и высота камеры зон прошлого кадра (Жн.15 в 3D, [`ease_zone`]).
+    zone_cam: Option<(f32, f32)>,
 }
 
 impl Game3d {
@@ -207,6 +220,7 @@ impl Game3d {
     /// Человечек встаёт в точке `eye` (глаза).
     pub fn start_walk(&mut self, eye: [f32; 3]) {
         self.boom_len = None;
+        self.zone_cam = None;
         if let Some(l) = &self.logic {
             l.start_walk(eye);
         }
@@ -229,6 +243,16 @@ impl Game3d {
     /// Герой от третьего лица сцены (Жн.23), если он в ней есть.
     pub fn hero(&self) -> Option<&reyvec_space::Hero3Entry> {
         self.hero.as_ref()
+    }
+
+    /// Расстояние и высота камеры за плечом на этот кадр (Жн.15 в 3D): по зоне, где
+    /// глаза человечка `eye`, плавно. Героя нет — `None`.
+    pub fn hero_camera(&mut self, eye: [f32; 3], dt: f32) -> Option<(f32, f32)> {
+        let h = self.hero.as_ref()?;
+        let feet = [eye[0], eye[1] - crate::space_physics::EYE_HEIGHT, eye[2]];
+        let cam = ease_zone(self.zone_cam, h.camera_at(feet), dt);
+        self.zone_cam = Some(cam);
+        Some(cam)
     }
 
     /// Название сцены для игрока (`title` файла).
@@ -352,6 +376,19 @@ mod tests {
                 ])"#
         );
         SpaceScene::parse(&text).expect("сцена")
+    }
+
+    /// Жн.15 в 3D: камера идёт к расстоянию зоны плавно, а не скачком, и приходит к нему.
+    #[test]
+    fn zone_camera_moves_smoothly() {
+        assert_eq!(ease_zone(None, (3.0, 1.4), 0.016), (3.0, 1.4));
+        let one = ease_zone(Some((5.0, 1.5)), (3.0, 1.5), 1.0 / 60.0);
+        assert!(one.0 < 5.0 && one.0 > 4.8, "{one:?}");
+        let mut cam = Some((5.0, 1.5));
+        for _ in 0..180 {
+            cam = Some(ease_zone(cam, (3.0, 1.5), 1.0 / 60.0));
+        }
+        assert!((cam.unwrap().0 - 3.0).abs() < 0.01, "{cam:?}");
     }
 
     /// Жн.23: сцена с героем открывается ходьбой; тело героя едет за ним и смотрит,

@@ -39,6 +39,10 @@ game.abilities.double_jump: да/нет // прыжок в воздухе
 game.abilities.wall_jump: да/нет // прыжок от стены
 game.abilities.ledge: да/нет   // цепляться за край
 game.abilities.count: число    // сколько умений найдено
+game.abilities.dash_level: число // уровень умения (Жн.3): 0 — не найдено, 2 и выше — улучшено
+game.abilities.double_jump_level: число // уровень прыжка в воздухе
+game.abilities.wall_jump_level: число // уровень прыжка от стены
+game.abilities.ledge_level: число // уровень края (у края уровней нет)
 game.hand.name: текст          // её название
 game.hand.said: текст          // что сказало сочетание вещей (Жн.6, таблица sochetaniya); пусто — ничего
 game.puzzle.shown: да/нет      // уровень-задачка (Жн.11)

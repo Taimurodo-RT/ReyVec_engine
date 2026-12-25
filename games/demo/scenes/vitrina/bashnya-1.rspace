@@ -11,13 +11,17 @@
 //
 // Герой записан в поле `hero`: где стоят ноги (`at`), какой предмет — его тело
 // (`body`), как далеко камера (`distance`) и на какой высоте она смотрит (`height`).
+// `air_jumps: 1` — второй прыжок в воздухе (Жн.24): Пробел ещё раз на лету.
 (
     format: "reyvec-space",
     version: 1,
     title: "Лесная башня",
     camera: Some((eye: (0.0, 2.6, 9.0), look_at: (0.0, 1.4, 4.0))),
     haze: 60.0,
-    hero: Some((at: (0.0, 0.0, 5.0), body: "герой", distance: 4.5, height: 1.5, health: 3, limbs: [
+    hero: Some((at: (0.0, 0.0, 5.0), body: "герой", distance: 4.5, height: 1.5, health: 3, air_jumps: 1,
+        // Внутри башни камера ближе (Жн.15 в 3D): снаружи 4,5 м, в башне 2,2 м.
+        zones: [(at: (0.0, 3.0, 0.0), size: (3.8, 6.0, 2.8), distance: 2.2, height: 1.4)],
+        limbs: [
         (body: "нога левая", pivot: (0.12, 0.62, 0.0), swing: 32.0, phase: 0.0, jump: -35.0, climb: -60.0),
         (body: "нога правая", pivot: (-0.12, 0.62, 0.0), swing: 32.0, phase: 0.5, jump: 10.0, climb: -20.0),
         (body: "рука левая", pivot: (0.31, 1.18, 0.0), swing: 28.0, phase: 0.5, jump: -120.0, climb: -160.0),

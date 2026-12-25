@@ -107,6 +107,8 @@ type Locks<'w, 's> = Query<
 /// запертые двери и выходы с именами — центры в координатах сцены.
 pub(crate) struct BotSight {
     pub(crate) keys: Vec<[f64; 2]>,
+    /// Ключи у «Мест» (в сундуке): взять — действием рядом.
+    pub(crate) chests: Vec<[f64; 2]>,
     pub(crate) locks: Vec<[f64; 2]>,
     pub(crate) exits: Vec<(String, [f64; 2])>,
 }
@@ -117,18 +119,14 @@ pub(crate) fn bot_sight(w: &mut World) -> BotSight {
         [p.x, p.y]
     };
     let mut q = w.query::<(&KeyItem, &GlobalPlacement)>();
-    let keys = q
-        .iter(w)
-        .filter(|(k, g)| {
-            !g.hidden
-                && !k.coin
-                && k.heal == 0
-                && k.remember.is_none()
-                && k.item.is_none()
-                && !k.by_hand
-        })
-        .map(|(k, g)| center(g, k.center))
-        .collect();
+    let (mut keys, mut chests) = (Vec::new(), Vec::new());
+    for (k, g) in q.iter(w) {
+        if !g.hidden && !k.coin && k.heal == 0 && k.remember.is_none() && k.item.is_none() {
+            // Ключ у «Места» (сундук): берётся действием «взять» рядом.
+            let list = if k.by_hand { &mut chests } else { &mut keys };
+            list.push(center(g, k.center));
+        }
+    }
     let mut q = w.query::<(&Lock, &signals::Door, &GlobalPlacement)>();
     let locks = q
         .iter(w)
@@ -144,7 +142,12 @@ pub(crate) fn bot_sight(w: &mut World) -> BotSight {
             (n.map_or("", |n| n.as_str()).to_owned(), [c.x, c.y])
         })
         .collect();
-    BotSight { keys, locks, exits }
+    BotSight {
+        keys,
+        chests,
+        locks,
+        exits,
+    }
 }
 
 /// Ключи подбираются, запертые двери открываются ключом.
@@ -233,11 +236,8 @@ pub(super) fn keys_and_locks(
                 if let Some(ability) = items.0.get(&**id).map(|i| i.ability.as_str())
                     && let Some(ability) = reyvec_script::progress::ability_id(ability)
                 {
-                    memory.set(
-                        reyvec_script::Layer::Game,
-                        &reyvec_script::progress::ability_key(ability),
-                        reyvec_script::Value::Bool(true),
-                    );
+                    // Уже открыто — находка поднимает уровень (Жн.3).
+                    memory.upgrade_ability(ability);
                 }
             } else {
                 p.keys += 1;

@@ -1296,6 +1296,42 @@ fn hero_climbs_the_ladder_and_the_ledge() {
     assert!(eye[1] - EYE_HEIGHT < 0.1, "внизу: {eye:?}");
 }
 
+/// Жн.24: закрытый уступ у героя 3D открывает память игры, как у героя 2D: пока
+/// скрипт не записал `ability.ledge`, герой стоит у уступа внизу.
+#[test]
+fn locked_ledge_opens_from_game_memory() {
+    let dir = std::env::temp_dir().join(format!("reyvec-ledge3-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("open.luau"),
+        "local t = 0\nfunction update(me, hero, dt)\n  t = t + dt\n  if t > 3 then progress.set(\"ability.ledge\", true) end\nend\n",
+    )
+    .unwrap();
+    let text = r#"(format: "reyvec-space", version: 1,
+        hero: (at: (2.0, 0.0, 0.0), locked: ["ledge"]),
+        materials: [(name: "м", color: (0.5, 0.5, 0.5))],
+        objects: [
+            (name: "пол", material: "м", shape: Plane(normal: (0.0, 1.0, 0.0), offset: 0.0)),
+            (name: "уступ", material: "м", at: (4.0, 0.6, 0.0), shape: Box(size: (2.0, 1.2, 2.0))),
+            (name: "ключ", material: "м", at: (-5.0, 3.0, 0.0), shape: Sphere(radius: 0.1),
+             script: "open.luau"),
+        ])"#;
+    let s = SpaceScene::parse_in(text, Some(&dir)).unwrap();
+    let mut p = SpacePhysics::build(&s).unwrap();
+    p.start_walk([2.0, EYE_HEIGHT, 0.0]);
+    walk_to(&mut p, [4.0, 0.0], 2.5);
+    assert!(p.script_errors().is_empty(), "{:?}", p.script_errors());
+    let (eye, _) = p.walker_eye().unwrap();
+    assert!(eye[1] - EYE_HEIGHT < 0.1, "закрыто — внизу: {eye:?}");
+    walk_to(&mut p, [4.0, 0.0], 3.0);
+    let (eye, _) = p.walker_eye().unwrap();
+    assert!(
+        (eye[1] - EYE_HEIGHT - 1.2).abs() < 0.08,
+        "открыто — на уступе: {eye:?}"
+    );
+}
+
 /// Жн.25: на ходу ноги качаются навстречу друг другу вокруг бедра (бедро стоит на
 /// месте), тело подпрыгивает; в прыжке и на уступе — позы из файла.
 #[test]
@@ -1489,7 +1525,7 @@ fn enemy_hurts_the_hero_and_the_hero_starts_again() {
 #[test]
 fn hero_uses_a_spot_nearby_once() {
     let s = scene(
-        r#"(name: "сундук", material: "м", at: (0.0, 0.3, 1.0), shape: Box(size: (0.6, 0.6, 0.6)), spot: (say: "открыть сундук", look: "Внутри ключ", once: true)),
+        r#"(name: "сундук", material: "м", at: (0.0, 0.3, 1.0), shape: Box(size: (0.6, 0.6, 0.6)), spot: (say: "открыть сундук", look: "Внутри ключ", once: true, item: "klyuch")),
         (name: "камень", material: "м", at: (6.0, 0.3, 0.0), shape: Box(size: (0.6, 0.6, 0.6)), spot: ())"#,
     );
     let mut p = SpacePhysics::build(&s).unwrap();
@@ -1505,4 +1541,9 @@ fn hero_uses_a_spot_nearby_once() {
     );
     assert_eq!(p.near_spot(), None, "один раз");
     assert_eq!(p.use_spot(), None);
+    // Вещь из «Места» — в памяти игры (своей: скриптов в сцене нет).
+    assert_eq!(
+        reyvec_script::lock_progress(&p.memory()).number("item.klyuch"),
+        1.0
+    );
 }

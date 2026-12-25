@@ -32,6 +32,17 @@ impl Value {
         }
     }
 
+    /// Уровень умения (Жн.3) в записи `ability.<имя>`: да — 1, число — оно (не меньше 0),
+    /// остальное — 0 (не открыто).
+    pub fn level(&self) -> u32 {
+        match self {
+            Value::Bool(true) => 1,
+            Value::Int(i) => (*i).clamp(0, i64::from(u32::MAX)) as u32,
+            Value::Float(f) => f.max(0.0) as u32,
+            _ => 0,
+        }
+    }
+
     /// Число, если значение числовое.
     pub fn number(&self) -> Option<f64> {
         match self {

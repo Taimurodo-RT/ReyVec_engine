@@ -4182,19 +4182,18 @@ fn things(
 }
 
 /// Найденные умения героя (Жн.3): `ability.<имя>` — да в памяти игры.
-fn found_abilities(game: &crate::GameHost) -> Vec<&'static str> {
+fn found_abilities(game: &crate::GameHost) -> Vec<(&'static str, u32)> {
     let Some(logic) = game.logic() else {
         return Vec::new();
     };
     let memory = reyvec_script::lock_progress(logic.progress());
     reyvec_script::progress::ABILITIES
         .iter()
-        .map(|(n, _)| *n)
-        .filter(|n| reyvec_scene::abilities::unlocked(&memory, n))
+        .map(|(n, _)| (*n, reyvec_scene::abilities::level(&memory, n)))
+        .filter(|(_, level)| *level > 0)
         .collect()
 }
 
-/// `hold("klyuch")` (Жн.6): вещь в руку; та же ещё раз или которой нет — рука пуста.
 /// Флажок игрока на комнате карты (Жн.8): ставит или снимает, живёт в памяти игры.
 fn mark_room(game: &crate::GameHost, path: &str) {
     let Some(logic) = game.logic() else {
@@ -4225,6 +4224,7 @@ fn hold(
     hold_in(&mut memory, id, combos)
 }
 
+/// `hold("klyuch")` (Жн.6): вещь в руку; та же ещё раз или которой нет — рука пуста.
 fn hold_in(
     memory: &mut reyvec_script::Progress,
     id: &str,

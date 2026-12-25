@@ -140,6 +140,9 @@ pub struct Spot3Entry {
     pub once: bool,
     /// Как близко подойти, м.
     pub reach: f32,
+    /// Вещь из таблицы предметов (Жн.5 в 3D): действие кладёт её игроку — `item.<id>`
+    /// в памяти игры на 1 больше. Пусто — ничего не даёт.
+    pub item: String,
 }
 
 impl Default for Spot3Entry {
@@ -149,6 +152,7 @@ impl Default for Spot3Entry {
             look: String::new(),
             once: false,
             reach: 1.6,
+            item: String::new(),
         }
     }
 }
@@ -768,7 +772,10 @@ pub struct CameraEntry {
 /// уступа какой высоты над ногами герой дотягивается и влезает (Жн.24, 0 — не лазает).
 /// Предмет с меткой `"лестница"` (коробка) — лестница: у неё «вперёд» ведёт вверх.
 /// `limbs` — руки и ноги отдельными предметами (Жн.25): на ходу качаются, в прыжке и
-/// на уступе встают в позу; тело `body` на ходу чуть подпрыгивает.
+/// на уступе встают в позу; тело `body` на ходу чуть подпрыгивает. `air_jumps` —
+/// прыжки в воздухе. `locked` — какие умения закрыты, пока их не откроет память игры,
+/// как у героя 2D (Жн.24): `"ledge"` (уступы), `"double_jump"` (прыжки в воздухе);
+/// уровни выше первого у прыжка в воздухе дают ещё прыжок.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Hero3Entry {
@@ -779,10 +786,47 @@ pub struct Hero3Entry {
     pub near: f32,
     pub far: f32,
     pub climb: f32,
+    pub air_jumps: u32,
+    pub locked: Vec<String>,
+    /// Зоны камеры (Жн.15 в 3D): в коробке зоны камера за плечом встаёт на свои
+    /// расстояние и высоту (в тесной комнате — ближе, на поляне — дальше).
+    pub zones: Vec<CameraZone3>,
     pub limbs: Vec<Limb3Entry>,
     /// Здоровье героя (Жн.16 в 3D): сколько ударов врагов выдержит; 0 — неуязвим.
     /// Кончилось — герой снова в `at`, здоровье полное.
     pub health: u32,
+}
+
+/// Зона камеры героя 3D (Жн.15): коробка с серединой `at` и размерами `size`, в ней
+/// камера за плечом на `distance` м и смотрит на высоте `height` м над ногами.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CameraZone3 {
+    pub at: [f32; 3],
+    pub size: [f32; 3],
+    pub distance: f32,
+    pub height: f32,
+}
+
+impl CameraZone3 {
+    fn contains(&self, p: [f32; 3]) -> bool {
+        (0..3).all(|i| (p[i] - self.at[i]).abs() <= self.size[i] * 0.5)
+    }
+}
+
+impl Hero3Entry {
+    /// Расстояние и высота камеры, когда ноги героя в `feet` (Жн.15): самая маленькая
+    /// зона, где он стоит, иначе свои `distance` и `height`.
+    pub fn camera_at(&self, feet: [f32; 3]) -> (f32, f32) {
+        self.zones
+            .iter()
+            .filter(|z| z.contains(feet))
+            .min_by(|a, b| {
+                let v = |z: &CameraZone3| z.size.iter().product::<f32>();
+                v(a).total_cmp(&v(b))
+            })
+            .map_or((self.distance, self.height), |z| (z.distance, z.height))
+    }
 }
 
 /// Рука или нога героя 3D (Жн.25): предмет `body` в тех же координатах, что тело
@@ -827,6 +871,9 @@ impl Default for Hero3Entry {
             near: 1.5,
             far: 9.0,
             climb: 1.6,
+            air_jumps: 0,
+            locked: Vec::new(),
+            zones: Vec::new(),
             limbs: Vec::new(),
             health: 0,
         }
@@ -2147,6 +2194,26 @@ fn model_settings(file: &Path) -> Result<reyvec_files::import::MeshSettings, Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Жн.15 в 3D: в зоне камера на своём расстоянии, в зоне внутри зоны — на меньшей
+    /// зоны, вне зон — как у героя.
+    #[test]
+    fn hero_camera_follows_the_smallest_zone() {
+        let scene = SpaceScene::parse(
+            r#"(format: "reyvec-space", version: 1,
+            hero: (distance: 5.0, height: 1.5, zones: [
+                (at: (0.0, 1.0, 0.0), size: (10.0, 4.0, 10.0), distance: 3.0, height: 1.4),
+                (at: (2.0, 1.0, 0.0), size: (2.0, 4.0, 2.0), distance: 1.8, height: 1.3),
+            ]),
+            materials: [(name: "м", color: (0.5, 0.5, 0.5))],
+            objects: [])"#,
+        )
+        .unwrap();
+        let h = scene.hero.as_ref().unwrap();
+        assert_eq!(h.camera_at([20.0, 0.0, 0.0]), (5.0, 1.5));
+        assert_eq!(h.camera_at([-3.0, 0.0, 0.0]), (3.0, 1.4));
+        assert_eq!(h.camera_at([2.2, 0.0, 0.3]), (1.8, 1.3));
+    }
 
     #[test]
     fn example_reads_and_moves() {

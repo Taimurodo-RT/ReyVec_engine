@@ -75,6 +75,8 @@ struct View {
     /// Сколько ключей у героя, ключи на виду, закрытые запертые двери.
     keys_held: u32,
     keys: Vec<[f64; 2]>,
+    /// Ключи в сундуках у «Мест»: подойти и нажать «взять».
+    chests: Vec<[f64; 2]>,
     locks: Vec<[f64; 2]>,
 }
 
@@ -119,6 +121,7 @@ fn look(world: &mut SceneWorld) -> Option<View> {
         exits: sight.exits,
         keys_held,
         keys: sight.keys,
+        chests: sight.chests,
         locks: sight.locks,
     })
 }
@@ -254,6 +257,14 @@ impl Bot {
             if v.click {
                 return self.click(x);
             }
+            // У сундука с ключом: «взять», раз в треть секунды.
+            if v.chests.iter().any(|c| dist(*c, x) < 1e-6)
+                && dist(x, v.hero) < 0.2
+                && self.cool == 0
+            {
+                pressed.push(Action::Grab);
+                self.cool = 20;
+            }
             // Сверху: сначала на высоту выхода, потом к нему (двери на середине стен).
             // Сбоку высоту берут прыжком по пути — сразу к выходу.
             if !v.side && (x[1] - v.hero[1]).abs() > 0.06 {
@@ -296,7 +307,7 @@ impl Bot {
         };
         if !v.locks.is_empty() {
             let goal = if v.keys_held == 0 {
-                nearest(&v.keys)
+                nearest(&v.keys).or_else(|| nearest(&v.chests))
             } else {
                 nearest(&v.locks)
             };
@@ -572,6 +583,36 @@ mod tests {
             }
         }
         assert!(w.player_body().unwrap().pos[0] > 1.2, "ушёл к «дальше»");
+    }
+
+    /// Жн.20: ключ в сундуке у «Места» — бот подходит, берёт его действием «взять» и
+    /// открывает запертую дверь.
+    #[test]
+    fn bot_takes_the_key_from_a_chest() {
+        let file = crate::SceneFile::parse(
+            r##"(
+    format: "reyvec-scene",
+    version: 1,
+    title: "сундук",
+    nodes: [
+        (name: "пол", solids: [(at: (0.0, -0.9), size: (8.0, 0.2))]),
+        (name: "стена", solids: [(at: (2.2, -0.4), size: (0.2, 0.8)), (at: (-2.2, -0.4), size: (0.2, 0.8))]),
+        (name: "герой", at: (-0.6, -0.7), player: (size: (0.1, 0.2), jump: 0.6, jump_time: 0.36),
+            shapes: [Rect(at: (0.0, 0.0), size: (0.1, 0.2), color: "#fff")]),
+        (name: "сундук", at: (-1.5, -0.72), key: true, touch: (0.2, 0.16),
+            spot: (verb: "открыть", stays: true),
+            shapes: [Rect(at: (0.0, 0.0), size: (0.2, 0.16), color: "#a60")]),
+        (name: "решётка", at: (1.0, -0.4), door: (by: (0.0, 1.0), time: 0.3, needs_key: true),
+            shapes: [Rect(at: (0.0, 0.0), size: (0.1, 0.8), color: "#888", solid: true)]),
+        (name: "дальше", at: (1.8, -0.6), exit: (finish: true, size: (0.2, 0.4))),
+    ],
+)"##,
+        )
+        .unwrap();
+        let runs: Vec<Run> = (1..=3)
+            .map(|s| run(&file, "сундук", s, 20.0).unwrap().0)
+            .collect();
+        assert!(runs.iter().all(|r| r.passed), "{}", report(&runs));
     }
 
     /// Жн.20: у героя по щелчку бот щёлкает по цели («Тропа по щелчку»), выход без имени
