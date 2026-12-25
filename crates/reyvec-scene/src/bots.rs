@@ -5,7 +5,9 @@
 //! Бот — простое правило, а не ИИ: идёт к ближайшему целому врагу и бьёт его, когда тот
 //! близко; при малом здоровье иногда увёртывается рывком; врагов нет — идёт к арене
 //! (предмет с `arena`) или к награде (имена `"награда: …"`, выбирает по зерну), а потом
-//! к выходу. Зерно меняет решения бота (куда свернуть, когда ударить), поэтому забеги
+//! к выходу: предмет «выход», а без него — выход, дальний от начала. Есть закрытая
+//! запертая дверь — сначала за ключом, потом к двери. У героя по щелчку бот не жмёт
+//! стрелки, а щёлкает по цели. Зерно меняет решения бота (куда свернуть, когда ударить), поэтому забеги
 //! разные, а один и тот же забег с тем же зерном повторяется до бита.
 //!
 //! Каждый забег — это ещё и запись ([`crate::replay`]): её можно положить в
@@ -62,11 +64,18 @@ struct View {
     hp: u32,
     /// Платформер (вид сбоку): вверх — прыжком, а не клавишей «вверх».
     side: bool,
+    /// Герой по щелчку (Жн.14): бот не жмёт стрелки, а щёлкает туда, куда идёт.
+    click: bool,
     on_ground: bool,
     enemies: Vec<[f64; 2]>,
     rewards: Vec<(String, [f64; 2])>,
     arena: Option<[f64; 2]>,
-    exit: Option<[f64; 2]>,
+    /// Выходы с именами: «выход» главный, иначе — дальний от начала.
+    exits: Vec<(String, [f64; 2])>,
+    /// Сколько ключей у героя, ключи на виду, закрытые запертые двери.
+    keys_held: u32,
+    keys: Vec<[f64; 2]>,
+    locks: Vec<[f64; 2]>,
 }
 
 fn look(world: &mut SceneWorld) -> Option<View> {
@@ -75,6 +84,8 @@ fn look(world: &mut SceneWorld) -> Option<View> {
     let p = q.iter(w).max_by_key(|p| p.controlled)?;
     let (hero, hp) = (p.body.pos, p.health.hp);
     let (side, on_ground) = (p.view == crate::HeroView::Side, p.body.on_ground);
+    let keys_held = p.keys;
+    let click = p.view == crate::HeroView::Click;
     let mut q = w.query::<&Target>();
     let enemies = q
         .iter(w)
@@ -84,7 +95,6 @@ fn look(world: &mut SceneWorld) -> Option<View> {
     let mut q = w.query::<(&bevy_ecs::name::Name, &GlobalPlacement)>();
     let mut rewards = Vec::new();
     let mut arena = None;
-    let mut exit = None;
     for (n, g) in q.iter(w) {
         let c = g.affine.translation();
         let at = [c.x, c.y];
@@ -94,19 +104,22 @@ fn look(world: &mut SceneWorld) -> Option<View> {
             }
         } else if n.as_str() == "арена" {
             arena = Some(at);
-        } else if n.as_str() == "выход" && !g.hidden {
-            exit = Some(at);
         }
     }
+    let sight = crate::world::bot_sight(w);
     Some(View {
         hero,
         hp,
         side,
+        click,
         on_ground,
         enemies,
         rewards,
         arena,
-        exit,
+        exits: sight.exits,
+        keys_held,
+        keys: sight.keys,
+        locks: sight.locks,
     })
 }
 
@@ -133,6 +146,10 @@ pub struct Bot {
     stuck: u32,
     last_x: f64,
     jump: u32,
+    /// Где герой был в начале: выход без имени «выход» — дальний от этого места.
+    start: Option<[f64; 2]>,
+    /// Герой по щелчку: куда щёлкнул в последний раз и сколько шагов назад.
+    clicked: Option<([f64; 2], u32)>,
 }
 
 impl Bot {
@@ -149,6 +166,8 @@ impl Bot {
             stuck: 0,
             last_x: f64::NAN,
             jump: 0,
+            start: None,
+            clicked: None,
         }
     }
 
@@ -231,7 +250,10 @@ impl Bot {
             }
         } else if let (false, Some(a)) = (self.cleared || self.took.is_some(), v.arena) {
             toward(&mut held, a, v.hero);
-        } else if let Some(x) = v.exit {
+        } else if let Some(x) = self.next_goal(v) {
+            if v.click {
+                return self.click(x);
+            }
             // Сверху: сначала на высоту выхода, потом к нему (двери на середине стен).
             // Сбоку высоту берут прыжком по пути — сразу к выходу.
             if !v.side && (x[1] - v.hero[1]).abs() > 0.06 {
@@ -244,6 +266,53 @@ impl Bot {
             self.platform(v, &mut held, &mut pressed);
         }
         InputFrame::new(&held, &pressed)
+    }
+
+    /// Герой по щелчку (Жн.14): щелчок по цели — путь герой найдёт сам. Щёлкает снова,
+    /// когда цель сменилась или прошло две секунды (путь мог прерваться).
+    fn click(&mut self, at: [f64; 2]) -> InputFrame {
+        let again = match self.clicked {
+            Some((was, n)) => dist(was, at) > 0.05 || n >= 120,
+            None => true,
+        };
+        if again {
+            self.clicked = Some((at, 0));
+            return InputFrame::new(&[], &[Action::Attack]).with_aim(at, &[]);
+        }
+        if let Some((_, n)) = &mut self.clicked {
+            *n += 1;
+        }
+        InputFrame::new(&[], &[]).with_aim(at, &[])
+    }
+
+    /// Куда идти, когда врагов и наград нет (Жн.20): есть закрытая запертая дверь — без
+    /// ключа к ближайшему ключу, с ключом к двери; иначе к выходу.
+    fn next_goal(&mut self, v: &View) -> Option<[f64; 2]> {
+        let start = *self.start.get_or_insert(v.hero);
+        let nearest = |list: &[[f64; 2]]| {
+            list.iter()
+                .min_by(|a, b| dist(**a, v.hero).total_cmp(&dist(**b, v.hero)))
+                .copied()
+        };
+        if !v.locks.is_empty() {
+            let goal = if v.keys_held == 0 {
+                nearest(&v.keys)
+            } else {
+                nearest(&v.locks)
+            };
+            if goal.is_some() {
+                return goal;
+            }
+        }
+        v.exits
+            .iter()
+            .find(|(n, _)| n == "выход")
+            .or_else(|| {
+                v.exits
+                    .iter()
+                    .max_by(|a, b| dist(a.1, start).total_cmp(&dist(b.1, start)))
+            })
+            .map(|(_, at)| *at)
     }
 
     /// Платформер (Жн.20): «вверх» и «вниз» не ходят — бот прыгает, когда упёрся
@@ -459,6 +528,63 @@ mod tests {
             .map(|s| run(&file, "уступ", s, 20.0).unwrap().0)
             .collect();
         assert!(runs.iter().all(|r| r.passed), "{}", report(&runs));
+    }
+
+    /// Жн.20: дверь к выходу заперта — бот сначала идёт назад за ключом, потом
+    /// открывает дверь и выходит. Выход без имени «выход» — дальний от начала.
+    #[test]
+    fn bot_fetches_the_key_for_a_locked_door() {
+        let file = crate::SceneFile::parse(
+            r##"(
+    format: "reyvec-scene",
+    version: 1,
+    title: "ключ",
+    nodes: [
+        (name: "пол", solids: [(at: (0.0, -0.9), size: (8.0, 0.2))]),
+        (name: "стена", solids: [(at: (2.2, -0.4), size: (0.2, 0.8)), (at: (-2.2, -0.4), size: (0.2, 0.8))]),
+        (name: "герой", at: (-0.6, -0.7), player: (size: (0.1, 0.2), jump: 0.6, jump_time: 0.36),
+            shapes: [Rect(at: (0.0, 0.0), size: (0.1, 0.2), color: "#fff")]),
+        (name: "назад", at: (-1.9, -0.6), exit: (to: "scenes/a.rscene", size: (0.2, 0.4))),
+        (name: "ключ", at: (-1.5, -0.7), key: true, touch: (0.1, 0.1),
+            shapes: [Circle(at: (0.0, 0.0), r: 0.03, color: "#ff0")]),
+        (name: "решётка", at: (1.0, -0.4), door: (by: (0.0, 1.0), time: 0.3, needs_key: true),
+            shapes: [Rect(at: (0.0, 0.0), size: (0.1, 0.8), color: "#888", solid: true)]),
+        (name: "дальше", at: (1.8, -0.6), exit: (finish: true, size: (0.2, 0.4))),
+    ],
+)"##,
+        )
+        .unwrap();
+        let runs: Vec<Run> = (1..=4)
+            .map(|s| run(&file, "ключ", s, 20.0).unwrap().0)
+            .collect();
+        assert!(runs.iter().all(|r| r.passed), "{}", report(&runs));
+        // Прошёл через «дальше», а не сбежал назад.
+        let mut w =
+            SceneWorld::new(&file, &mut ShapeLibrary::new(0.001), &mut ShapeCache::new()).unwrap();
+        let mut bot = Bot::new(1);
+        let step = STEP.as_secs_f64();
+        for i in 1..=60 * 20 {
+            let input = bot.think(&mut w).unwrap();
+            w.set_input(input);
+            w.update_at(i as f64 * step);
+            if w.travel().is_some() {
+                break;
+            }
+        }
+        assert!(w.player_body().unwrap().pos[0] > 1.2, "ушёл к «дальше»");
+    }
+
+    /// Жн.20: у героя по щелчку бот щёлкает по цели («Тропа по щелчку»), выход без имени
+    /// «выход» находит сам («Подземные ходы»).
+    #[test]
+    fn bot_clicks_its_way_and_finds_unnamed_exits() {
+        for name in ["tropa-1.rscene", "hody-1.rscene"] {
+            let file = vitrina(name);
+            let runs: Vec<Run> = (1..=2)
+                .map(|s| run(&file, name, s, 30.0).unwrap().0)
+                .collect();
+            assert!(runs.iter().all(|r| r.passed), "{name}: {}", report(&runs));
+        }
     }
 
     /// Жн.20: бот проходит арену почти всегда, один забег повторяется до бита, а запись
