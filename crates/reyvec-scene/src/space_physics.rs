@@ -84,6 +84,10 @@ pub struct SpacePhysics {
     /// Враги и NPC объёма (Жн.26) и сетка, по которой они ходят (строится после
     /// первого шага: до него лучи мира не видят).
     npcs: Vec<Npc>,
+    /// Враги арен, которые ждут своей волны (Жн.17 в 3D).
+    sleepers: Vec<Npc>,
+    /// Арены (Жн.17 в 3D).
+    arenas: Vec<arena::Arena>,
     nav: Option<crate::nav3d::NavGrid>,
     /// Где предметы сцены (без плоскостей): по ним границы сетки навигации.
     nav_bounds: Option<([f32; 2], [f32; 2], f32)>,
@@ -256,6 +260,9 @@ mod scripts;
 
 #[path = "space_save.rs"]
 mod save;
+
+#[path = "space_arena.rs"]
+mod arena;
 pub use save::{Body3State, Part3State, SpaceSave};
 
 pub use parts::{Event3, REACH, SpaceDebug, WIRE_FLASH};
@@ -311,6 +318,8 @@ struct Npc {
     stagger: f32,
     knock: Vec3,
     object: usize,
+    /// Где стоит в файле: здесь просыпается на арене (Жн.17 в 3D).
+    home: [f32; 3],
     walker: WalkerId,
     entry: reyvec_space::Npc3Entry,
     /// Точки пути по сетке; ближайшая — первая.
@@ -488,6 +497,8 @@ impl SpacePhysics {
                 })
                 .collect(),
             npcs: Vec::new(),
+            sleepers: Vec::new(),
+            arenas: Vec::new(),
             spots: scene
                 .objects()
                 .iter()
@@ -554,6 +565,7 @@ impl SpacePhysics {
                     stagger: 0.0,
                     knock: Vec3::ZERO,
                     object: i,
+                    home: o.at,
                     walker,
                     entry: npc.clone(),
                     path: Vec::new(),
@@ -715,6 +727,7 @@ impl SpacePhysics {
             }
         }
         out.hide_pools(scene);
+        out.build_arenas(scene);
         out.scripts = scripts::ScriptSys::new(scene, &out);
         out.load_story(scene);
         // Провода: от предмета к двери, ленте, мотору, скрипту или любому предмету
@@ -1069,6 +1082,7 @@ impl SpacePhysics {
     /// Прошло `dt` секунд кадра: набежавшие шаги физики.
     pub fn advance(&mut self, dt: f32) -> u32 {
         self.npcs_step(dt);
+        self.arenas_step();
         self.age_spawned(dt);
         self.shake[2] = (self.shake[2] - dt).max(0.0);
         self.logic(dt);
@@ -1421,6 +1435,7 @@ impl SpacePhysics {
             let h = self.hero_home;
             self.start_walk([h[0], h[1] + EYE_HEIGHT, h[2]]);
             self.hero_health.0 = full;
+            self.arenas_reset();
             Signal::Broken
         } else {
             self.hero_health.0 = left;
@@ -1439,9 +1454,17 @@ impl SpacePhysics {
         self.spots
             .iter()
             .enumerate()
-            .filter_map(|(k, (_, at, s))| {
+            .filter_map(|(k, (name, at, s))| {
+                // Спрятанное «Место» (награда арены до победы) не трогают.
+                let hidden = self
+                    .names
+                    .iter()
+                    .position(|n| n == name)
+                    .is_some_and(|o| self.is_hidden(o));
                 let d = (*at - feet).with_y(0.0).length();
-                s.as_ref().filter(|s| d <= s.reach).map(|_| (k, d))
+                s.as_ref()
+                    .filter(|s| d <= s.reach && !hidden)
+                    .map(|_| (k, d))
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(k, _)| k)
@@ -1478,6 +1501,7 @@ impl SpacePhysics {
         });
         if let Some(o) = self.names.iter().position(|n| *n == name) {
             self.fire(o, Signal::Used);
+            self.arena_picked(o);
         }
         Some((name, look))
     }

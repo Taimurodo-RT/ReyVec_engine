@@ -1707,3 +1707,51 @@ fn spot_and_enemy_wires_hide_and_show_objects() {
     assert!(p.is_hidden(2), "слизень разбит");
     assert!(!p.is_hidden(3), "разбитый враг показал стену");
 }
+
+/// Жн.17 в 3D: герой вошёл в арену — встают двери, выходят волны; все разбиты — двери
+/// пропадают, видны награды; `pick` — взял одну, вторая пропала.
+#[test]
+fn arena_waves_doors_and_one_reward() {
+    let s = scene(
+        r#"(name: "арена", material: "м", at: (0.0, 0.0, 0.0), shape: Box(size: (0.1, 0.1, 0.1)),
+            arena: (size: (6.0, 3.0, 6.0), waves: [["слизень 1"], ["слизень 2"]], doors: ["дверь"], reward: ["меч", "щит"], pick: true)),
+        (name: "слизень 1", material: "м", at: (0.0, 0.0, 1.2), shape: Sphere(radius: 0.3), npc: (act: Follow, speed: 0.0, sees: 0.0, health: 1)),
+        (name: "слизень 2", material: "м", at: (0.0, 0.0, 1.2), shape: Sphere(radius: 0.3), npc: (act: Follow, speed: 0.0, sees: 0.0, health: 1)),
+        (name: "дверь", material: "м", at: (0.0, 1.0, -3.0), shape: Box(size: (2.0, 2.0, 0.2))),
+        (name: "меч", material: "м", at: (0.8, 0.2, 0.0), shape: Box(size: (0.2, 0.2, 0.2)), spot: (say: "взять меч")),
+        (name: "щит", material: "м", at: (-0.8, 0.2, 0.0), shape: Box(size: (0.2, 0.2, 0.2)), spot: (say: "взять щит"))"#,
+    );
+    // Номера в файле: 0 — пол сцены теста.
+    let (s1, s2, door, sword, shield) = (2, 3, 4, 5, 6);
+    let mut p = SpacePhysics::build(&s).unwrap();
+    let wait = |p: &mut SpacePhysics, n: usize| {
+        for _ in 0..n {
+            p.advance(1.0 / 60.0);
+        }
+    };
+    wait(&mut p, 5);
+    assert!(p.is_hidden(door) && p.is_hidden(sword) && p.is_hidden(s1) && p.is_hidden(s2));
+    assert_eq!(p.npc_feet(s1), None, "враг спит без человечка");
+    // Герой входит и смотрит на +Z.
+    p.start_walk([0.0, EYE_HEIGHT, 0.0]);
+    p.walk([0.0, 0.0, 0.5], false);
+    wait(&mut p, 6);
+    p.walk([0.0; 3], false);
+    wait(&mut p, 30);
+    assert!(!p.is_hidden(door), "дверь встала");
+    assert!(!p.is_hidden(s1) && p.is_hidden(s2), "вышла первая волна");
+    assert_eq!(p.near_spot(), None, "награды ещё не видны");
+    assert_eq!(p.strike(), 1);
+    wait(&mut p, 40);
+    assert!(!p.is_hidden(s2), "вторая волна");
+    assert_eq!(p.strike(), 1);
+    wait(&mut p, 5);
+    assert!(p.is_hidden(door), "победа: двери нет");
+    assert!(!p.is_hidden(sword) && !p.is_hidden(shield), "награды видны");
+    assert!(p.use_spot().is_some());
+    assert_eq!(
+        (p.is_hidden(sword), p.is_hidden(shield)),
+        (true, true),
+        "взял одну — обе пропали из мира"
+    );
+}
