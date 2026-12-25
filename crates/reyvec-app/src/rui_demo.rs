@@ -4569,6 +4569,7 @@ mod tests {
             boss: None,
             hint: None,
             items: Vec::new(),
+            abilities: Vec::new(),
             map: MapView::default(),
             puzzle: None,
             time: 65.4,
