@@ -87,6 +87,8 @@ pub(crate) enum Action {
     Play,
     /// «Без героя»: физика и логика идут, клавиши герою не идут, камера свободна.
     Simulate,
+    /// «Бот» (Жн.20): бот проходит уровень много раз в фоне, итог — в «Консоль».
+    RunBots,
     /// «Играть» (Пр.6): вся игра проекта отдельным окном; `true` — сразу с открытой сцены,
     /// без меню.
     PlayGame(bool),
@@ -2474,6 +2476,18 @@ impl EditorUi {
                 self.play_game_button(ui);
             }
             PlayState::Edit => {
+                if icon_button(ui, Icon::Bot, "Бот", false)
+                    .on_hover_text(
+                        "Бот проходит уровень 50 раз со своими решениями (как run.bat \
+                             --bots): сколько дошли до выхода, за сколько секунд, гибели, \
+                             награды. Считается в фоне, итог — в «Консоли». Уровень \
+                             берётся с несохранёнными правками.",
+                    )
+                    .clicked()
+                {
+                    self.actions.push(Action::RunBots);
+                    docks::show(&mut self.docks[self.workspace], Tab::Console);
+                }
                 if icon_button(ui, Icon::Play, "Без героя", false)
                     .on_hover_text(
                         "Физика и логика идут, а герой стоит: смотреть, как падают и катятся \
@@ -3265,6 +3279,7 @@ enum Icon {
     Game,
     Pause,
     Stop,
+    Bot,
     Minimize,
     Maximize,
     Restore,
@@ -3280,6 +3295,7 @@ fn paint_icon(painter: &egui::Painter, c: Pos2, icon: Icon, color: Color32) {
         Icon::Game => ("gamepad-2", 15.0),
         Icon::Pause => ("pause", 14.0),
         Icon::Stop => ("square", 13.0),
+        Icon::Bot => ("bot", 15.0),
         Icon::Minimize => ("minus", 14.0),
         Icon::Maximize => ("square", 12.0),
         Icon::Restore => ("copy", 12.0),

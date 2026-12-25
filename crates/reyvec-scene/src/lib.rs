@@ -1508,7 +1508,8 @@ pub struct SpotDesc {
 
 /// Уровень-задачка (Жн.11). Ход — толчок ящика или действие у «Места». Отмена хода
 /// возвращает мир, каким он был до хода. Звёзды: 3 — не больше `par` ходов, 2 — не
-/// больше полутора `par`, 1 — решено.
+/// больше полутора `par`, 1 — решено. С `time` так же по секундам, и звёзд — меньшее из
+/// двух.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct PuzzleDesc {
@@ -1516,18 +1517,27 @@ pub struct PuzzleDesc {
     pub id: String,
     /// За сколько ходов — три звезды.
     pub par: u32,
+    /// За сколько секунд — три звезды; 0 — время не считается.
+    pub time: f64,
 }
 
 impl PuzzleDesc {
-    /// Звёзды за решение в `moves` ходов.
-    pub fn stars(&self, moves: u32) -> u32 {
-        let par = self.par.max(1);
-        if moves <= par {
-            3
-        } else if moves * 2 <= par * 3 {
-            2
+    /// Звёзды за решение в `moves` ходов за `seconds` секунд.
+    pub fn stars(&self, moves: u32, seconds: f64) -> u32 {
+        let by = |got: f64, best: f64| {
+            if got <= best {
+                3
+            } else if got <= best * 1.5 {
+                2
+            } else {
+                1
+            }
+        };
+        let moves = by(f64::from(moves), f64::from(self.par.max(1)));
+        if self.time > 0.0 {
+            moves.min(by(seconds, self.time))
         } else {
-            1
+            moves
         }
     }
 }

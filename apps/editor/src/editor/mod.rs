@@ -399,6 +399,7 @@ pub fn run_editor(config: EditorConfig) -> Result<EditorExit, AppError> {
         shape_pending: None,
         shape_written: Instant::now(),
         hero3: None,
+        bots: None,
     };
     event_loop
         .run_app(&mut editor)
@@ -560,7 +561,50 @@ struct Editor {
     shape_written: Instant,
     /// «Тест» уровня 3D с героем (Жн.27): клавиши и мышь ведут героя, а не камеру.
     hero3: Option<Hero3Play>,
+    /// «Бот» (Жн.20): забеги идут в фоне, сюда придёт отчёт.
+    bots: Option<std::sync::mpsc::Receiver<String>>,
 }
+
+impl Editor {
+    /// «Бот» (Жн.20): 50 забегов бота по открытому уровню 2D (с несохранёнными правками)
+    /// в фоне, на всех ядрах; отчёт придёт в «Консоль».
+    fn run_bots(&mut self) {
+        if self.shape.is_some() {
+            tracing::info!("Бот ходит только по уровням 2D");
+            return;
+        }
+        if self.bots.is_some() {
+            tracing::info!("Бот ещё проходит уровень, подожди отчёта");
+            return;
+        }
+        let Some(file) = self.doc.as_ref().and_then(|d| d.file()).cloned() else {
+            tracing::warn!("Бот: уровень не читается");
+            return;
+        };
+        if !file.nodes.iter().any(|n| n.player.is_some()) {
+            tracing::info!("Бот: в уровне нет героя");
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.bots = Some(rx);
+        tracing::info!("Бот проходит уровень {BOT_RUNS} раз…");
+        std::thread::spawn(move || {
+            let started = Instant::now();
+            let text = match reyvec_scene::bots::many(&file, "уровень", BOT_RUNS, 180.0) {
+                Ok(runs) => format!(
+                    "{} Посчитано за {:.1} с.",
+                    reyvec_scene::bots::report(&runs),
+                    started.elapsed().as_secs_f64()
+                ),
+                Err(e) => format!("забег не удался: {e}"),
+            };
+            let _ = tx.send(text);
+        });
+    }
+}
+
+/// Сколько забегов делает «Бот» (Жн.20).
+const BOT_RUNS: u64 = 50;
 
 /// Ввод героя 3D за кадр в «Тесте» уровня (Жн.27): окно сцены шлёт полёт и поворот,
 /// здесь они копятся до кадра.
@@ -1445,6 +1489,7 @@ impl Editor {
                 }
             }
             Action::PlayGame(from_scene) => self.play_game(from_scene),
+            Action::RunBots => self.run_bots(),
             Action::SaveAll => {
                 let failed = self.save_all();
                 if failed.is_empty() {
@@ -2005,6 +2050,12 @@ impl Editor {
             self.send_scene(false);
         }
         self.update_shape();
+        if let Some(rx) = &self.bots
+            && let Ok(report) = rx.try_recv()
+        {
+            tracing::info!("Бот: {report}");
+            self.bots = None;
+        }
         self.autosave();
         if self.frames >= 2 && !self.centered && self.ui.viewport().is_some() {
             // Камера уже встала на героя: дальше она не идёт за ним, пока не нажмут «Играть».

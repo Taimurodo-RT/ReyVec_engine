@@ -13,7 +13,7 @@
     format: "reyvec-scene",
     version: 1,
     title: "Мастерская: ящики и рычаг",
-    puzzle: (id: "masterskaya-1", par: 12),
+    puzzle: (id: "masterskaya-1", par: 12, time: 45),
     background: Plain,
     ambient: "#343a44",
     lights: [

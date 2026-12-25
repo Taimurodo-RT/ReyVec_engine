@@ -1811,7 +1811,7 @@ impl App {
             }),
             done: self.level_done.is_some() && !self.level_go,
             finished: self.game_finished,
-            puzzle: puzzle_view(&self.game, self.puzzle.as_ref()),
+            puzzle: puzzle_view(&self.game, self.puzzle.as_ref(), self.level_time),
         });
         let rui = self.rui_demo.frame(
             [ui_size[0] as f32, ui_size[1] as f32],
@@ -2537,12 +2537,16 @@ impl App {
         if let Some(logic) = self.game.logic() {
             logic.undo(code == KeyCode::KeyR);
         }
+        // С начала — и время с нуля: звёзды за время честные.
+        if code == KeyCode::KeyR {
+            self.level_time = 0.0;
+        }
     }
 
     /// Задачка решена (Жн.11): лучшие звёзды — в профиль игрока (экран выбора задачек).
     fn puzzle_solved(&mut self) {
         let (Some(view), Some(p), Some(logic)) = (
-            puzzle_view(&self.game, self.puzzle.as_ref()),
+            puzzle_view(&self.game, self.puzzle.as_ref(), self.level_time),
             self.puzzle.as_ref(),
             self.game.logic(),
         ) else {
@@ -2612,10 +2616,11 @@ impl App {
     }
 }
 
-/// Задачка уровня сейчас (Жн.11): ходы из памяти игры.
+/// Задачка уровня сейчас (Жн.11): ходы из памяти игры, время — время уровня.
 fn puzzle_view(
     game: &crate::GameHost,
     p: Option<&reyvec_scene::PuzzleDesc>,
+    seconds: f64,
 ) -> Option<crate::rui_demo::PuzzleView> {
     let p = p?;
     let moves = game.logic().map_or(0, |l| {
@@ -2624,7 +2629,9 @@ fn puzzle_view(
     Some(crate::rui_demo::PuzzleView {
         moves,
         par: p.par,
-        stars: p.stars(moves),
+        stars: p.stars(moves, seconds),
+        time: p.time.max(0.0).ceil() as u32,
+        seconds: seconds as u32,
     })
 }
 
@@ -4027,7 +4034,16 @@ fn map_view(
             here: at_station.as_deref() == Some(s.name.as_str()),
         })
         .collect();
+    let doors = map
+        .links
+        .iter()
+        .filter_map(|l| {
+            let (at, upright) = map.door(l)?;
+            Some((px(at, big), upright, rooms[l.from].seen || rooms[l.to].seen))
+        })
+        .collect();
     crate::rui_demo::MapView {
+        doors,
         stations,
         at_station: at_station.is_some(),
         seen: rooms.iter().filter(|r| r.seen).count(),

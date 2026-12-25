@@ -68,6 +68,30 @@ impl WorldMap {
         self.rooms.iter().position(|r| r.path == path)
     }
 
+    /// Дверь связи на карте (Жн.8): середина общей стены двух комнат и стоит ли стена
+    /// вертикально (комнаты рядом по горизонтали). Комнаты не касаются — `None`.
+    pub fn door(&self, link: &MapLink) -> Option<([f64; 2], bool)> {
+        let (a, b) = (self.rooms.get(link.from)?, self.rooms.get(link.to)?);
+        let near = |x: f64, y: f64| (x - y).abs() < 1e-6;
+        let overlap = |a0: f64, a1: f64, b0: f64, b1: f64| {
+            let (lo, hi) = (a0.max(b0), a1.min(b1));
+            (hi > lo + 1e-6).then_some((lo + hi) * 0.5)
+        };
+        let (ax1, ay1) = (a.at[0] + a.size[0], a.at[1] + a.size[1]);
+        let (bx1, by1) = (b.at[0] + b.size[0], b.at[1] + b.size[1]);
+        for (x, ok) in [(ax1, near(ax1, b.at[0])), (a.at[0], near(a.at[0], bx1))] {
+            if ok && let Some(y) = overlap(a.at[1], ay1, b.at[1], by1) {
+                return Some(([x, y], true));
+            }
+        }
+        for (y, ok) in [(ay1, near(ay1, b.at[1])), (a.at[1], near(a.at[1], by1))] {
+            if ok && let Some(x) = overlap(a.at[0], ax1, b.at[0], bx1) {
+                return Some(([x, y], false));
+            }
+        }
+        None
+    }
+
     /// Описанный прямоугольник всех комнат на карте.
     pub fn extent(&self) -> Option<[[f64; 2]; 2]> {
         self.rooms.iter().fold(None, |acc, r| {
@@ -265,6 +289,8 @@ mod tests {
         assert_eq!(m.links, [MapLink { from: 0, to: 1 }], "связь одна на пару");
         assert_eq!(m.rooms[0].needs, ["has(\"klyuch\")"]);
         assert_eq!(m.extent(), Some([[0.0, 0.0], [3.0, 1.0]]));
+        // Дверь — на общей стене «Входа» (0…2) и «Комнаты» (2…3), посередине высоты.
+        assert_eq!(m.door(&m.links[0]), Some(([2.0, 0.5], true)));
         let r = &m.rooms[0];
         assert_eq!(r.bounds, [[-2.0, -1.1], [2.0, 0.5]]);
         let p = r.point([0.0, -0.3]);
