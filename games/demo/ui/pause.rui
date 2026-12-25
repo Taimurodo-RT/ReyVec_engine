@@ -53,9 +53,32 @@ screen Things {
     Column(align: stretch) {
         Text("Вещи").class(title)
         Text("Выбери вещь, она будет в руке. У места нажми «взять», чтобы применить её.").class(note)
-        for item in game.items {
-            Button("\(item.name) × \(item.count)", icon: "hand") { hold(item.id) }
-                .when(item.held) { .color(var(accent)) }
+        // Ячейки сеткой: картинка из столбца «Значок» таблицы, без неё — значок вида.
+        Grid(columns: 3, spacing: 10) {
+            for item in game.items {
+                Column(spacing: 4, align: center) {
+                    if item.icon != "" {
+                        Rect().size(48, 48).background(image("\(item.icon)", fit: contain))
+                    }
+                    if item.icon == "" {
+                        Stack {
+                            Icon("key-round").class(thing_icon).visible(item.kind == "klyuch")
+                            Icon("sword").class(thing_icon).visible(item.kind == "oruzhie")
+                            Icon("gift").class(thing_icon).visible(item.kind == "nagrada")
+                            Icon("flask-conical").class(thing_icon).visible(item.kind == "rashodnik")
+                            Icon("sparkles").class(thing_icon).visible(item.kind == "umenie")
+                            Icon("star").class(thing_icon).visible(item.kind == "osoboe")
+                            Icon("package").class(thing_icon).visible(item.kind == "")
+                        }
+                    }
+                    Text("\(item.name)").class(thing_name)
+                    Text("× \(item.count)").class(note)
+                    hold(item.id)
+                }
+                    .press()
+                    .class(thing)
+                    .when(item.held) { .border(var(accent), 2) }
+            }
         }
         Text("В руке: \(game.hand.name)").class(note).visible(game.hand.shown)
         Button("Назад", icon: "arrow-left") { back() }
