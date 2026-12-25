@@ -87,9 +87,10 @@ impl Genre {
                  distance, height)). W A S D — идти, Shift — бегом, пробел — прыжок, мышь —\n\
                  оглядеться. Уступы до climb м герой берёт сам, по предмету с меткой\n\
                  «лестница» лезет вверх. Руки и ноги качаются на ходу (hero.limbs), лиса\n\
-                 идёт следом в обход бревна (npc: (act: Follow)). В редакторе F5 ставит\n\
-                 героя под камерой.",
-                BASHNYA,
+                 идёт следом в обход бревна (npc: (act: Follow)). Стражи — модель glTF со\n\
+                 скелетом (modeli/strazh.glb), play — какая анимация играет. В редакторе F5\n\
+                 ставит героя под камерой.",
+                &BASHNYA.replace("../../modeli/", "../modeli/"),
             ),
         }
     }
@@ -139,7 +140,8 @@ impl Genre {
     /// Картинки заготовки: герой из листов кадров (Дм.1в) в `geroy/` у заготовок 2D, значки.
     pub(crate) fn binary_files(self) -> Vec<(&'static str, &'static [u8])> {
         match self {
-            Genre::Adventure3d => Vec::new(),
+            // Модель со скелетом (Жн.25): стражи у башни.
+            Genre::Adventure3d => vec![("modeli/strazh.glb", STRAZH)],
             // Значок кристалла (Жн.2): кристалл в первой комнате рисуется им.
             Genre::Metroidvania => {
                 let mut out = HERO.to_vec();
@@ -179,6 +181,7 @@ const MASTERSKAYA: &str =
 const ARENA: &str = include_str!("../../../../games/demo/scenes/vitrina/arena-1.rscene");
 const BASHNYA: &str = include_str!("../../../../games/demo/scenes/vitrina/bashnya-1.rspace");
 const ITEMS: &str = include_str!("../../../../games/demo/data/predmety.rtable");
+const STRAZH: &[u8] = include_bytes!("../../../../games/demo/modeli/strazh.glb");
 /// Герой демо: описание и листы кадров. Сцены витрины ссылаются на `../../geroy/…`,
 /// в проекте он лежит в `geroy/` рядом с `scenes/`.
 const HERO: &[(&str, &[u8])] = &[
@@ -300,8 +303,15 @@ mod tests {
             for (name, text) in all {
                 assert!(!text.contains("vitrina"), "{g:?} {name}: путь витрины");
                 if g == Genre::Adventure3d {
-                    let space = reyvec_space::SpaceScene::parse_in(&text, None)
-                        .unwrap_or_else(|e| panic!("{g:?} {name}: {e}"));
+                    // Модели заготовки лежат в проекте: сцена читается из его папки.
+                    let dir = std::env::temp_dir()
+                        .join(format!("reyvec-genre-3d-{}", std::process::id()));
+                    let _ = std::fs::remove_dir_all(&dir);
+                    g.write(&dir).unwrap();
+                    let space =
+                        reyvec_space::SpaceScene::parse_in(&text, Some(&dir.join("scenes")))
+                            .unwrap_or_else(|e| panic!("{g:?} {name}: {e}"));
+                    let _ = std::fs::remove_dir_all(&dir);
                     assert!(space.hero.is_some(), "{g:?} {name}: нет героя");
                     continue;
                 }
