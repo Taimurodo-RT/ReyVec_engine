@@ -17,6 +17,10 @@
 //! Остальные столбцы — свои у игры (`uron`, `skorost`, `razbros`), скрипты читают их как
 //! любую таблицу: `data.predmety.mech.uron`. Предмет лежит в мире деталью `item: "<имя
 //! строки>"`, выдаётся скриптом (`progress.add("item.<имя>")`) или сюжетом.
+//!
+//! Таблица с именем [`COMBOS`] (`data/sochetaniya.rtable`) — сочетания вещей (Жн.6):
+//! столбцы `a` и `b` — какие две вещи соединить (порядок не важен), `result` — что
+//! получится, `say` — что сказать. Обе вещи тратятся по одной, результат — в руку.
 
 use crate::{Data, Value};
 
@@ -65,6 +69,55 @@ pub struct Weapon {
 /// Запись памяти игры с предметом «в руке» (Жн.6): имя строки таблицы или пусто.
 /// Предмет в руке игрок «использует на» месте (`spot` с `uses`).
 pub const HAND: &str = "hand";
+
+/// Имя таблицы сочетаний вещей (Жн.6).
+pub const COMBOS: &str = "sochetaniya";
+
+/// Сочетание двух вещей (Жн.6): из `a` и `b` получается `result`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Combo {
+    pub a: String,
+    pub b: String,
+    pub result: String,
+    /// Что сказать игроку; пусто — название результата.
+    pub say: String,
+}
+
+/// Все сочетания проекта; таблицы нет — пусто. Строки без `a`, `b` или `result`
+/// пропускаются.
+pub fn combos(data: &Data) -> Vec<Combo> {
+    let Some(table) = data.tables.get(COMBOS) else {
+        return Vec::new();
+    };
+    table
+        .rows
+        .iter()
+        .filter_map(|row| {
+            let v = table.resolved(row);
+            let text = |key: &str| -> String {
+                v.get(key)
+                    .and_then(Value::as_text)
+                    .unwrap_or_default()
+                    .trim()
+                    .to_owned()
+            };
+            let c = Combo {
+                a: text("a"),
+                b: text("b"),
+                result: text("result"),
+                say: text("say"),
+            };
+            (!c.a.is_empty() && !c.b.is_empty() && !c.result.is_empty()).then_some(c)
+        })
+        .collect()
+}
+
+/// Сочетание вещей `x` и `y` в любом порядке.
+pub fn combo<'a>(combos: &'a [Combo], x: &str, y: &str) -> Option<&'a Combo> {
+    combos
+        .iter()
+        .find(|c| (c.a == x && c.b == y) || (c.a == y && c.b == x))
+}
 
 /// Имя записи в памяти игры (Жн.1), где лежит, сколько у игрока этого предмета.
 pub fn memory_key(id: &str) -> String {
@@ -151,5 +204,29 @@ mod tests {
         assert!(item(&data, "net").is_none());
         assert!(items(&Data::default()).is_empty());
         assert_eq!(memory_key("pero"), "item.pero");
+    }
+
+    #[test]
+    fn combos_match_in_any_order() {
+        let table = r#"(
+    format: "reyvec-table",
+    version: 1,
+    title: "Сочетания",
+    columns: [
+        (id: "a", title: "Вещь 1", kind: Text, required: true),
+        (id: "b", title: "Вещь 2", kind: Text, required: true),
+        (id: "result", title: "Получится", kind: Text, required: true),
+        (id: "say", title: "Сказать", kind: Text),
+    ],
+    rows: [
+        (id: "luk", values: {"a": "palka", "b": "verevka", "result": "luk", "say": "Вышел лук"}),
+    ],
+)"#;
+        let (data, problems) = Data::from_texts(&[("sochetaniya.rtable", table)]);
+        assert!(problems.is_empty(), "{problems:?}");
+        let all = combos(&data);
+        assert_eq!(all.len(), 1);
+        assert_eq!(combo(&all, "verevka", "palka").unwrap().result, "luk");
+        assert!(combo(&all, "palka", "palka").is_none());
     }
 }

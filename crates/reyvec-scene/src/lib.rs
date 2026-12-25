@@ -4054,6 +4054,13 @@ mod tests_phys;
 #[cfg(test)]
 mod tests_saves;
 
+/// Сочетания вещей проекта (Жн.6, таблица `sochetaniya`) для сцены в папке `scene_dir`.
+pub fn project_combos(scene_dir: &std::path::Path) -> Vec<reyvec_data::items::Combo> {
+    world::find_data_dir(scene_dir)
+        .map(|d| reyvec_data::items::combos(&reyvec_data::Data::load_dir(&d).0))
+        .unwrap_or_default()
+}
+
 /// Предметы проекта (Жн.2, таблица `predmety`) для сцены в папке `scene_dir`: та же
 /// папка `data/`, которую найдёт мир. Нет таблицы — пусто. Для окна «Вещи» (Жн.6).
 pub fn project_items(scene_dir: &std::path::Path) -> Vec<reyvec_data::items::Item> {

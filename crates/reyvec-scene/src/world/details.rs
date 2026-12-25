@@ -103,6 +103,50 @@ type Locks<'w, 's> = Query<
     Without<Player>,
 >;
 
+/// Что видит бот (Жн.20): ключи на виду (не монеты, не сердца, не находки), закрытые
+/// запертые двери и выходы с именами — центры в координатах сцены.
+pub(crate) struct BotSight {
+    pub(crate) keys: Vec<[f64; 2]>,
+    pub(crate) locks: Vec<[f64; 2]>,
+    pub(crate) exits: Vec<(String, [f64; 2])>,
+}
+
+pub(crate) fn bot_sight(w: &mut World) -> BotSight {
+    let center = |g: &GlobalPlacement, c: [f64; 2]| {
+        let p = g.affine * reyvec_vector::Point::new(c[0], c[1]);
+        [p.x, p.y]
+    };
+    let mut q = w.query::<(&KeyItem, &GlobalPlacement)>();
+    let keys = q
+        .iter(w)
+        .filter(|(k, g)| {
+            !g.hidden
+                && !k.coin
+                && k.heal == 0
+                && k.remember.is_none()
+                && k.item.is_none()
+                && !k.by_hand
+        })
+        .map(|(k, g)| center(g, k.center))
+        .collect();
+    let mut q = w.query::<(&Lock, &signals::Door, &GlobalPlacement)>();
+    let locks = q
+        .iter(w)
+        .filter(|(_, d, g)| !d.want && !g.hidden)
+        .map(|(l, _, g)| center(g, l.center))
+        .collect();
+    let mut q = w.query::<(&signals::Exit, &GlobalPlacement, Option<&Name>)>();
+    let exits = q
+        .iter(w)
+        .filter(|(_, g, _)| !g.hidden)
+        .map(|(_, g, n)| {
+            let c = g.affine.translation();
+            (n.map_or("", |n| n.as_str()).to_owned(), [c.x, c.y])
+        })
+        .collect();
+    BotSight { keys, locks, exits }
+}
+
 /// Ключи подбираются, запертые двери открываются ключом.
 pub(super) fn keys_and_locks(
     mut commands: Commands,

@@ -43,6 +43,7 @@ mod beams;
 mod blocks;
 mod debug;
 mod details;
+pub(crate) use details::bot_sight;
 mod draw;
 mod earth;
 pub(crate) mod live;

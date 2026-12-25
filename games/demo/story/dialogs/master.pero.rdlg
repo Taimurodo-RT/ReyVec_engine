@@ -1,0 +1,23 @@
+// Витрина (Жн.6), «Кладовая: память»: мастер просит светящееся перо. Его собирают в
+// паузе на экране «Вещи» из пера и кристалла первой комнаты (таблица
+// data/sochetaniya.rtable). Отдать вещь — событие item.take, выдать — item.give.
+(
+    format: "reyvec-dialog",
+    version: 1,
+    id: "master.pero",
+    title: "Мастер просит перо",
+    with: ["master", "geroy"],
+    about: "Мастер забирает светящееся перо и благодарит",
+    nodes: [
+        Check(id: "est", at: (0, 0), when: "has(\"svetloe_pero\")", yes: "otdat", no: "prosba"),
+        Line(id: "prosba", at: (390, 260), who: "master", text: "Мне бы светящееся перо. Собери его в «Вещах»: перо и кристалл из первой комнаты.", next: "konec"),
+        Line(id: "otdat", at: (390, -300), who: "master", text: "Светится! Отдашь его мне?", choices: [
+            (text: "Держи.", next: "zabral"),
+            (text: "Оставлю себе.", next: "zhal"),
+        ]),
+        Event(id: "zabral", at: (780, -420), name: "item.take", args: ["svetloe_pero"], next: "spasibo"),
+        Line(id: "spasibo", at: (1170, -420), who: "master", text: "Спасибо. Повешу над горном.", next: "konec"),
+        Line(id: "zhal", at: (780, -60), who: "master", text: "Жаль. Но твоё — значит твоё.", next: "konec"),
+        End(id: "konec", at: (1560, 0)),
+    ],
+)

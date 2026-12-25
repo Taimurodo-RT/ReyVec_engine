@@ -1655,7 +1655,18 @@ impl App {
                     self.new_game = true;
                     self.new_scene = Some(path);
                 }
-                crate::rui_demo::Request::Hold(id) => hold(&self.game, &id),
+                crate::rui_demo::Request::Hold(id) => {
+                    let dir = self
+                        .config
+                        .project_dir
+                        .clone()
+                        .or_else(|| self.config.scene_file.as_ref()?.parent().map(Into::into));
+                    let combos = dir
+                        .map(|d| reyvec_scene::project_combos(&d))
+                        .unwrap_or_default();
+                    let said = hold(&self.game, &id, &combos);
+                    self.rui_demo.set_things_note(said.unwrap_or_default());
+                }
                 crate::rui_demo::Request::MarkRoom(path) => mark_room(&self.game, &path),
                 crate::rui_demo::Request::Station(name) => {
                     let to = self.world_map.as_ref().and_then(|m| {
@@ -4202,13 +4213,57 @@ fn mark_room(game: &crate::GameHost, path: &str) {
     }
 }
 
-fn hold(game: &crate::GameHost, id: &str) {
-    let Some(logic) = game.logic() else {
-        return;
-    };
-    use reyvec_scene::reyvec_data_items::{HAND, memory_key};
+/// Вещь `id` в руку (Жн.6). В руке другая вещь и есть их сочетание (`sochetaniya`) —
+/// обе тратятся, результат в руку; возвращает, что сказать игроку.
+fn hold(
+    game: &crate::GameHost,
+    id: &str,
+    combos: &[reyvec_scene::reyvec_data_items::Combo],
+) -> Option<String> {
+    let logic = game.logic()?;
     let mut memory = reyvec_script::lock_progress(logic.progress());
-    let same = matches!(memory.game.get(HAND), Some(reyvec_script::Value::Text(t)) if t == id);
+    hold_in(&mut memory, id, combos)
+}
+
+fn hold_in(
+    memory: &mut reyvec_script::Progress,
+    id: &str,
+    combos: &[reyvec_scene::reyvec_data_items::Combo],
+) -> Option<String> {
+    use reyvec_scene::reyvec_data_items::{HAND, combo, memory_key};
+    let held = match memory.game.get(HAND) {
+        Some(reyvec_script::Value::Text(t)) => Some(t.clone()),
+        _ => None,
+    };
+    if let Some(h) = held.as_deref().filter(|h| *h != id)
+        && memory.number(&memory_key(h)) >= 1.0
+        && memory.number(&memory_key(id)) >= 1.0
+        && let Some(c) = combo(combos, h, id)
+    {
+        for spent in [h.to_owned(), id.to_owned()] {
+            let key = memory_key(&spent);
+            let n = memory.number(&key) - 1.0;
+            memory.set(
+                reyvec_script::Layer::Game,
+                &key,
+                reyvec_script::Value::Int(n as i64),
+            );
+        }
+        let key = memory_key(&c.result);
+        let n = memory.number(&key) + 1.0;
+        memory.set(
+            reyvec_script::Layer::Game,
+            &key,
+            reyvec_script::Value::Int(n as i64),
+        );
+        memory.set(
+            reyvec_script::Layer::Game,
+            HAND,
+            reyvec_script::Value::Text(c.result.clone()),
+        );
+        return Some(c.say.clone());
+    }
+    let same = held.as_deref() == Some(id);
     if same || memory.number(&memory_key(id)) < 1.0 {
         memory.remove(reyvec_script::Layer::Game, HAND);
     } else {
@@ -4218,6 +4273,7 @@ fn hold(game: &crate::GameHost, id: &str) {
             reyvec_script::Value::Text(id.to_owned()),
         );
     }
+    None
 }
 
 #[cfg(test)]
@@ -4226,6 +4282,40 @@ mod tests {
 
     /// «запись тест» (Дт.7): файл ложится в `tests/replays` папки проекта, где
     /// `project.ron`, и не затирает прошлые записи уровня.
+    /// Сочетание вещей (Жн.6): в руке палка, щелчок по верёвке — обе тратятся, в руке лук.
+    #[test]
+    fn holding_two_matching_things_combines_them() {
+        use reyvec_scene::reyvec_data_items::{Combo, HAND};
+        let combos = [Combo {
+            a: "palka".into(),
+            b: "verevka".into(),
+            result: "luk".into(),
+            say: "Вышел лук".into(),
+        }];
+        let mut m = reyvec_script::Progress::default();
+        let num = |m: &reyvec_script::Progress, k: &str| m.number(&format!("item.{k}"));
+        for k in ["palka", "verevka", "kamen"] {
+            m.set(
+                reyvec_script::Layer::Game,
+                &format!("item.{k}"),
+                reyvec_script::Value::Int(1),
+            );
+        }
+        assert_eq!(hold_in(&mut m, "palka", &combos), None);
+        // Не сочетается — просто другая вещь в руке.
+        assert_eq!(hold_in(&mut m, "kamen", &combos), None);
+        assert_eq!(hold_in(&mut m, "palka", &combos), None);
+        assert_eq!(
+            hold_in(&mut m, "verevka", &combos).as_deref(),
+            Some("Вышел лук")
+        );
+        assert_eq!(
+            (num(&m, "palka"), num(&m, "verevka"), num(&m, "luk")),
+            (0.0, 0.0, 1.0)
+        );
+        assert!(matches!(m.game.get(HAND), Some(reyvec_script::Value::Text(t)) if t == "luk"));
+    }
+
     #[test]
     fn test_recording_goes_to_the_project_tests_folder() {
         let root = std::env::temp_dir().join(format!("reyvec-rec-{}", std::process::id()));
