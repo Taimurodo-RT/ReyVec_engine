@@ -16,14 +16,18 @@ pub(crate) enum Genre {
     Puzzle,
     /// Вид сверху, арена с волнами врагов и награда на выбор, оружие из таблицы.
     Roguelike,
+    /// 3D-приключение (Жн.22, волна 3D): герой за плечом, башня с лестницей, уступы,
+    /// лиса идёт следом.
+    Adventure3d,
 }
 
 impl Genre {
-    pub(crate) const ALL: [Genre; 4] = [
+    pub(crate) const ALL: [Genre; 5] = [
         Genre::Metroidvania,
         Genre::Quest,
         Genre::Puzzle,
         Genre::Roguelike,
+        Genre::Adventure3d,
     ];
 
     /// Имя на карточке и что внутри.
@@ -33,6 +37,15 @@ impl Genre {
             Genre::Quest => ("Квест", "Ходьба по щелчку, сундук и лампа"),
             Genre::Puzzle => ("Головоломка", "Ящик на плиту: ходы, отмена, звёзды"),
             Genre::Roguelike => ("Рогалик", "Вид сверху, арена, награда на выбор"),
+            Genre::Adventure3d => ("3D-приключение", "Герой за плечом, башня, лиса"),
+        }
+    }
+
+    /// Имя файла первой сцены в `scenes`: у 3D-приключения — сцена 3D.
+    pub(crate) fn first_file(self) -> &'static str {
+        match self {
+            Genre::Adventure3d => "первая сцена.rspace",
+            _ => super::project::FIRST_SCENE,
         }
     }
 
@@ -63,6 +76,15 @@ impl Genre {
                  три награды, взять можно одну. Оружие — строки data/predmety.rtable.",
                 ARENA,
             ),
+            Genre::Adventure3d => scene(
+                "3D-приключение: герой виден со стороны, камера за плечом (hero: (body,\n\
+                 distance, height)). W A S D — идти, Shift — бегом, пробел — прыжок, мышь —\n\
+                 оглядеться. Уступы до climb м герой берёт сам, по предмету с меткой\n\
+                 «лестница» лезет вверх. Руки и ноги качаются на ходу (hero.limbs), лиса\n\
+                 идёт следом в обход бревна (npc: (act: Follow)). В редакторе F5 ставит\n\
+                 героя под камерой.",
+                BASHNYA,
+            ),
         }
     }
 
@@ -82,7 +104,7 @@ impl Genre {
                 ("scenes/scripts/lampy.luau", LAMPS.to_owned()),
             ],
             Genre::Roguelike => vec![("data/predmety.rtable", ITEMS.to_owned())],
-            Genre::Quest | Genre::Puzzle => Vec::new(),
+            Genre::Quest | Genre::Puzzle | Genre::Adventure3d => Vec::new(),
         }
     }
 
@@ -101,6 +123,7 @@ const TROPA: &str = include_str!("../../../../games/demo/scenes/vitrina/tropa-1.
 const MASTERSKAYA: &str =
     include_str!("../../../../games/demo/scenes/vitrina/masterskaya-2.rscene");
 const ARENA: &str = include_str!("../../../../games/demo/scenes/vitrina/arena-1.rscene");
+const BASHNYA: &str = include_str!("../../../../games/demo/scenes/vitrina/bashnya-1.rspace");
 const ITEMS: &str = include_str!("../../../../games/demo/data/predmety.rtable");
 const LAMPS: &str = include_str!("../../../../games/demo/scripts/vitrina-lampy.luau");
 
@@ -146,6 +169,12 @@ mod tests {
             );
             for (name, text) in all {
                 assert!(!text.contains("vitrina"), "{g:?} {name}: путь витрины");
+                if g == Genre::Adventure3d {
+                    let space = reyvec_space::SpaceScene::parse_in(&text, None)
+                        .unwrap_or_else(|e| panic!("{g:?} {name}: {e}"));
+                    assert!(space.hero.is_some(), "{g:?} {name}: нет героя");
+                    continue;
+                }
                 let file = SceneFile::parse(&text).unwrap_or_else(|e| panic!("{g:?} {name}: {e}"));
                 assert!(
                     file.nodes.iter().any(|n| n.player.is_some()),
