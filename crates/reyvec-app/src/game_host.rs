@@ -266,10 +266,13 @@ impl GameHost {
             return true;
         };
         camera.eye = glam::Vec3::from(eye);
-        if let Some(h) = self.space.hero() {
-            let want = (h.distance * *zoom).clamp(h.near, h.far);
-            *zoom = want / h.distance;
-            let lift = h.height - reyvec_scene::space_physics::EYE_HEIGHT;
+        let (near, far) = self.space.hero().map_or((0.0, 0.0), |h| (h.near, h.far));
+        // Зоны камеры (Жн.15 в 3D): расстояние и высота по зоне, где герой.
+        if let Some((distance, height)) = self.space.hero_camera(eye, dt) {
+            let distance = distance.max(0.1);
+            let want = (distance * *zoom).clamp(near.min(distance), far.max(distance));
+            *zoom = want / distance;
+            let lift = height - reyvec_scene::space_physics::EYE_HEIGHT;
             let head = [eye[0], eye[1] + lift, eye[2]];
             let forward = camera.forward();
             let free = self.space.boom((-forward).to_array(), want, lift);
