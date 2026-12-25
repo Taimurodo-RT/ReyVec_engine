@@ -121,7 +121,7 @@ impl EditorUi {
         } else if group && !self.world.more.is_empty() {
             self.actions.push(Action::Group(self.selection()));
         }
-        let (q, w, e, r, t, f) = ctx.input(|i| {
+        let (q, w, e, r, t, y, f) = ctx.input(|i| {
             let k = |key| i.modifiers.is_none() && i.key_pressed(key);
             (
                 k(Key::Q),
@@ -129,6 +129,7 @@ impl EditorUi {
                 k(Key::E),
                 k(Key::R),
                 k(Key::T),
+                k(Key::Y),
                 k(Key::F),
             )
         });
@@ -138,6 +139,7 @@ impl EditorUi {
             (e, Tool::Rotate),
             (r, Tool::Scale),
             (t, Tool::Measure),
+            (y, Tool::Walk),
         ] {
             if on {
                 self.world.vp.tool = tool;
@@ -1170,6 +1172,11 @@ impl EditorUi {
                     arrange::draw_ruler(&painter, &view, a, b);
                 }
                 ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
+            }
+            // Пол для ходьбы и преграды (Жн.21).
+            if self.world.vp.tool == viewport::Tool::Walk {
+                busy = true;
+                self.walk_view(ui, &painter, &response, view, rect, file);
             }
             if !busy
                 && let Some(m) = response.interact_pointer_pos()

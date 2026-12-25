@@ -80,6 +80,8 @@ pub(crate) enum Tool {
     Scale,
     /// Линейка: протянуть мышью — длина и угол (T).
     Measure,
+    /// Пол для ходьбы и преграды на нём (Жн.21, Y): точки тянут мышью.
+    Walk,
 }
 
 /// Привязки: шаг сетки (единиц сцены), поворота (градусов), размера.
@@ -251,6 +253,7 @@ impl Viewport {
                 (Tool::Rotate, "Поворот", "E"),
                 (Tool::Scale, "Размер", "R"),
                 (Tool::Measure, "Линейка", "T"),
+                (Tool::Walk, "Пол для ходьбы и преграды", "Y"),
             ] {
                 let hint = format!("клавиша {key}");
                 if tool_button(ui, self.tool == tool, label, &hint, |p, c, col| {
@@ -411,7 +414,7 @@ impl Viewport {
         node: &reyvec_scene::NodeDesc,
         actions: &mut Vec<Action>,
     ) -> bool {
-        if matches!(self.tool, Tool::Select | Tool::Measure) {
+        if matches!(self.tool, Tool::Select | Tool::Measure | Tool::Walk) {
             return false;
         }
         let origin = p.xform.apply([0.0, 0.0]);
@@ -493,7 +496,7 @@ impl Viewport {
                 painter.line_segment([o, end], Stroke::new(2.0, col));
                 painter.rect_filled(Rect::from_center_size(end, vec2(14.0, 14.0)), 2, col);
             }
-            Tool::Select | Tool::Measure => {}
+            Tool::Select | Tool::Measure | Tool::Walk => {}
         }
         painter.circle_filled(o, 4.5, Color32::WHITE);
 
@@ -599,7 +602,7 @@ impl Viewport {
                     .contains(m)
                     .then_some(HitKind::Scale)
             }
-            Tool::Select | Tool::Measure => None,
+            Tool::Select | Tool::Measure | Tool::Walk => None,
         }
     }
 }
@@ -690,6 +693,7 @@ fn paint_tool(p: &egui::Painter, c: Pos2, tool: Tool, col: Color32) {
         Tool::Rotate => "rotate-cw",
         Tool::Scale => "scaling",
         Tool::Measure => "ruler",
+        Tool::Walk => "footprints",
     };
     super::icons::paint(p, c, name, col);
 }

@@ -12,6 +12,7 @@ pub(crate) mod modules;
 pub(crate) mod notes;
 pub(crate) mod record;
 pub(crate) mod shape;
+pub(crate) mod walk_tool;
 
 use super::*;
 
@@ -51,6 +52,8 @@ pub(crate) struct World {
     pub(in crate::editor::ui) pinned: Option<Vec<usize>>,
     /// Линейка: откуда и докуда (точки сцены).
     pub(in crate::editor::ui) ruler: Option<([f64; 2], [f64; 2])>,
+    /// Что тянут инструментом «Пол» (Жн.21).
+    pub(in crate::editor::ui) walk_drag: Option<walk_tool::Drag>,
     /// Выбранная часть модели во «Формах» (путь в дереве частей).
     pub(in crate::editor::ui) shape_selected: Vec<usize>,
     /// Скопированная деталь модели или предмет сцены 3D (текст из файла).
@@ -101,6 +104,7 @@ impl World {
             more: Vec::new(),
             pinned: None,
             ruler: None,
+            walk_drag: None,
             shape_selected: Vec::new(),
             shape_clipboard: None,
             shape_combine: shape_edit::Combine::Add,

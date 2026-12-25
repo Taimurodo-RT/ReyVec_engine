@@ -515,6 +515,9 @@ pub struct SpaceFile {
     /// Земля картой высот (10.13).
     #[serde(default)]
     pub terrain: Option<TerrainEntry>,
+    /// Герой от третьего лица (Жн.23): сцена открывается сразу ходьбой, камера за плечом.
+    #[serde(default)]
+    pub hero: Option<Hero3Entry>,
 }
 
 /// Земля картой высот в файле (10.13): какая земля (`land`), её материалы по высоте и
@@ -685,6 +688,38 @@ pub struct CameraEntry {
     pub look_at: [f32; 3],
 }
 
+/// Герой 3D от третьего лица (Жн.23): где стоят его ноги при открытии сцены, какой
+/// предмет сцены — его тело (`body`: имя; предмет едет за героем и не мешает ему
+/// ходить), как далеко камера (`distance`, м) и на какой высоте над ногами она
+/// смотрит (`height`, м). Колесо мыши приближает от `near` до `far`. `climb` — до
+/// уступа какой высоты над ногами герой дотягивается и влезает (Жн.24, 0 — не лазает).
+/// Предмет с меткой `"лестница"` (коробка) — лестница: у неё «вперёд» ведёт вверх.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Hero3Entry {
+    pub at: [f32; 3],
+    pub body: String,
+    pub distance: f32,
+    pub height: f32,
+    pub near: f32,
+    pub far: f32,
+    pub climb: f32,
+}
+
+impl Default for Hero3Entry {
+    fn default() -> Self {
+        Self {
+            at: [0.0; 3],
+            body: String::new(),
+            distance: 4.0,
+            height: 1.5,
+            near: 1.5,
+            far: 9.0,
+            climb: 1.6,
+        }
+    }
+}
+
 /// Полигональная модель (7.6ж): многогранник, материал, место, поворот, движение.
 /// `shadow: false` — без тени (заменителя SDF нет). У модели из файла (`Model`, 8.14)
 /// материал можно не писать: тогда цвета берутся из материалов файла.
@@ -834,6 +869,8 @@ pub struct SpaceScene {
     pub dir: Option<std::path::PathBuf>,
     /// Земля картой высот (10.13).
     terrain: Option<SceneTerrain>,
+    /// Герой от третьего лица (Жн.23).
+    pub hero: Option<Hero3Entry>,
 }
 
 /// Камера и руки для моделей «в руке» (И.7г, [`MeshEntry::held`]).
@@ -1039,6 +1076,21 @@ impl SpaceScene {
         let model_files = resolver.files;
         // Образцы (С.6г): копии образца встают в конец списка предметов — их видят и
         // физика, и рисование; пока скрипт копию не бросил, она спрятана.
+        if let Some(h) = &file.hero {
+            if !h.body.is_empty() && !file.objects.iter().any(|o| o.name == h.body) {
+                return Err(format!(
+                    "герой (hero): нет предмета «{}» для тела (body)",
+                    h.body
+                ));
+            }
+            let ok = |v: f32| v.is_finite() && v > 0.0;
+            if !(ok(h.distance) && ok(h.near) && ok(h.far) && h.near <= h.far) {
+                return Err(
+                    "герой (hero): distance, near и far — больше нуля, near не больше far"
+                        .to_owned(),
+                );
+            }
+        }
         let mut pools: Vec<SpawnPool> = Vec::new();
         for i in 0..file.objects.len() {
             let o = &file.objects[i];
@@ -1428,6 +1480,7 @@ impl SpaceScene {
             bricks,
             plane_shadows: false,
             camera: file.camera,
+            hero: file.hero,
             culling_off: !file.culling,
             view_culling_off: !file.view_culling,
             compute: file.compute,

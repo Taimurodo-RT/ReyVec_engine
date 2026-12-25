@@ -637,29 +637,8 @@ impl App {
                 let Some(path) = self.space_files.get(i).cloned() else {
                     return;
                 };
-                match std::fs::read_to_string(&path) {
-                    Ok(text) => {
-                        tracing::info!("Сцена 3D: файл {}", path.display());
-                        match reyvec_scene::SceneWatcher::with_models(&path) {
-                            Ok(w) => {
-                                self.space_file_label = Some(w.path().display().to_string());
-                                self.space_watcher = Some(w);
-                            }
-                            Err(e) => {
-                                tracing::warn!(
-                                    "Не удалось следить за файлом сцены 3D {}: {e}",
-                                    path.display()
-                                );
-                                self.space_watcher = None;
-                                self.space_file_label = Some(path.display().to_string());
-                            }
-                        }
-                        self.space_file_now = Some(i);
-                        self.fly.release();
-                        self.game.set_space_file(r, &text);
-                        r.set_scene(DemoScene::Space);
-                    }
-                    Err(e) => tracing::warn!("Не прочитать {}: {e}", path.display()),
+                if self.open_space_file(&path) {
+                    self.space_file_now = Some(i);
                 }
             }
             PanelAction::Msaa(msaa) => r.set_msaa(msaa),
@@ -1087,6 +1066,22 @@ impl App {
                         self.game.space.walk(wish, jump);
                         if let Some(eye) = self.game.space_walker_eye(renderer) {
                             camera.eye = glam::Vec3::from(eye);
+                            // Герой от третьего лица (Жн.23): камера за плечом, луч от
+                            // головы к ней не пускает её за стену, колесо приближает.
+                            if let Some(h) = self.game.space.hero() {
+                                let want = (h.distance * self.fly.zoom).clamp(h.near, h.far);
+                                self.fly.zoom = want / h.distance;
+                                let lift = h.height - reyvec_scene::space_physics::EYE_HEIGHT;
+                                let head = [eye[0], eye[1] + lift, eye[2]];
+                                let forward = camera.forward();
+                                let free = self.game.space.boom((-forward).to_array(), want, lift);
+                                camera.eye = glam::Vec3::from(reyvec_scene::shoulder_eye(
+                                    head,
+                                    forward.to_array(),
+                                    want,
+                                    free,
+                                ));
+                            }
                         }
                     } else {
                         camera.fly(&input, dt);
@@ -2308,8 +2303,47 @@ impl App {
             .take()
             .and_then(|rel| Some(self.config.project_dir.as_ref()?.join(rel)));
         match chosen.or_else(|| self.config.scene_file.clone()) {
+            // Объём 3D из меню (Жн.23): «Лесная башня».
+            Some(first) if first.extension().is_some_and(|e| e == "rspace") => {
+                self.open_space_file(&first);
+            }
             Some(first) => self.open_scene_file(first),
             None => tracing::warn!("Новая игра: у проекта нет первой сцены 2D"),
+        }
+    }
+
+    /// Открывает файл сцены «3D» и показывает её; за файлом теперь и следим. `false` —
+    /// файл не прочитался.
+    fn open_space_file(&mut self, path: &std::path::Path) -> bool {
+        let Some(r) = self.renderer.as_mut() else {
+            return false;
+        };
+        match std::fs::read_to_string(path) {
+            Ok(text) => {
+                tracing::info!("Сцена 3D: файл {}", path.display());
+                match reyvec_scene::SceneWatcher::with_models(path) {
+                    Ok(w) => {
+                        self.space_file_label = Some(w.path().display().to_string());
+                        self.space_watcher = Some(w);
+                    }
+                    Err(e) => {
+                        tracing::warn!(
+                            "Не удалось следить за файлом сцены 3D {}: {e}",
+                            path.display()
+                        );
+                        self.space_watcher = None;
+                        self.space_file_label = Some(path.display().to_string());
+                    }
+                }
+                self.fly.release();
+                self.game.set_space_file(r, &text);
+                r.set_scene(DemoScene::Space);
+                true
+            }
+            Err(e) => {
+                tracing::warn!("Не прочитать {}: {e}", path.display());
+                false
+            }
         }
     }
 
@@ -2922,6 +2956,18 @@ impl App {
                 ) if self.puzzle.is_some() => {
                     if down {
                         self.puzzle_key(code);
+                    }
+                    continue;
+                }
+                // В сцене «3D» клавиши ведут камеру и героя 3D (Жн.23).
+                Act::Key(Input::Key(code), down)
+                    if self
+                        .renderer
+                        .as_ref()
+                        .is_some_and(|r| r.scene() == DemoScene::Space) =>
+                {
+                    if !self.fly.key(code, down) && down {
+                        scenario.ignored(Input::Key(code));
                     }
                     continue;
                 }

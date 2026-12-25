@@ -1348,7 +1348,7 @@ impl RuiDemo {
                 };
                 if !scene_path_ok(path) {
                     tracing::warn!(
-                        "start_scene(\"{path}\"): нужен путь .rscene или .rfloor внутри проекта"
+                        "start_scene(\"{path}\"): нужен путь .rscene, .rfloor или .rspace внутри проекта"
                     );
                     return true;
                 }
@@ -3146,7 +3146,8 @@ fn texts(dir: &Path) -> Result<Texts, UiError> {
 fn scene_path_ok(path: &str) -> bool {
     let p = std::path::Path::new(path);
     // Этаж по зерну (Жн.10) — тоже уровень: `floors/x.rfloor`.
-    (path.ends_with(".rscene") || path.ends_with(".rfloor"))
+    // Объём 3D (Жн.23) — тоже: `scenes/bashnya.rspace`.
+    (path.ends_with(".rscene") || path.ends_with(".rfloor") || path.ends_with(".rspace"))
         && p.components()
             .all(|c| matches!(c, std::path::Component::Normal(_)))
 }

@@ -1253,3 +1253,45 @@ function update(me, hero, dt) end
     assert!(e.contains("spawn"), "{e}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Жн.24: у героя от третьего лица лестница с меткой «лестница» ведёт вверх на
+/// площадку, а на уступ в 1,2 м он влезает; человечек без героя — нет.
+#[test]
+fn hero_climbs_the_ladder_and_the_ledge() {
+    let text = |hero: &str| {
+        format!(
+            r#"(format: "reyvec-space", version: 1, {hero}
+            materials: [(name: "м", color: (0.5, 0.5, 0.5))],
+            objects: [
+                (name: "пол", material: "м", shape: Plane(normal: (0.0, 1.0, 0.0), offset: 0.0)),
+                (name: "площадка", material: "м", at: (0.0, 1.25, -3.0), shape: Box(size: (2.0, 2.5, 2.0))),
+                (name: "лестница", material: "м", tags: ["лестница"], at: (0.0, 1.25, -1.9), shape: Box(size: (0.8, 2.5, 0.2))),
+                (name: "уступ", material: "м", at: (4.0, 0.6, 0.0), shape: Box(size: (2.0, 1.2, 2.0))),
+            ])"#
+        )
+    };
+    let hero = SpaceScene::parse(&text("hero: (at: (0.0, 0.0, 0.0)),")).unwrap();
+    let mut p = SpacePhysics::build(&hero).unwrap();
+    p.start_walk([0.0, EYE_HEIGHT, 0.0]);
+    walk_to(&mut p, [0.0, -3.0], 4.0);
+    let (eye, _) = p.walker_eye().unwrap();
+    assert!(
+        eye[1] - EYE_HEIGHT > 2.4,
+        "на площадке по лестнице: {eye:?}"
+    );
+    // Уступ: с земли к нему — и он наверху.
+    p.start_walk([2.0, EYE_HEIGHT, 0.0]);
+    walk_to(&mut p, [4.0, 0.0], 3.0);
+    let (eye, _) = p.walker_eye().unwrap();
+    assert!(
+        (eye[1] - EYE_HEIGHT - 1.2).abs() < 0.08,
+        "на уступе: {eye:?}"
+    );
+    // Без героя — не лазает.
+    let plain = SpaceScene::parse(&text("")).unwrap();
+    let mut p = SpacePhysics::build(&plain).unwrap();
+    p.start_walk([2.0, EYE_HEIGHT, 0.0]);
+    walk_to(&mut p, [4.0, 0.0], 3.0);
+    let (eye, _) = p.walker_eye().unwrap();
+    assert!(eye[1] - EYE_HEIGHT < 0.1, "внизу: {eye:?}");
+}
