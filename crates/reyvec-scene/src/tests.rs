@@ -5071,6 +5071,21 @@ fn showcase_arena_closes_waves_and_gives_one_reward() {
     assert_eq!(n, 1, "одна стрела");
     let vel = vel.unwrap();
     assert!(vel[1] < -3.0 && vel[0].abs() < 1e-6, "вниз: {vel:?}");
+    // Правый стик (Жн.14): стрела летит туда, куда он наклонён, — вверх-влево.
+    t = steps(&mut w, t, 40);
+    w.set_input(InputFrame::new(&[], &[Action::Attack]).with_stick([-0.7, 0.7]));
+    t = steps(&mut w, t, 1);
+    w.set_input(InputFrame::new(&[], &[]));
+    t = steps(&mut w, t, 4);
+    let (_, vel) = w
+        .world_mut()
+        .resource::<crate::world::shots::Shots>()
+        .hero_shots();
+    let vel = vel.unwrap();
+    assert!(
+        vel[0] < -2.0 && vel[1] > 2.0,
+        "по стику вверх-влево: {vel:?}"
+    );
     let _ = t;
 }
 
@@ -5093,7 +5108,42 @@ fn showcase_click_hero_walks_around_the_table_and_opens_the_chest() {
         t
     };
     let mut t = steps(&mut w, 0, 10);
+    // Пробел зажат (Жн.5) — над «Местами» подписи; отпущен — нет.
+    w.set_input(InputFrame::new(&[Action::Jump], &[]));
+    t = steps(&mut w, t, 1);
+    let spots: Vec<String> = w.snapshot().spots.iter().map(|s| s.text.clone()).collect();
+    assert!(spots.iter().any(|s| s == "открыть сундук"), "{spots:?}");
+    w.set_input(InputFrame::new(&[], &[]));
+    t = steps(&mut w, t, 1);
+    assert!(w.snapshot().spots.is_empty());
     let start = w.player_body().unwrap().pos;
+    // Правая кнопка над сундуком (Жн.5) — «смотреть»: описание, герой стоит.
+    let chest = w.find("сундук").unwrap();
+    let c = w
+        .world_mut()
+        .get::<crate::world::GlobalPlacement>(chest)
+        .unwrap()
+        .affine
+        * reyvec_vector::Point::new(0.0, 0.0);
+    w.set_input(InputFrame::new(&[], &[Action::Dash]).with_aim([c.x, c.y], &[]));
+    t = steps(&mut w, t, 1);
+    w.set_input(InputFrame::new(&[], &[]).with_aim([c.x, c.y], &[]));
+    t = steps(&mut w, t, 20);
+    assert_eq!(
+        w.snapshot().hint.as_deref(),
+        Some("Старый сундук, крышка в пыли")
+    );
+    // Курсор над местом (Жн.14) — окно покажет руку; мимо — нет.
+    assert!(w.snapshot().cursor_on_spot);
+    w.set_input(InputFrame::new(&[], &[]).with_aim([c.x + 1.5, c.y], &[]));
+    t = steps(&mut w, t, 1);
+    assert!(!w.snapshot().cursor_on_spot);
+    let p = w.player_body().unwrap().pos;
+    assert!(
+        (p[0] - start[0]).abs() < 1e-3,
+        "смотреть — не идти и не рывок"
+    );
+    w.set_input(InputFrame::new(&[], &[]));
     // За столом (стол — дыра в полу от −0,55 до 0,15 по x, от −0,62 до −0,46 по y).
     t = click(&mut w, t, [-0.2, -0.35]);
     let mut crossed = false;

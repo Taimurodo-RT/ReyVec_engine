@@ -195,7 +195,8 @@ pub(super) fn play(
                     jump_pressed: first && presses.jump,
                     jump_held: input.held(Action::Jump),
                     down: input.held(Action::Down),
-                    dash_pressed: first && presses.dash,
+                    // У героя по щелчку правая кнопка — «смотреть» (Жн.5), не рывок.
+                    dash_pressed: first && presses.dash && view != crate::HeroView::Click,
                     up: input.held(Action::Up),
                 }
             } else {
@@ -281,13 +282,24 @@ pub(super) fn play(
             {
                 p.body.facing = (at[0] - p.body.pos[0]).signum();
             }
-            // Вид сверху (Жн.16): удар по прицелу — мышь, иначе ближайший враг впереди
-            // (захват цели), иначе куда шёл.
+            // Вид сверху (Жн.16): удар по прицелу — правый стик (Жн.14), мышь, иначе
+            // ближайший враг впереди (захват цели), иначе куда шёл. Наклонённый стик ещё
+            // и поворачивает героя.
+            let stick = input.stick().filter(|d| d[0].hypot(d[1]) > 1e-6);
+            if view == crate::HeroView::Top
+                && let Some(d) = stick
+            {
+                let l = d[0].hypot(d[1]);
+                p.look = [d[0] / l, d[1] / l];
+                if d[0].abs() > 1e-6 {
+                    p.body.facing = d[0].signum();
+                }
+            }
             p.fighter.aim = (view == crate::HeroView::Top).then(|| {
                 let from = p.body.pos;
                 let mouse = presses.attack_at.or(input.aim()).filter(|_| presses.attack);
-                mouse
-                    .map(|m| [m[0] - from[0], m[1] - from[1]])
+                stick
+                    .or_else(|| mouse.map(|m| [m[0] - from[0], m[1] - from[1]]))
                     .or_else(|| lock_on(from, p.look, targets.iter().map(|(_, t)| &t.dummy)))
                     .unwrap_or(p.look)
             });

@@ -69,6 +69,10 @@ style Bar.plate {
     .border(#00000060, 1)
 }
 
+style spot_label {
+    .text_size(20).color(#FFFFFF).background(#000000A0).padding(8, 4).radius(6)
+}
+
 style plate_text {
     .text_size(14)
     .color(var(text))

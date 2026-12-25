@@ -213,6 +213,7 @@ pub fn run_with(
         dragging: false,
         grabbing: false,
         debug_on: false,
+        hand_cursor: false,
         save_reply: None,
         replay_reply: None,
         own_actions: std::sync::Arc::default(),
@@ -377,6 +378,8 @@ struct App {
     grabbing: bool,
     /// Отладочный показ физики и логики (9.19, F6, «физика» в консоли).
     debug_on: bool,
+    /// Курсор окна — рука (Жн.14): мышь над «Местом» у героя по щелчку.
+    hand_cursor: bool,
     /// Ждём ответа потока логики на F5 или F9 (9.12).
     save_reply: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
     /// Ответ потока логики на «запись» в консоли (Дт.2).
@@ -1439,6 +1442,7 @@ impl App {
                 [p.x, p.y]
             });
             logic.set_aim(aim);
+            logic.set_stick(self.gamepads.aim().filter(|_| playing));
         }
         // Отладочный показ (9.19): поток логики 2D собирает его, только пока включён и
         // открыта сцена из файла.
@@ -1652,6 +1656,7 @@ impl App {
                     self.new_scene = Some(path);
                 }
                 crate::rui_demo::Request::Hold(id) => hold(&self.game, &id),
+                crate::rui_demo::Request::MarkRoom(path) => mark_room(&self.game, &path),
                 crate::rui_demo::Request::Station(name) => {
                     let to = self.world_map.as_ref().and_then(|m| {
                         let st = m.stations.iter().find(|s| s.name == name)?;
@@ -1723,6 +1728,33 @@ impl App {
             Vec::new()
         };
         self.rui_demo.set_plates(&plates);
+        // Подписи над «Местами» (Жн.5): Пробел у героя по щелчку.
+        let spots = if in_game {
+            let aspect = picture[0] / picture[1].max(1.0);
+            renderer
+                .file_spots()
+                .iter()
+                .map(|s| {
+                    let at = renderer
+                        .level_point(s.at, aspect)
+                        .and_then(|p| plate_point(p, picture));
+                    (s.text.clone(), at)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        self.rui_demo.set_spots(spots);
+        // Рука над «Местом» (Жн.14): курсор окна меняется, только когда надо.
+        let hand = in_game && renderer.cursor_on_spot();
+        if hand != self.hand_cursor {
+            self.hand_cursor = hand;
+            window.set_cursor(if hand {
+                winit::window::CursorIcon::Pointer
+            } else {
+                winit::window::CursorIcon::Default
+            });
+        }
         // Точка над говорящим (МС.4): пузырь реплики идёт за его предметом.
         let speaker = self
             .game_ui
@@ -4037,6 +4069,8 @@ fn map_view(
                 mini: cell(small),
                 seen: memory.number(&world_map::seen_key(&r.path)) > 0.0,
                 here: Some(i) == here,
+                path: r.path.clone(),
+                marked: memory.number(&world_map::mark_key(&r.path)) > 0.0,
             }
         })
         .collect();
@@ -4150,6 +4184,24 @@ fn found_abilities(game: &crate::GameHost) -> Vec<&'static str> {
 }
 
 /// `hold("klyuch")` (Жн.6): вещь в руку; та же ещё раз или которой нет — рука пуста.
+/// Флажок игрока на комнате карты (Жн.8): ставит или снимает, живёт в памяти игры.
+fn mark_room(game: &crate::GameHost, path: &str) {
+    let Some(logic) = game.logic() else {
+        return;
+    };
+    let key = reyvec_scene::world_map::mark_key(path);
+    let mut memory = reyvec_script::lock_progress(logic.progress());
+    if memory.number(&key) > 0.0 {
+        memory.remove(reyvec_script::Layer::Game, &key);
+    } else {
+        memory.set(
+            reyvec_script::Layer::Game,
+            &key,
+            reyvec_script::Value::Bool(true),
+        );
+    }
+}
+
 fn hold(game: &crate::GameHost, id: &str) {
     let Some(logic) = game.logic() else {
         return;

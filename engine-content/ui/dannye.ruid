@@ -60,6 +60,8 @@ game.map.rooms[].mw: число
 game.map.rooms[].mh: число
 game.map.rooms[].seen: да/нет  // герой там был
 game.map.rooms[].here: да/нет  // герой там сейчас
+game.map.rooms[].path: текст  // файл комнаты (для mark_room)
+game.map.rooms[].marked: да/нет // игрок отметил комнату флажком (Жн.8)
 game.map.hero.x: число         // герой в окне карты
 game.map.hero.y: число
 game.map.hero.mx: число        // герой на мини-карте
@@ -146,6 +148,9 @@ game.targets: список                // мишени сцены
 game.targets[]: точка               // где мишень на экране (.follow)
 game.targets[].hp: число            // здоровье мишени
 game.targets[].hp_max: число        // наибольшее здоровье мишени
+game.spots: список             // «Места» с подписями, пока зажат Пробел у героя по щелчку (Жн.5)
+game.spots[]: точка            // где место на экране (.follow)
+game.spots[].text: текст       // что с ним сделать: «открыть сундук»
 game.machines: список               // станки сцены «3D»
 game.machines[]: точка              // где станок на экране (.follow)
 game.machines[].name: текст         // имя станка

@@ -37,6 +37,9 @@ pub struct InputShared {
     /// Свои действия игры (9.13в): зажатые (биты по номеру) и счётчики нажатий.
     game_held: AtomicU32,
     game_presses: [AtomicU32; GAME_ACTIONS],
+    /// Правый стик (Жн.14): куда наклонён (биты `f32`, y вверх), пока наклонён.
+    stick: [AtomicU32; 2],
+    stick_on: AtomicBool,
 }
 
 impl Default for InputShared {
@@ -57,7 +60,18 @@ impl InputShared {
             aimed: AtomicU32::new(0),
             game_held: AtomicU32::new(0),
             game_presses: std::array::from_fn(|_| AtomicU32::new(0)),
+            stick: [AtomicU32::new(0), AtomicU32::new(0)],
+            stick_on: AtomicBool::new(false),
         }
+    }
+
+    /// Правый стик геймпада (Жн.14): направление прицела, `None` — стик отпущен.
+    pub fn set_stick(&self, dir: Option<[f32; 2]>) {
+        if let Some(d) = dir {
+            self.stick[0].store(d[0].to_bits(), Ordering::Relaxed);
+            self.stick[1].store(d[1].to_bits(), Ordering::Relaxed);
+        }
+        self.stick_on.store(dir.is_some(), Ordering::Release);
     }
 
     /// Своё действие игры номер `i` (9.13в) нажато или отпущено.
@@ -142,6 +156,8 @@ pub struct InputFrame {
     /// Свои действия игры (9.13в): зажатые и нажатые с прошлого шага, биты по номеру.
     game_held: u32,
     game_pressed: u32,
+    /// Правый стик (Жн.14): направление прицела, пока наклонён.
+    stick: Option<[f32; 2]>,
 }
 
 impl InputFrame {
@@ -162,7 +178,19 @@ impl InputFrame {
             stamp: 0,
             game_held: 0,
             game_pressed: 0,
+            stick: None,
         }
+    }
+
+    /// Тот же ввод с правым стиком, наклонённым в `dir` (для проверок).
+    pub fn with_stick(mut self, dir: [f32; 2]) -> Self {
+        self.stick = Some(dir);
+        self
+    }
+
+    /// Куда наклонён правый стик (Жн.14), y вверх.
+    pub fn stick(&self) -> Option<[f64; 2]> {
+        self.stick.map(|d| [f64::from(d[0]), f64::from(d[1])])
     }
 
     /// Тот же ввод, где из своих действий игры зажаты `held` и нажаты `pressed` (номера,
@@ -278,6 +306,12 @@ impl InputReader {
             stamp,
             game_held: shared.game_held.load(Ordering::Acquire) | game_pressed,
             game_pressed,
+            stick: shared.stick_on.load(Ordering::Acquire).then(|| {
+                [
+                    f32::from_bits(shared.stick[0].load(Ordering::Relaxed)),
+                    f32::from_bits(shared.stick[1].load(Ordering::Relaxed)),
+                ]
+            }),
         }
     }
 

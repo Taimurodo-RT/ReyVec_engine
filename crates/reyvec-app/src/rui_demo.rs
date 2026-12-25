@@ -363,6 +363,9 @@ pub(crate) struct MapCell {
     pub mini: [f64; 4],
     pub seen: bool,
     pub here: bool,
+    /// Файл комнаты (для `mark_room`) и отметил ли её игрок (Жн.8).
+    pub path: String,
+    pub marked: bool,
 }
 
 /// Карта мира для экранов (Жн.8): комнаты и где герой.
@@ -410,6 +413,8 @@ fn show_map(s: &mut UiScreen, map: &MapView) {
         }
         s.set_flag(&k("seen"), r.seen);
         s.set_flag(&k("here"), r.here);
+        s.set_text(&k("path"), &r.path);
+        s.set_flag(&k("marked"), r.marked);
     }
     s.set_number("game.map.hero.x", map.hero[0]);
     s.set_number("game.map.hero.y", map.hero[1]);
@@ -1021,6 +1026,8 @@ pub(crate) enum Request {
     Hold(String),
     /// `travel_to("У входа")` (Жн.9): быстрый переход к открытой станции.
     Station(String),
+    /// `mark_room(room.path)` (Жн.8): флажок игрока на комнате карты, ещё раз — снять.
+    MarkRoom(String),
     /// `game.spend(n)` из скрипта экрана (ЛЭ.3): потратить монеты героя.
     Spend(u32),
     /// Звук экрана (Вз.6): нажатие блока с `.sound(…)` или вход в состояние со звуком.
@@ -1061,7 +1068,7 @@ const OPTION_IDS: &[&str] = &["aim", "camera"];
 /// Свои действия кнопок меню паузы и подсказка, как их писать.
 const PAUSE_ACTIONS: &str = "bind(jump), add_key(jump), next_option(aim), reset_controls(), \
                              save_story(), load_story(), save_slot(1), load_slot(1), main_menu(), \
-                             hold(вещь), travel_to(станция), close(), quit()";
+                             hold(вещь), travel_to(станция), mark_room(комната), close(), quit()";
 
 pub(crate) struct RuiDemo {
     dir: PathBuf,
@@ -1119,6 +1126,8 @@ pub(crate) struct RuiDemo {
     bag: Vec<(String, u32)>,
     /// Плашки над целями сцены с героем (И.9) для этого кадра.
     plates: Vec<Plate>,
+    /// Подписи над «Местами» (Жн.5): текст и точка на картинке сцены.
+    spots: Vec<(String, Option<[f32; 2]>)>,
     /// Значки над станками в сцене «3D» (И.9б): `None` — сцена не «3D», экрана нет.
     space: Page,
     machines: Option<Vec<Machine>>,
@@ -1190,6 +1199,7 @@ impl RuiDemo {
             world_focus: None,
             bag: vec![("Меч".into(), 1), ("Зелье".into(), 3), ("Руда".into(), 12)],
             plates: Vec::new(),
+            spots: Vec::new(),
             space: Page::new("space.rui", 4),
             machines: None,
             started: Instant::now(),
@@ -2220,6 +2230,14 @@ impl RuiDemo {
                     }
                     continue;
                 }
+                // Отметка комнаты (Жн.8), экран «Карта».
+                "mark_room" => {
+                    let path = a.args.first().map(|v| script_text(&to_script(v)));
+                    if let Some(path) = path.filter(|t| !t.is_empty()) {
+                        self.requests.push(Request::MarkRoom(path));
+                    }
+                    continue;
+                }
                 "bind" | "add_key" => {
                     let Some(action) = Action::ALL.into_iter().find(|x| action_id(*x) == arg)
                     else {
@@ -2628,6 +2646,11 @@ impl RuiDemo {
         plates.clone_into(&mut self.plates);
     }
 
+    /// Подписи над «Местами» для этого кадра (Жн.5, `game.spots`).
+    pub(crate) fn set_spots(&mut self, spots: Vec<(String, Option<[f32; 2]>)>) {
+        self.spots = spots;
+    }
+
     /// Станки сцены «3D» для этого кадра (И.9б); `None` — сцена не «3D».
     pub(crate) fn set_machines(&mut self, machines: Option<Vec<Machine>>) {
         self.machines = machines;
@@ -2747,6 +2770,11 @@ impl RuiDemo {
             s.set_number("game.boss.hp_max", f64::from(boss.hp_max.max(1)));
             s.set_flag("game.travel", self.curtain);
             show_plates(s, &self.plates);
+            s.set_count("game.spots", self.spots.len());
+            for (i, (text, at)) in self.spots.iter().enumerate() {
+                s.set_text(&format!("game.spots.{i}.text"), text);
+                s.set_point(&format!("game.spots.{i}"), *at);
+            }
             show_things(s, &self.level.items);
             show_abilities(s, &self.level.abilities);
             show_map(s, &self.level.map);
@@ -4809,6 +4837,8 @@ mod tests {
             mini: [x / 3.0, 0.0, 60.0, 30.0],
             seen,
             here,
+            path: format!("scenes/{x}.rscene"),
+            marked: x < 0.0,
         };
         demo.set_level(LevelData {
             map: MapView {

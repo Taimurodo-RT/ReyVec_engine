@@ -99,7 +99,12 @@ screen Map {
                 Rect() {
                     Text("\(room.name)").class(note).anchor(center).visible(room.seen)
                     Text("?").class(note).anchor(center).visible(room.seen == false)
+                    // Флажок игрока (Жн.8): щелчок по комнате ставит и снимает.
+                    Icon("flag").class(hub_icon).anchor(top_right).offset(x: -4, y: 4)
+                        .visible(room.marked)
+                    mark_room(room.path)
                 }
+                    .press()
                     .size(room.w - 4, room.h - 4)
                     .anchor(center)
                     .offset(x: room.x, y: room.y)
@@ -139,7 +144,7 @@ screen Map {
             Button("Перейти к станции «\(st.name)»", icon: "map-pin") { travel_to(st.name) }
                 .visible(st.go)
         }
-        Text("Зелёные огни — станции. Отдохни у станции, чтобы переходить между ними. К хабу (домик) — откуда угодно.").class(note)
+        Text("Зелёные огни — станции. Отдохни у станции, чтобы переходить между ними. К хабу (домик) — откуда угодно. Щелчок по комнате — флажок.").class(note)
             .visible(game.map.rest_hint)
         Button("Назад", icon: "arrow-left") { back() }
     }
