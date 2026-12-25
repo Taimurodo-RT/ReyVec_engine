@@ -288,6 +288,20 @@ pub const STRIKE_REACH: f32 = 1.8;
 const STAGGER_TIME: f32 = 0.35;
 const KNOCK_SPEED: f32 = 4.0;
 
+/// У лестницы ли ступни `feet` тела радиуса `radius` (Жн.24): ниже её верха, капсула
+/// касается коробки.
+fn at_ladder(ladders: &[(Vec3, Vec3)], feet: [f32; 3], radius: f32) -> bool {
+    let r = radius + 0.15;
+    ladders.iter().any(|(lo, hi)| {
+        feet[0] > lo.x - r
+            && feet[0] < hi.x + r
+            && feet[2] > lo.z - r
+            && feet[2] < hi.z + r
+            && feet[1] > lo.y - 0.3
+            && feet[1] < hi.y - 0.05
+    })
+}
+
 /// Враг или NPC объёма (Жн.26).
 struct Npc {
     name: String,
@@ -527,7 +541,13 @@ impl SpacePhysics {
             }
             if let Some(npc) = &o.npc {
                 // Враг или NPC (Жн.26): свой человечек, предмет едет за ним.
-                let walker = out.world.add_walker(o.at, WalkerSize::default());
+                let walker = out.world.add_walker(
+                    o.at,
+                    WalkerSize {
+                        ledge: npc.climb.max(0.0),
+                        ..WalkerSize::default()
+                    },
+                );
                 out.npcs.push(Npc {
                     name: o.name.clone(),
                     health: npc.health,
@@ -854,21 +874,16 @@ impl SpacePhysics {
         self.walker.is_some()
     }
 
+    fn on_ladder(&self, id: WalkerId, radius: f32) -> bool {
+        self.world
+            .walker_feet(id)
+            .is_some_and(|(feet, _)| at_ladder(&self.ladders, feet, radius))
+    }
+
     /// Куда идти (м/с вдоль земли) и прыгнуть ли.
     pub fn walk(&mut self, wish: [f32; 3], jump: bool) {
         if let Some(id) = self.walker {
-            // У лестницы (Жн.24): ноги ниже её верха, капсула касается коробки.
-            let on_ladder = self.world.walker_feet(id).is_some_and(|(feet, _)| {
-                let r = self.walker_size.radius + 0.15;
-                self.ladders.iter().any(|(lo, hi)| {
-                    feet[0] > lo.x - r
-                        && feet[0] < hi.x + r
-                        && feet[2] > lo.z - r
-                        && feet[2] < hi.z + r
-                        && feet[1] > lo.y - 0.3
-                        && feet[1] < hi.y - 0.05
-                })
-            });
+            let on_ladder = self.on_ladder(id, self.walker_size.radius);
             self.world.set_walker_ladder(id, on_ladder);
             // Умения героя (Жн.24): закрытые ждут памяти игры, как у героя 2D.
             if let Some(hero) = &self.hero_abilities {
@@ -1243,7 +1258,8 @@ impl SpacePhysics {
         if self.nav.is_none() && self.world.steps() > 0 {
             let (lo, hi, top) = self.nav_bounds.unwrap_or(([-10.0; 2], [10.0; 2], 2.0));
             let m = 4.0;
-            self.nav = Some(crate::nav3d::NavGrid::build(
+            let climb = self.npcs.iter().map(|n| n.entry.climb).fold(0.0, f32::max);
+            let mut nav = crate::nav3d::NavGrid::build(
                 &self.world,
                 crate::nav3d::NavSettings {
                     lo: [lo[0] - m, lo[1] - m],
@@ -1253,8 +1269,17 @@ impl SpacePhysics {
                     radius: WalkerSize::default().radius + 0.05,
                     tall: 1.6,
                     step: WalkerSize::default().step,
+                    climb,
                 },
-            ));
+            );
+            // Лестницы-предметы (Жн.26): переход от пола у низа к полу у верха.
+            if climb > 0.0 {
+                for (lo, hi) in &self.ladders {
+                    let mid = (*lo + *hi) * 0.5;
+                    nav.link(Vec3::new(mid.x, lo.y, mid.z), Vec3::new(mid.x, hi.y, mid.z));
+                }
+            }
+            self.nav = Some(nav);
         }
         self.strike = (self.strike - dt).max(0.0);
         self.hero_safe = (self.hero_safe - dt).max(0.0);
@@ -1276,6 +1301,11 @@ impl SpacePhysics {
                 continue;
             }
             let feet = Vec3::from(feet);
+            if n.entry.climb > 0.0 {
+                let ladder =
+                    at_ladder(&self.ladders, feet.to_array(), WalkerSize::default().radius);
+                self.world.set_walker_ladder(n.walker, ladder);
+            }
             // Враг вплотную бьёт героя (Жн.16 в 3D).
             if n.entry.damage > 0
                 && let Some(h) = hero

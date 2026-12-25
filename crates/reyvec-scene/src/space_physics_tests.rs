@@ -1528,6 +1528,38 @@ fn npc_walks_around_the_crate_to_the_hero_and_the_guard_patrols() {
     );
 }
 
+/// Жн.26: враг с `climb` идёт к герою на высоком ящике — влезает на уступ, а по
+/// лестнице-предмету — на площадку; враг без `climb` остаётся внизу.
+#[test]
+fn climbing_enemy_reaches_the_hero_on_a_ledge_and_up_a_ladder() {
+    let run = |climb: f32, ladder: bool| {
+        let extra = if ladder {
+            r#"(name: "площадка", material: "м", at: (0.0, 1.25, 3.0), shape: Box(size: (3.0, 2.5, 2.0))),
+            (name: "лестница", material: "м", tags: ["лестница"], at: (0.0, 1.25, 1.8), shape: Box(size: (0.8, 2.5, 0.4))),"#
+        } else {
+            r#"(name: "уступ", material: "м", at: (0.0, 0.5, 3.0), shape: Box(size: (3.0, 1.0, 2.0))),"#
+        };
+        let s = scene(&format!(
+            r#"{extra}
+            (name: "враг", material: "м", at: (0.0, 0.0, -2.0), shape: Box(size: (0.4, 1.6, 0.4)), npc: (act: Follow, speed: 1.6, keep: 0.6, sees: 12.0, climb: {climb}))"#
+        ));
+        let mut p = SpacePhysics::build(&s).unwrap();
+        let top = if ladder { 2.5 } else { 1.0 };
+        p.start_walk([0.0, top + EYE_HEIGHT + 0.05, 3.3]);
+        for _ in 0..(12.0 * 60.0) as usize {
+            p.walk([0.0; 3], false);
+            p.advance(1.0 / 60.0);
+        }
+        (p.npc_feet(if ladder { 3 } else { 2 }).unwrap(), top)
+    };
+    let (low, _) = run(0.0, false);
+    assert!(low[1] < 0.2, "не лазает — внизу: {low:?}");
+    let (up, top) = run(1.2, false);
+    assert!(up[1] > top - 0.1, "влез на уступ: {up:?}");
+    let (up, top) = run(1.2, true);
+    assert!(up[1] > top - 0.1, "поднялся по лестнице: {up:?}");
+}
+
 /// Жн.16 в 3D: удар героя по врагу перед ним отбрасывает и ранит, второй удар
 /// убирает врага (сигнал `Broken`); враг сзади не задет.
 #[test]

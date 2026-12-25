@@ -179,6 +179,9 @@ pub struct Npc3Entry {
     pub health: u32,
     /// Бьёт героя, подойдя вплотную (раз в секунду); 0 — не бьёт.
     pub damage: u32,
+    /// Лазает (Жн.26): влезает на уступ до такой высоты, м, и по лестницам-предметам
+    /// (метка `"лестница"`); путь по сетке идёт через них. 0 — не лазает.
+    pub climb: f32,
 }
 
 impl Default for Npc3Entry {
@@ -191,6 +194,7 @@ impl Default for Npc3Entry {
             points: Vec::new(),
             health: 0,
             damage: 0,
+            climb: 0.0,
         }
     }
 }
