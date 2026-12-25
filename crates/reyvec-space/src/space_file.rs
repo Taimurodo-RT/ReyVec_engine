@@ -145,6 +145,8 @@ pub struct Npc3Entry {
     pub keep: f32,
     pub sees: f32,
     pub points: Vec<[f32; 3]>,
+    /// Сколько ударов героя выдерживает (Жн.16 в 3D); 0 — не бьётся.
+    pub health: u32,
 }
 
 impl Default for Npc3Entry {
@@ -155,6 +157,7 @@ impl Default for Npc3Entry {
             keep: 1.2,
             sees: 8.0,
             points: Vec::new(),
+            health: 0,
         }
     }
 }
@@ -761,6 +764,8 @@ pub struct Limb3Entry {
     pub phase: f32,
     pub jump: f32,
     pub climb: f32,
+    /// Поза удара (Жн.16 в 3D), градусы: рука взлетает к ней и возвращается.
+    pub strike: f32,
 }
 
 impl Default for Limb3Entry {
@@ -772,6 +777,7 @@ impl Default for Limb3Entry {
             phase: 0.0,
             jump: -20.0,
             climb: -150.0,
+            strike: 0.0,
         }
     }
 }

@@ -2041,6 +2041,19 @@ impl App {
                     }
                     return true;
                 }
+                // Герой 3D (Жн.16 в 3D): F — удар.
+                if *code == crate::fly::STRIKE_KEY
+                    && self.game.space.hero().is_some()
+                    && self
+                        .renderer
+                        .as_ref()
+                        .is_some_and(|r| self.game.space_walker_eye(r).is_some())
+                {
+                    if down && !*repeat {
+                        self.game.space.strike();
+                    }
+                    return true;
+                }
                 // Человечек (9.17б): E — нажать кнопку, на которую смотришь.
                 if *code == crate::fly::USE_KEY
                     && self
@@ -2948,6 +2961,12 @@ impl App {
                         .as_ref()
                         .is_some_and(|r| r.scene() == DemoScene::Space) =>
                 {
+                    if code == crate::fly::STRIKE_KEY && self.game.space.hero().is_some() {
+                        if down {
+                            self.game.space.strike();
+                        }
+                        continue;
+                    }
                     if !self.fly.key(code, down) && down {
                         scenario.ignored(Input::Key(code));
                     }

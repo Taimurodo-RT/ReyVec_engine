@@ -1313,6 +1313,7 @@ fn hero_limbs_swing_on_the_move_and_pose_in_the_air() {
         speed: 1.6,
         grounded: true,
         climbing: false,
+        strike: 0.0,
     };
     let pose = hero_pose(m);
     assert!(
@@ -1390,4 +1391,60 @@ fn npc_walks_around_the_crate_to_the_hero_and_the_guard_patrols() {
         guard_far > 2.5,
         "дозорный дошёл до дальней точки: {guard_far}"
     );
+}
+
+/// Жн.16 в 3D: удар героя по врагу перед ним отбрасывает и ранит, второй удар
+/// убирает врага (сигнал `Broken`); враг сзади не задет.
+#[test]
+fn hero_strike_knocks_back_and_defeats_the_enemy_in_front() {
+    let s = scene(
+        r#"(name: "слизень", material: "м", at: (0.0, 0.0, 1.2), shape: Sphere(radius: 0.3), npc: (act: Follow, speed: 0.0, sees: 0.0, health: 2)),
+        (name: "сзади", material: "м", at: (0.0, 0.0, -1.2), shape: Sphere(radius: 0.3), npc: (act: Follow, speed: 0.0, sees: 0.0, health: 2))"#,
+    );
+    let mut p = SpacePhysics::build(&s).unwrap();
+    p.start_walk([0.0, EYE_HEIGHT, 0.0]);
+    // Шаг вперёд (+Z): герой смотрит на слизня.
+    p.walk([0.0, 0.0, 0.5], false);
+    for _ in 0..6 {
+        p.advance(1.0 / 60.0);
+    }
+    p.walk([0.0; 3], false);
+    for _ in 0..30 {
+        p.advance(1.0 / 60.0);
+    }
+    let before = p.npc_feet(1).unwrap();
+    assert_eq!(p.strike(), 1, "задет только тот, что впереди");
+    assert_eq!(p.strike(), 0, "пока идёт удар, новый не начинается");
+    for _ in 0..30 {
+        p.advance(1.0 / 60.0);
+    }
+    let after = p.npc_feet(1).unwrap();
+    assert!(
+        after[2] - before[2] > 0.5,
+        "отлетел: {before:?} → {after:?}"
+    );
+    let events = p.take_events();
+    assert!(
+        events
+            .iter()
+            .any(|e| e.name == "слизень" && e.signal == reyvec_frame::Signal::Touched)
+    );
+    // Подойти и добить.
+    p.walk([0.0, 0.0, 1.0], false);
+    for _ in 0..40 {
+        p.advance(1.0 / 60.0);
+    }
+    p.walk([0.0; 3], false);
+    for _ in 0..30 {
+        p.advance(1.0 / 60.0);
+    }
+    assert_eq!(p.strike(), 1);
+    assert!(p.npc_feet(1).is_none(), "побеждённый ушёл");
+    assert!(p.hidden().contains(&1), "и пропал с экрана");
+    assert!(
+        p.take_events()
+            .iter()
+            .any(|e| e.name == "слизень" && e.signal == reyvec_frame::Signal::Broken)
+    );
+    assert!(p.npc_feet(2).is_some(), "задний цел");
 }

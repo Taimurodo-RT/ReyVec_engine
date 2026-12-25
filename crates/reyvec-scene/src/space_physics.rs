@@ -81,6 +81,8 @@ pub struct SpacePhysics {
     nav: Option<crate::nav3d::NavGrid>,
     /// Где предметы сцены (без плоскостей): по ним границы сетки навигации.
     nav_bounds: Option<([f32; 2], [f32; 2], f32)>,
+    /// Удар героя (Жн.16 в 3D): сколько секунд ему ещё идти.
+    strike: f32,
     /// Кнопки и двери (9.17б).
     parts: Vec<Part>,
     /// Провода: от детали, на сигнал, к детали или скрипту, что сделать, через сколько
@@ -191,8 +193,21 @@ fn water_at(
     (at[1] < top).then_some((top, [0.0; 3]))
 }
 
+/// Удар героя 3D: сколько секунд идёт, как далеко достаёт, м.
+pub const STRIKE_TIME: f32 = 0.3;
+pub const STRIKE_REACH: f32 = 1.8;
+/// Сколько секунд и как быстро (м/с) пятится задетый.
+const STAGGER_TIME: f32 = 0.35;
+const KNOCK_SPEED: f32 = 4.0;
+
 /// Враг или NPC объёма (Жн.26).
 struct Npc {
+    name: String,
+    /// Сколько ударов ещё выдержит.
+    health: u32,
+    /// Отброс после удара: секунды и скорость.
+    stagger: f32,
+    knock: Vec3,
     object: usize,
     walker: WalkerId,
     entry: reyvec_space::Npc3Entry,
@@ -251,6 +266,8 @@ pub struct HeroMotion {
     pub speed: f32,
     pub grounded: bool,
     pub climbing: bool,
+    /// Удар (Жн.16 в 3D): сколько его осталось, от 1 (только начался) до 0.
+    pub strike: f32,
 }
 
 /// Поза героя 3D: где тело и как повёрнуто; руки и ноги — [`HeroPose::limb`].
@@ -287,6 +304,13 @@ impl HeroPose {
         } else {
             let walk = (m.speed / 1.6).min(1.0);
             (m.stride + l.phase * std::f32::consts::TAU).sin() * l.swing * walk
+        };
+        // Удар: рука взлетает к позе `strike` и возвращается (полволны синуса).
+        let deg = if m.strike > 0.0 && l.strike != 0.0 {
+            let k = (std::f32::consts::PI * (1.0 - m.strike)).sin();
+            deg + (l.strike - deg) * k
+        } else {
+            deg
         };
         let swing = Quat::from_rotation_x(deg.to_radians());
         let pivot = Vec3::from(l.pivot);
@@ -352,6 +376,7 @@ impl SpacePhysics {
                 })
                 .collect(),
             npcs: Vec::new(),
+            strike: 0.0,
             nav: None,
             nav_bounds: None,
             parts: Vec::new(),
@@ -398,6 +423,10 @@ impl SpacePhysics {
                 // Враг или NPC (Жн.26): свой человечек, предмет едет за ним.
                 let walker = out.world.add_walker(o.at, WalkerSize::default());
                 out.npcs.push(Npc {
+                    name: o.name.clone(),
+                    health: npc.health,
+                    stagger: 0.0,
+                    knock: Vec3::ZERO,
                     object: i,
                     walker,
                     entry: npc.clone(),
@@ -1098,6 +1127,7 @@ impl SpacePhysics {
                 },
             ));
         }
+        self.strike = (self.strike - dt).max(0.0);
         let hero = self
             .walker
             .and_then(|id| self.world.walker_feet(id))
@@ -1106,6 +1136,14 @@ impl SpacePhysics {
             let Some((feet, _)) = self.world.walker_feet(n.walker) else {
                 continue;
             };
+            // Удар отбросил (Жн.16 в 3D): пятится, не думая, куда шёл.
+            if n.stagger > 0.0 {
+                let k = n.stagger / STAGGER_TIME;
+                n.stagger = (n.stagger - dt).max(0.0);
+                self.world.walk(n.walker, (n.knock * k).to_array(), false);
+                n.repath = 0.0;
+                continue;
+            }
             let feet = Vec3::from(feet);
             let goal = n.goal(feet, hero);
             n.repath -= dt;
@@ -1142,6 +1180,56 @@ impl SpacePhysics {
             }
             self.world.walk(n.walker, wish.to_array(), false);
         }
+    }
+
+    /// Удар героя (Жн.16 в 3D): враги (`npc.health` больше нуля) перед ним ближе
+    /// [`STRIKE_REACH`] теряют удар и отлетают; у кого здоровье кончилось — пропадает
+    /// (сигнал `Broken`, задетым — `Touched`). Пока идёт прошлый удар, новый не
+    /// начинается. Сколько задело.
+    pub fn strike(&mut self) -> usize {
+        let Some((feet, _)) = self.walker.and_then(|id| self.world.walker_feet(id)) else {
+            return 0;
+        };
+        if self.strike > 0.0 {
+            return 0;
+        }
+        self.strike = STRIKE_TIME;
+        let feet = Vec3::from(feet);
+        let ahead = Vec3::new(self.heading.sin(), 0.0, self.heading.cos());
+        let mut hit = 0;
+        let mut gone = Vec::new();
+        for (k, n) in self.npcs.iter_mut().enumerate() {
+            if n.entry.health == 0 || n.health == 0 {
+                continue;
+            }
+            let Some((at, _)) = self.world.walker_feet(n.walker) else {
+                continue;
+            };
+            let d = (Vec3::from(at) - feet).with_y(0.0);
+            if d.length() > STRIKE_REACH || d.normalize_or_zero().dot(ahead) < 0.3 {
+                continue;
+            }
+            hit += 1;
+            n.health -= 1;
+            n.stagger = STAGGER_TIME;
+            n.knock = d.normalize_or(ahead) * KNOCK_SPEED;
+            let signal = if n.health == 0 {
+                gone.push(k);
+                Signal::Broken
+            } else {
+                Signal::Touched
+            };
+            self.events.push(Event3 {
+                name: n.name.clone(),
+                signal,
+            });
+        }
+        for k in gone.into_iter().rev() {
+            let n = self.npcs.remove(k);
+            self.world.remove_walker(n.walker);
+            self.set_hidden(n.object, true);
+        }
+        hit
     }
 
     /// Предметы врагов и NPC там, где их человечки, лицом по ходу.
@@ -1188,6 +1276,7 @@ impl SpacePhysics {
             speed: self.stride_speed,
             grounded,
             climbing,
+            strike: self.strike / STRIKE_TIME,
         });
         let mut out = Vec::new();
         if let Some(object) = self.hero_body {

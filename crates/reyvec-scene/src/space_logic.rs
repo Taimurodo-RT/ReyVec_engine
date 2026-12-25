@@ -37,6 +37,7 @@ const IDLE: Duration = Duration::from_millis(20);
 enum Command {
     Blast([f32; 3], f32, f32, Sender<usize>),
     Press([f32; 3], [f32; 3], Sender<Option<String>>),
+    Strike(Sender<usize>),
     StartWalk([f32; 3], Sender<()>),
     StopWalk(Sender<()>),
     /// Правка земли от рисования (10.17); ответа не ждёт.
@@ -236,6 +237,11 @@ impl SpaceLogic {
         self.call(|tx| Command::Press(eye, dir, tx)).flatten()
     }
 
+    /// Удар героя (Жн.16 в 3D): сколько врагов задело.
+    pub fn strike(&self) -> usize {
+        self.call(Command::Strike).unwrap_or(0)
+    }
+
     /// Сигналы деталей с прошлого вызова.
     pub fn take_events(&self) -> Vec<Event3> {
         std::mem::take(&mut *lock(&self.shared.events))
@@ -379,6 +385,12 @@ fn run(mut physics: SpacePhysics, commands: &Receiver<Command>, shared: &Shared)
                     let name = physics.press(eye, dir);
                     replies.push(Box::new(move || {
                         let _ = tx.send(name);
+                    }));
+                }
+                Command::Strike(tx) => {
+                    let hit = physics.strike();
+                    replies.push(Box::new(move || {
+                        let _ = tx.send(hit);
                     }));
                 }
                 Command::StartWalk(eye, tx) => {

@@ -233,6 +233,11 @@ impl Game3d {
         self.logic.as_ref()?.press(eye, dir)
     }
 
+    /// Удар героя (Жн.16 в 3D): сколько врагов задело.
+    pub fn strike(&self) -> usize {
+        self.logic.as_ref().map_or(0, SpaceLogic::strike)
+    }
+
     /// Звуки из скриптов с прошлого вызова (С.6в).
     pub fn take_cues(&self) -> Vec<crate::GameEvent> {
         self.logic

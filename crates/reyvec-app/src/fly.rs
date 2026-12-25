@@ -41,6 +41,9 @@ pub(crate) const WALK_HINT: &str = "Ходьба: W A S D, Shift — бегом,
 /// Нажать кнопку в мире, пока ходим (9.17б). В полёте это «вверх».
 pub(crate) const USE_KEY: KeyCode = KeyCode::KeyE;
 
+/// Удар героя 3D (Жн.16 в 3D).
+pub(crate) const STRIKE_KEY: KeyCode = KeyCode::KeyF;
+
 /// Шаг и бег человечка, м/с (9.17).
 pub(crate) const WALK_SPEED: f32 = 1.6;
 pub(crate) const RUN_SPEED: f32 = 4.5;
