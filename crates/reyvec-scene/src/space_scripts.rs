@@ -90,6 +90,11 @@ pub(super) struct ScriptSys {
 }
 
 impl ScriptSys {
+    /// Память игры скриптов сцены (Жн.24: умения героя).
+    pub(super) fn progress(&self) -> &reyvec_script::SharedProgress {
+        self.scripts.progress()
+    }
+
     /// Скрипты предметов сцены; `None` — их нет.
     pub(super) fn new(scene: &SpaceScene, physics: &SpacePhysics) -> Option<Self> {
         let objects = scene.objects();

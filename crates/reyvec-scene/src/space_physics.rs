@@ -73,6 +73,8 @@ pub struct SpacePhysics {
     last_feet: Option<Vec3>,
     /// Рост и умения человечка: у героя от третьего лица он лазает (Жн.24).
     walker_size: WalkerSize,
+    /// Умения героя из файла (Жн.24): что закрыто и чего сколько, когда открыто.
+    hero_abilities: Option<HeroAbilities>,
     /// Лестницы (Жн.24): коробки предметов с меткой «лестница», низ и верх.
     ladders: Vec<(Vec3, Vec3)>,
     /// Враги и NPC объёма (Жн.26) и сетка, по которой они ходят (строится после
@@ -169,6 +171,31 @@ struct SheetSide {
     plates: Vec<(BodyId3, [f32; 3])>,
     /// Кусок сечения → его тело (куда идут толчки героя).
     bodies: std::collections::HashMap<u64, BodyId3>,
+}
+
+/// Умения героя 3D (Жн.24): сколько чего у него в файле и что закрыто до памяти игры.
+#[derive(Clone, Debug)]
+struct HeroAbilities {
+    ledge: f32,
+    air_jumps: u32,
+    locked: Vec<String>,
+}
+
+impl HeroAbilities {
+    /// Уступ и прыжки в воздухе сейчас: закрытое — 0, уровни прыжка в воздухе выше
+    /// первого — ещё прыжок (как `abilities::upgrade` у героя 2D).
+    fn limits(&self, memory: &reyvec_script::Progress) -> (f32, u32) {
+        let shut = |name: &str| {
+            self.locked.iter().any(|l| l == name) && !crate::abilities::unlocked(memory, name)
+        };
+        let ledge = if shut("ledge") { 0.0 } else { self.ledge };
+        let air = if shut("double_jump") || self.air_jumps == 0 {
+            0
+        } else {
+            self.air_jumps + crate::abilities::level(memory, "double_jump").saturating_sub(1)
+        };
+        (ledge, air)
+    }
 }
 
 #[path = "space_parts.rs"]
@@ -374,8 +401,14 @@ impl SpacePhysics {
             last_feet: None,
             walker_size: WalkerSize {
                 ledge: scene.hero.as_ref().map_or(0.0, |h| h.climb.max(0.0)),
+                air_jumps: scene.hero.as_ref().map_or(0, |h| h.air_jumps),
                 ..WalkerSize::default()
             },
+            hero_abilities: scene.hero.as_ref().map(|h| HeroAbilities {
+                ledge: h.climb.max(0.0),
+                air_jumps: h.air_jumps,
+                locked: h.locked.clone(),
+            }),
             ladders: scene
                 .objects()
                 .iter()
@@ -785,6 +818,14 @@ impl SpacePhysics {
                 })
             });
             self.world.set_walker_ladder(id, on_ladder);
+            // Умения героя (Жн.24): закрытые ждут памяти игры, как у героя 2D.
+            if let Some(hero) = &self.hero_abilities {
+                let (ledge, air) = match self.scripts.as_ref() {
+                    Some(s) => hero.limits(&reyvec_script::lock_progress(s.progress())),
+                    None => hero.limits(&reyvec_script::Progress::default()),
+                };
+                self.world.set_walker_abilities(id, ledge, air);
+            }
             // Шаг героя (Жн.25): фаза растёт с пройденным по земле.
             if let Some((feet, _)) = self.world.walker_feet(id) {
                 let feet = Vec3::from(feet);

@@ -235,6 +235,9 @@ pub struct WalkerSize {
     /// До уступа какой высоты над ступнями дотягивается и влезает на него, м
     /// (Жн.24); 0 — не лазает.
     pub ledge: f32,
+    /// Сколько раз прыгает ещё раз в воздухе (Жн.24, умение «прыжок в воздухе» как у
+    /// героя 2D); 0 — нет.
+    pub air_jumps: u32,
 }
 
 impl Default for WalkerSize {
@@ -246,6 +249,7 @@ impl Default for WalkerSize {
             jump: 4.2,
             step: 0.25,
             ledge: 0.0,
+            air_jumps: 0,
         }
     }
 }
@@ -280,6 +284,8 @@ struct Walker {
     climb: Option<(Vector, Vector, f32)>,
     /// Стоит у лестницы (Жн.24); на шаг.
     ladder: bool,
+    /// Сколько прыжков в воздухе ещё осталось до земли.
+    air_left: u32,
 }
 
 impl Walker {
@@ -1002,6 +1008,7 @@ impl Physics3D {
             buffered: 0.0,
             climb: None,
             ladder: false,
+            air_left: 0,
         }));
         WalkerId(self.walkers.len() - 1)
     }
@@ -1047,6 +1054,16 @@ impl Physics3D {
             if jump {
                 w.buffered = JUMP_BUFFER;
             }
+        }
+    }
+
+    /// Умения человечка на ходу (Жн.24): высота уступа, на который влезает (0 — не
+    /// лазает), и прыжки в воздухе. Так открываются умения героя по ходу игры.
+    pub fn set_walker_abilities(&mut self, id: WalkerId, ledge: f32, air_jumps: u32) {
+        if let Some(Some(w)) = self.walkers.get_mut(id.0) {
+            w.size.ledge = ledge;
+            w.size.air_jumps = air_jumps;
+            w.air_left = w.air_left.min(air_jumps);
         }
     }
 
@@ -1135,11 +1152,19 @@ impl Physics3D {
         } else {
             // «Время койота» и запомненный прыжок (Жн.24): прыжок срабатывает и чуть
             // после края, и если нажат чуть раньше касания.
+            if w.grounded {
+                w.air_left = w.size.air_jumps;
+            }
             if w.buffered > 0.0 && (w.grounded || w.air < COYOTE) && w.fall <= 0.0 {
                 w.fall = w.size.jump;
                 w.grounded = false;
                 w.buffered = 0.0;
                 w.air = COYOTE;
+            } else if w.jump && !w.grounded && w.air >= COYOTE && w.air_left > 0 {
+                // Прыжок в воздухе (Жн.24): новое нажатие, не запомненное.
+                w.air_left -= 1;
+                w.fall = w.size.jump;
+                w.buffered = 0.0;
             }
             w.fall = (w.fall + self.gravity.y * STEP).max(-50.0);
         }
@@ -1484,6 +1509,34 @@ mod tests {
             ledge: 1.6,
             ..WalkerSize::default()
         }
+    }
+
+    /// Жн.24: прыжок в воздухе — столько, сколько `air_jumps`; без умения второй
+    /// прыжок не срабатывает, на земле прыжки возвращаются.
+    #[test]
+    fn walker_jumps_again_in_the_air_when_he_can() {
+        let peak = |air_jumps: u32, presses: usize| {
+            let mut w = Physics3D::new(9.81);
+            floor(&mut w);
+            let id = w.add_walker([0.0, 0.0, 0.0], WalkerSize::default());
+            walk_for(&mut w, id, [0.0; 3], 0.3);
+            w.set_walker_abilities(id, 0.0, air_jumps);
+            let mut top = 0.0f32;
+            for i in 0..90 {
+                // Прыжок с земли и ещё нажатия каждые 0,25 с в воздухе.
+                let press = i % 15 == 0 && i / 15 < presses;
+                w.walk(id, [0.0; 3], press);
+                w.step();
+                top = top.max(w.walker_feet(id).unwrap().0[1]);
+            }
+            top
+        };
+        let one = peak(0, 3);
+        assert!(one > 0.5 && one < 1.3, "без умения — один прыжок: {one}");
+        let two = peak(1, 3);
+        assert!(two > one + 0.4, "второй прыжок выше: {one} → {two}");
+        let three = peak(2, 3);
+        assert!(three > two + 0.3, "два в воздухе: {two} → {three}");
     }
 
     /// Жн.24: прыжок срабатывает чуть после края («время койота») и если нажат чуть
