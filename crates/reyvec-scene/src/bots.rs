@@ -60,6 +60,9 @@ impl Rng {
 struct View {
     hero: [f64; 2],
     hp: u32,
+    /// Платформер (вид сбоку): вверх — прыжком, а не клавишей «вверх».
+    side: bool,
+    on_ground: bool,
     enemies: Vec<[f64; 2]>,
     rewards: Vec<(String, [f64; 2])>,
     arena: Option<[f64; 2]>,
@@ -71,6 +74,7 @@ fn look(world: &mut SceneWorld) -> Option<View> {
     let mut q = w.query::<&Player>();
     let p = q.iter(w).max_by_key(|p| p.controlled)?;
     let (hero, hp) = (p.body.pos, p.health.hp);
+    let (side, on_ground) = (p.view == crate::HeroView::Side, p.body.on_ground);
     let mut q = w.query::<&Target>();
     let enemies = q
         .iter(w)
@@ -97,6 +101,8 @@ fn look(world: &mut SceneWorld) -> Option<View> {
     Some(View {
         hero,
         hp,
+        side,
+        on_ground,
         enemies,
         rewards,
         arena,
@@ -122,6 +128,11 @@ pub struct Bot {
     /// Здоровье на прошлом шаге и сколько раз герой погибал.
     last_hp: Option<u32>,
     deaths: u32,
+    /// Платформер: сколько шагов идёт и не сдвинулся, где был, сколько ещё держать
+    /// прыжок.
+    stuck: u32,
+    last_x: f64,
+    jump: u32,
 }
 
 impl Bot {
@@ -135,6 +146,9 @@ impl Bot {
             last: f64::NEG_INFINITY,
             last_hp: None,
             deaths: 0,
+            stuck: 0,
+            last_x: f64::NAN,
+            jump: 0,
         }
     }
 
@@ -218,14 +232,43 @@ impl Bot {
         } else if let (false, Some(a)) = (self.cleared || self.took.is_some(), v.arena) {
             toward(&mut held, a, v.hero);
         } else if let Some(x) = v.exit {
-            // Сначала на высоту выхода, потом к нему: двери на середине стен.
-            if (x[1] - v.hero[1]).abs() > 0.06 {
+            // Сверху: сначала на высоту выхода, потом к нему (двери на середине стен).
+            // Сбоку высоту берут прыжком по пути — сразу к выходу.
+            if !v.side && (x[1] - v.hero[1]).abs() > 0.06 {
                 toward(&mut held, [v.hero[0], x[1]], v.hero);
             } else {
                 toward(&mut held, x, v.hero);
             }
         }
+        if v.side {
+            self.platform(v, &mut held, &mut pressed);
+        }
         InputFrame::new(&held, &pressed)
+    }
+
+    /// Платформер (Жн.20): «вверх» и «вниз» не ходят — бот прыгает, когда упёрся
+    /// (идёт, а с места не сдвинулся) или цель заметно выше и уже рядом по ходу.
+    fn platform(&mut self, v: &View, held: &mut Vec<Action>, pressed: &mut Vec<Action>) {
+        let up = held.contains(&Action::Up);
+        held.retain(|a| !matches!(a, Action::Up | Action::Down));
+        let walking = held.contains(&Action::Left) || held.contains(&Action::Right);
+        let moved = (v.hero[0] - self.last_x).abs() > 0.002;
+        self.last_x = v.hero[0];
+        self.stuck = if walking && !moved && v.on_ground {
+            self.stuck + 1
+        } else {
+            0
+        };
+        if self.jump > 0 {
+            self.jump -= 1;
+            held.push(Action::Jump);
+        } else if v.on_ground && (self.stuck > 4 || (up && !walking)) {
+            // Прыжок во всю высоту: держать, пока не кончится.
+            self.jump = 18;
+            self.stuck = 0;
+            pressed.push(Action::Jump);
+            held.push(Action::Jump);
+        }
     }
 }
 
@@ -391,6 +434,31 @@ mod tests {
         };
         let a = play().expect("бот дошёл до выхода за минуту");
         assert_eq!(play(), Some(a), "тот же забег");
+    }
+
+    /// Жн.20: в платформере бот перепрыгивает уступ на пути к выходу.
+    #[test]
+    fn bot_jumps_over_a_ledge_in_a_platformer() {
+        let file = crate::SceneFile::parse(
+            r##"(
+    format: "reyvec-scene",
+    version: 1,
+    title: "уступ",
+    nodes: [
+        (name: "пол", solids: [(at: (0.0, -0.9), size: (8.0, 0.2))]),
+        (name: "уступ", solids: [(at: (0.6, -0.68), size: (0.4, 0.25))]),
+        (name: "стена", solids: [(at: (2.0, -0.4), size: (0.2, 0.8)), (at: (-1.6, -0.4), size: (0.2, 0.8))]),
+        (name: "герой", at: (-1.0, -0.7), player: (size: (0.1, 0.2), jump: 0.6, jump_time: 0.36),
+            shapes: [Rect(at: (0.0, 0.0), size: (0.1, 0.2), color: "#fff")]),
+        (name: "выход", at: (1.6, -0.6), exit: (finish: true, size: (0.3, 0.4))),
+    ],
+)"##,
+        )
+        .unwrap();
+        let runs: Vec<Run> = (1..=4)
+            .map(|s| run(&file, "уступ", s, 20.0).unwrap().0)
+            .collect();
+        assert!(runs.iter().all(|r| r.passed), "{}", report(&runs));
     }
 
     /// Жн.20: бот проходит арену почти всегда, один забег повторяется до бита, а запись
