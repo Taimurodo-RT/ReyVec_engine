@@ -1454,8 +1454,21 @@ impl App {
         }
         let debug_frame = self.debug_on.then(|| debug_frame(renderer, &mut self.game));
         let debug_rect = renderer.view_rect();
+        // Герой 3D (Жн.16 в 3D): плашки здоровья и надписи — тем же слоем, что у 2D.
+        let hero_3d = renderer.scene() == DemoScene::Space && self.game.space.hero().is_some();
         let game_view = crate::game_ui::GameView {
-            player: self.game.player_stats(renderer).map(|p| p.view),
+            player: if hero_3d {
+                self.game
+                    .space
+                    .hero_health()
+                    .map(|(hp, max_hp)| reyvec_frame::PlayerView {
+                        hp,
+                        max_hp,
+                        ..Default::default()
+                    })
+            } else {
+                self.game.player_stats(renderer).map(|p| p.view)
+            },
             center: [camera.center.x, camera.center.y],
             zoom: camera.zoom,
             solids: if self.game_ui.console.colliders() {
@@ -1470,6 +1483,7 @@ impl App {
         self.game_ui.file_story = self.rui_demo.story_ready();
         let game_ui = &mut self.game_ui;
         let in_game = renderer.scene() == DemoScene::File;
+        let show_ui = in_game || hero_3d;
         let ui = self.panel.as_mut().and_then(|panel| {
             let info = PanelInfo {
                 adapter: &self.stats.adapter,
@@ -1572,7 +1586,7 @@ impl App {
             panel.frame(
                 window,
                 &info,
-                in_game.then_some((game_ui, &game_view)),
+                show_ui.then_some((game_ui, &game_view)),
                 debug_frame.as_ref().map(|d| (d, debug_rect)),
             )
         });
@@ -1588,7 +1602,7 @@ impl App {
             game_view
                 .player
                 .as_ref()
-                .filter(|_| in_game)
+                .filter(|_| show_ui)
                 .map(|p| crate::rui_demo::HeroData {
                     hp: p.hp,
                     hp_max: p.max_hp,
@@ -1752,15 +1766,24 @@ impl App {
             .game_total
             .with_level(self.level_coins, self.level_time);
         self.rui_demo.set_level(crate::rui_demo::LevelData {
-            name: self.level_name.clone(),
+            // У героя 3D (Жн.16 в 3D) — имя сцены 3D и её клавиши, а не уровня 2D за ней.
+            name: if hero_3d {
+                self.game.space.title().unwrap_or_default().to_owned()
+            } else {
+                self.level_name.clone()
+            },
             coins,
             coins_total,
             time: self.level_time,
             total,
-            hint: renderer
-                .file_hint()
-                .filter(|_| in_game)
-                .map(|h| self.game_ui.controls().with_keys(h)),
+            hint: if hero_3d {
+                Some(crate::fly::HERO_HINT.to_owned())
+            } else {
+                renderer
+                    .file_hint()
+                    .filter(|_| in_game)
+                    .map(|h| self.game_ui.controls().with_keys(h))
+            },
             items: if in_game {
                 things(&self.game, &mut self.items, &self.config)
             } else {

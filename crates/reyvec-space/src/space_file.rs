@@ -562,6 +562,9 @@ pub struct SpaceFile {
     /// Герой от третьего лица (Жн.23): сцена открывается сразу ходьбой, камера за плечом.
     #[serde(default)]
     pub hero: Option<Hero3Entry>,
+    /// Название сцены для игрока (как `title` сцены 2D): сверху экрана у героя 3D.
+    #[serde(default)]
+    pub title: Option<String>,
 }
 
 /// Земля картой высот в файле (10.13): какая земля (`land`), её материалы по высоте и
@@ -955,6 +958,8 @@ pub struct SpaceScene {
     terrain: Option<SceneTerrain>,
     /// Герой от третьего лица (Жн.23).
     pub hero: Option<Hero3Entry>,
+    /// Название для игрока.
+    pub title: Option<String>,
 }
 
 /// Камера и руки для моделей «в руке» (И.7г, [`MeshEntry::held`]).
@@ -1573,6 +1578,7 @@ impl SpaceScene {
             plane_shadows: false,
             camera: file.camera,
             hero: file.hero,
+            title: file.title,
             culling_off: !file.culling,
             view_culling_off: !file.view_culling,
             compute: file.compute,

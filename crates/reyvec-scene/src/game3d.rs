@@ -39,6 +39,8 @@ pub struct Game3d {
     sheet: Option<crate::SheetLink>,
     /// Герой от третьего лица последней принятой сцены (Жн.23).
     hero: Option<reyvec_space::Hero3Entry>,
+    /// Название последней принятой сцены для игрока.
+    title: Option<String>,
 }
 
 impl Game3d {
@@ -103,6 +105,7 @@ impl Game3d {
         }
         self.logic = physics.map(SpaceLogic::start);
         self.hero = space.hero.clone();
+        self.title = space.title.clone();
         self.error = None;
         true
     }
@@ -204,6 +207,11 @@ impl Game3d {
         self.hero.as_ref()
     }
 
+    /// Название сцены для игрока (`title` файла).
+    pub fn title(&self) -> Option<&str> {
+        self.title.as_deref()
+    }
+
     /// Свободные метры от головы героя по `dir` (камера за плечом, Жн.23); `lift` —
     /// насколько голова выше глаз человечка.
     pub fn boom(&self, dir: [f32; 3], max: f32, lift: f32) -> Option<f32> {
@@ -231,6 +239,11 @@ impl Game3d {
     /// Нажать кнопку на луче взгляда (9.17б): имя нажатой кнопки.
     pub fn press(&self, eye: [f32; 3], dir: [f32; 3]) -> Option<String> {
         self.logic.as_ref()?.press(eye, dir)
+    }
+
+    /// Здоровье героя (Жн.16 в 3D): сейчас и полное; `None` — неуязвим.
+    pub fn hero_health(&self) -> Option<(u32, u32)> {
+        self.logic.as_ref()?.hero_health()
     }
 
     /// Удар героя (Жн.16 в 3D): сколько врагов задело.
