@@ -129,6 +129,23 @@ pub struct ObjectEntry {
     /// по имени предмета и надпись `look`. `once` — только один раз.
     #[serde(default)]
     pub spot: Option<Spot3Entry>,
+    /// Арена объёма (Жн.17 в 3D): коробка `size` вокруг места предмета. Герой вошёл —
+    /// встают двери `doors`, выходят враги первой волны `waves`; волна разбита —
+    /// следующая; последняя — двери прячутся, видны награды `reward`. `pick` — награда
+    /// одна на выбор (награды — «Места»: E у одной, остальные пропадают).
+    #[serde(default)]
+    pub arena: Option<Arena3Entry>,
+}
+
+/// Арена объёма (Жн.17 в 3D).
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Arena3Entry {
+    pub size: [f32; 3],
+    pub waves: Vec<Vec<String>>,
+    pub doors: Vec<String>,
+    pub reward: Vec<String>,
+    pub pick: bool,
 }
 
 /// «Место» объёма (Жн.5 в 3D).
@@ -373,6 +390,34 @@ impl Default for BodyEntry {
 /// Кнопки, двери и провода предмета (9.17б): понятные ошибки вместо тихо не работающей
 /// логики.
 fn check_logic(o: &ObjectEntry, label: &str, all: &[ObjectEntry]) -> Result<(), String> {
+    if let Some(a) = &o.arena {
+        if !a.size.iter().all(|v| v.is_finite() && *v > 0.0) {
+            return Err(format!("{label}: arena: size — три размера больше нуля"));
+        }
+        let find = |n: &String| all.iter().filter(|t| t.name == *n).count();
+        for n in a.waves.iter().flatten() {
+            if !all.iter().any(|t| t.name == *n && t.npc.is_some()) {
+                return Err(format!(
+                    "{label}: arena: в волне «{n}» — нужен враг (npc) с таким именем"
+                ));
+            }
+        }
+        for n in a.doors.iter().chain(&a.reward) {
+            if find(n) == 0 {
+                return Err(format!("{label}: arena: предмета «{n}» нет"));
+            }
+        }
+        if a.pick
+            && !a
+                .reward
+                .iter()
+                .all(|n| all.iter().any(|t| t.name == *n && t.spot.is_some()))
+        {
+            return Err(format!(
+                "{label}: arena: pick — награды берут E, у каждой нужен spot"
+            ));
+        }
+    }
     o.behaviour_list().map_err(|m| format!("{label}: {m}"))?;
     let kinds = [
         o.button.is_some(),
