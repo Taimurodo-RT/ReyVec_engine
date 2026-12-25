@@ -233,11 +233,8 @@ pub(super) fn keys_and_locks(
                 if let Some(ability) = items.0.get(&**id).map(|i| i.ability.as_str())
                     && let Some(ability) = reyvec_script::progress::ability_id(ability)
                 {
-                    memory.set(
-                        reyvec_script::Layer::Game,
-                        &reyvec_script::progress::ability_key(ability),
-                        reyvec_script::Value::Bool(true),
-                    );
+                    // Уже открыто — находка поднимает уровень (Жн.3).
+                    memory.upgrade_ability(ability);
                 }
             } else {
                 p.keys += 1;

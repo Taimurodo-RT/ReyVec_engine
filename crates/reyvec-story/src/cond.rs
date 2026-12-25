@@ -197,12 +197,12 @@ impl Conditions {
         let m = Arc::clone(&g);
         env.raw_set(
             "can",
-            self.lua.create_function(move |_, id: String| {
-                Ok(matches!(
-                    m.get(&format!("ability.{id}")),
-                    Some(Value::Bool(true))
-                ))
-            })?,
+            self.lua
+                .create_function(move |_, (id, n): (String, Option<u32>)| {
+                    // `can("dash", 2)` — умение не ниже второго уровня (Жн.3).
+                    let level = m.get(&format!("ability.{id}")).map_or(0, Value::level);
+                    Ok(level >= n.unwrap_or(1).max(1))
+                })?,
         )?;
         let m = Arc::clone(&g);
         env.raw_set(
@@ -258,6 +258,9 @@ mod tests {
         assert!(check(&mut c, &state, r#"count("kills") == 0"#));
         state.game.insert("item.klyuch".into(), Value::Int(2));
         state.game.insert("ability.dash".into(), Value::Bool(true));
+        state
+            .game
+            .insert("ability.double_jump".into(), Value::Int(2));
         state.game.insert("most".into(), Value::Bool(true));
         state.game.insert("kills".into(), Value::Float(3.0));
         assert!(check(
@@ -266,6 +269,12 @@ mod tests {
             r#"has("klyuch", 2) and not has("klyuch", 3)"#
         ));
         assert!(check(&mut c, &state, r#"can("dash") and not can("ledge")"#));
+        // Уровни умений (Жн.3).
+        assert!(check(
+            &mut c,
+            &state,
+            r#"can("double_jump", 2) and not can("double_jump", 3) and not can("dash", 2)"#
+        ));
         assert!(check(
             &mut c,
             &state,

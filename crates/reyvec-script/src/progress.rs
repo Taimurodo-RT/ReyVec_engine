@@ -135,6 +135,20 @@ impl Progress {
     }
 
     /// Прибавить к числу (нет записи — от нуля). Не число — ошибка словами.
+    /// Уровень умения `id` (Жн.3): 0 — не открыто, да — 1, число — уровень.
+    pub fn ability_level(&self, id: &str) -> u32 {
+        self.game.get(&ability_key(id)).map_or(0, Value::level)
+    }
+
+    /// Умение на уровень выше: закрытое открывается (да), открытое становится числом.
+    pub fn upgrade_ability(&mut self, id: &str) {
+        let value = match self.ability_level(id) {
+            0 => Value::Bool(true),
+            n => Value::Int(i64::from(n) + 1),
+        };
+        self.set(Layer::Game, &ability_key(id), value);
+    }
+
     pub fn add(&mut self, layer: Layer, name: &str, by: f64) -> Result<Value, String> {
         let now = match self.layer(layer).get(name) {
             None => {
@@ -345,10 +359,26 @@ fn install_hero(lua: &Lua, host: &SharedProgress) -> mlua::Result<()> {
         "has",
         lua.create_function(move |lua, (a, b): (Lv, Option<String>)| {
             let id = id_of(lua, "has", &name_of(a, b))?;
-            Ok(matches!(
-                lock(&h).get(Layer::Game, &ability_key(id)),
-                Some(Value::Bool(true))
-            ))
+            Ok(lock(&h).ability_level(id) > 0)
+        })?,
+    )?;
+    // Уровни умений (Жн.3): `hero:upgrade("dash")` — на уровень выше (закрытое
+    // открывается), `hero:level("dash")` — какой сейчас (0 — не открыто).
+    let h = Arc::clone(host);
+    funcs.raw_set(
+        "upgrade",
+        lua.create_function(move |lua, (a, b): (Lv, Option<String>)| {
+            let id = id_of(lua, "upgrade", &name_of(a, b))?;
+            lock(&h).upgrade_ability(id);
+            Ok(())
+        })?,
+    )?;
+    let h = Arc::clone(host);
+    funcs.raw_set(
+        "level",
+        lua.create_function(move |lua, (a, b): (Lv, Option<String>)| {
+            let id = id_of(lua, "level", &name_of(a, b))?;
+            Ok(lock(&h).ability_level(id))
         })?,
     )?;
     let meta = lua.create_table()?;
@@ -496,5 +526,25 @@ mod tests {
         assert!(!p.game.contains_key("ability.dash"));
         let e = run(&mut s, r#"hero:give("полёт")"#).join(" ");
         assert!(e.contains("полёт") && e.contains("рывок"), "{e}");
+    }
+
+    /// Жн.3: уровни умений — `hero:upgrade` открывает и поднимает, `hero:level` читает.
+    #[test]
+    fn hero_upgrades_abilities() {
+        let mut s = Scripts::new();
+        run_ok(
+            &mut s,
+            r#"
+            assert(hero:level("dash") == 0)
+            hero:upgrade("dash")
+            assert(hero:has("dash") and hero:level("dash") == 1)
+            hero:upgrade("рывок")
+            assert(hero:level("dash") == 2)
+            "#,
+        );
+        assert_eq!(
+            lock(s.progress()).game.get("ability.dash"),
+            Some(&Value::Int(2))
+        );
     }
 }

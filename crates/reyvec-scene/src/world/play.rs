@@ -146,10 +146,14 @@ pub(super) fn play(
         // Зоны (9.6б): другая тяжесть меняет прыжок, ветер сдувает.
         let field = field_at(zones.iter(), p.body.pos);
         let mut tuning = p.tuning.in_gravity(field.gravity);
-        // Закрытые умения (Жн.3): что ещё не найдено, выключено.
-        if !p.locked.is_empty() {
+        // Закрытые умения (Жн.3): что ещё не найдено, выключено; уровни выше первого —
+        // сильнее.
+        {
             let memory = reyvec_script::lock_progress(scripts.scripts.progress());
-            crate::abilities::restrict(&mut tuning, &p.locked, &memory);
+            if !p.locked.is_empty() {
+                crate::abilities::restrict(&mut tuning, &p.locked, &memory);
+            }
+            crate::abilities::upgrade(&mut tuning, &memory);
         }
         // Тянет тяжёлое волоком (9.6в) — идёт медленнее.
         if let Some(h) = phys.hands.get(&entity.to_bits()) {
