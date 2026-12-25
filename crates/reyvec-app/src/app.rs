@@ -3094,6 +3094,16 @@ impl App {
                     }
                     continue;
                 }
+                // Q в игре 2D: мышь берёт тело или ящик с `mouse` под собой (как в окне).
+                Act::Key(Input::Key(KeyCode::KeyQ), down)
+                    if self
+                        .renderer
+                        .as_ref()
+                        .is_some_and(|r| r.scene() == DemoScene::File) =>
+                {
+                    self.grabbing = down;
+                    continue;
+                }
                 // В сцене «3D» клавиши ведут камеру и героя 3D (Жн.23).
                 Act::Key(Input::Key(code), down)
                     if self
