@@ -7,7 +7,7 @@
 
 use std::path::Path;
 
-use reyvec_space::space_file::{Color3, LampEntry, MaterialEntry};
+use reyvec_space::space_file::{Arena3Entry, Color3, LampEntry, MaterialEntry};
 
 use super::ron_edit::{
     EditError, fields, insert_item, items, num, remove_item, remove_span, set_field_at,
@@ -363,6 +363,71 @@ pub(crate) fn remove_role(text: &str, o: usize, r: Role) -> Result<String, EditE
     })
 }
 
+/// Арена предмета (Жн.17 в 3D), если она есть и читается.
+pub(crate) fn arena(text: &str, o: usize) -> Option<Arena3Entry> {
+    let s = text.as_bytes();
+    let f = fields(s, o)?.into_iter().find(|f| f.name == "arena")?;
+    ron::Options::default()
+        .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
+        .from_str(&text[f.value.start..f.value.end])
+        .ok()
+}
+
+/// Арена `a` у предмета целиком (новая или вместо старой).
+pub(crate) fn set_arena(text: &str, o: usize, a: &Arena3Entry) -> Result<String, EditError> {
+    let names = |l: &[String]| {
+        let inner: Vec<String> = l.iter().map(|n| quoted(n)).collect();
+        format!("[{}]", inner.join(", "))
+    };
+    let waves: Vec<String> = a.waves.iter().map(|w| names(w)).collect();
+    let value = format!(
+        "(size: ({}, {}, {}), waves: [{}], doors: {}, reward: {}, pick: {})",
+        num(f64::from(a.size[0])),
+        num(f64::from(a.size[1])),
+        num(f64::from(a.size[2])),
+        waves.join(", "),
+        names(&a.doors),
+        names(&a.reward),
+        a.pick
+    );
+    set_field_at(text, o, "arena", &value)
+}
+
+/// Новая арена: коробка 6×3×6 м, одна пустая волна.
+pub(crate) fn add_arena(text: &str, o: usize) -> Result<String, EditError> {
+    set_arena(
+        text,
+        o,
+        &Arena3Entry {
+            size: [6.0, 3.0, 6.0],
+            waves: vec![Vec::new()],
+            ..Arena3Entry::default()
+        },
+    )
+}
+
+/// Убрать арену.
+pub(crate) fn remove_arena(text: &str, o: usize) -> Result<String, EditError> {
+    let s = text.as_bytes();
+    let f = fields(s, o).ok_or_else(|| EditError("не разобрать поля предмета".into()))?;
+    Ok(match f.iter().find(|f| f.name == "arena") {
+        Some(found) => remove_span(text, found.name_start, found.value.end),
+        None => text.to_owned(),
+    })
+}
+
+/// Имена врагов (`npc`) сцены 3D: кого ставить в волны арены.
+pub(crate) fn enemy_names(text: &str) -> Vec<String> {
+    let Ok(t) = shape_edit::parse(text) else {
+        return Vec::new();
+    };
+    t.children
+        .into_iter()
+        .filter(|c| c.moved.is_some_and(|o| has_field(text, o, "npc")))
+        .filter_map(|c| c.name)
+        .collect()
+}
+
 /// Провод предмета (Жн.27): скобка, сигнал, кому, что сделать.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Wire {
@@ -556,6 +621,29 @@ mod tests {
         let t = remove_wire(&t, o(&t), 0).unwrap();
         assert!(!t.contains("wires"), "{t}");
         assert!(t.contains("// Пень."));
+    }
+
+    /// Жн.17 в 3D: арена добавляется, правится целиком и убирается; файл читается.
+    #[test]
+    fn arena_is_added_edited_and_removed() {
+        let file = |t: &str| -> SpaceFile {
+            ron::Options::default()
+                .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
+                .from_str(t)
+                .unwrap_or_else(|e| panic!("{e}\n{t}"))
+        };
+        let o = |t: &str| shape_edit::parse(t).unwrap().children[1].moved.unwrap();
+        let t = add_arena(SCENE, o(SCENE)).unwrap();
+        let mut a = arena(&t, o(&t)).unwrap();
+        assert_eq!(a.size, [6.0, 3.0, 6.0]);
+        a.waves[0].push("пень".into());
+        a.doors.push("пол".into());
+        a.pick = true;
+        let t = set_arena(&t, o(&t), &a).unwrap();
+        assert_eq!(arena(&t, o(&t)), Some(a));
+        assert!(file(&t).objects[1].arena.is_some());
+        let t = remove_arena(&t, o(&t)).unwrap();
+        assert!(!t.contains("arena"), "{t}");
     }
 
     #[test]

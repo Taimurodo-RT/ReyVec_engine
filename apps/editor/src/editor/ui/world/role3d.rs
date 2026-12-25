@@ -55,7 +55,11 @@ pub(in crate::editor::ui) fn role_card(
     let spot = space_edit::role(text, o, Role::Spot);
     let npc = space_edit::role(text, o, Role::Npc);
     card(ui, "В игре", |ui| {
-        if spot.is_none() && npc.is_none() && space_edit::wires(text, o).is_empty() {
+        if spot.is_none()
+            && npc.is_none()
+            && space_edit::wires(text, o).is_empty()
+            && !space_edit::has_field(text, o, "arena")
+        {
             ui.label(
                 RichText::new("Обычный предмет. Герой может с ним что-то делать или он ходит сам:")
                     .color(MUTED)
@@ -78,6 +82,18 @@ pub(in crate::editor::ui) fn role_card(
                     .clicked()
             {
                 send(space_edit::add_role(text, o, Role::Npc), true);
+            }
+            if space_edit::arena(text, o).is_none()
+                && !space_edit::has_field(text, o, "arena")
+                && ui
+                    .button("+ Арена")
+                    .on_hover_text(
+                        "Коробка вокруг предмета: герой вошёл — встают двери, идут волны врагов, \
+                         в конце видны награды",
+                    )
+                    .clicked()
+            {
+                send(space_edit::add_arena(text, o), true);
             }
         });
         if let Some(open) = spot {
@@ -132,6 +148,9 @@ pub(in crate::editor::ui) fn role_card(
                     true,
                 );
             }
+        }
+        if let Some(a) = space_edit::arena(text, o) {
+            arena_part(ui, text, o, a, send);
         }
         wires_part(ui, text, o, send);
         if let Some(open) = npc {
@@ -274,6 +293,135 @@ fn wires_part(
             .clicked()
     {
         send(space_edit::add_wire(text, o, first, signals[0].0), true);
+    }
+}
+
+/// Арена (Жн.17 в 3D): размеры коробки, волны врагов, двери, награды — галочками в
+/// списках имён сцены; правка пишет арену целиком.
+fn arena_part(
+    ui: &mut Ui,
+    text: &str,
+    o: usize,
+    a: reyvec_space::space_file::Arena3Entry,
+    send: &mut impl FnMut(Result<String, ron_edit::EditError>, bool),
+) {
+    ui.add_space(GAP_S);
+    header(ui, "Арена", || {
+        send(space_edit::remove_arena(text, o), true)
+    });
+    let me = read_string(text, Some(o), "name").unwrap_or_default();
+    let names: Vec<String> = space_edit::names(text)
+        .into_iter()
+        .filter(|n| *n != me)
+        .collect();
+    let enemies = space_edit::enemy_names(text);
+    for (axis, label) in ["Ширина, м", "Высота, м", "Глубина, м"]
+        .into_iter()
+        .enumerate()
+    {
+        ui.horizontal(|ui| {
+            prop(ui, label);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if let Some(FieldEdit::Value(x, commit)) =
+                    step_field(ui, f64::from(a.size[axis]), 0.05, 0.5, 0.5, None)
+                {
+                    let mut b = a.clone();
+                    b.size[axis] = x.max(0.5) as f32;
+                    send(space_edit::set_arena(text, o, &b), commit);
+                }
+            });
+        });
+    }
+    // Выбор имён галочками: что сейчас выбрано и откуда выбирать.
+    let pick_names = |ui: &mut Ui, id: (&str, usize), now: &[String], from: &[String]| {
+        let shown = if now.is_empty() {
+            "никого".to_owned()
+        } else {
+            now.join(", ")
+        };
+        let mut out = None;
+        crate::editor::widgets::combo((id.0, o, id.1))
+            .selected_text(shown)
+            .show_ui(ui, |ui| {
+                for n in from {
+                    let mut on = now.contains(n);
+                    if ui.checkbox(&mut on, n.as_str()).changed() {
+                        let mut next: Vec<String> = now.to_vec();
+                        if on {
+                            next.push(n.clone());
+                        } else {
+                            next.retain(|x| x != n);
+                        }
+                        out = Some(next);
+                    }
+                }
+            });
+        out
+    };
+    let mut changed: Option<reyvec_space::space_file::Arena3Entry> = None;
+    for (w, wave) in a.waves.iter().enumerate() {
+        ui.horizontal(|ui| {
+            prop(ui, &format!("Волна {}", w + 1));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if crate::editor::icons::button(ui, "x", 22.0, "Убрать", "Убрать волну", true)
+                    .clicked()
+                {
+                    let mut b = a.clone();
+                    b.waves.remove(w);
+                    changed = Some(b);
+                }
+                if let Some(next) = pick_names(ui, ("arena-wave", w), wave, &enemies) {
+                    let mut b = a.clone();
+                    b.waves[w] = next;
+                    changed = Some(b);
+                }
+            });
+        });
+    }
+    if ui
+        .button("+ Волна")
+        .on_hover_text("Выходит, когда разбиты все враги прошлой волны")
+        .clicked()
+    {
+        let mut b = a.clone();
+        b.waves.push(Vec::new());
+        changed = Some(b);
+    }
+    for (k, label, now) in [(0, "Двери", &a.doors), (1, "Награды", &a.reward)] {
+        ui.horizontal(|ui| {
+            prop(ui, label);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if let Some(next) = pick_names(ui, ("arena-list", k), now, &names) {
+                    let mut b = a.clone();
+                    if k == 0 {
+                        b.doors = next;
+                    } else {
+                        b.reward = next;
+                    }
+                    changed = Some(b);
+                }
+            });
+        });
+    }
+    let mut pick = a.pick;
+    if ui
+        .checkbox(&mut pick, "награда одна на выбор")
+        .on_hover_text("Награды — места действия: E у одной, остальные пропадают")
+        .changed()
+    {
+        let mut b = a.clone();
+        b.pick = pick;
+        changed = Some(b);
+    }
+    if enemies.is_empty() {
+        ui.label(
+            RichText::new("В сцене нет врагов: сделайте предмет врагом, чтобы поставить в волну.")
+                .color(MUTED)
+                .size(FONT_SMALL),
+        );
+    }
+    if let Some(b) = changed {
+        send(space_edit::set_arena(text, o, &b), true);
     }
 }
 
