@@ -94,6 +94,10 @@ overlay Hud {
     if game.puzzle.shown {
         Column(align: center) {
             Text("Ходов: \(game.puzzle.moves) · на три звезды: \(game.puzzle.par)").class(counter)
+            // Задачка на время: секунды и сколько их на три звезды.
+            Text("Время: \(game.puzzle.seconds) с · на три звезды: \(game.puzzle.time) с").class(counter)
+                .visible(game.puzzle.time > 0)
+                .when(game.puzzle.seconds > game.puzzle.time) { .color(var(danger)) }
             Text("R — сначала · Z — отменить ход").class(hint_text)
         }
             .anchor(top, margin: 20)
@@ -176,7 +180,7 @@ overlay Hud {
                 Icon("ph:clock").class(coin_icon).weight(fill)
                 Text("\(game.level.time_text)").class(counter)
             }
-            // Задачка (Жн.11): звёзды за ходы.
+            // Задачка (Жн.11): звёзды за ходы (и за время, если оно задано).
             if game.puzzle.shown {
                 Row(spacing: 6, align: center) {
                     Icon("star").class(coin_icon).opacity(0.25).when(game.puzzle.stars >= 1) { .opacity(1) }
@@ -184,6 +188,8 @@ overlay Hud {
                     Icon("star").class(coin_icon).opacity(0.25).when(game.puzzle.stars >= 3) { .opacity(1) }
                 }
                 Text("Ходов: \(game.puzzle.moves), на три звезды — \(game.puzzle.par)").class(counter)
+                Text("Время на три звезды — \(game.puzzle.time) с").class(counter)
+                    .visible(game.puzzle.time > 0)
             }
             // Все монеты уровня собраны (Дм.8х).
             if game.level.coins_total > 0 {
