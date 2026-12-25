@@ -363,6 +363,9 @@ pub(crate) struct MapCell {
     pub mini: [f64; 4],
     pub seen: bool,
     pub here: bool,
+    /// Файл комнаты (для `mark_room`) и отметил ли её игрок (Жн.8).
+    pub path: String,
+    pub marked: bool,
 }
 
 /// Карта мира для экранов (Жн.8): комнаты и где герой.
@@ -410,6 +413,8 @@ fn show_map(s: &mut UiScreen, map: &MapView) {
         }
         s.set_flag(&k("seen"), r.seen);
         s.set_flag(&k("here"), r.here);
+        s.set_text(&k("path"), &r.path);
+        s.set_flag(&k("marked"), r.marked);
     }
     s.set_number("game.map.hero.x", map.hero[0]);
     s.set_number("game.map.hero.y", map.hero[1]);
@@ -1021,6 +1026,8 @@ pub(crate) enum Request {
     Hold(String),
     /// `travel_to("У входа")` (Жн.9): быстрый переход к открытой станции.
     Station(String),
+    /// `mark_room(room.path)` (Жн.8): флажок игрока на комнате карты, ещё раз — снять.
+    MarkRoom(String),
     /// `game.spend(n)` из скрипта экрана (ЛЭ.3): потратить монеты героя.
     Spend(u32),
     /// Звук экрана (Вз.6): нажатие блока с `.sound(…)` или вход в состояние со звуком.
@@ -1061,7 +1068,7 @@ const OPTION_IDS: &[&str] = &["aim", "camera"];
 /// Свои действия кнопок меню паузы и подсказка, как их писать.
 const PAUSE_ACTIONS: &str = "bind(jump), add_key(jump), next_option(aim), reset_controls(), \
                              save_story(), load_story(), save_slot(1), load_slot(1), main_menu(), \
-                             hold(вещь), travel_to(станция), close(), quit()";
+                             hold(вещь), travel_to(станция), mark_room(комната), close(), quit()";
 
 pub(crate) struct RuiDemo {
     dir: PathBuf,
@@ -2217,6 +2224,14 @@ impl RuiDemo {
                     let id = a.args.first().map(|v| script_text(&to_script(v)));
                     if let Some(id) = id.filter(|t| !t.is_empty()) {
                         self.requests.push(Request::Hold(id));
+                    }
+                    continue;
+                }
+                // Отметка комнаты (Жн.8), экран «Карта».
+                "mark_room" => {
+                    let path = a.args.first().map(|v| script_text(&to_script(v)));
+                    if let Some(path) = path.filter(|t| !t.is_empty()) {
+                        self.requests.push(Request::MarkRoom(path));
                     }
                     continue;
                 }
@@ -4809,6 +4824,8 @@ mod tests {
             mini: [x / 3.0, 0.0, 60.0, 30.0],
             seen,
             here,
+            path: format!("scenes/{x}.rscene"),
+            marked: x < 0.0,
         };
         demo.set_level(LevelData {
             map: MapView {

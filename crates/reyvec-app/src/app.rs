@@ -1652,6 +1652,7 @@ impl App {
                     self.new_scene = Some(path);
                 }
                 crate::rui_demo::Request::Hold(id) => hold(&self.game, &id),
+                crate::rui_demo::Request::MarkRoom(path) => mark_room(&self.game, &path),
                 crate::rui_demo::Request::Station(name) => {
                     let to = self.world_map.as_ref().and_then(|m| {
                         let st = m.stations.iter().find(|s| s.name == name)?;
@@ -4037,6 +4038,8 @@ fn map_view(
                 mini: cell(small),
                 seen: memory.number(&world_map::seen_key(&r.path)) > 0.0,
                 here: Some(i) == here,
+                path: r.path.clone(),
+                marked: memory.number(&world_map::mark_key(&r.path)) > 0.0,
             }
         })
         .collect();
@@ -4150,6 +4153,24 @@ fn found_abilities(game: &crate::GameHost) -> Vec<&'static str> {
 }
 
 /// `hold("klyuch")` (Жн.6): вещь в руку; та же ещё раз или которой нет — рука пуста.
+/// Флажок игрока на комнате карты (Жн.8): ставит или снимает, живёт в памяти игры.
+fn mark_room(game: &crate::GameHost, path: &str) {
+    let Some(logic) = game.logic() else {
+        return;
+    };
+    let key = reyvec_scene::world_map::mark_key(path);
+    let mut memory = reyvec_script::lock_progress(logic.progress());
+    if memory.number(&key) > 0.0 {
+        memory.remove(reyvec_script::Layer::Game, &key);
+    } else {
+        memory.set(
+            reyvec_script::Layer::Game,
+            &key,
+            reyvec_script::Value::Bool(true),
+        );
+    }
+}
+
 fn hold(game: &crate::GameHost, id: &str) {
     let Some(logic) = game.logic() else {
         return;

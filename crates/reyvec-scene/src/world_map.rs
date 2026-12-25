@@ -115,6 +115,11 @@ pub fn seen_key(path: &str) -> String {
     format!("map.seen.{path}")
 }
 
+/// Ключ памяти игры «игрок отметил комнату» (Жн.8): флажок на карте.
+pub fn mark_key(path: &str) -> String {
+    format!("map.mark.{path}")
+}
+
 /// Карта проекта из папки `project` (её `scenes/`, со вложенными). Уровень, который не
 /// читается, пропускается.
 pub fn world_map(project: &Path) -> WorldMap {
