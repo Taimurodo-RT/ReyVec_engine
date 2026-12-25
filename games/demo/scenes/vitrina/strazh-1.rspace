@@ -1,0 +1,42 @@
+// «Страж: герой со скелетом» (витрина, Жн.25). Герой — модель glTF со скелетом
+// (../../modeli/strazh.glb, генератор ../../gen/strazh.py): коробки на костях. Модель
+// записана в `meshes`, а поле героя `model` говорит, какая она и какие анимации файла
+// играют: стоит — Idle, идёт — Walk (шаги в такт земле), в воздухе — Jump, на уступе и
+// лестнице — Climb, удар F — Strike.
+//
+// W A S D — идти, Shift — бегом, пробел — прыжок, F — удар, мышь — оглядеться.
+// Справа уступ: подойди — герой влезет. Слева лестница на площадку.
+(
+    format: "reyvec-space",
+    version: 1,
+    title: "Страж: герой со скелетом",
+    haze: 60.0,
+    hero: Some((at: (0.0, 0.0, 4.0), distance: 4.0, height: 1.4, climb: 1.4, air_jumps: 1,
+        model: (mesh: "страж", idle: "Idle", walk: "Walk", air: "Jump", climb: "Climb", strike: "Strike"))),
+
+    materials: [
+        (name: "трава", color: "#4f7a3a"),
+        (name: "камень", color: "#9a958a"),
+        (name: "тёмный камень", color: "#6d6a63"),
+        (name: "дерево", color: "#6b4a2e"),
+        (name: "листва", color: "#2f6b34"),
+    ],
+
+    lamps: [
+        (at: (6.0, 9.0, 8.0), color: (1.0, 0.94, 0.82), power: 40.0, range: 30.0),
+        (at: (-5.0, 4.0, -2.0), color: (0.75, 0.85, 1.0), power: 12.0, range: 18.0),
+    ],
+
+    objects: [
+        (name: "поляна", material: "трава", shape: Plane(normal: (0.0, 1.0, 0.0), offset: 0.0)),
+        (name: "уступ", material: "камень", at: (3.0, 0.6, 0.0), shape: Box(size: (2.0, 1.2, 2.0))),
+        (name: "площадка", material: "тёмный камень", at: (-3.0, 1.25, -1.0), shape: Box(size: (2.0, 2.5, 2.0))),
+        (name: "лестница", material: "дерево", tags: ["лестница"], at: (-3.0, 1.25, 0.1), shape: Box(size: (0.8, 2.5, 0.2))),
+        (name: "ель", material: "листва", at: (0.0, 1.6, -4.0), shape: Cone(height: 3.2, bottom: 1.1)),
+        (name: "ель 2", material: "листва", at: (5.0, 1.4, -3.5), shape: Cone(height: 2.8, bottom: 1.0)),
+    ],
+
+    meshes: [
+        (name: "страж", mesh: Model(file: "../../modeli/strazh.glb"), at: (0.0, 0.0, 4.0)),
+    ],
+)

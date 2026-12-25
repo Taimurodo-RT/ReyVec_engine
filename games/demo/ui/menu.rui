@@ -147,6 +147,11 @@ screen Showcase {
         }
             .class(menu_button)
         Text("3D: герой со стороны, камера за плечом не уходит в стену").class(corner)
+        Button("Страж: герой со скелетом", icon: "person-walking") {
+            start_scene("scenes/vitrina/strazh-1.rspace")
+        }
+            .class(menu_button)
+        Text("3D: герой — модель glTF с костями, анимации по ходьбе, прыжку и уступу").class(corner)
         Button(tr("settings.back"), icon: "arrow-left") { back() }.class(menu_button)
     }
     .class(window)

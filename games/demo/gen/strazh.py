@@ -1,5 +1,5 @@
 # Генератор модели «Страж» демо (Жн.25): человечек из коробок на скелете (бёдра, спина,
-# голова, руки, ноги) с анимациями Idle, Walk и Wave — пример модели glTF со скелетом.
+# голова, руки, ноги) с анимациями Idle, Walk, Wave, Jump, Climb и Strike — пример модели glTF со скелетом.
 # Запуск из корня репозитория: python games/demo/gen/strazh.py games/demo/modeli/strazh.glb
 import json, math, struct, sys
 
@@ -116,7 +116,7 @@ def clip(name, length, frames, curves):
         channels.append({"sampler": len(samplers) - 1, "target": {"node": j + 1, "path": path}})
     return {"name": name, "samplers": samplers, "channels": channels}
 
-X, Z = (1, 0, 0), (0, 0, 1)
+X, Z, Math_Y = (1, 0, 0), (0, 0, 1), (0, 1, 0)
 TAU = 2 * math.pi
 anims = [
     clip("Idle", 2.0, 16, {
@@ -134,6 +134,25 @@ anims = [
     clip("Wave", 1.2, 16, {
         4: ("rotation", lambda t: quat_axis(Z, -2.6 + 0.35 * math.sin(TAU * t / 1.2))),
         2: ("rotation", lambda t: quat_axis(Z, 0.12 * math.sin(TAU * t / 1.2))),
+    }),
+    # Прыжок: руки вверх, одна нога вперёд, другая назад.
+    clip("Jump", 0.6, 8, {
+        3: ("rotation", lambda t: quat_axis(X, -2.4 - 0.1 * math.sin(TAU * t / 0.6))),
+        4: ("rotation", lambda t: quat_axis(X, -2.4 - 0.1 * math.sin(TAU * t / 0.6))),
+        5: ("rotation", lambda t: quat_axis(X, -0.6)),
+        6: ("rotation", lambda t: quat_axis(X, 0.3)),
+    }),
+    # Лезет: руки над головой по очереди, ноги поджимаются.
+    clip("Climb", 1.0, 16, {
+        3: ("rotation", lambda t: quat_axis(X, -2.8 + 0.4 * math.sin(TAU * t))),
+        4: ("rotation", lambda t: quat_axis(X, -2.8 - 0.4 * math.sin(TAU * t))),
+        5: ("rotation", lambda t: quat_axis(X, -0.5 - 0.4 * math.sin(TAU * t))),
+        6: ("rotation", lambda t: quat_axis(X, -0.5 + 0.4 * math.sin(TAU * t))),
+    }),
+    # Удар: правая рука взлетает вперёд и опускается.
+    clip("Strike", 0.4, 8, {
+        4: ("rotation", lambda t: quat_axis(X, -2.0 * math.sin(math.pi * t / 0.4))),
+        1: ("rotation", lambda t: quat_axis(Math_Y, 0.3 * math.sin(math.pi * t / 0.4))),
     }),
 ]
 
