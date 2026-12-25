@@ -575,6 +575,41 @@ impl Physics3D {
         Some((body, hit.time_of_impact, [n.x, n.y, n.z]))
     }
 
+    /// Все полы под точкой (Жн.26, этажи): луч вниз проходит сквозь тела и отдаёт
+    /// высоты верхних граней (нормаль смотрит вверх), сверху вниз, не больше `limit`.
+    pub fn floors_below(&self, from: [f32; 3], max: f32, limit: usize) -> Vec<f32> {
+        let filter = QueryFilter::default().exclude_sensors();
+        let walkers: Vec<RigidBodyHandle> = self.walkers.iter().flatten().map(|w| w.body).collect();
+        let skip =
+            |_: ColliderHandle, c: &Collider| c.parent().is_none_or(|p| !walkers.contains(&p));
+        let filter = filter.predicate(&skip);
+        let queries = self.broad.as_query_pipeline(
+            self.narrow.query_dispatcher(),
+            &self.bodies,
+            &self.colliders,
+            filter,
+        );
+        let mut out = Vec::new();
+        let mut y = from[1];
+        let bottom = from[1] - max;
+        // Каждый проход — новая грань: вход в тело сверху или выход снизу.
+        for _ in 0..limit * 4 {
+            let ray = Ray::new(Vector::new(from[0], y, from[2]), Vector::NEG_Y);
+            let Some((_, hit)) = queries.cast_ray_and_get_normal(&ray, y - bottom, false) else {
+                break;
+            };
+            let at = y - hit.time_of_impact;
+            if hit.normal.y > 0.7 {
+                out.push(at);
+                if out.len() >= limit {
+                    break;
+                }
+            }
+            y = at - 1e-3;
+        }
+        out
+    }
+
     /// Стоит ли что-то подвижное (тело или человечек) на теле `id` (9.17б: нажимная
     /// плита): ищет в тонком слое над верхом его коробки.
     pub fn anything_on(&self, id: BodyId3) -> bool {

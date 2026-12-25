@@ -2,7 +2,9 @@
 //!
 //! Сетка строится по миру столкновений, когда физика сцены готова: над каждой клеткой
 //! луч сверху вниз находит пол, луч вверх проверяет, что над полом есть место для
-//! роста. Соседние клетки связаны, если перепад высот не больше ступеньки. Клетки
+//! роста. Луч вниз проходит сквозь тела, поэтому в клетке бывает несколько полов —
+//! этажи (мост над дорогой, второй этаж). Соседние полы связаны, если перепад высот не
+//! больше ступеньки: по лестнице из ступенек и пандусу путь идёт с этажа на этаж. Клетки
 //! ближе радиуса тела к обрыву или стене (перепад больше ступеньки) закрыты: путь не
 //! жмётся к ящику, а обходит его. Поиск пути — A* по восьми соседям, потом лишние
 //! точки выбрасываются, пока прямая между точками идёт по открытым клеткам.
@@ -16,14 +18,19 @@ use reyvec_game::physics3d::Physics3D;
 /// Больше стольких клеток по стороне сетка не строится: клетка растёт.
 const MAX_SIDE: usize = 192;
 
-/// Сетка навигации объёма.
+/// Сетка навигации объёма. В клетке может быть несколько полов — этажи: мост над
+/// дорогой, второй этаж над первым. Узел сетки — клетка и один её пол.
 #[derive(Clone, Debug)]
 pub struct NavGrid {
     origin: [f32; 2],
     cell: f32,
     size: [usize; 2],
-    /// Высота пола в клетке; `None` — клетка закрыта.
+    /// Узлы клетки `k` — `nodes[first[k]..first[k + 1]]`, полы сверху вниз.
+    first: Vec<usize>,
+    /// Высота пола узла; `None` — узел закрыт (у стены или обрыва).
     floor: Vec<Option<f32>>,
+    /// Клетка узла.
+    owner: Vec<usize>,
     step: f32,
 }
 
@@ -42,6 +49,9 @@ pub struct NavSettings {
     pub step: f32,
 }
 
+/// Больше стольких этажей в клетке не ищется.
+const MAX_FLOORS: usize = 6;
+
 impl NavGrid {
     pub fn build(world: &Physics3D, s: NavSettings) -> Self {
         let span = [s.hi[0] - s.lo[0], s.hi[1] - s.lo[1]];
@@ -50,59 +60,60 @@ impl NavGrid {
             (span[0] / cell).ceil().max(1.0) as usize,
             (span[1] / cell).ceil().max(1.0) as usize,
         ];
-        let mut floor = vec![None; size[0] * size[1]];
+        let mut first = Vec::with_capacity(size[0] * size[1] + 1);
+        let mut floor = Vec::new();
+        let mut owner = Vec::new();
         for j in 0..size[1] {
             for i in 0..size[0] {
+                first.push(floor.len());
                 let x = s.lo[0] + (i as f32 + 0.5) * cell;
                 let z = s.lo[1] + (j as f32 + 0.5) * cell;
-                let Some((_, d, n)) = world.ray_hit([x, s.top, z], [0.0, -1.0, 0.0], s.top + 20.0)
-                else {
-                    continue;
-                };
-                if n[1] < 0.7 {
-                    continue;
-                }
-                let y = s.top - d;
-                let room = world.ray_hit([x, y + 0.05, z], [0.0, 1.0, 0.0], s.tall);
-                if room.is_none() {
-                    floor[j * size[0] + i] = Some(y);
-                }
-            }
-        }
-        // Закрыть клетки у стен и обрывов: в радиусе тела перепад больше ступеньки.
-        let reach = (s.radius / cell).ceil() as isize;
-        let open = floor.clone();
-        for j in 0..size[1] as isize {
-            for i in 0..size[0] as isize {
-                let Some(h) = open[j as usize * size[0] + i as usize] else {
-                    continue;
-                };
-                'near: for dj in -reach..=reach {
-                    for di in -reach..=reach {
-                        let (a, b) = (i + di, j + dj);
-                        if a < 0 || b < 0 || a >= size[0] as isize || b >= size[1] as isize {
-                            continue;
-                        }
-                        let r = ((di * di + dj * dj) as f32).sqrt() * cell;
-                        if r > s.radius + cell * 0.5 {
-                            continue;
-                        }
-                        let far = open[b as usize * size[0] + a as usize];
-                        if far.is_none_or(|g| (g - h).abs() > s.step) {
-                            floor[j as usize * size[0] + i as usize] = None;
-                            break 'near;
-                        }
+                for y in world.floors_below([x, s.top, z], s.top + 20.0, MAX_FLOORS) {
+                    // Над полом место для роста: до следующего тела выше не меньше `tall`.
+                    let room = world.ray_hit([x, y + 0.05, z], [0.0, 1.0, 0.0], s.tall);
+                    if room.is_none() {
+                        floor.push(Some(y));
+                        owner.push(j * size[0] + i);
                     }
                 }
             }
         }
-        Self {
+        first.push(floor.len());
+        let mut grid = Self {
             origin: s.lo,
             cell,
             size,
+            first,
             floor,
+            owner,
             step: s.step,
+        };
+        // Закрыть узлы у стен и обрывов: в радиусе тела у соседней клетки нет пола в
+        // пределах ступеньки.
+        let reach = (s.radius / cell).ceil() as isize;
+        let open = grid.clone();
+        for n in 0..grid.floor.len() {
+            let Some(h) = open.floor[n] else { continue };
+            let k = open.owner[n];
+            let (i, j) = ((k % size[0]) as isize, (k / size[0]) as isize);
+            'near: for dj in -reach..=reach {
+                for di in -reach..=reach {
+                    let (a, b) = (i + di, j + dj);
+                    if a < 0 || b < 0 || a >= size[0] as isize || b >= size[1] as isize {
+                        continue;
+                    }
+                    let r = ((di * di + dj * dj) as f32).sqrt() * cell;
+                    if r > s.radius + cell * 0.5 {
+                        continue;
+                    }
+                    if open.layer((a as usize, b as usize), h).is_none() {
+                        grid.floor[n] = None;
+                        break 'near;
+                    }
+                }
+            }
         }
+        grid
     }
 
     /// Клетка точки (x, z), если она в сетке.
@@ -113,72 +124,88 @@ impl NavGrid {
             .then_some((i as usize, j as usize))
     }
 
-    fn at(&self, (i, j): (usize, usize)) -> Option<f32> {
-        self.floor[j * self.size[0] + i]
+    fn nodes(&self, (i, j): (usize, usize)) -> std::ops::Range<usize> {
+        let k = j * self.size[0] + i;
+        self.first[k]..self.first[k + 1]
     }
 
-    fn center(&self, (i, j): (usize, usize)) -> Vec3 {
+    /// Открытый узел клетки с полом ближе всего к высоте `h`, не дальше ступеньки.
+    fn layer(&self, c: (usize, usize), h: f32) -> Option<usize> {
+        self.nodes(c)
+            .filter_map(|n| Some((n, (self.floor[n]? - h).abs())))
+            .filter(|(_, d)| *d <= self.step)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(n, _)| n)
+    }
+
+    fn cell_xy(&self, n: usize) -> (usize, usize) {
+        let k = self.owner[n];
+        (k % self.size[0], k / self.size[0])
+    }
+
+    fn center(&self, n: usize) -> Vec3 {
+        let (i, j) = self.cell_xy(n);
         Vec3::new(
             self.origin[0] + (i as f32 + 0.5) * self.cell,
-            self.at((i, j)).unwrap_or(0.0),
+            self.floor[n].unwrap_or(0.0),
             self.origin[1] + (j as f32 + 0.5) * self.cell,
         )
     }
 
-    /// Открыта ли клетка точки.
+    /// Открыт ли пол под точкой (на её этаже: в пределах ступеньки по высоте).
     pub fn open(&self, p: Vec3) -> bool {
-        self.cell_of(p).and_then(|c| self.at(c)).is_some()
+        self.cell_of(p).and_then(|c| self.layer(c, p.y)).is_some()
     }
 
-    /// Ближайшая открытая клетка к точке (в радиусе 2 м).
-    fn nearest(&self, p: Vec3) -> Option<(usize, usize)> {
+    /// Ближайший открытый узел к точке (в радиусе 2 м), с учётом высоты.
+    fn nearest(&self, p: Vec3) -> Option<usize> {
         let (ci, cj) = self.cell_of(p).or_else(|| {
             let i = ((p.x - self.origin[0]) / self.cell).clamp(0.0, self.size[0] as f32 - 1.0);
             let j = ((p.z - self.origin[1]) / self.cell).clamp(0.0, self.size[1] as f32 - 1.0);
             Some((i as usize, j as usize))
         })?;
         let reach = (2.0 / self.cell).ceil() as isize;
-        let mut best: Option<((usize, usize), f32)> = None;
+        let mut best: Option<(usize, f32)> = None;
         for dj in -reach..=reach {
             for di in -reach..=reach {
                 let (a, b) = (ci as isize + di, cj as isize + dj);
                 if a < 0 || b < 0 || a >= self.size[0] as isize || b >= self.size[1] as isize {
                     continue;
                 }
-                let c = (a as usize, b as usize);
-                if let Some(h) = self.at(c) {
-                    let d = (self.center(c) - p).with_y(0.0).length() + (h - p.y).abs();
+                for n in self.nodes((a as usize, b as usize)) {
+                    let Some(h) = self.floor[n] else { continue };
+                    // Высота важнее: стоящий на мосту не «ближе» к дороге под ним.
+                    let d = (self.center(n) - p).with_y(0.0).length() + 2.0 * (h - p.y).abs();
                     if best.is_none_or(|(_, bd)| d < bd) {
-                        best = Some((c, d));
+                        best = Some((n, d));
                     }
                 }
             }
         }
-        best.map(|(c, _)| c)
+        best.map(|(n, _)| n)
     }
 
-    /// Путь от `from` к `to` по открытым клеткам: точки пола от первой после `from` до
-    /// `to` (последняя точка — сама цель, если её клетка открыта). `None` — не дойти.
+    /// Путь от `from` к `to` по открытым узлам: точки пола от первой после `from` до
+    /// `to` (последняя точка — сама цель, если её пол открыт). `None` — не дойти.
     pub fn path(&self, from: Vec3, to: Vec3) -> Option<Vec<Vec3>> {
         let start = self.nearest(from)?;
         let goal = self.nearest(to)?;
-        let w = self.size[0];
-        let idx = |(i, j): (usize, usize)| j * w + i;
         let mut cost = vec![f32::INFINITY; self.floor.len()];
         let mut came = vec![usize::MAX; self.floor.len()];
         let mut open = BinaryHeap::new();
-        cost[idx(start)] = 0.0;
+        cost[start] = 0.0;
+        let gc = self.cell_xy(goal);
         let guess = |c: (usize, usize)| {
-            let (dx, dz) = (c.0 as f32 - goal.0 as f32, c.1 as f32 - goal.1 as f32);
+            let (dx, dz) = (c.0 as f32 - gc.0 as f32, c.1 as f32 - gc.1 as f32);
             (dx * dx + dz * dz).sqrt()
         };
-        open.push(Node(guess(start), idx(start)));
+        open.push(Node(guess(self.cell_xy(start)), start));
         while let Some(Node(_, k)) = open.pop() {
-            let c = (k % w, k / w);
-            if c == goal {
+            if k == goal {
                 break;
             }
-            let h = self.at(c)?;
+            let c = self.cell_xy(k);
+            let h = self.floor[k]?;
             for (di, dj) in [
                 (1, 0),
                 (-1, 0),
@@ -193,15 +220,13 @@ impl NavGrid {
                 if a < 0 || b < 0 || a >= self.size[0] as isize || b >= self.size[1] as isize {
                     continue;
                 }
-                let n = (a as usize, b as usize);
-                let Some(g) = self.at(n) else { continue };
-                if (g - h).abs() > self.step {
-                    continue;
-                }
+                let nc = (a as usize, b as usize);
+                let Some(n) = self.layer(nc, h) else { continue };
                 // По диагонали — только если обе соседние клетки открыты (не срезать угол).
                 if di != 0
                     && dj != 0
-                    && (self.at((n.0, c.1)).is_none() || self.at((c.0, n.1)).is_none())
+                    && (self.layer((nc.0, c.1), h).is_none()
+                        || self.layer((c.0, nc.1), h).is_none())
                 {
                     continue;
                 }
@@ -211,32 +236,32 @@ impl NavGrid {
                     1.0
                 };
                 let next = cost[k] + step;
-                if next < cost[idx(n)] {
-                    cost[idx(n)] = next;
-                    came[idx(n)] = k;
-                    open.push(Node(next + guess(n), idx(n)));
+                if next < cost[n] {
+                    cost[n] = next;
+                    came[n] = k;
+                    open.push(Node(next + guess(nc), n));
                 }
             }
         }
-        if !cost[idx(goal)].is_finite() {
+        if !cost[goal].is_finite() {
             return None;
         }
-        let mut cells = vec![goal];
-        let mut k = idx(goal);
-        while k != idx(start) {
+        let mut nodes = vec![goal];
+        let mut k = goal;
+        while k != start {
             k = came[k];
-            cells.push((k % w, k / w));
+            nodes.push(k);
         }
-        cells.reverse();
-        // Выпрямить: из каждой точки — к самой дальней, видной по открытым клеткам.
+        nodes.reverse();
+        // Выпрямить: из каждой точки — к самой дальней, видной по открытым узлам.
         let mut out = Vec::new();
         let mut a = 0;
-        while a + 1 < cells.len() {
-            let mut b = cells.len() - 1;
-            while b > a + 1 && !self.straight(cells[a], cells[b]) {
+        while a + 1 < nodes.len() {
+            let mut b = nodes.len() - 1;
+            while b > a + 1 && !self.straight(nodes[a], nodes[b]) {
                 b -= 1;
             }
-            out.push(self.center(cells[b]));
+            out.push(self.center(nodes[b]));
             a = b;
         }
         if self.open(to)
@@ -247,22 +272,24 @@ impl NavGrid {
         Some(out)
     }
 
-    /// Прямая между клетками идёт по открытым клеткам без перепадов больше ступеньки.
-    fn straight(&self, a: (usize, usize), b: (usize, usize)) -> bool {
+    /// Прямая между узлами идёт по открытым узлам одного этажа: высота меняется не
+    /// больше ступеньки за полклетки и приходит к высоте `b`.
+    fn straight(&self, a: usize, b: usize) -> bool {
         let (pa, pb) = (self.center(a), self.center(b));
         let n = ((pb - pa).with_y(0.0).length() / (self.cell * 0.5)).ceil() as usize;
         let mut last = pa.y;
         for s in 1..=n.max(1) {
             let p = pa.lerp(pb, s as f32 / n.max(1) as f32);
-            let Some(h) = self.cell_of(p).and_then(|c| self.at(c)) else {
+            let Some(h) = self
+                .cell_of(p)
+                .and_then(|c| self.layer(c, last))
+                .and_then(|k| self.floor[k])
+            else {
                 return false;
             };
-            if (h - last).abs() > self.step {
-                return false;
-            }
             last = h;
         }
-        true
+        (last - pb.y).abs() <= self.step
     }
 }
 
@@ -281,5 +308,96 @@ impl PartialOrd for Node {
 impl Ord for Node {
     fn cmp(&self, other: &Self) -> Ordering {
         other.0.total_cmp(&self.0).then(other.1.cmp(&self.1))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use reyvec_game::physics3d::{Body3D, Shape3D};
+
+    const NO_TURN: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
+
+    /// Земля, над ней настил на высоте 2 м (дорога проходит под ним) и лестница из
+    /// ступенек по 0,2 м с земли на настил.
+    fn two_floors() -> Physics3D {
+        let mut w = Physics3D::new(9.81);
+        let fixed = |w: &mut Physics3D, shape: Shape3D, at: [f32; 3]| {
+            w.add_fixed(&shape, at, NO_TURN).unwrap();
+        };
+        fixed(
+            &mut w,
+            Shape3D::Plane {
+                normal: [0.0, 1.0, 0.0],
+                offset: 0.0,
+            },
+            [0.0; 3],
+        );
+        // Настил: x от -1 до 3, z от -1 до 1, верх на 2 м.
+        fixed(
+            &mut w,
+            Shape3D::Cuboid {
+                half: [2.0, 0.1, 1.0],
+            },
+            [1.0, 1.9, 0.0],
+        );
+        // Лестница вдоль -x к настилу: 10 ступенек по 0,2 м высотой и 0,4 м длиной.
+        for k in 0..10 {
+            let top = 0.2 * (k + 1) as f32;
+            fixed(
+                &mut w,
+                Shape3D::Cuboid {
+                    half: [0.2, top * 0.5, 1.0],
+                },
+                [-1.2 - 0.4 * (9 - k) as f32, top * 0.5, 0.0],
+            );
+        }
+        // Мир запросов обновляется шагом, а шаг — только с подвижным телом.
+        let ball = Body3D::new(Shape3D::Ball { r: 0.2 });
+        w.add_body(&ball, [40.0, 1.0, 40.0], NO_TURN).unwrap();
+        w.step();
+        w
+    }
+
+    fn grid(w: &Physics3D) -> NavGrid {
+        NavGrid::build(
+            w,
+            NavSettings {
+                lo: [-7.0, -4.0],
+                hi: [6.0, 4.0],
+                top: 8.0,
+                cell: 0.2,
+                radius: 0.35,
+                tall: 1.6,
+                step: 0.25,
+            },
+        )
+    }
+
+    /// Жн.26: в клетке под настилом два пола; дорога под ним — по земле, на настил
+    /// путь ведёт по лестнице, а не сквозь него.
+    #[test]
+    fn path_goes_under_the_deck_and_up_the_stairs() {
+        let w = two_floors();
+        let g = grid(&w);
+        assert!(g.open(Vec3::new(1.0, 0.0, 0.0)), "земля под настилом");
+        assert!(g.open(Vec3::new(1.0, 2.0, 0.0)), "сам настил");
+        // Под настилом — с одной стороны на другую по земле.
+        let under = g
+            .path(Vec3::new(1.0, 0.0, -3.0), Vec3::new(1.0, 0.0, 3.0))
+            .unwrap();
+        assert!(under.iter().all(|p| p.y < 0.1), "{under:?}");
+        // С земли на настил: по лестнице, через её нижний конец.
+        let up = g
+            .path(Vec3::new(1.0, 0.0, -3.0), Vec3::new(2.0, 2.0, 0.0))
+            .unwrap();
+        let end = *up.last().unwrap();
+        assert!((end.y - 2.0).abs() < 0.05, "пришёл на настил: {up:?}");
+        assert!(
+            up.iter().any(|p| p.x < -4.0),
+            "шёл в обход к лестнице: {up:?}"
+        );
+        // Каждая точка пути — открытый пол.
+        assert!(up.iter().all(|p| g.open(*p)), "{up:?}");
     }
 }
