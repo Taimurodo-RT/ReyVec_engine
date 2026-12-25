@@ -29,10 +29,16 @@ game.items: список             // вещи игрока (Жн.6): пред
 game.items[].id: текст         // имя строки таблицы (для hold)
 game.items[].name: текст       // название
 game.items[].about: текст      // описание
-game.items[].icon: текст       // значок (путь в проекте)
+game.items[].icon: текст       // картинка «Значок»: полный путь к PNG или пусто
+game.items[].kind: текст       // вид из таблицы: klyuch, oruzhie, nagrada, rashodnik, umenie, osoboe
 game.items[].count: число      // сколько у игрока
 game.items[].held: да/нет      // в руке
 game.hand.shown: да/нет        // в руке есть вещь
+game.abilities.dash: да/нет    // умение найдено (Жн.3): рывок
+game.abilities.double_jump: да/нет // прыжок в воздухе
+game.abilities.wall_jump: да/нет // прыжок от стены
+game.abilities.ledge: да/нет   // цепляться за край
+game.abilities.count: число    // сколько умений найдено
 game.hand.name: текст          // её название
 game.puzzle.shown: да/нет      // уровень-задачка (Жн.11)
 game.puzzle.moves: число       // ходов сделано
@@ -67,6 +73,7 @@ game.map.stations[].y: число
 game.map.stations[].open: да/нет // открыта (у неё отдыхали)
 game.map.stations[].here: да/нет // герой у неё сейчас
 game.map.stations[].go: да/нет // можно перейти к ней сейчас
+game.map.stations[].hub: да/нет // хаб (Жн.9): домик на карте, переход откуда угодно
 game.map.doors: список         // двери между связанными комнатами (Жн.8)
 game.map.doors[].x: число      // середина проёма в окне карты, пиксели от середины
 game.map.doors[].y: число

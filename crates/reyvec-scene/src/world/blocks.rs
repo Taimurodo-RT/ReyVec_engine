@@ -220,17 +220,35 @@ pub(super) fn blocks(
             continue;
         }
         // Толчок: герой на земле, вплотную сбоку, по высоте рядом с ящиком.
-        let pushing = hero.is_some_and(|(h, ground)| {
-            ground
-                && dir != 0.0
-                && h.min[1] < me.max[1] - REACH
+        let beside = |h: &Aabb, side: f64, reach: f64| {
+            h.min[1] < me.max[1] - REACH
                 && h.max[1] > me.min[1] + REACH
-                && if dir > 0.0 {
-                    (h.max[0] - me.min[0]).abs() < REACH
+                && if side > 0.0 {
+                    (h.max[0] - me.min[0]).abs() < reach
                 } else {
-                    (me.max[0] - h.min[0]).abs() < REACH
+                    (me.max[0] - h.min[0]).abs() < reach
                 }
-        });
+        };
+        let pushing =
+            hero.is_some_and(|(h, ground)| ground && dir != 0.0 && beside(&h, dir, REACH));
+        // Тянуть (Жн.7): «взять» зажата, ящик за спиной, герой идёт от него — ящик едет
+        // следом на клетку сразу. Пока ящик ехал, герой мог чуть уйти: до полклетки — ещё
+        // «рядом», и ящик едет дальше.
+        let pulling = !pushing
+            && input.held(Action::Grab)
+            && hero.is_some_and(|(h, ground)| {
+                ground && dir != 0.0 && beside(&h, -dir, (step * 0.5).max(REACH))
+            });
+        if pulling {
+            b.pushed = (0.0, 0.0);
+            let to = shifted(me, [dir * step, 0.0]);
+            if free(to, &taken) {
+                start(b, &mut place, g, [dir * step, 0.0], b.desc.time);
+                moved.0 = true;
+                mark(&mut taken, e, to);
+            }
+            continue;
+        }
         if !pushing {
             b.pushed = (0.0, 0.0);
             continue;

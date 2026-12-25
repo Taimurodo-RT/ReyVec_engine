@@ -36,6 +36,12 @@ style key_icon {
     .color(var(key))
 }
 
+// Значок найденного умения (Жн.3).
+style skill_icon {
+    .text_size(22)
+    .color(var(key))
+}
+
 style counter {
     .text_size(22)
     .weight(bold)

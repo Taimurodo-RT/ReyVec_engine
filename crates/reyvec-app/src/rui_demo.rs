@@ -335,6 +335,8 @@ pub(crate) struct LevelData {
     pub hint: Option<String>,
     /// Вещи игрока (Жн.6, `game.items.*`): предметы таблицы `predmety`, которые у него есть.
     pub items: Vec<Thing>,
+    /// Найденные умения героя (Жн.3, `game.abilities.*`): имена из `ABILITIES`.
+    pub abilities: Vec<&'static str>,
     /// Карта мира (Жн.8).
     pub map: MapView,
     /// Уровень-задачка (Жн.11): ходы, за сколько — три звезды, звёзды сейчас.
@@ -388,6 +390,8 @@ pub(crate) struct MapPin {
     pub at: [f64; 2],
     pub open: bool,
     pub here: bool,
+    /// Хаб (Жн.9): к нему с карты откуда угодно.
+    pub hub: bool,
 }
 
 /// Карта в экраны (Жн.8): `game.map.rooms` (`.name`, `.x`, `.y`, `.w`, `.h`, `.mx`, `.my`,
@@ -421,7 +425,8 @@ fn show_map(s: &mut UiScreen, map: &MapView) {
         s.set_number(&k("y"), st.at[1]);
         s.set_flag(&k("open"), st.open);
         s.set_flag(&k("here"), st.here);
-        s.set_flag(&k("go"), st.open && !st.here && map.at_station);
+        s.set_flag(&k("hub"), st.hub);
+        s.set_flag(&k("go"), st.open && !st.here && (map.at_station || st.hub));
     }
     s.set_flag("game.map.at_station", map.at_station);
     // Двери (Жн.8): `game.map.doors` (`.x`, `.y`, `.w`, `.h`, `.seen`) — проём в общей
@@ -448,7 +453,10 @@ pub(crate) struct Thing {
     pub id: String,
     pub name: String,
     pub about: String,
+    /// Картинка: полный путь к PNG или пусто.
     pub icon: String,
+    /// Вид из таблицы (`klyuch`, `oruzhie`…): значок, если картинки нет.
+    pub kind: String,
     pub count: u32,
     pub held: bool,
 }
@@ -462,12 +470,22 @@ fn show_things(s: &mut UiScreen, items: &[Thing]) {
         s.set_text(&format!("game.items.{i}.name"), &t.name);
         s.set_text(&format!("game.items.{i}.about"), &t.about);
         s.set_text(&format!("game.items.{i}.icon"), &t.icon);
+        s.set_text(&format!("game.items.{i}.kind"), &t.kind);
         s.set_number(&format!("game.items.{i}.count"), f64::from(t.count));
         s.set_flag(&format!("game.items.{i}.held"), t.held);
     }
     let hand = items.iter().find(|t| t.held);
     s.set_flag("game.hand.shown", hand.is_some());
     s.set_text("game.hand.name", hand.map_or("", |t| t.name.as_str()));
+}
+
+/// Умения в экраны (Жн.3): `game.abilities.<имя>` — найдено ли (`dash`, `double_jump`,
+/// `wall_jump`, `ledge`), `game.abilities.count` — сколько найдено.
+fn show_abilities(s: &mut UiScreen, found: &[&str]) {
+    for (name, _) in reyvec_script::progress::ABILITIES {
+        s.set_flag(&format!("game.abilities.{name}"), found.contains(name));
+    }
+    s.set_number("game.abilities.count", found.len() as f64);
 }
 
 /// Итог игры (Дм.8х): монеты [взято, всего] и время пройденных уровней. В сохранение
@@ -2728,6 +2746,7 @@ impl RuiDemo {
             s.set_flag("game.travel", self.curtain);
             show_plates(s, &self.plates);
             show_things(s, &self.level.items);
+            show_abilities(s, &self.level.abilities);
             show_map(s, &self.level.map);
             let p = self.level.puzzle.unwrap_or_default();
             s.set_flag("game.puzzle.shown", self.level.puzzle.is_some());
@@ -2739,6 +2758,7 @@ impl RuiDemo {
         }
         if let Some(s) = self.pause.host.as_mut().map(ScreenHost::ui_mut) {
             show_things(s, &self.level.items);
+            show_abilities(s, &self.level.abilities);
             show_map(s, &self.level.map);
         }
         let story_on = match self.talk.take() {
@@ -4552,6 +4572,7 @@ mod tests {
             boss: None,
             hint: None,
             items: Vec::new(),
+            abilities: Vec::new(),
             map: MapView::default(),
             puzzle: None,
             time: 65.4,
@@ -4749,8 +4770,8 @@ mod tests {
         assert_eq!(s.current(), "Things");
         assert!(s.problem().is_none(), "{:?}", s.problem());
         let buttons = names(&mut demo);
-        assert!(buttons.contains(&"Перо × 1".to_owned()), "{buttons:?}");
-        assert!(buttons.contains(&"Ключ × 2".to_owned()), "{buttons:?}");
+        // Ячейки сетки (Жн.6) нажимаются и называются по вещи.
+        assert_eq!(buttons, ["Перо", "Ключ", "Назад"], "{buttons:?}");
         demo.take_requests();
         demo.pause_key(MenuAction::Down);
         demo.pause_key(MenuAction::Select);
@@ -4804,18 +4825,21 @@ mod tests {
                         at: [0.0, 0.0],
                         open: true,
                         here: true,
+                        hub: false,
                     },
                     MapPin {
                         name: "Б".into(),
                         at: [-200.0, 0.0],
                         open: true,
                         here: false,
+                        hub: false,
                     },
                     MapPin {
                         name: "В".into(),
                         at: [200.0, 0.0],
                         open: false,
                         here: false,
+                        hub: false,
                     },
                 ],
                 at_station: true,

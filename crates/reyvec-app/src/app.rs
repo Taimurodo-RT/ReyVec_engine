@@ -1787,6 +1787,11 @@ impl App {
                     .filter(|_| in_game)
                     .map(|h| self.game_ui.controls().with_keys(h))
             },
+            abilities: if in_game {
+                found_abilities(&self.game)
+            } else {
+                Vec::new()
+            },
             items: if in_game {
                 things(&self.game, &mut self.items, &self.config)
             } else {
@@ -4031,6 +4036,7 @@ fn map_view(
             name: s.name.clone(),
             at: px(s.at, big),
             open: memory.number(&reyvec_scene::station_key(&s.name)) > 0.0,
+            hub: s.hub,
             here: at_station.as_deref() == Some(s.name.as_str()),
         })
         .collect();
@@ -4069,7 +4075,16 @@ fn things(
             .project_dir
             .clone()
             .or_else(|| config.scene_file.as_ref()?.parent().map(Into::into));
-        *items = Some(dir.map_or_else(Vec::new, |d| reyvec_scene::project_items(&d)));
+        // Картинка «Значок» — от папки проекта; экранам нужен полный путь.
+        *items = Some(dir.map_or_else(Vec::new, |d| {
+            let mut list = reyvec_scene::project_items(&d);
+            for i in &mut list {
+                if !i.icon.trim().is_empty() {
+                    i.icon = d.join(i.icon.trim()).to_string_lossy().into_owned();
+                }
+            }
+            list
+        }));
     }
     let memory = reyvec_script::lock_progress(&progress);
     let hand = match memory.game.get(reyvec_scene::reyvec_data_items::HAND) {
@@ -4090,10 +4105,24 @@ fn things(
                 },
                 about: i.about.clone(),
                 icon: i.icon.clone(),
+                kind: i.kind.clone(),
                 count: n as u32,
                 held: hand == i.id,
             })
         })
+        .collect()
+}
+
+/// Найденные умения героя (Жн.3): `ability.<имя>` — да в памяти игры.
+fn found_abilities(game: &crate::GameHost) -> Vec<&'static str> {
+    let Some(logic) = game.logic() else {
+        return Vec::new();
+    };
+    let memory = reyvec_script::lock_progress(logic.progress());
+    reyvec_script::progress::ABILITIES
+        .iter()
+        .map(|(n, _)| *n)
+        .filter(|n| reyvec_scene::abilities::unlocked(&memory, n))
         .collect()
 }
 

@@ -532,6 +532,13 @@ mod tests {
             for (rel, _) in g.extra_files() {
                 assert!(dir.join(rel).is_file(), "{g:?}: {rel}");
             }
+            // Листы героя — в проекте: сцена ссылается на файл, который есть.
+            for n in &file.nodes {
+                if let Some(s) = n.player.as_ref().and_then(|p| p.sprite.as_deref()) {
+                    let at = scene.parent().unwrap().join(s);
+                    assert!(at.is_file(), "{g:?}: нет {}", at.display());
+                }
+            }
         }
         let room = parent.join("Метроидвания/scenes/вторая комната.rscene");
         assert!(room.is_file());

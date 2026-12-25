@@ -5054,6 +5054,17 @@ fn showcase_click_hero_walks_around_the_table_and_opens_the_chest() {
     let c = w.world_mut().get::<crate::Placement>(cat).unwrap().at;
     let d = (c[0] - p[0]).hypot(c[1] - p[1]);
     assert!(d < 0.4, "кот рядом: {c:?} и {p:?}");
+    // Курсор над сундуком: подсказка, что сделает щелчок; мимо — подсказки нет.
+    w.set_input(InputFrame::new(&[], &[]).with_aim([-1.0, -0.38], &[]));
+    t = steps(&mut w, t, 1);
+    let hint = w.snapshot().hint.clone().unwrap_or_default();
+    assert!(
+        hint.starts_with("Щелчок — ") && hint.contains("сундук"),
+        "{hint:?}"
+    );
+    w.set_input(InputFrame::new(&[], &[]).with_aim([0.9, 0.9], &[]));
+    t = steps(&mut w, t, 1);
+    assert_eq!(w.snapshot().hint, None, "курсор не над местом");
     // Щелчок по сундуку: подошёл и открыл (сказал, что внутри).
     t = click(&mut w, t, [-1.0, -0.38]);
     steps(&mut w, t, 400);
@@ -5325,6 +5336,49 @@ fn floor_room_hides_doors_without_neighbours() {
         );
         assert_eq!(world.get::<crate::Hidden>(e).is_some(), !open, "{name}");
     }
+}
+
+/// Жн.7: с зажатой «взять» герой тянет ящик за собой клетками; без неё — уходит один.
+#[test]
+fn hero_pulls_a_block_by_cells_while_grab_is_held() {
+    use reyvec_game::{Action, InputFrame};
+    let text = minimal(
+        r##"nodes: [
+    (name: "пол", solids: [(at: (0.0, -0.9), size: (6.0, 0.2))]),
+    (name: "ящик", at: (-0.25, -0.65), block: (),
+        solids: [(at: (0.0, 0.0), size: (0.3, 0.3))],
+        shapes: [Rect(at: (0.0, 0.0), size: (0.3, 0.3), color: "#a0703c")]),
+    (name: "герой", at: (-0.04, -0.7), player: (size: (0.1, 0.2)),
+        shapes: [Rect(at: (0.0, 0.0), size: (0.1, 0.2), color: "#fff")]),
+]"##,
+    );
+    let mut w = world(&text);
+    let x = |w: &mut SceneWorld| {
+        let e = w.find("ящик").unwrap();
+        w.world_mut().get::<crate::Placement>(e).unwrap().at[0]
+    };
+    let t = steps(&mut w, 0, 20);
+    let x0 = x(&mut w);
+    // «Взять» зажата, идём вправо — от ящика: он едет следом.
+    w.set_input(InputFrame::new(&[Action::Grab, Action::Right], &[]));
+    let t = steps(&mut w, t, 60);
+    w.set_input(InputFrame::new(&[], &[]));
+    let t = steps(&mut w, t, 30);
+    let x1 = x(&mut w);
+    let moved = x1 - x0;
+    assert!(moved > 0.55, "ящик тянется: {x0} → {x1}");
+    assert!(
+        ((moved / 0.3).round() * 0.3 - moved).abs() < 1e-6,
+        "клетками: {moved}"
+    );
+    let hero = w.player_body().unwrap().pos[0];
+    assert!(hero > x1, "герой впереди ящика: {hero} и {x1}");
+    // Без «взять» герой уходит, ящик стоит.
+    w.set_input(InputFrame::new(&[Action::Right], &[]));
+    let t = steps(&mut w, t, 40);
+    w.set_input(InputFrame::new(&[], &[]));
+    steps(&mut w, t, 20);
+    assert_eq!(x(&mut w), x1, "без «взять» ящик не едет");
 }
 
 /// Задачка (Жн.11): толчок ящика — ход; отмена возвращает ящик и счёт.

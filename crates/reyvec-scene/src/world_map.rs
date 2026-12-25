@@ -53,6 +53,8 @@ pub struct MapStation {
     pub point: String,
     /// Место на карте, в клетках.
     pub at: [f64; 2],
+    /// Хаб (Жн.9): переход к нему — с карты откуда угодно.
+    pub hub: bool,
 }
 
 /// Граф мира.
@@ -142,10 +144,10 @@ pub fn world_map(project: &Path) -> WorldMap {
         };
         let room = map.rooms.len();
         let mut needs = Vec::new();
-        let mut stations: Vec<(String, String, [f64; 2])> = Vec::new();
+        let mut stations: Vec<(String, String, [f64; 2], bool)> = Vec::new();
         walk(&scene.nodes, [0.0, 0.0], &mut |n, at| {
             if let Some(st) = &n.station {
-                stations.push((st.name.trim().to_owned(), n.name.clone(), at));
+                stations.push((st.name.trim().to_owned(), n.name.clone(), at, st.hub));
             }
             if let Some(c) = &n.barrier {
                 needs.push(c.clone());
@@ -165,12 +167,13 @@ pub fn world_map(project: &Path) -> WorldMap {
             bounds: [lo, hi],
             needs,
         };
-        for (name, point, at) in stations {
+        for (name, point, at, hub) in stations {
             map.stations.push(MapStation {
                 name,
                 room,
                 point,
                 at: r.point(at),
+                hub,
             });
         }
         map.rooms.push(r);
@@ -315,11 +318,15 @@ mod tests {
             .count();
         assert_eq!((m.links.len(), near), (3, 3), "{:?}", m.links);
         assert_eq!(m.rooms[fork].needs, ["has(\"klyuch_hody\")"]);
-        let st: Vec<(&str, usize)> = m
+        let st: Vec<(&str, usize, bool)> = m
             .stations
             .iter()
-            .map(|s| (s.name.as_str(), s.room))
+            .map(|s| (s.name.as_str(), s.room, s.hub))
             .collect();
-        assert_eq!(st, [("У входа", 0), ("У выхода", 2)]);
+        assert_eq!(
+            st,
+            [("У входа", 0, true), ("У выхода", 2, false)],
+            "вход — хаб"
+        );
     }
 }

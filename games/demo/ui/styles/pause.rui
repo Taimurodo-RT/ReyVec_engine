@@ -60,6 +60,25 @@ style Map {
     Column.menu { .width(720).enter(right, 0.25) }
 }
 
+// Вещи (Жн.6) — окно пошире, ячейки сеткой по три.
+style Things {
+    Column.menu { .width(560).enter(right, 0.25) }
+}
+style thing {
+    .size(156, 132)
+    .padding(10)
+    .background(var(button))
+    .radius(var(radius))
+    .border(var(line), 1)
+    .transition(0.12)
+    .hover   { .background(var(button_hover)).border(var(ember), 2) }
+    .pressed { .background(var(button_down)) }
+    .focus   { .border(var(accent), 2) }
+}
+style thing_icon { .size(40, 40).color(var(ember)) }
+style hub_icon { .text_size(20).color(#60FFB0) }
+style thing_name { .text_size(18).color(var(text)).text_align(center) }
+
 // Кнопка геймпада в подсказке (И.12): кружок с буквой цвета кнопки Xbox.
 style pad { .text_size(16).padding(2, 8).radius(12).color(#FFFFFF) }
 style pad_a { .background(#3E9B4F) }

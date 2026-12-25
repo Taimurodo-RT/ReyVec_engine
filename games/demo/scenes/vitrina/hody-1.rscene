@@ -53,7 +53,7 @@
             at: (-1.0, -0.62),
             depth: -1,
             touch: (0.6, 0.6),
-            station: (name: "У входа"),
+            station: (name: "У входа", hub: true),
             shapes: [
                 Rect(at: (0.0, -0.1), size: (0.36, 0.12), corner: 0.03, color: "#3a5a4a"),
                 Rect(at: (0.0, 0.08), size: (0.06, 0.26), color: "#4c6a5a"),
