@@ -308,6 +308,8 @@ mod tests {
                         .join(format!("reyvec-genre-3d-{}", std::process::id()));
                     let _ = std::fs::remove_dir_all(&dir);
                     g.write(&dir).unwrap();
+                    // Сцена лежит в `scenes/`: на Linux путь «scenes/../modeli» требует папку.
+                    std::fs::create_dir_all(dir.join("scenes")).unwrap();
                     let space =
                         reyvec_space::SpaceScene::parse_in(&text, Some(&dir.join("scenes")))
                             .unwrap_or_else(|e| panic!("{g:?} {name}: {e}"));
