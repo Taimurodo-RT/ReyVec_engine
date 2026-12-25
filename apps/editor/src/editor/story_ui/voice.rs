@@ -215,6 +215,8 @@ mod tests {
     #[test]
     fn voice_table_out_and_back_in_a_project() {
         let project = std::env::temp_dir().join(format!("reyvec-voice-ui-{}", std::process::id()));
+        // Номер процесса Windows бывает прежним: папка прошлого прогона мешала бы счёту.
+        let _ = std::fs::remove_dir_all(&project);
         let dir = project.join("story");
         std::fs::create_dir_all(&dir).unwrap();
         let mut ui = StoryUi::default();
