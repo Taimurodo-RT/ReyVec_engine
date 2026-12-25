@@ -1448,3 +1448,38 @@ fn hero_strike_knocks_back_and_defeats_the_enemy_in_front() {
     );
     assert!(p.npc_feet(2).is_some(), "задний цел");
 }
+
+/// Жн.16 в 3D: враг вплотную бьёт героя раз в секунду; здоровье кончилось — герой снова
+/// в начале с полным здоровьем.
+#[test]
+fn enemy_hurts_the_hero_and_the_hero_starts_again() {
+    let mut s = scene(
+        r#"(name: "слизень", material: "м", at: (0.0, 0.0, 0.8), shape: Sphere(radius: 0.3), npc: (act: Follow, speed: 0.0, keep: 0.6, damage: 1))"#,
+    );
+    s.hero = Some(reyvec_space::Hero3Entry {
+        at: [0.0, 0.0, 0.0],
+        health: 2,
+        ..Default::default()
+    });
+    let mut p = SpacePhysics::build(&s).unwrap();
+    p.start_walk([0.0, EYE_HEIGHT, 0.0]);
+    assert_eq!(p.hero_health(), Some((2, 2)));
+    p.advance(1.0 / 60.0);
+    assert_eq!(p.hero_health(), Some((1, 2)), "первый удар");
+    for _ in 0..30 {
+        p.advance(1.0 / 60.0);
+    }
+    assert_eq!(p.hero_health(), Some((1, 2)), "секунду не бьют");
+    // Слизень рядом: через секунду второй удар, здоровье кончилось — герой в начале.
+    for _ in 0..40 {
+        p.advance(1.0 / 60.0);
+    }
+    let events = p.take_events();
+    assert!(
+        events
+            .iter()
+            .any(|e| e.name == "герой" && e.signal == reyvec_frame::Signal::Broken),
+        "{events:?}"
+    );
+    assert_eq!(p.hero_health(), Some((2, 2)), "снова полное");
+}

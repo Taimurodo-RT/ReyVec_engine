@@ -147,6 +147,8 @@ pub struct Npc3Entry {
     pub points: Vec<[f32; 3]>,
     /// Сколько ударов героя выдерживает (Жн.16 в 3D); 0 — не бьётся.
     pub health: u32,
+    /// Бьёт героя, подойдя вплотную (раз в секунду); 0 — не бьёт.
+    pub damage: u32,
 }
 
 impl Default for Npc3Entry {
@@ -158,6 +160,7 @@ impl Default for Npc3Entry {
             sees: 8.0,
             points: Vec::new(),
             health: 0,
+            damage: 0,
         }
     }
 }
@@ -748,6 +751,9 @@ pub struct Hero3Entry {
     pub far: f32,
     pub climb: f32,
     pub limbs: Vec<Limb3Entry>,
+    /// Здоровье героя (Жн.16 в 3D): сколько ударов врагов выдержит; 0 — неуязвим.
+    /// Кончилось — герой снова в `at`, здоровье полное.
+    pub health: u32,
 }
 
 /// Рука или нога героя 3D (Жн.25): предмет `body` в тех же координатах, что тело
@@ -793,6 +799,7 @@ impl Default for Hero3Entry {
             far: 9.0,
             climb: 1.6,
             limbs: Vec::new(),
+            health: 0,
         }
     }
 }

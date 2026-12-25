@@ -1076,6 +1076,16 @@ impl App {
             // Сигналы кнопок и дверей 3D (9.17б) — в журнал.
             for e in self.game.space_events() {
                 tracing::info!("Логика 3D: «{}» — {:?}", e.name, e.signal);
+                // Герой 3D (Жн.16 в 3D): удар врага и здоровье кончилось — на экран.
+                if e.name == reyvec_scene::space_physics::HERO_NAME {
+                    match e.signal {
+                        reyvec_frame::Signal::Touched => self.game_ui.toast("Герой ранен", true),
+                        reyvec_frame::Signal::Broken => {
+                            self.game_ui.toast("Герой упал — снова в начале", true);
+                        }
+                        _ => {}
+                    }
+                }
             }
             // Звуки из скриптов 3D (С.6в): те же отклики, что у листа, по центру.
             for cue in self.game.space.take_cues() {

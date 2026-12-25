@@ -83,6 +83,11 @@ pub struct SpacePhysics {
     nav_bounds: Option<([f32; 2], [f32; 2], f32)>,
     /// Удар героя (Жн.16 в 3D): сколько секунд ему ещё идти.
     strike: f32,
+    /// Здоровье героя: сейчас, полное (0 — неуязвим), где он встаёт снова, и сколько
+    /// секунд его не бьют после удара.
+    hero_health: (u32, u32),
+    hero_home: [f32; 3],
+    hero_safe: f32,
     /// Кнопки и двери (9.17б).
     parts: Vec<Part>,
     /// Провода: от детали, на сигнал, к детали или скрипту, что сделать, через сколько
@@ -192,6 +197,11 @@ fn water_at(
     let top = sea?.height(at[0], at[2], time, 0.0);
     (at[1] < top).then_some((top, [0.0; 3]))
 }
+
+/// Имя героя в сигналах (удар врага — `Touched`, здоровье кончилось — `Broken`).
+pub const HERO_NAME: &str = "герой";
+/// Сколько секунд героя не бьют после удара.
+const HERO_SAFE: f32 = 1.0;
 
 /// Удар героя 3D: сколько секунд идёт, как далеко достаёт, м.
 pub const STRIKE_TIME: f32 = 0.3;
@@ -377,6 +387,9 @@ impl SpacePhysics {
                 .collect(),
             npcs: Vec::new(),
             strike: 0.0,
+            hero_health: scene.hero.as_ref().map_or((0, 0), |h| (h.health, h.health)),
+            hero_home: scene.hero.as_ref().map_or([0.0; 3], |h| h.at),
+            hero_safe: 0.0,
             nav: None,
             nav_bounds: None,
             parts: Vec::new(),
@@ -1128,6 +1141,8 @@ impl SpacePhysics {
             ));
         }
         self.strike = (self.strike - dt).max(0.0);
+        self.hero_safe = (self.hero_safe - dt).max(0.0);
+        let mut hurt = 0;
         let hero = self
             .walker
             .and_then(|id| self.world.walker_feet(id))
@@ -1145,6 +1160,13 @@ impl SpacePhysics {
                 continue;
             }
             let feet = Vec3::from(feet);
+            // Враг вплотную бьёт героя (Жн.16 в 3D).
+            if n.entry.damage > 0
+                && let Some(h) = hero
+                && (h - feet).with_y(0.0).length() < n.entry.keep.max(0.6) + 0.35
+            {
+                hurt = hurt.max(n.entry.damage);
+            }
             let goal = n.goal(feet, hero);
             n.repath -= dt;
             if n.repath <= 0.0 || n.path.is_empty() != goal.is_none() {
@@ -1180,6 +1202,7 @@ impl SpacePhysics {
             }
             self.world.walk(n.walker, wish.to_array(), false);
         }
+        self.hurt_hero(hurt);
     }
 
     /// Удар героя (Жн.16 в 3D): враги (`npc.health` больше нуля) перед ним ближе
@@ -1230,6 +1253,35 @@ impl SpacePhysics {
             self.set_hidden(n.object, true);
         }
         hit
+    }
+
+    /// Удар врага по герою: здоровье меньше, сигнал «герой» `Touched`; кончилось — герой
+    /// снова в начале с полным здоровьем, сигнал «герой» `Broken`.
+    fn hurt_hero(&mut self, damage: u32) {
+        let (now, full) = self.hero_health;
+        if damage == 0 || full == 0 || self.hero_safe > 0.0 || self.walker.is_none() {
+            return;
+        }
+        self.hero_safe = HERO_SAFE;
+        let left = now.saturating_sub(damage);
+        let signal = if left == 0 {
+            let h = self.hero_home;
+            self.start_walk([h[0], h[1] + EYE_HEIGHT, h[2]]);
+            self.hero_health.0 = full;
+            Signal::Broken
+        } else {
+            self.hero_health.0 = left;
+            Signal::Touched
+        };
+        self.events.push(Event3 {
+            name: HERO_NAME.into(),
+            signal,
+        });
+    }
+
+    /// Здоровье героя 3D: сейчас и полное; `None` — герой неуязвим.
+    pub fn hero_health(&self) -> Option<(u32, u32)> {
+        (self.hero_health.1 > 0).then_some(self.hero_health)
     }
 
     /// Предметы врагов и NPC там, где их человечки, лицом по ходу.
