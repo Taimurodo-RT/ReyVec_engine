@@ -2249,6 +2249,7 @@ impl App {
                     self.level_done = Some(Arc::clone(&wish));
                     self.level_go = false;
                     self.puzzle_solved();
+                    self.level_passed();
                     return;
                 }
                 if !self.level_go {
@@ -2573,6 +2574,24 @@ impl App {
                 reyvec_script::Value::Int(i64::from(view.stars)),
             );
         }
+    }
+
+    /// Уровень пройден (Жн.11): отметка в профиль — экран выбора открывает следующую
+    /// главу или этаж.
+    fn level_passed(&mut self) {
+        let level = self.game.flat.level_name().to_owned();
+        let Some(logic) = self.game.logic() else {
+            return;
+        };
+        if level.is_empty() {
+            return;
+        }
+        let mut m = reyvec_script::lock_progress(logic.progress());
+        m.set(
+            reyvec_script::Layer::Profile,
+            &reyvec_scene::level_done_key(&level),
+            reyvec_script::Value::Bool(true),
+        );
     }
 
     /// Уровень этажа (Жн.10): `floors/x.rfloor[@зерно][#комната]` — разложить этаж
