@@ -5,7 +5,11 @@
 // цвет текстур полигонов — mesh_tint (mesh.slang, 8.14б2).
 
 #include "mesh.slang"
+// Сплошные материалы (0028) — только в варианте raymarch_shade_solid.slang: их код
+// большой, и в общем шейдере он замедлял сборку и кадр всех сцен.
+#ifdef REYVEC_SOLID
 #include "solid_material.slang"
+#endif
 
 // Доля дымки на расстоянии `t`: даль уходит в цвет неба. Дальность — слово 14 заголовка
 // сцены (поле `haze` файла сцены, м), 0 — обычная 63 м (как прежнее exp(−0,00025·t²)).
@@ -188,6 +192,7 @@ SurfaceMaterial surface_material(float3 p, float3 dir, float mat, float3 n, floa
         albedo *= mesh_tint(px, sub, mat);
     float3 normal = n;
     float3 spec = float3(1.0);
+#ifdef REYVEC_SOLID
     if ((pc.scene[m + 3] & MATERIAL_SOLID) != 0)
     {
         // Ширина пикселя в метрах: мельче её узор гаснет, а не рябит.
@@ -196,6 +201,7 @@ SurfaceMaterial surface_material(float3 p, float3 dir, float mat, float3 n, floa
         normal = solid.normal;
         spec = lerp(float3(saturate(1.15 - solid.rough)), solid.albedo * 3.0, solid.metal);
     }
+#endif
     if (grid_on)
     {
         // Сколько метров пола в пикселе: соседний луч пересекается с той же плоскостью.

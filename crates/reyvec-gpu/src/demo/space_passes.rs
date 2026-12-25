@@ -1363,10 +1363,10 @@ impl Demo {
             }
             let (pipeline, dither) = match window {
                 Some(_) => (
-                    self.space3d.space_shade_present,
+                    self.space_shade_for(frame.space_solid, 2),
                     u32::from(self.light2d.dither) * SPACE_FLAG_DITHER,
                 ),
-                None => (self.space3d.space_shade_small, 0),
+                None => (self.space_shade_for(frame.space_solid, 1), 0),
             };
             graph.add_pass("освещение 3D", &uses, move |p| {
                 let push = space_push(

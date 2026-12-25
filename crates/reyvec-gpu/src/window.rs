@@ -1357,6 +1357,9 @@ impl WindowRenderer {
                         world,
                     )
                 });
+                if let Some(data) = data.as_ref() {
+                    demo.ensure_solid_shade(&self.ctx, res, &self.shaders, data);
+                }
                 let demo = &*demo;
                 let ui_data = match (ui, self.ui.as_mut()) {
                     (Some(frame), Some(renderer)) => {

@@ -136,6 +136,13 @@ pub(crate) fn has_textures(words: &[u32]) -> bool {
     (0..count).any(|m| words[at + m * 8 + 3] & reyvec_sdf::shape3d::MATERIAL_TEXTURED != 0)
 }
 
+/// Есть ли в буфере сцены `words` сплошной материал (0028, флаг MATERIAL_SOLID: его
+/// ставят, только если галочка «Материалы Matsynth» включена).
+pub(crate) fn has_solids(words: &[u32]) -> bool {
+    let (at, count) = (words[2] as usize, words[3] as usize);
+    (0..count).any(|m| words[at + m * 8 + 3] & reyvec_sdf::shape3d::MATERIAL_SOLID != 0)
+}
+
 /// Ставит в записи материалов буфера сцены `words` (pack_scene) вместо номера текстуры
 /// сцены (`Material3::texture`, слово 5) номер её картинки в общем списке текстур:
 /// `slots[k]` — у текстуры `k + 1`. Текстура без картинки (не загрузилась) снимает флаг
@@ -1225,6 +1232,24 @@ mod tests {
         let before = words.clone();
         set_texture_slots(&mut words, &[Some(7)]);
         assert_eq!(words, before);
+    }
+
+    /// Сцена со сплошными материалами просит свой конвейер освещения, обычная — нет:
+    /// большой шейдер материалов собирается только для неё (0028).
+    #[test]
+    fn only_scenes_with_solids_ask_for_solid_shade() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d/");
+        let words = |name: &str| {
+            let text = std::fs::read_to_string(format!("{dir}{name}")).unwrap();
+            let scene = reyvec_space::SpaceScene::parse(&text).unwrap();
+            reyvec_sdf::shape3d::pack_scene(&[], &scene.materials, &[])
+        };
+        // Галочку здесь не трогаем: общий переключатель задел бы соседние тесты.
+        assert_eq!(
+            has_solids(&words("materials.rspace")),
+            reyvec_sdf::solid_material::solid_materials()
+        );
+        assert!(!has_solids(&words("lamps.rspace")));
     }
 
     /// Стенд IsoClay кирпичами со списками (С.0ж): тяжёлые модели становятся одной

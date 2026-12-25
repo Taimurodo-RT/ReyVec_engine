@@ -17,6 +17,11 @@ impl Demo {
         names: &[String],
     ) {
         self.vector2d.vector.reload(ctx, res, shaders, names);
+        // Освещение со сплошными материалами (0028) соберётся заново при следующем кадре
+        // с ними.
+        if names.iter().any(|n| n.starts_with("raymarch_shade")) {
+            self.drop_solid_shade(ctx);
+        }
         // Счётчики лучей (7.18д2): собранный набор — заново целиком.
         if let Some(old) = self.space3d.space_counted
             && names.iter().any(|n| n.ends_with("_counted"))
@@ -218,6 +223,7 @@ impl Demo {
     }
 
     pub(super) fn destroy_pipelines(&mut self, ctx: &GpuContext) {
+        self.drop_solid_shade(ctx);
         // SAFETY: вызывается, когда видеокарта не использует конвейеры; null допустим.
         unsafe {
             ctx.device.destroy_pipeline(self.basic.triangle, None);

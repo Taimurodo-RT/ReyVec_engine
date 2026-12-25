@@ -1053,6 +1053,80 @@ impl Demo {
         Ok(())
     }
 
+    /// Конвейер освещения «3D»: `which` 0 — в «сцену», 1 — в картинку «цвет 3D», 2 —
+    /// прямо в окно. Со сплошными материалами (0028), если они в кадре и собраны.
+    pub(super) fn space_shade_for(&self, solid: bool, which: usize) -> vk::Pipeline {
+        match self.space3d.space_shade_solid {
+            Some(set) if solid => set[which],
+            _ => [
+                self.space3d.space_shade,
+                self.space3d.space_shade_small,
+                self.space3d.space_shade_present,
+            ][which],
+        }
+    }
+
+    /// Собирает конвейеры освещения со сплошными материалами (0028), если в кадре
+    /// `frame` такой материал есть, а конвейеров ещё нет. Сборка — короткая пауза при
+    /// первой сцене с ними; не собрались — кадр рисуется без них, ошибка в журнале.
+    pub(crate) fn ensure_solid_shade(
+        &mut self,
+        ctx: &GpuContext,
+        res: &GpuResources,
+        shaders: &ShaderLibrary,
+        frame: &FrameData,
+    ) {
+        if !frame.space_solid
+            || self.space3d.space_shade_solid.is_some()
+            || self.space3d.space_shade_solid_failed
+        {
+            return;
+        }
+        let stencil = Some(self.vector2d.stencil_format);
+        let wanted = [
+            (self.scene_format, self.msaa, stencil),
+            (SPACE_COLOR_FORMAT, Msaa::Off, None),
+            (self.format, Msaa::Off, None),
+        ];
+        let mut made = Vec::with_capacity(3);
+        for (format, msaa, stencil) in wanted {
+            match build(
+                ctx,
+                res,
+                shaders,
+                "raymarch_shade_solid",
+                format,
+                msaa,
+                stencil,
+            ) {
+                Ok(p) => made.push(p),
+                Err(e) => {
+                    tracing::error!("освещение со сплошными материалами не собралось: {e}");
+                    // SAFETY: конвейеры только что созданы и нигде не используются.
+                    for p in made {
+                        unsafe { ctx.device.destroy_pipeline(p, None) };
+                    }
+                    self.space3d.space_shade_solid_failed = true;
+                    return;
+                }
+            }
+        }
+        self.space3d.space_shade_solid = Some([made[0], made[1], made[2]]);
+    }
+
+    /// Убирает конвейеры освещения со сплошными материалами: при следующем кадре с ними
+    /// они соберутся заново (после смены шейдера, MSAA или формата). Вызывать, когда
+    /// видеокарта их не использует.
+    pub(super) fn drop_solid_shade(&mut self, ctx: &GpuContext) {
+        if let Some(set) = self.space3d.space_shade_solid.take() {
+            // SAFETY: условие функции; кадры с этими конвейерами дождались.
+            for p in set {
+                unsafe { ctx.device.destroy_pipeline(p, None) };
+            }
+        }
+        self.space3d.space_shade_solid_failed = false;
+    }
+
     /// Буфер счётчиков лучей кадра `slot` и его копия для процессора: создаются при
     /// первой надобности. `None` — не вышло (кадр тогда не считает).
     pub(super) fn counter_buffers(
