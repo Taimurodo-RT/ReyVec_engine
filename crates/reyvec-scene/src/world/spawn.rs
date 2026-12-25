@@ -436,6 +436,28 @@ impl Spawner<'_> {
                 Dynamic,
             ));
         }
+        // Значок предмета (Жн.2): у предмета без фигур — картинка из столбца `znachok`.
+        if let Some(id) = &n.item
+            && n.shapes.is_empty()
+        {
+            let icon = self
+                .world
+                .resource::<super::live::Items>()
+                .0
+                .get(id)
+                .map(|i| i.icon.clone())
+                .unwrap_or_default();
+            if !icon.is_empty() {
+                let (_, half) = super::props::touch_box(n);
+                let mut images = self.world.resource_mut::<sprites::Images>();
+                match sprites::ItemPicture::load(&mut images, &icon, half[1] * 2.0) {
+                    Ok(p) => {
+                        self.world.entity_mut(me).insert(p);
+                    }
+                    Err(m) => tracing::warn!("{name}: значок «{id}»: {m}"),
+                }
+            }
+        }
         if let Some(height) = n.spring {
             let (center, half) = super::props::touch_box(n);
             self.world.entity_mut(me).insert(super::details::Spring {

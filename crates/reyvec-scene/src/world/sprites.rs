@@ -9,6 +9,11 @@ use reyvec_vector::{Bitmap, ImageId, ImageInstance};
 pub(super) struct Images(pub(super) Arc<Vec<Arc<Bitmap>>>);
 
 impl Images {
+    /// Номер уже взятой картинки с именем `name` (путь файла).
+    pub(super) fn named(&self, name: &str) -> Option<u32> {
+        self.0.iter().position(|b| b.name == name).map(|i| i as u32)
+    }
+
     /// Номер картинки в списке; новая — в конец.
     pub(super) fn index(&mut self, b: &Arc<Bitmap>) -> u32 {
         let at = match self.0.iter().position(|x| x.key == b.key) {
@@ -19,6 +24,51 @@ impl Images {
             }
         };
         at as u32
+    }
+}
+
+/// Предмет без своих фигур рисуется значком из таблицы предметов (Жн.2).
+#[derive(Component, Clone, Copy, Debug)]
+pub(crate) struct ItemPicture {
+    pub(super) image: u32,
+    /// Ширина и высота на сцене, середина — в месте предмета.
+    pub(super) size: [f64; 2],
+    pub(super) smooth: bool,
+}
+
+impl ItemPicture {
+    /// Значок `path` (PNG) высотой `height`: картинка берётся один раз на мир.
+    pub(super) fn load(images: &mut Images, path: &str, height: f64) -> Result<Self, String> {
+        let (image, [w, h]) = match images.named(path) {
+            Some(i) => {
+                let b = &images.0[i as usize];
+                (i, [b.width, b.height])
+            }
+            None => {
+                let bytes =
+                    std::fs::read(path).map_err(|e| format!("не прочитать {path} ({e})"))?;
+                let b = Arc::new(crate::sprite::decode_png(path, &bytes)?);
+                let size = [b.width, b.height];
+                (images.index(&b), size)
+            }
+        };
+        Ok(Self {
+            image,
+            size: [height * f64::from(w) / f64::from(h), height],
+            // Мелкий рисунок — пиксельный, без сглаживания.
+            smooth: w.max(h) > 64,
+        })
+    }
+
+    pub(super) fn item(&self, g: &GlobalPlacement) -> ImageInstance {
+        let [w, h] = self.size;
+        ImageInstance {
+            image: ImageId(self.image),
+            uv: [0.0, 0.0, 1.0, 1.0],
+            transform: g.affine * Affine::new([w, 0.0, 0.0, h, -w * 0.5, -h * 0.5]),
+            tint: flashed(Color::WHITE, g.flash),
+            smooth: self.smooth,
+        }
     }
 }
 

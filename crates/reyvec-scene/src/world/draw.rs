@@ -8,6 +8,8 @@ pub(super) enum Drawn<'a> {
     Picture(&'a SvgPicture),
     /// Герой из листов кадров (Дм.1в) и его порядок.
     Sprite(&'a super::HeroSprite, u32),
+    /// Значок предмета (Жн.2).
+    Icon(&'a super::sprites::ItemPicture),
     /// Нитки мягких тел и сочленений (6.13): поверх всего на своей глубине.
     Free(&'a phys::FreeItem),
 }
@@ -18,6 +20,7 @@ impl Drawn<'_> {
             Self::Shape(s) => s.order,
             Self::Picture(p) => p.order,
             Self::Sprite(_, order) => *order,
+            Self::Icon(_) => u32::MAX - 2,
             Self::Free(_) => u32::MAX,
         }
     }
@@ -57,6 +60,15 @@ type Hints<'w, 's> = Query<
 
 type Pictures<'w, 's> = Query<'w, 's, (&'static SvgPicture, &'static GlobalPlacement)>;
 type Sprites<'w, 's> = Query<'w, 's, (&'static super::HeroSprite, &'static GlobalPlacement)>;
+type Icons<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static super::sprites::ItemPicture,
+        &'static GlobalPlacement,
+    ),
+    Without<Hidden>,
+>;
 /// События, звуки, переход, музыка, картинки и снаряды мира.
 type GameRes<'w> = (
     Res<'w, Events>,
@@ -71,7 +83,7 @@ type GameRes<'w> = (
 #[allow(clippy::too_many_arguments)]
 pub(super) fn collect(
     shapes: Query<(&VectorShape, &GlobalPlacement)>,
-    (pictures, sprites): (Pictures, Sprites),
+    (pictures, sprites, icons): (Pictures, Sprites, Icons),
     (lights, beams): (
         Query<(&LightSource, &GlobalPlacement)>,
         Option<Res<super::beams::BeamLights>>,
@@ -112,6 +124,7 @@ pub(super) fn collect(
                 .iter()
                 .map(|(s, g)| (Drawn::Sprite(s, u32::MAX - 1), g)),
         )
+        .chain(icons.iter().map(|(p, g)| (Drawn::Icon(p), g)))
         .chain(free.iter().map(|f| (Drawn::Free(f), &f.place)))
         .collect();
     drawn.sort_by(|a, b| {
@@ -179,6 +192,7 @@ pub(super) fn collect(
                     items.push(image.into());
                 }
             }
+            Drawn::Icon(p) => items.push(p.item(g).into()),
             Drawn::Free(f) => {
                 shape_count += 1;
                 items.push(Instance::new(f.id, f.affine).with_tint(f.tint).into());

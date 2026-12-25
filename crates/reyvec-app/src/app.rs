@@ -4080,7 +4080,11 @@ fn things(
             let mut list = reyvec_scene::project_items(&d);
             for i in &mut list {
                 if !i.icon.trim().is_empty() {
-                    i.icon = d.join(i.icon.trim()).to_string_lossy().into_owned();
+                    // Папка проекта бывает относительной (`games/demo`): экран считает
+                    // относительный путь от своей папки `ui/` — нужен полный.
+                    let at = d.join(i.icon.trim());
+                    let at = std::path::absolute(&at).unwrap_or(at);
+                    i.icon = at.to_string_lossy().into_owned();
                 }
             }
             list
