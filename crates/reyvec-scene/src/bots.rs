@@ -286,11 +286,17 @@ pub fn many(file: &SceneFile, scene: &str, n: u64, seconds: f64) -> Result<Vec<R
     let mut all: Vec<Result<Run, String>> = std::thread::scope(|s| {
         let jobs: Vec<_> = (0..threads)
             .map(|t| {
+                // Забеги молчат: тысяча «Выход: на уровень…» в журнале ничего не скажет.
                 s.spawn(move || {
-                    (1..=n)
-                        .filter(|seed| seed % threads == t)
-                        .map(|seed| run(file, scene, seed, seconds).map(|(r, _)| r))
-                        .collect::<Vec<_>>()
+                    tracing::subscriber::with_default(
+                        tracing::subscriber::NoSubscriber::default(),
+                        || {
+                            (1..=n)
+                                .filter(|seed| seed % threads == t)
+                                .map(|seed| run(file, scene, seed, seconds).map(|(r, _)| r))
+                                .collect::<Vec<_>>()
+                        },
+                    )
                 })
             })
             .collect();
