@@ -2661,7 +2661,7 @@ mod tests {
             open: &open,
         };
         let mut rect = Rect::NOTHING;
-        let mut frame = |events: Vec<egui::Event>, rect: &mut Rect| {
+        let frame = |events: Vec<egui::Event>, rect: &mut Rect| {
             let raw = egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(600.0, 400.0))),
                 events,
