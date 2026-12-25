@@ -67,6 +67,10 @@ pub struct SpacePhysics {
     heading: f32,
     /// Руки и ноги героя (Жн.25): предмет и как он качается.
     hero_limbs: Vec<(usize, reyvec_space::Limb3Entry)>,
+    /// Герой-модель со скелетом (Жн.25): модель и её анимации.
+    hero_model: Option<HeroModel>,
+    /// Сколько секунд мир шагает: часы анимаций героя-модели.
+    clock: f32,
     /// Фаза шага героя, радианы; скорость прошлого шага, м/с; где были ноги.
     stride: f32,
     stride_speed: f32,
@@ -363,6 +367,62 @@ impl Npc {
     }
 }
 
+/// Герой-модель (Жн.25): номер модели сцены и анимации (номер в скелете и длина, с):
+/// стоит, идёт, в воздухе, лезет, бьёт.
+#[derive(Clone, Copy, Debug)]
+struct HeroModel {
+    mesh: usize,
+    idle: Option<(usize, f32)>,
+    walk: Option<(usize, f32)>,
+    air: Option<(usize, f32)>,
+    climb: Option<(usize, f32)>,
+    strike: Option<(usize, f32)>,
+}
+
+impl HeroModel {
+    fn of(scene: &SpaceScene) -> Option<Self> {
+        let m = &scene.hero.as_ref()?.model;
+        let mesh = scene.mesh_index(&m.mesh)?;
+        let clip = |name: &str| scene.mesh_clip(mesh, name);
+        let idle = clip(&m.idle);
+        let or_idle = |name: &str| clip(name).or(idle);
+        Some(Self {
+            mesh,
+            idle,
+            walk: or_idle(&m.walk),
+            air: or_idle(&m.air),
+            climb: or_idle(&m.climb),
+            strike: clip(&m.strike),
+        })
+    }
+
+    /// Анимация и её момент для движения `m` в момент `clock` мира: шаги идут с
+    /// землёй (полный круг анимации ходьбы — полный шаг), удар — один раз за удар.
+    fn clip(&self, m: &HeroMotion, clock: f32) -> (Option<usize>, f32) {
+        let at = |c: Option<(usize, f32)>, t: f32| (c.map(|c| c.0), t);
+        if m.strike > 0.0
+            && let Some((k, len)) = self.strike
+        {
+            return (Some(k), (1.0 - m.strike) * len);
+        }
+        if m.climbing {
+            return at(self.climb, clock);
+        }
+        if !m.grounded {
+            return at(self.air, clock);
+        }
+        if m.speed > 0.3
+            && let Some((k, len)) = self.walk
+        {
+            return (
+                Some(k),
+                (m.stride / std::f32::consts::TAU).rem_euclid(1.0) * len,
+            );
+        }
+        at(self.idle, clock)
+    }
+}
+
 /// Длина полного шага героя (левая и правая нога), м (Жн.25).
 const STRIDE: f32 = 1.3;
 
@@ -467,6 +527,8 @@ impl SpacePhysics {
                     Some((i, l.clone()))
                 })
                 .collect(),
+            hero_model: HeroModel::of(scene),
+            clock: 0.0,
             stride: 0.0,
             stride_speed: 0.0,
             last_feet: None,
@@ -1081,6 +1143,10 @@ impl SpacePhysics {
 
     /// Прошло `dt` секунд кадра: набежавшие шаги физики.
     pub fn advance(&mut self, dt: f32) -> u32 {
+        self.clock += dt;
+        // Удар идёт и в сцене без врагов (раньше часы удара шли в шаге врагов: без них
+        // герой бил один раз за игру).
+        self.strike = (self.strike - dt).max(0.0);
         self.npcs_step(dt);
         self.arenas_step();
         self.age_spawned(dt);
@@ -1301,7 +1367,6 @@ impl SpacePhysics {
             }
             self.nav = Some(nav);
         }
-        self.strike = (self.strike - dt).max(0.0);
         self.hero_safe = (self.hero_safe - dt).max(0.0);
         let mut hurt = 0;
         let hero = self
@@ -1548,22 +1613,10 @@ impl SpacePhysics {
     /// Тело героя (Жн.23) там, где ноги человечка, лицом туда, куда он шёл; руки и
     /// ноги (Жн.25) качаются на ходу и встают в позу в прыжке и на уступе.
     fn hero_place(&self) -> Vec<ObjectPlace> {
-        let Some(id) = self.walker else {
+        let Some(motion) = self.hero_motion() else {
             return Vec::new();
         };
-        let Some((feet, grounded)) = self.world.walker_feet(id) else {
-            return Vec::new();
-        };
-        let climbing = self.world.walker_climbing(id);
-        let pose = hero_pose(HeroMotion {
-            feet: Vec3::from(feet),
-            heading: self.heading,
-            stride: self.stride,
-            speed: self.stride_speed,
-            grounded,
-            climbing,
-            strike: self.strike / STRIKE_TIME,
-        });
+        let pose = hero_pose(motion);
         let mut out = Vec::new();
         if let Some(object) = self.hero_body {
             out.push(ObjectPlace {
@@ -1583,6 +1636,38 @@ impl SpacePhysics {
             });
         }
         out
+    }
+
+    /// Как движется герой сейчас (Жн.25), если он ходит.
+    fn hero_motion(&self) -> Option<HeroMotion> {
+        let id = self.walker?;
+        let (feet, grounded) = self.world.walker_feet(id)?;
+        Some(HeroMotion {
+            feet: Vec3::from(feet),
+            heading: self.heading,
+            stride: self.stride,
+            speed: self.stride_speed,
+            grounded,
+            climbing: self.world.walker_climbing(id),
+            strike: self.strike / STRIKE_TIME,
+        })
+    }
+
+    /// Модели, которые ведёт мир (Жн.25): герой-модель стоит у ног человечка лицом по
+    /// ходу и играет анимацию того, что он делает. Не ходит — модели нет в списке, она
+    /// стоит, где записана.
+    pub fn mesh_places(&self) -> Vec<reyvec_space::MeshPlace> {
+        let (Some(model), Some(m)) = (self.hero_model, self.hero_motion()) else {
+            return Vec::new();
+        };
+        let (clip, time) = model.clip(&m, self.clock);
+        vec![reyvec_space::MeshPlace {
+            mesh: model.mesh,
+            at: m.feet.to_array(),
+            turn: turn_of(Quat::from_rotation_y(m.heading)),
+            clip,
+            time,
+        }]
     }
 
     /// Взрыв в `at`: тела ближе `radius` метров разлетаются. Возвращает, сколько задело.

@@ -60,6 +60,8 @@ struct Snapshot {
     stats: SpacePhysicsStats,
     /// Карта верха текущей воды (10.20) для лучей.
     flow: Option<Arc<reyvec_terrain::TerrainRays>>,
+    /// Модели, которые ведёт мир (Жн.25).
+    meshes: Vec<reyvec_space::MeshPlace>,
 }
 
 struct Shared {
@@ -155,6 +157,41 @@ impl SpaceLogic {
             .iter()
             .zip(&cur.places)
             .map(|(a, b)| lerp_place(a, b, t))
+            .collect()
+    }
+
+    /// Модели, которые ведёт мир (Жн.25), на время `time`: место и поворот между двумя
+    /// снимками, анимация — по последнему (её момент сдвинут на прошедшее время).
+    pub fn mesh_places(&self, time: f64) -> Vec<reyvec_space::MeshPlace> {
+        let snaps = lock(&self.shared.snaps);
+        let (prev, cur) = (&snaps.0, &snaps.1);
+        let t = blend(prev.time, cur.time, time);
+        cur.meshes
+            .iter()
+            .map(|b| {
+                let Some(a) = prev
+                    .meshes
+                    .iter()
+                    .find(|a| a.mesh == b.mesh)
+                    .filter(|_| t < 1.0)
+                else {
+                    return *b;
+                };
+                let at = Vec3::from(a.at).lerp(Vec3::from(b.at), t).to_array();
+                let q = quat(a.turn).slerp(quat(b.turn), t);
+                let (z, y, x) = q.to_euler(EulerRot::ZYX);
+                let time = if a.clip == b.clip && b.time >= a.time {
+                    a.time + (b.time - a.time) * t
+                } else {
+                    b.time
+                };
+                reyvec_space::MeshPlace {
+                    at,
+                    turn: [x.to_degrees(), y.to_degrees(), z.to_degrees()],
+                    time,
+                    ..*b
+                }
+            })
             .collect()
     }
 
@@ -389,6 +426,7 @@ fn snapshot(p: &SpacePhysics, time: f64) -> Snapshot {
         eye: p.walker_eye().map(|(eye, _)| eye),
         stats: p.stats(),
         flow: p.flow_surface(),
+        meshes: p.mesh_places(),
     }
 }
 
