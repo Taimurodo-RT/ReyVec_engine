@@ -20,11 +20,31 @@ const BOOM_MIN: f32 = 0.4;
 /// `want` метров; `free` — сколько метров назад свободно (луч к стене): камера встаёт
 /// перед стеной, а не за ней.
 pub fn shoulder_eye(head: [f32; 3], forward: [f32; 3], want: f32, free: Option<f32>) -> [f32; 3] {
+    eye_behind(head, forward, boom_length(want, free))
+}
+
+/// Сколько метров от головы до камеры: `want`, но перед стеной и не в голове.
+pub fn boom_length(want: f32, free: Option<f32>) -> f32 {
+    free.map_or(want, |free| (free - BOOM_PAD).min(want))
+        .max(BOOM_MIN.min(want))
+}
+
+fn eye_behind(head: [f32; 3], forward: [f32; 3], d: f32) -> [f32; 3] {
     let f = glam::Vec3::from(forward).normalize_or(glam::Vec3::NEG_Z);
-    let d = free
-        .map_or(want, |free| (free - BOOM_PAD).min(want))
-        .max(BOOM_MIN.min(want));
     (glam::Vec3::from(head) - f * d).to_array()
+}
+
+/// Как быстро камера отъезжает обратно, когда стена ушла, 1/с: за ~0.3 с почти вся
+/// дорога.
+const BOOM_EASE: f32 = 10.0;
+
+/// Плавная камера (Жн.23): к стене — сразу (иначе она за стеной), от стены и после
+/// колеса — плавно, за доли секунды, а не скачком. `prev` — длина прошлого кадра.
+pub fn ease_boom(prev: Option<f32>, target: f32, dt: f32) -> f32 {
+    match prev {
+        Some(p) if p < target => p + (target - p) * (1.0 - (-BOOM_EASE * dt.max(0.0)).exp()),
+        _ => target,
+    }
 }
 
 /// Игра сцены «3D»: поток физики и логики, если в сцене есть тела (или человечек
@@ -41,6 +61,8 @@ pub struct Game3d {
     hero: Option<reyvec_space::Hero3Entry>,
     /// Название последней принятой сцены для игрока.
     title: Option<String>,
+    /// Длина «палки» камеры за плечом прошлого кадра (Жн.23, [`ease_boom`]).
+    boom_len: Option<f32>,
 }
 
 impl Game3d {
@@ -106,6 +128,7 @@ impl Game3d {
         self.logic = physics.map(SpaceLogic::start);
         self.hero = space.hero.clone();
         self.title = space.title.clone();
+        self.boom_len = None;
         self.error = None;
         true
     }
@@ -182,7 +205,8 @@ impl Game3d {
     }
 
     /// Человечек встаёт в точке `eye` (глаза).
-    pub fn start_walk(&self, eye: [f32; 3]) {
+    pub fn start_walk(&mut self, eye: [f32; 3]) {
+        self.boom_len = None;
         if let Some(l) = &self.logic {
             l.start_walk(eye);
         }
@@ -216,6 +240,21 @@ impl Game3d {
     /// насколько голова выше глаз человечка.
     pub fn boom(&self, dir: [f32; 3], max: f32, lift: f32) -> Option<f32> {
         self.logic.as_ref()?.boom(dir, max, lift)
+    }
+
+    /// Камера за плечом на этот кадр (Жн.23): как [`shoulder_eye`], но отъезжает от
+    /// стены плавно ([`ease_boom`]).
+    pub fn shoulder(
+        &mut self,
+        head: [f32; 3],
+        forward: [f32; 3],
+        want: f32,
+        free: Option<f32>,
+        dt: f32,
+    ) -> [f32; 3] {
+        let d = ease_boom(self.boom_len, boom_length(want, free), dt);
+        self.boom_len = Some(d);
+        eye_behind(head, forward, d)
     }
 
     /// Где глаза человечка на время `time`; `None` — не ходим.
@@ -365,6 +404,26 @@ mod tests {
             shoulder_eye([0.0; 3], [0.0, 0.0, 1.0], 4.0, None),
             [0.0, 0.0, -4.0]
         );
+    }
+
+    /// Жн.23: к стене камера прыгает сразу, от стены отъезжает за доли секунды.
+    #[test]
+    fn shoulder_camera_backs_off_smoothly_but_never_through_walls() {
+        let dt = 1.0 / 60.0;
+        assert_eq!(ease_boom(None, 4.0, dt), 4.0, "первый кадр — сразу");
+        assert_eq!(ease_boom(Some(4.0), 1.2, dt), 1.2, "к стене — сразу");
+        let mut d = 1.2;
+        let mut frames = 0;
+        while d < 3.9 {
+            d = ease_boom(Some(d), 4.0, dt);
+            frames += 1;
+        }
+        assert!((10..40).contains(&frames), "отъезд за {frames} кадров");
+        let mut game = Game3d::new();
+        let a = game.shoulder([0.0; 3], [0.0, 0.0, 1.0], 4.0, Some(1.5), dt);
+        let b = game.shoulder([0.0; 3], [0.0, 0.0, 1.0], 4.0, None, dt);
+        assert!((a[2] + 1.25).abs() < 1e-5, "{a:?}");
+        assert!(b[2] < a[2] && b[2] > -2.0, "отъехала немного: {b:?}");
     }
 
     const BOX: &str = r#"(name: "ящик", material: "м", at: (0.0, 2.0, 0.0), shape: Box(size: (0.5, 0.5, 0.5)), body: (density: 200.0))"#;

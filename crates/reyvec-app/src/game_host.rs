@@ -273,12 +273,11 @@ impl GameHost {
             let head = [eye[0], eye[1] + lift, eye[2]];
             let forward = camera.forward();
             let free = self.space.boom((-forward).to_array(), want, lift);
-            camera.eye = glam::Vec3::from(reyvec_scene::shoulder_eye(
-                head,
-                forward.to_array(),
-                want,
-                free,
-            ));
+            camera.eye =
+                glam::Vec3::from(
+                    self.space
+                        .shoulder(head, forward.to_array(), want, free, dt),
+                );
         }
         true
     }
