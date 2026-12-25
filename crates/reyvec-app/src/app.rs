@@ -4069,7 +4069,16 @@ fn things(
             .project_dir
             .clone()
             .or_else(|| config.scene_file.as_ref()?.parent().map(Into::into));
-        *items = Some(dir.map_or_else(Vec::new, |d| reyvec_scene::project_items(&d)));
+        // Картинка «Значок» — от папки проекта; экранам нужен полный путь.
+        *items = Some(dir.map_or_else(Vec::new, |d| {
+            let mut list = reyvec_scene::project_items(&d);
+            for i in &mut list {
+                if !i.icon.trim().is_empty() {
+                    i.icon = d.join(i.icon.trim()).to_string_lossy().into_owned();
+                }
+            }
+            list
+        }));
     }
     let memory = reyvec_script::lock_progress(&progress);
     let hand = match memory.game.get(reyvec_scene::reyvec_data_items::HAND) {
@@ -4090,6 +4099,7 @@ fn things(
                 },
                 about: i.about.clone(),
                 icon: i.icon.clone(),
+                kind: i.kind.clone(),
                 count: n as u32,
                 held: hand == i.id,
             })

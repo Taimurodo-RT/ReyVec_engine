@@ -29,7 +29,8 @@ game.items: список             // вещи игрока (Жн.6): пред
 game.items[].id: текст         // имя строки таблицы (для hold)
 game.items[].name: текст       // название
 game.items[].about: текст      // описание
-game.items[].icon: текст       // значок (путь в проекте)
+game.items[].icon: текст       // картинка «Значок»: полный путь к PNG или пусто
+game.items[].kind: текст       // вид из таблицы: klyuch, oruzhie, nagrada, rashodnik, umenie, osoboe
 game.items[].count: число      // сколько у игрока
 game.items[].held: да/нет      // в руке
 game.hand.shown: да/нет        // в руке есть вещь

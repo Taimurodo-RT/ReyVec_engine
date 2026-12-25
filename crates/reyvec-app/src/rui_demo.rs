@@ -448,7 +448,10 @@ pub(crate) struct Thing {
     pub id: String,
     pub name: String,
     pub about: String,
+    /// Картинка: полный путь к PNG или пусто.
     pub icon: String,
+    /// Вид из таблицы (`klyuch`, `oruzhie`…): значок, если картинки нет.
+    pub kind: String,
     pub count: u32,
     pub held: bool,
 }
@@ -462,6 +465,7 @@ fn show_things(s: &mut UiScreen, items: &[Thing]) {
         s.set_text(&format!("game.items.{i}.name"), &t.name);
         s.set_text(&format!("game.items.{i}.about"), &t.about);
         s.set_text(&format!("game.items.{i}.icon"), &t.icon);
+        s.set_text(&format!("game.items.{i}.kind"), &t.kind);
         s.set_number(&format!("game.items.{i}.count"), f64::from(t.count));
         s.set_flag(&format!("game.items.{i}.held"), t.held);
     }
@@ -4749,8 +4753,8 @@ mod tests {
         assert_eq!(s.current(), "Things");
         assert!(s.problem().is_none(), "{:?}", s.problem());
         let buttons = names(&mut demo);
-        assert!(buttons.contains(&"Перо × 1".to_owned()), "{buttons:?}");
-        assert!(buttons.contains(&"Ключ × 2".to_owned()), "{buttons:?}");
+        // Ячейки сетки (Жн.6) нажимаются и называются по вещи.
+        assert_eq!(buttons, ["Перо", "Ключ", "Назад"], "{buttons:?}");
         demo.take_requests();
         demo.pause_key(MenuAction::Down);
         demo.pause_key(MenuAction::Select);
