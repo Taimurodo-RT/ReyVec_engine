@@ -541,6 +541,17 @@ impl EditorUi {
                 }
             }
         }
+        // Сплайны (Ур.12): кривая и точки.
+        for s in shape_edit::splines(shape.text) {
+            let line: Vec<Pos2> = super::spline::curve(&s, 0.5)
+                .into_iter()
+                .map(|p| pane.to_screen(rect, plane.uv(p)))
+                .collect();
+            painter.add(egui::Shape::line(line, Stroke::new(1.5, ACCENT)));
+            for p in &s.points {
+                painter.circle_filled(pane.to_screen(rect, plane.uv(Vec3::from(*p))), 2.5, ACCENT);
+            }
+        }
         // Предметы — коробки; выбранные — цветом выбора.
         let chosen = |i: usize| {
             self.world.shape_selected.first() == Some(&i) && self.world.shape_selected.len() == 1

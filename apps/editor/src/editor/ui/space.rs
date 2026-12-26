@@ -155,7 +155,7 @@ impl EditorUi {
 
     /// Куда в сцене попадает точка экрана: поверхность предмета, иначе пол, иначе три
     /// метра перед камерой.
-    fn scene_point(&self, ui: &Ui, shape: &ShapeInfo, pos: Pos2) -> Vec3 {
+    pub(super) fn scene_point(&self, ui: &Ui, shape: &ShapeInfo, pos: Pos2) -> Vec3 {
         let (o, d) = self.scene_ray(ui, shape, pos);
         let far = shape.camera.far;
         shapes::hit(shape.text, shape.hidden, o, d, far)
