@@ -98,6 +98,8 @@ pub(crate) struct World {
     pub(in crate::editor::ui) terrain: super::terrain::TerrainUi,
     /// Растительность кистью в уровне 3D (Ур.11).
     pub(in crate::editor::ui) foliage: super::foliage::FoliageUi,
+    /// Четыре вида уровня 3D (Ур.9).
+    pub(in crate::editor::ui) ortho: super::ortho::OrthoUi,
     /// Заметки на карте уровня (тред «режим бога»).
     pub(in crate::editor::ui) notes: notes::NotesUi,
 }
@@ -144,6 +146,7 @@ impl World {
             clay: clay::ClayUi::default(),
             terrain: super::terrain::TerrainUi::default(),
             foliage: super::foliage::FoliageUi::default(),
+            ortho: super::ortho::OrthoUi::default(),
             notes: notes::NotesUi::default(),
         }
     }
