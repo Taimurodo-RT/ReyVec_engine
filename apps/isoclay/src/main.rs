@@ -1,16 +1,20 @@
 //! IsoClay — редактор SDF-моделей для ReyVec (этап С.1, `docs/roadmap/isoclay.md`,
 //! решение `docs/decisions/0027-isoclay.md`). Модель — стопка правок на подставке:
-//! слои слева, правка выбранного справа, камера мышью.
+//! слои слева, правка выбранного справа, камера мышью. Треугольные модели (`.glb`,
+//! `.gltf`) открываются для просмотра (С.9а).
 
 mod app;
 mod colors;
 mod fields;
 mod grab;
 mod handles;
+mod mesh;
+mod mesh_ui;
 mod model;
 mod stand;
 mod ui;
 mod view;
+mod wire;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -18,12 +22,14 @@ use std::process::ExitCode;
 const HELP: &str = "\
 IsoClay — редактор моделей ReyVec
 
-isoclay [файл.rshape] [параметры]
+isoclay [файл.rshape | файл.glb | файл.gltf] [параметры]
 
   --gpu <номер или имя>   какую видеокарту взять
   --no-vsync              без вертикальной синхронизации
   --validation            слои валидации Vulkan (нужен Vulkan SDK)
   --seconds <с>           закрыть через столько секунд (проверки)
+  --wire                  сразу показать сетку треугольной модели
+  --play <имя>            сразу играть анимацию треугольной модели
   --snapshot <файл.png>   снимок окна и выход (проверки)
   --snapshot-after <с>    когда делать снимок (по умолчанию 4)
   --version               версия
@@ -32,7 +38,8 @@ isoclay [файл.rshape] [параметры]
 Мышь в окне просмотра: левая кнопка — вращать, правая или средняя — сдвигать,
 колесо — ближе и дальше. Ctrl+S — сохранить, Ctrl+Z / Ctrl+Y — отменить и повторить,
 F — вписать модель, стрелки — соседний слой (с Alt — переставить), H — спрятать слой, Delete — удалить слой; G, R, S — вести
-слой мышью (сдвиг, поворот, размер), щелчок — готово, Esc — отмена.";
+слой мышью (сдвиг, поворот, размер), щелчок — готово, Esc — отмена.
+Треугольная модель: W — сетка линиями, пробел — пауза анимации.";
 
 #[derive(Debug, Default, PartialEq)]
 struct Args {
@@ -41,6 +48,8 @@ struct Args {
     no_vsync: bool,
     validation: bool,
     seconds: Option<f64>,
+    wire: bool,
+    play: Option<String>,
     snapshot: Option<PathBuf>,
     snapshot_after: Option<f64>,
     version: bool,
@@ -59,6 +68,8 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
         match a.as_str() {
             "--gpu" => out.gpu = Some(it.next().ok_or("после --gpu нужен номер или имя")?),
             "--no-vsync" => out.no_vsync = true,
+            "--wire" => out.wire = true,
+            "--play" => out.play = Some(it.next().ok_or("после --play нужно имя анимации")?),
             "--validation" => out.validation = true,
             "--seconds" => out.seconds = Some(number("--seconds", it.next())?),
             "--snapshot" => {
@@ -133,6 +144,8 @@ fn main() -> ExitCode {
         vsync: !args.no_vsync,
         roots: model_roots(model.as_deref()),
         model,
+        wire: args.wire,
+        play: args.play,
         max_seconds: args.seconds,
         snapshot: args.snapshot.map(|p| std::path::absolute(&p).unwrap_or(p)),
         snapshot_after: args.snapshot_after.unwrap_or(4.0),

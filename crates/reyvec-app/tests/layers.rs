@@ -162,6 +162,8 @@ const LAYERS: &[(&str, u8, &[&str])] = &[
         &[
             "reyvec-app",
             "reyvec-audio",
+            // Настройки импорта треугольных моделей (С.9а).
+            "reyvec-files",
             "reyvec-gpu",
             "reyvec-sdf",
             "reyvec-shape-doc",
