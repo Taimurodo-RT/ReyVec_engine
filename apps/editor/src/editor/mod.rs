@@ -1122,6 +1122,26 @@ impl Editor {
                 self.clay_end();
                 None
             }
+            // Ур.10: мазок земли сразу на экране и в земле, по которой водит кисть.
+            Action::TerrainDab(edit) => {
+                if let Some(map) = self.shape.as_mut().and_then(|s| s.terrain.as_mut()) {
+                    map.apply(&edit);
+                    map.take_dirty();
+                }
+                if let Some(r) = self.engine.as_mut() {
+                    r.space_edit_terrain(&edit);
+                }
+                None
+            }
+            Action::TerrainStroke { text, label } => {
+                // Растительность (Ур.11) показывает мазок по ходу (`ShapeText` без
+                // `commit`): шаг истории — от текста до мазка.
+                let before = self.shape_drag.take().unwrap_or(current);
+                self.shape_steps
+                    .push(label, clay_edit::ShapeStep::Text(before));
+                self.shape_pending = None;
+                Some(text)
+            }
             _ => None,
         };
         if let Some(text) = next {
@@ -1321,7 +1341,9 @@ impl Editor {
                 | Action::ToClay { .. }
                 | Action::ClayGrow { .. }
                 | Action::ClayDab(_)
-                | Action::ClayEnd => return self.shape_action(action),
+                | Action::ClayEnd
+                | Action::TerrainDab(_)
+                | Action::TerrainStroke { .. } => return self.shape_action(action),
                 // Ctrl+S: уровень 3D сохраняется, как сцена 2D (модель пишется сразу).
                 Action::Save => {
                     if !self.shapes_side {
@@ -1359,7 +1381,9 @@ impl Editor {
             | Action::ToClay { .. }
             | Action::ClayGrow { .. }
             | Action::ClayDab(_)
-            | Action::ClayEnd => {}
+            | Action::ClayEnd
+            | Action::TerrainDab(_)
+            | Action::TerrainStroke { .. } => {}
             Action::Play | Action::Simulate => {
                 if let Some(level) = self.shape.as_ref() {
                     // Уровень 3D (Р.14): героя в 3D у движка пока нет — идут анимации,
@@ -2312,6 +2336,7 @@ impl Editor {
                 scene: s.scene,
                 root: &s.root,
                 live: s.live.as_deref(),
+                terrain: s.terrain.as_ref(),
             }),
             shapes_side: self.shapes_side,
             controls: Some(&self.controls),

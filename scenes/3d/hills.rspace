@@ -25,6 +25,9 @@
 //     layers: [(material: "имя", above: от высоты, below: до высоты,
 //               slope: (от, до) градусов наклона)] — первый подходящий,
 //     paint: [(at: (x, z), radius: м, material: "имя")] — пятна кистью,
+//     sculpt: [(brush: Raise | Lower | Smooth | Flatten, radius: м, strength: сила,
+//               height: высота для Flatten, points: [(x, z), …])] — лепка кистью
+//               в редакторе уровней (Ур.10), после эрозии,
 //     cuts: [Ball(at: (x, y, z), radius: м)
 //            | Tube(from: (x, y, z), to: (x, y, z), radius: м)
 //            | Box(at: (x, y, z), half: (половины размеров), round: скругление)]
@@ -34,6 +37,18 @@
 //     flow: (material: "имя", cell: клетка воды в м (1), springs: [(at: (x, z), rate: м³/с)],
 //            fill: [(from: (x, z), to: (x, z), level: уровень)]) — текущая вода,
 //   )
+//
+// Растительность (Ур.11, кисть «деревья» в редакторе уровней), рядом с terrain:
+//   foliage: [(name: "ель", material: "имя", shape: форма одной копии или Use(model: …),
+//              items: [(x, y, z, поворот вокруг Y в градусах, размер), …])]
+//   — каждая копия встаёт предметом «ель 1», «ель 2»… после предметов файла.
+//
+// Сплайны (Ур.12, кнопка «кривая» в редакторе уровней): кривая через точки, вдоль неё —
+//   splines: [(name: "забор", material: "имя", ground: true, closed: false,
+//              points: [(x, y, z), …],
+//              along: [Row(shape: столб, step: 2.0, lift: 0.6),           // копии через 2 м
+//                      Strip(width: 0.08, height: 0.12, step: 1.0, lift: 1.0)])] // полоса
+//   — ground: всё вдоль стоит на земле; along: [] — просто путь (для врагов и камер).
 (
     format: "reyvec-space",
     version: 1,

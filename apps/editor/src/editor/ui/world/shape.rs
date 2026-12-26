@@ -705,6 +705,21 @@ impl EditorUi {
         let scene = shape_edit::is_scene(&root);
         // Предмет сцены 3D (М.8): у него имя, место и материал по имени.
         let object = scene && path.len() == 1;
+        // Земля кистью (Ур.10): в инспекторе — её карточка, как панель Landscape.
+        if scene && self.terraining(shape) {
+            self.terrain_card(ui, shape);
+            return;
+        }
+        // Растительность кистью (Ур.11): её карточка, как панель Foliage.
+        if scene && self.foliaging(shape) {
+            self.foliage_card(ui, shape);
+            return;
+        }
+        // Сплайны (Ур.12): их карточка.
+        if scene && self.splining(shape) {
+            self.spline_card(ui, shape);
+            return;
+        }
         if scene && path.is_empty() {
             self.scene_inspector(ui, shape, &root);
             return;
@@ -1393,6 +1408,15 @@ impl EditorUi {
         let full = ui.max_rect();
         let bar = Rect::from_min_size(full.min, vec2(full.width(), TOOLBAR_HEIGHT));
         let rect = Rect::from_min_max(pos2(full.left(), bar.bottom()), full.max);
+        // Четыре вида (Ур.9): движок рисует камеру в левой верхней четверти, остальные три —
+        // плоские чертежи редактора.
+        let quad = self
+            .four_views(shape, shape.scene && self.play_now != PlayState::Edit)
+            .then(|| super::super::ortho::quarters(rect));
+        let rect = quad.map_or(rect, |q| q[0]);
+        if let Some(q) = quad {
+            self.ortho_views(ui, shape, [q[1], q[2], q[3]]);
+        }
         self.viewport = Some(rect);
         ui.painter().rect_filled(bar, 0, PANEL);
         ui.painter()
@@ -1401,6 +1425,7 @@ impl EditorUi {
         let selected = &self.world.shape_selected;
         let snap = &mut self.world.snap;
         let view = &mut self.world.view;
+        let four = &mut self.world.ortho;
         let cam = |c| Action::ShapeCamera(c);
         ui.scope_builder(
             egui::UiBuilder::new()
@@ -1518,6 +1543,20 @@ impl EditorUi {
                             actions.push(cam(ShapeCam::Free(free)));
                         }
                     }
+                    if shape.scene {
+                        ui.separator();
+                        if ui
+                            .selectable_label(four.on, RichText::new("4 вида").size(FONT_CHIP))
+                            .on_hover_text(
+                                "Четыре вида, как у Unreal: камера, сверху, спереди и сбоку. \
+                                 В плоских видах щелчок выбирает предмет, левая по выбранному — \
+                                 двигать, правая — сдвинуть вид, колесо — ближе",
+                            )
+                            .clicked()
+                        {
+                            four.on = !four.on;
+                        }
+                    }
                 });
             },
         );
@@ -1531,12 +1570,25 @@ impl EditorUi {
         let sculpting = self.clay_file(shape).is_some();
         // Игра в уровне 3D (Р.14): только полёт камеры — ни ручек, ни ламп, ни выбора.
         let playing = shape.scene && self.play_now != PlayState::Edit;
+        // Земля кистями (Ур.10): левая кнопка у кисти, в столбике — кисти.
+        let terraining = !playing && self.terraining(shape);
+        // Растительность кистью (Ур.11).
+        let foliaging = !playing && !terraining && self.foliaging(shape);
+        // Сплайны (Ур.12).
+        let splining = !playing && !terraining && !foliaging && self.splining(shape);
+        let has_ground = shape.scene && shape.terrain.is_some();
         // Режимы ручек детали — столбик значков у левого края окна.
         // Под ручками ещё «оси» и, в уровне, «на поверхность» (Ур.4).
         let extra = if sculpting {
             0.0
+        } else if terraining {
+            3.0 * 28.0 + GAP_S
+        } else if foliaging || splining {
+            GAP_S
         } else {
-            GAP_S + if shape.scene { 2.0 } else { 1.0 } * 28.0
+            GAP_S
+                + if shape.scene { 3.0 } else { 1.0 } * 28.0
+                + if has_ground { 2.0 * 28.0 } else { 0.0 }
         };
         let tools = Rect::from_min_size(
             rect.left_top() + vec2(12.0, 72.0),
@@ -1562,6 +1614,40 @@ impl EditorUi {
                             {
                                 self.world.clay.brush = b;
                             }
+                        }
+                        return;
+                    }
+                    // Кисти земли (Ур.10) вместо ручек; «гора» внизу — назад к ручкам.
+                    if terraining {
+                        self.terrain_tools(ui);
+                        ui.add_space(GAP_S);
+                        if icon_toggle(ui, "mountain", true)
+                            .on_hover_text("Земля кистью включена. Щелчок — назад к ручкам")
+                            .clicked()
+                        {
+                            self.world.terrain.on = false;
+                        }
+                        return;
+                    }
+                    if splining {
+                        if icon_toggle(ui, "route", true)
+                            .on_hover_text("Сплайны включены. Щелчок — назад к ручкам")
+                            .clicked()
+                        {
+                            self.world.spline.on = false;
+                        }
+                        return;
+                    }
+                    if foliaging {
+                        self.foliage_tools(ui);
+                        ui.add_space(GAP_S);
+                        if icon_toggle(ui, "trees", true)
+                            .on_hover_text(
+                                "Растительность кистью включена. Щелчок — назад к ручкам",
+                            )
+                            .clicked()
+                        {
+                            self.world.foliage.on = false;
                         }
                         return;
                     }
@@ -1598,6 +1684,42 @@ impl EditorUi {
                     {
                         self.world.snap.surface = !self.world.snap.surface;
                     }
+                    if has_ground
+                        && icon_toggle(ui, "mountain", false)
+                            .on_hover_text(
+                                "Земля кистью (как Landscape у Unreal): поднять, опустить, \
+                                 сгладить, выровнять, раскрасить",
+                            )
+                            .clicked()
+                    {
+                        self.world.terrain.on = true;
+                        self.world.foliage.on = false;
+                        self.world.spline.on = false;
+                    }
+                    if has_ground
+                        && icon_toggle(ui, "trees", false)
+                            .on_hover_text(
+                                "Растительность кистью (как Foliage у Unreal): деревья, кусты, \
+                                 камни копиями по земле",
+                            )
+                            .clicked()
+                    {
+                        self.world.foliage.on = true;
+                        self.world.terrain.on = false;
+                        self.world.spline.on = false;
+                    }
+                    if shape.scene
+                        && icon_toggle(ui, "route", false)
+                            .on_hover_text(
+                                "Сплайны (как у Unreal): забор, дорога, стена или путь вдоль \
+                                 кривой по точкам",
+                            )
+                            .clicked()
+                    {
+                        self.world.spline.on = true;
+                        self.world.terrain.on = false;
+                        self.world.foliage.on = false;
+                    }
                 },
             );
         }
@@ -1605,7 +1727,13 @@ impl EditorUi {
         // сдвинуть.
         // Ручки модели не как в файле (М.6, «Посмотреть»): на подставке не то, что в
         // тексте, поэтому стрелки деталей спрятаны.
-        let gizmo = if shape.preview.is_empty() && !sculpting && !playing {
+        let gizmo = if shape.preview.is_empty()
+            && !sculpting
+            && !terraining
+            && !foliaging
+            && !splining
+            && !playing
+        {
             self.shape_gizmo(ui, shape)
         } else {
             None
@@ -1621,7 +1749,10 @@ impl EditorUi {
             && self.world.gizmo_drag.is_none()
             && self.lamp_pointer(ui, &response, shape, &dots);
         let clay_busy = !lamp_busy && !playing && self.clay_pointer(ui, &response, shape);
-        if !lamp_busy && !clay_busy && !playing {
+        let ground_busy = !lamp_busy && !playing && self.terrain_pointer(ui, &response, shape);
+        let plant_busy = !lamp_busy && !playing && self.foliage_pointer(ui, &response, shape);
+        let spline_busy = !lamp_busy && !playing && self.spline_pointer(ui, &response, shape);
+        if !lamp_busy && !clay_busy && !ground_busy && !plant_busy && !spline_busy && !playing {
             self.shape_pointer(ui, &response, shape, gizmo.as_ref());
         }
         if shape.scene && !playing {
@@ -1649,7 +1780,8 @@ impl EditorUi {
         if response.hovered() || response.dragged() {
             let steps = ui.input(wheel_steps);
             // Колесо с Alt у кисти глины — её размер.
-            let brush_size = sculpting && ui.input(|i| i.modifiers.alt);
+            let brush_size =
+                (sculpting || terraining || foliaging) && ui.input(|i| i.modifiers.alt);
             // Колесо с зажатой правой кнопкой в полёте — скорость полёта (Ур.5, как в Unreal).
             let speed = shape.free && ui.input(|i| i.pointer.secondary_down());
             if steps != 0.0 && speed {
@@ -1690,7 +1822,29 @@ impl EditorUi {
         }
         let painter = ui.painter_at(rect);
         // Подсказка по клавишам — значок «?»: при наведении сразу всплывает список.
-        let tools: &[(&str, &str)] = if sculpting {
+        let tools: &[(&str, &str)] = if splining {
+            &[
+                ("Щелчок по земле", "точка в конец сплайна"),
+                ("Тянуть точку", "сдвинуть её"),
+                ("Ctrl + щелчок по точке", "убрать её"),
+                ("Значок «путь»", "назад к ручкам"),
+            ]
+        } else if foliaging {
+            &[
+                ("Левая по земле", "сажать копии вида"),
+                ("Ctrl", "убрать копии в круге"),
+                ("Alt + колесо", "радиус кисти"),
+                ("Значок «деревья»", "назад к ручкам"),
+            ]
+        } else if terraining {
+            &[
+                ("Левая по земле", "кисть"),
+                ("Ctrl", "наоборот: поднять ↔ опустить"),
+                ("Shift", "сгладить"),
+                ("Alt + колесо", "радиус кисти"),
+                ("Значок «гора»", "назад к ручкам"),
+            ]
+        } else if sculpting {
             &[
                 ("Левая на глине", "лепить кистью"),
                 ("Ctrl", "наоборот: нарастить ↔ вдавить"),
@@ -1752,7 +1906,20 @@ impl EditorUi {
                 .show(ui.ctx(), |ui| {
                     Frame::popup(ui.style()).show(ui, |ui| {
                         for (title, rows) in [
-                            (if sculpting { "Лепка" } else { "Мышь" }, tools),
+                            (
+                                if sculpting {
+                                    "Лепка"
+                                } else if terraining {
+                                    "Земля"
+                                } else if foliaging {
+                                    "Растительность"
+                                } else if splining {
+                                    "Сплайны"
+                                } else {
+                                    "Мышь"
+                                },
+                                tools,
+                            ),
                             ("Камера", camera),
                             ("Ещё", common),
                         ] {

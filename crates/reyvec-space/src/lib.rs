@@ -20,7 +20,7 @@ pub mod space_file;
 pub mod view3d;
 
 /// Правка земли сцены (10.17), для [`SpaceScene::edit_terrain`].
-pub use reyvec_terrain::{Brush, TerrainEdit};
+pub use reyvec_terrain::{Brush, HeightMap, TerrainEdit};
 pub use space_file::{
     Belt3Entry, BodyEntry, Button3Entry, Door3Entry, Hand, Hero3Entry, HeroModel3, Hinge3Entry,
     Limb3Entry, MeshPlace, ModelTop, Motor3Entry, Npc3Act, Npc3Entry, ObjectEntry, ObjectPlace,

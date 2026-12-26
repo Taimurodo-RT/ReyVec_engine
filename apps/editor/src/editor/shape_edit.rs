@@ -873,6 +873,317 @@ pub(crate) fn part_shape(kind: &str, size: f64) -> String {
     }
 }
 
+/// Скобка `(` земли сцены 3D (`terrain: (…)`, можно и `Some((…))`), Ур.10.
+fn terrain_open(s: &[u8]) -> Option<usize> {
+    let mut t = field_start(s, root_open(s)?, "terrain")?;
+    if s[t..].starts_with(b"Some") {
+        t = skip_ws(s, t + 4);
+        if s.get(t) != Some(&b'(') {
+            return None;
+        }
+        t = skip_ws(s, t + 1);
+    }
+    (s.get(t) == Some(&b'(')).then_some(t)
+}
+
+/// Скобка поля `name` земли (`water: (…)`).
+fn terrain_part(s: &[u8], name: &str) -> Option<usize> {
+    let mut v = field_start(s, terrain_open(s)?, name)?;
+    if s[v..].starts_with(b"Some") {
+        v = skip_ws(s, v + 4);
+        if s.get(v) != Some(&b'(') {
+            return None;
+        }
+        v = skip_ws(s, v + 1);
+    }
+    (s.get(v) == Some(&b'(')).then_some(v)
+}
+
+/// Материалы слоёв земли по порядку (для кисти «раскрасить»).
+pub(crate) fn terrain_layers(text: &str) -> Vec<String> {
+    let s = text.as_bytes();
+    let Some(list) = terrain_open(s).and_then(|t| field_start(s, t, "layers")) else {
+        return Vec::new();
+    };
+    if s.get(list) != Some(&b'[') {
+        return Vec::new();
+    }
+    items(s, list)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|it| {
+            let v = field_start(s, it, "material")?;
+            ron::from_str::<String>(&text[v..value_end(s, v)?]).ok()
+        })
+        .collect()
+}
+
+/// Уровень воды земли (`terrain.water.level`), если вода есть.
+pub(crate) fn terrain_water(text: &str) -> Option<f64> {
+    let open = terrain_part(text.as_bytes(), "water")?;
+    field_text(text, open, "level").and_then(|v| ron::from_str::<f64>(v).ok())
+}
+
+/// Новый уровень воды земли.
+pub(crate) fn set_terrain_water(text: &str, level: f64) -> Result<String, EditError> {
+    let open = terrain_part(text.as_bytes(), "water")
+        .ok_or_else(|| EditError("у земли нет воды".into()))?;
+    set_field_at(text, open, "level", &num(level))
+}
+
+/// Добавляет элементы в список `list` земли (`sculpt`, `paint`); списка нет — заводит.
+pub(crate) fn terrain_add(text: &str, list: &str, new: &[String]) -> Result<String, EditError> {
+    let mut out = text.to_owned();
+    for item in new {
+        let s = out.as_bytes();
+        let t = terrain_open(s).ok_or_else(|| EditError("у сцены нет земли".into()))?;
+        out = match field_start(s, t, list) {
+            Some(l) if s.get(l) == Some(&b'[') => insert_item_at(&out, l, usize::MAX, item)?,
+            _ => set_field_at(&out, t, list, &format!("[{item}]"))?,
+        };
+    }
+    Ok(out)
+}
+
+/// Скобки сплайнов сцены (Ур.12) по порядку.
+fn splines_open(s: &[u8]) -> Vec<usize> {
+    root_open(s)
+        .and_then(|r| field_start(s, r, "splines"))
+        .filter(|&l| s.get(l) == Some(&b'['))
+        .and_then(|l| items(s, l))
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|&it| s.get(it) == Some(&b'('))
+        .collect()
+}
+
+/// Сплайн сцены, как его видит редактор.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SplineInfo {
+    pub name: String,
+    pub points: Vec<[f32; 3]>,
+    pub closed: bool,
+    pub ground: bool,
+}
+
+/// Сплайны сцены по порядку.
+pub(crate) fn splines(text: &str) -> Vec<SplineInfo> {
+    let flag =
+        |open: usize, name: &str| field_text(text, open, name).is_some_and(|v| v.trim() == "true");
+    splines_open(text.as_bytes())
+        .into_iter()
+        .map(|k| SplineInfo {
+            name: read_string(text, Some(k), "name").unwrap_or_else(|| "?".into()),
+            points: field_text(text, k, "points")
+                .and_then(|v| ron::from_str::<Vec<[f32; 3]>>(v).ok())
+                .unwrap_or_default(),
+            closed: flag(k, "closed"),
+            ground: flag(k, "ground"),
+        })
+        .collect()
+}
+
+/// Новый сплайн (текст записи `(name: …, …)`); списка нет — заводит его.
+pub(crate) fn spline_add(text: &str, entry: &str) -> Result<String, EditError> {
+    let s = text.as_bytes();
+    let root = root_open(s).ok_or_else(|| EditError("файл не со скобки".into()))?;
+    match field_start(s, root, "splines").filter(|&l| s.get(l) == Some(&b'[')) {
+        Some(l) => insert_item_at(text, l, usize::MAX, entry),
+        None => set_field_at(text, root, "splines", &format!("[\n    {entry},\n]")),
+    }
+}
+
+/// Поле `field` сплайна `k` (точки, `closed`, `ground`…).
+pub(crate) fn spline_set(
+    text: &str,
+    k: usize,
+    field: &str,
+    value: &str,
+) -> Result<String, EditError> {
+    let open = *splines_open(text.as_bytes())
+        .get(k)
+        .ok_or_else(|| EditError("нет такого сплайна".into()))?;
+    set_field_at(text, open, field, value)
+}
+
+/// Точки сплайна текстом: до сантиметра.
+pub(crate) fn spline_points_text(points: &[[f32; 3]]) -> String {
+    let r = |v: f32| num((f64::from(v) * 100.0).round() / 100.0);
+    let list: Vec<String> = points
+        .iter()
+        .map(|p| format!("({}, {}, {})", r(p[0]), r(p[1]), r(p[2])))
+        .collect();
+    format!("[{}]", list.join(", "))
+}
+
+/// Убирает сплайн `k` из списка.
+pub(crate) fn spline_remove(text: &str, k: usize) -> Result<String, EditError> {
+    let s = text.as_bytes();
+    let open = *splines_open(s)
+        .get(k)
+        .ok_or_else(|| EditError("нет такого сплайна".into()))?;
+    let end = value_end(s, open).ok_or_else(|| EditError("сплайн не закрыт".into()))?;
+    Ok(remove_span(text, open, end))
+}
+
+/// Список `foliage` сцены (Ур.11): скобка `[`.
+fn foliage_list(s: &[u8]) -> Option<usize> {
+    let l = field_start(s, root_open(s)?, "foliage")?;
+    (s.get(l) == Some(&b'[')).then_some(l)
+}
+
+/// Скобки видов растительности по порядку.
+fn foliage_kinds_open(s: &[u8]) -> Vec<usize> {
+    foliage_list(s)
+        .and_then(|l| items(s, l))
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|&it| s.get(it) == Some(&b'('))
+        .collect()
+}
+
+/// Виды растительности: имя и сколько копий.
+pub(crate) fn foliage_kinds(text: &str) -> Vec<(String, usize)> {
+    let s = text.as_bytes();
+    foliage_kinds_open(s)
+        .into_iter()
+        .map(|k| {
+            let name = read_string(text, Some(k), "name").unwrap_or_else(|| "?".into());
+            let n = field_start(s, k, "items")
+                .filter(|&l| s.get(l) == Some(&b'['))
+                .and_then(|l| items(s, l))
+                .map_or(0, |v| v.len());
+            (name, n)
+        })
+        .collect()
+}
+
+/// Места копий вида `kind`: `(x, y, z, поворот, размер)`.
+pub(crate) fn foliage_items(text: &str, kind: usize) -> Vec<[f32; 5]> {
+    let s = text.as_bytes();
+    let Some(&k) = foliage_kinds_open(s).get(kind) else {
+        return Vec::new();
+    };
+    field_text(text, k, "items")
+        .and_then(|v| ron::from_str::<Vec<[f32; 5]>>(v).ok())
+        .unwrap_or_default()
+}
+
+/// Новый вид растительности (текст `(name: …, material: …, shape: …)`); списка нет —
+/// заводит его.
+pub(crate) fn foliage_add_kind(text: &str, kind: &str) -> Result<String, EditError> {
+    let s = text.as_bytes();
+    match foliage_list(s) {
+        Some(l) => insert_item_at(text, l, usize::MAX, kind),
+        None => {
+            let root = root_open(s).ok_or_else(|| EditError("файл не со скобки".into()))?;
+            set_field_at(text, root, "foliage", &format!("[\n    {kind},\n]"))
+        }
+    }
+}
+
+/// Место копии для файла: сантиметры, градусы и размер до сотых.
+fn foliage_place(p: &[f32; 5]) -> String {
+    let r = |v: f32| num((f64::from(v) * 100.0).round() / 100.0);
+    format!(
+        "({}, {}, {}, {}, {})",
+        r(p[0]),
+        r(p[1]),
+        r(p[2]),
+        r(p[3]),
+        r(p[4])
+    )
+}
+
+/// Добавляет копии виду `kind`.
+pub(crate) fn foliage_add_items(
+    text: &str,
+    kind: usize,
+    new: &[[f32; 5]],
+) -> Result<String, EditError> {
+    if new.is_empty() {
+        return Ok(text.to_owned());
+    }
+    let s = text.as_bytes();
+    let k = *foliage_kinds_open(s)
+        .get(kind)
+        .ok_or_else(|| EditError("нет такого вида растительности".into()))?;
+    let joined: Vec<String> = new.iter().map(foliage_place).collect();
+    match field_start(s, k, "items").filter(|&l| s.get(l) == Some(&b'[')) {
+        Some(l) => {
+            let close = items(s, l)
+                .and_then(|v| v.last().and_then(|&last| value_end(s, last)))
+                .map(|end| (end, true))
+                .unwrap_or((l + 1, false));
+            // Копии дописываются в ту же строку списка: их сотни, по строке на каждую — шум.
+            let (at, had) = close;
+            let sep = if had { ", " } else { "" };
+            Ok(format!(
+                "{}{sep}{}{}",
+                &text[..at],
+                joined.join(", "),
+                &text[at..]
+            ))
+        }
+        None => set_field_at(text, k, "items", &format!("[{}]", joined.join(", "))),
+    }
+}
+
+/// Убирает копии вида `kind` (или всех видов) в круге радиуса `r` около (x, z).
+/// Ответ — новый текст и сколько убрано.
+pub(crate) fn foliage_remove_near(
+    text: &str,
+    kind: Option<usize>,
+    x: f32,
+    z: f32,
+    r: f32,
+) -> (String, usize) {
+    let mut out = text.to_owned();
+    let mut gone = 0;
+    let count = foliage_kinds_open(text.as_bytes()).len();
+    for k in (0..count).rev().filter(|&k| kind.is_none_or(|w| w == k)) {
+        let places = foliage_items(&out, k);
+        let keep: Vec<[f32; 5]> = places
+            .iter()
+            .copied()
+            .filter(|p| (p[0] - x).powi(2) + (p[2] - z).powi(2) > r * r)
+            .collect();
+        if keep.len() == places.len() {
+            continue;
+        }
+        gone += places.len() - keep.len();
+        let s = out.as_bytes();
+        let Some(&open) = foliage_kinds_open(s).get(k) else {
+            continue;
+        };
+        let list: Vec<String> = keep.iter().map(foliage_place).collect();
+        if let Ok(t) = set_field_at(&out, open, "items", &format!("[{}]", list.join(", "))) {
+            out = t;
+        }
+    }
+    (out, gone)
+}
+
+/// Материал сцены по имени: номер в списке; нет — дописывает его с цветом `color`.
+pub(crate) fn ensure_material(
+    text: &str,
+    name: &str,
+    color: [f64; 3],
+) -> Result<(String, usize), EditError> {
+    let names = materials(text);
+    if let Some(i) = names.iter().position(|n| n == name) {
+        return Ok((text.to_owned(), i));
+    }
+    let s = text.as_bytes();
+    let item = format!("(name: {}, color: {})", quoted(name), triple(color));
+    let root = root_open(s).ok_or_else(|| EditError("файл не со скобки".into()))?;
+    let out = match field_start(s, root, "materials").filter(|&l| s.get(l) == Some(&b'[')) {
+        Some(l) => insert_item_at(text, l, usize::MAX, &item)?,
+        None => set_field_at(text, root, "materials", &format!("[{item}]"))?,
+    };
+    Ok((out, names.len()))
+}
+
 /// Подпись шага истории по разнице текстов (Ур.14): «сдвиг «башня»», «поворот «ель»»,
 /// «добавлено «Коробка»», «убрано «пень»», «правка 3 предметов». `None` — верхние предметы не
 /// менялись (лампы, материалы, свойства сцены): подпись даст тот, кто зовёт.

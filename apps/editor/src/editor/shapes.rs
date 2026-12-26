@@ -199,6 +199,8 @@ pub(crate) struct ShapeView {
     pub scene: bool,
     /// Радиус подставки.
     stand: f32,
+    /// Земля уровня 3D (Ур.10): по ней водит кисть, мазки сразу правят и её.
+    pub terrain: Option<reyvec_space::HeightMap>,
 }
 
 impl ShapeView {
@@ -253,6 +255,7 @@ impl ShapeView {
             cost: super::cost::CostJob::default(),
             scene,
             stand: 0.15,
+            terrain: None,
         })
     }
 
@@ -340,6 +343,7 @@ impl ShapeView {
             }
         };
         remember_models(&self.text, &self.root);
+        self.terrain = scene.terrain().cloned();
         // Коробка всех конечных предметов (пол-плоскость не в счёт).
         let frame = scene.frame(0.0);
         let mut bounds: Option<(Vec3, Vec3)> = None;
@@ -1057,6 +1061,23 @@ fn placed(node: &Shape3, around: &[Around], copies: bool) -> Shape3 {
         };
     }
     shape
+}
+
+/// Коробки предметов уровня в мире по порядку `objects` (Ур.9: плоские виды); у
+/// бесконечных (пол-плоскость) и ссылок без размера — `None`. Модель (не уровень) — одна
+/// коробка всей формы.
+pub(crate) fn object_boxes(text: &str) -> Vec<Option<(Vec3, Vec3)>> {
+    let ok = |b: Option<(Vec3, Vec3)>| {
+        b.filter(|(lo, hi)| {
+            let d = *hi - *lo;
+            d.is_finite() && d.max_element() > 1e-6 && d.max_element() < 1e5
+        })
+    };
+    match whole(text) {
+        Some(Shape3::Union { shapes, .. }) => shapes.iter().map(|s| ok(s.bounds_box())).collect(),
+        Some(s) => vec![ok(s.bounds_box())],
+        None => Vec::new(),
+    }
 }
 
 /// Коробка детали по пути `path` в дереве частей (`shape_edit::parse`) в координатах
