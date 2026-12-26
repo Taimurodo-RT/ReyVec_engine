@@ -190,9 +190,18 @@ impl EditorUi {
                 .and_then(|n| n.to_str())
                 .is_some_and(shapes::is_shape)
         };
+        let ext = |f: &AssetFile| {
+            f.0.extension()
+                .and_then(|e| e.to_str())
+                .map(str::to_ascii_lowercase)
+                .unwrap_or_default()
+        };
+        // Ур.7: модель glTF встаёт в сцену, скрипт ложится на предмет под мышью.
+        let is_gltf = |f: &AssetFile| matches!(ext(f).as_str(), "glb" | "gltf");
+        let is_script = |f: &AssetFile| ext(f) == "luau";
         if response
             .dnd_hover_payload::<AssetFile>()
-            .is_some_and(|f| is_model(&f))
+            .is_some_and(|f| is_model(&f) || is_gltf(&f) || is_script(&f))
         {
             ui.painter().rect_stroke(
                 rect.shrink(1.0),
@@ -204,12 +213,45 @@ impl EditorUi {
         let Some(f) = response.dnd_release_payload::<AssetFile>() else {
             return;
         };
-        if !is_model(&f) {
-            return;
-        }
         let Some(pos) = response.hover_pos() else {
             return;
         };
+        if is_gltf(&f) || is_script(&f) {
+            let Some(file) = space_edit::relative(shape.root, &f.0) else {
+                self.scene_note("Файл не из этого проекта: сцена его не найдёт");
+                return;
+            };
+            if is_gltf(&f) {
+                let at = space_edit::rounded(self.scene_point(ui, shape, pos));
+                match space_edit::add_mesh(shape.text, &file, at) {
+                    Ok((text, i)) => {
+                        self.world.shape_selected.clear();
+                        self.world.space.mark = Some(Mark::Mesh(i));
+                        self.actions.push(Action::ShapeText { text, commit: true });
+                    }
+                    Err(e) => self.scene_note(format!("Модель не встала: {}", e.0)),
+                }
+                return;
+            }
+            let (o, d) = self.scene_ray(ui, shape, pos);
+            let Some(p) = shapes::pick(shape.text, shape.hidden, o, d, shape.camera.far) else {
+                self.scene_note("Скрипт кладут на предмет: отпустите его над предметом");
+                return;
+            };
+            match space_edit::add_behaviour(shape.text, p[0], &file) {
+                Ok(text) => {
+                    self.world.shape_selected = vec![p[0]];
+                    self.world.shape_more.clear();
+                    self.scene_note(format!("Скрипт {file} — на предмете"));
+                    self.actions.push(Action::ShapeText { text, commit: true });
+                }
+                Err(e) => self.scene_note(format!("Скрипт не лёг: {}", e.0)),
+            }
+            return;
+        }
+        if !is_model(&f) {
+            return;
+        }
         let Some(model) = space_edit::model_for_scene(shape.root, &f.0) else {
             self.scene_note(format!(
                 "Модель не встала: сцена берёт модели только из своей папки models ({})",
