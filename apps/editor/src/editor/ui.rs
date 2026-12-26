@@ -45,9 +45,11 @@ mod backups;
 mod clay;
 mod docks;
 mod foliage;
+mod level_parts;
 mod ortho;
 mod projects;
 mod space;
+mod spline;
 mod terrain;
 mod world;
 

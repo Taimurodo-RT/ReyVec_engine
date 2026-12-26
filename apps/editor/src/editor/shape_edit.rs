@@ -945,6 +945,155 @@ pub(crate) fn terrain_add(text: &str, list: &str, new: &[String]) -> Result<Stri
     Ok(out)
 }
 
+/// Скобки частей уровня (Ур.13) по порядку.
+fn parts_open(s: &[u8]) -> Vec<usize> {
+    root_open(s)
+        .and_then(|r| field_start(s, r, "parts"))
+        .filter(|&l| s.get(l) == Some(&b'['))
+        .and_then(|l| items(s, l))
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|&it| s.get(it) == Some(&b'('))
+        .collect()
+}
+
+/// Часть уровня, как её видит редактор: файл, место, поворот.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct LevelPart {
+    pub file: String,
+    pub at: [f64; 3],
+    pub turn: f64,
+}
+
+/// Части уровня по порядку.
+pub(crate) fn level_parts(text: &str) -> Vec<LevelPart> {
+    parts_open(text.as_bytes())
+        .into_iter()
+        .map(|k| LevelPart {
+            file: read_string(text, Some(k), "file").unwrap_or_default(),
+            at: read_vec3(text, Some(k), "at", [0.0; 3]),
+            turn: field_text(text, k, "turn")
+                .and_then(|v| v.trim().parse().ok())
+                .unwrap_or(0.0),
+        })
+        .collect()
+}
+
+/// Новая часть уровня `file` в точке `at`; списка нет — заводит его.
+pub(crate) fn level_part_add(text: &str, file: &str, at: [f64; 3]) -> Result<String, EditError> {
+    let s = text.as_bytes();
+    let root = root_open(s).ok_or_else(|| EditError("файл не со скобки".into()))?;
+    let entry = format!("(file: {}, at: {})", quoted(file), triple(at));
+    match field_start(s, root, "parts").filter(|&l| s.get(l) == Some(&b'[')) {
+        Some(l) => insert_item_at(text, l, usize::MAX, &entry),
+        None => set_field_at(text, root, "parts", &format!("[\n    {entry},\n]")),
+    }
+}
+
+/// Поле `field` части `k` (`at`, `turn`).
+pub(crate) fn level_part_set(
+    text: &str,
+    k: usize,
+    field: &str,
+    value: &str,
+) -> Result<String, EditError> {
+    let open = *parts_open(text.as_bytes())
+        .get(k)
+        .ok_or_else(|| EditError("нет такой части".into()))?;
+    set_field_at(text, open, field, value)
+}
+
+/// Убирает часть `k` из списка.
+pub(crate) fn level_part_remove(text: &str, k: usize) -> Result<String, EditError> {
+    let s = text.as_bytes();
+    let open = *parts_open(s)
+        .get(k)
+        .ok_or_else(|| EditError("нет такой части".into()))?;
+    let end = value_end(s, open).ok_or_else(|| EditError("часть не закрыта".into()))?;
+    Ok(remove_span(text, open, end))
+}
+
+/// Скобки сплайнов сцены (Ур.12) по порядку.
+fn splines_open(s: &[u8]) -> Vec<usize> {
+    root_open(s)
+        .and_then(|r| field_start(s, r, "splines"))
+        .filter(|&l| s.get(l) == Some(&b'['))
+        .and_then(|l| items(s, l))
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|&it| s.get(it) == Some(&b'('))
+        .collect()
+}
+
+/// Сплайн сцены, как его видит редактор.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SplineInfo {
+    pub name: String,
+    pub points: Vec<[f32; 3]>,
+    pub closed: bool,
+    pub ground: bool,
+}
+
+/// Сплайны сцены по порядку.
+pub(crate) fn splines(text: &str) -> Vec<SplineInfo> {
+    let flag =
+        |open: usize, name: &str| field_text(text, open, name).is_some_and(|v| v.trim() == "true");
+    splines_open(text.as_bytes())
+        .into_iter()
+        .map(|k| SplineInfo {
+            name: read_string(text, Some(k), "name").unwrap_or_else(|| "?".into()),
+            points: field_text(text, k, "points")
+                .and_then(|v| ron::from_str::<Vec<[f32; 3]>>(v).ok())
+                .unwrap_or_default(),
+            closed: flag(k, "closed"),
+            ground: flag(k, "ground"),
+        })
+        .collect()
+}
+
+/// Новый сплайн (текст записи `(name: …, …)`); списка нет — заводит его.
+pub(crate) fn spline_add(text: &str, entry: &str) -> Result<String, EditError> {
+    let s = text.as_bytes();
+    let root = root_open(s).ok_or_else(|| EditError("файл не со скобки".into()))?;
+    match field_start(s, root, "splines").filter(|&l| s.get(l) == Some(&b'[')) {
+        Some(l) => insert_item_at(text, l, usize::MAX, entry),
+        None => set_field_at(text, root, "splines", &format!("[\n    {entry},\n]")),
+    }
+}
+
+/// Поле `field` сплайна `k` (точки, `closed`, `ground`…).
+pub(crate) fn spline_set(
+    text: &str,
+    k: usize,
+    field: &str,
+    value: &str,
+) -> Result<String, EditError> {
+    let open = *splines_open(text.as_bytes())
+        .get(k)
+        .ok_or_else(|| EditError("нет такого сплайна".into()))?;
+    set_field_at(text, open, field, value)
+}
+
+/// Точки сплайна текстом: до сантиметра.
+pub(crate) fn spline_points_text(points: &[[f32; 3]]) -> String {
+    let r = |v: f32| num((f64::from(v) * 100.0).round() / 100.0);
+    let list: Vec<String> = points
+        .iter()
+        .map(|p| format!("({}, {}, {})", r(p[0]), r(p[1]), r(p[2])))
+        .collect();
+    format!("[{}]", list.join(", "))
+}
+
+/// Убирает сплайн `k` из списка.
+pub(crate) fn spline_remove(text: &str, k: usize) -> Result<String, EditError> {
+    let s = text.as_bytes();
+    let open = *splines_open(s)
+        .get(k)
+        .ok_or_else(|| EditError("нет такого сплайна".into()))?;
+    let end = value_end(s, open).ok_or_else(|| EditError("сплайн не закрыт".into()))?;
+    Ok(remove_span(text, open, end))
+}
+
 /// Список `foliage` сцены (Ур.11): скобка `[`.
 fn foliage_list(s: &[u8]) -> Option<usize> {
     let l = field_start(s, root_open(s)?, "foliage")?;
