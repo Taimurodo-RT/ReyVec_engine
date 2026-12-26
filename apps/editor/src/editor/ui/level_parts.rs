@@ -2,7 +2,8 @@
 //! целиком — дом, мост, лагерь правятся один раз и меняются во всех уровнях. Файл сцены из
 //! «Ассетов» тащат в окно уровня; в инспекторе сцены — карточка «Части уровня»: место,
 //! поворот, «Открыть» (правка самой части) и «Убрать». В окне и в плоских видах у части
-//! метка с именем файла.
+//! метка с именем файла. «Подгрузка» (Ур.13б): часть есть в игре, только пока герой ближе
+//! этого радиуса; в виде сверху он виден кругом.
 
 use egui::{Pos2, RichText, Stroke, Ui};
 use glam::Vec3;
@@ -84,6 +85,33 @@ impl EditorUi {
                             ));
                         }
                     });
+                    ui.horizontal(|ui| {
+                        let mut stream = p.stream;
+                        ui.label(RichText::new("подгрузка").color(MUTED).size(FONT_SMALL))
+                            .on_hover_text(
+                                "Часть есть в игре, только пока герой ближе этого (м): дальние \
+                                 куски большой карты не рисуются и не считаются. 0 — всегда",
+                            );
+                        if ui
+                            .add(
+                                egui::DragValue::new(&mut stream)
+                                    .speed(1.0)
+                                    .range(0.0..=5000.0)
+                                    .suffix(" м"),
+                            )
+                            .changed()
+                        {
+                            edit = Some(shape_edit::level_part_set(
+                                shape.text,
+                                k,
+                                "stream",
+                                &super::super::ron_edit::num(stream.round()),
+                            ));
+                        }
+                        if p.stream <= 0.0 {
+                            ui.label(RichText::new("всегда").color(MUTED).size(FONT_SMALL));
+                        }
+                    });
                 });
             }
         });
@@ -162,6 +190,13 @@ mod tests {
         assert_eq!(parts[0].at, [1.0, 0.0, 2.5]);
         let t = shape_edit::level_part_set(&t, 1, "turn", "90.0").unwrap();
         assert_eq!(shape_edit::level_parts(&t)[1].turn, 90.0);
+        let t = shape_edit::level_part_set(&t, 1, "stream", "60.0").unwrap();
+        assert_eq!(shape_edit::level_parts(&t)[1].stream, 60.0);
+        assert_eq!(
+            shape_edit::level_parts(&t)[0].stream,
+            0.0,
+            "без записи — всегда"
+        );
         let t = shape_edit::level_part_remove(&t, 0).unwrap();
         let left = shape_edit::level_parts(&t);
         assert_eq!(left.len(), 1);

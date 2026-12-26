@@ -52,8 +52,10 @@ struct Snapshot {
     /// Время сцены этого снимка, с.
     time: f64,
     places: Vec<ObjectPlace>,
-    /// Спрятанные скриптом предметы (С.6).
+    /// Спрятанные скриптом предметы (С.6) и предметы дальних частей уровня (Ур.13б).
     hidden: Vec<usize>,
+    /// Лампы дальних частей уровня (Ур.13б).
+    hidden_lamps: Vec<usize>,
     /// Тряска камеры (С.6в), м.
     shake: f32,
     eye: Option<[f32; 3]>,
@@ -199,6 +201,12 @@ impl SpaceLogic {
     pub fn hidden(&self) -> Vec<usize> {
         let snaps = self.shared.snaps.lock().unwrap_or_else(|e| e.into_inner());
         snaps.1.hidden.clone()
+    }
+
+    /// Лампы дальних частей уровня по последнему снимку (Ур.13б).
+    pub fn hidden_lamps(&self) -> Vec<usize> {
+        let snaps = self.shared.snaps.lock().unwrap_or_else(|e| e.into_inner());
+        snaps.1.hidden_lamps.clone()
     }
 
     /// Тряска камеры по последнему снимку (С.6в), м.
@@ -422,6 +430,7 @@ fn snapshot(p: &SpacePhysics, time: f64) -> Snapshot {
         time,
         places: p.places(),
         hidden: p.hidden(),
+        hidden_lamps: p.hidden_lamps(),
         shake: p.shake(),
         eye: p.walker_eye().map(|(eye, _)| eye),
         stats: p.stats(),
@@ -495,6 +504,8 @@ fn run(mut physics: SpacePhysics, commands: &Receiver<Command>, shared: &Shared)
         changed |= physics.serve_post();
         // Герой листа ушёл на другой лист (С.7г): сечение — по нему.
         physics.follow_sheet();
+        // Части уровня рядом с героем — в игре, дальние — нет (Ур.13б).
+        changed |= physics.stream_parts();
         let clock = f64::from_bits(shared.clock.load(Ordering::Acquire));
         let mut stepped = false;
         if clock.is_finite() {
