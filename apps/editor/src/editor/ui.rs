@@ -3543,6 +3543,72 @@ enum PartCmd {
     Unwrap,
     Split,
     Remove,
+    /// Выровнять или расставить несколько предметов уровня (Ур.6).
+    Align(Align3),
+}
+
+/// Как выровнять несколько предметов 3D-уровня (Ур.6): по оси 0 — X, 1 — Y, 2 — Z.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Align3 {
+    /// По меньшему краю (левому, нижнему, дальнему).
+    Min(usize),
+    /// По середине общей рамки.
+    Mid(usize),
+    /// По большему краю.
+    Max(usize),
+    /// Ровные промежутки вдоль оси: крайние стоят, остальные между ними.
+    Spread(usize),
+}
+
+/// Куда встанут предметы (путь, новое `at`). `items` — путь, рамка в мире и `at`.
+pub(crate) fn arrange3(
+    items: &[(Vec<usize>, glam::Vec3, glam::Vec3, [f64; 3])],
+    how: Align3,
+) -> Vec<(Vec<usize>, [f64; 3])> {
+    if items.len() < 2 {
+        return Vec::new();
+    }
+    let lo_all = items.iter().fold(glam::Vec3::MAX, |m, i| m.min(i.1));
+    let hi_all = items.iter().fold(glam::Vec3::MIN, |m, i| m.max(i.2));
+    let shifted = |a: usize, at: [f64; 3], d: f32| {
+        let mut at = at;
+        at[a] = ((at[a] + f64::from(d)) * 1000.0).round() / 1000.0;
+        at
+    };
+    match how {
+        Align3::Min(a) => items
+            .iter()
+            .map(|(p, lo, _, at)| (p.clone(), shifted(a, *at, lo_all[a] - lo[a])))
+            .collect(),
+        Align3::Max(a) => items
+            .iter()
+            .map(|(p, _, hi, at)| (p.clone(), shifted(a, *at, hi_all[a] - hi[a])))
+            .collect(),
+        Align3::Mid(a) => {
+            let mid = (lo_all[a] + hi_all[a]) * 0.5;
+            items
+                .iter()
+                .map(|(p, lo, hi, at)| (p.clone(), shifted(a, *at, mid - (lo[a] + hi[a]) * 0.5)))
+                .collect()
+        }
+        Align3::Spread(a) => {
+            let mut sorted: Vec<_> = items.iter().collect();
+            sorted.sort_by(|x, y| (x.1[a] + x.2[a]).total_cmp(&(y.1[a] + y.2[a])));
+            let sizes: f32 = sorted.iter().map(|i| i.2[a] - i.1[a]).sum();
+            let first = sorted[0].1[a];
+            let last = sorted[sorted.len() - 1].2[a];
+            let gap = (last - first - sizes) / (sorted.len() - 1) as f32;
+            let mut edge = first;
+            sorted
+                .iter()
+                .map(|(p, lo, hi, at)| {
+                    let out = (p.clone(), shifted(a, *at, edge - lo[a]));
+                    edge += hi[a] - lo[a] + gap;
+                    out
+                })
+                .collect()
+        }
+    }
 }
 
 /// Что сделали в дереве модели за кадр.
@@ -5435,6 +5501,31 @@ mod tests {
         };
         let file = crate::editor::shapes::read_space(&t).expect("сцена читается");
         assert!(file.objects.is_empty(), "{t}");
+    }
+
+    /// Ур.6: выравнивание и ровные промежутки предметов уровня.
+    #[test]
+    fn arrange3_aligns_and_spreads() {
+        use glam::Vec3;
+        let item = |i: usize, x: f32, w: f32| {
+            (
+                vec![i],
+                Vec3::new(x - w, 0.0, 0.0),
+                Vec3::new(x + w, 1.0, 0.0),
+                [f64::from(x), 0.5, 0.0],
+            )
+        };
+        let items = [item(0, 0.0, 0.5), item(1, 3.0, 0.25), item(2, 10.0, 1.0)];
+        let left = arrange3(&items, Align3::Min(0));
+        assert_eq!(left[1].1[0], 0.25 - 0.5 + 0.0, "{left:?}");
+        let right = arrange3(&items, Align3::Max(0));
+        assert_eq!(right[0].1[0], 10.5);
+        // Промежутки: всего 11,5 м, предметы 3,5 м — по 4 м между ними.
+        let spread = arrange3(&items, Align3::Spread(0));
+        assert_eq!(spread[0].1[0], 0.0);
+        assert_eq!(spread[1].1[0], 4.75);
+        assert_eq!(spread[2].1[0], 10.0);
+        assert!(arrange3(&items[..1], Align3::Mid(0)).is_empty());
     }
 
     /// Ур.5: Ctrl+3 запоминает вид камеры уровня, 3 — возвращает к нему.

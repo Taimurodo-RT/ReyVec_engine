@@ -124,6 +124,9 @@ impl EditorUi {
         if cmd == PartCmd::Paste {
             return self.shape_paste(text, &root, &path);
         }
+        if let PartCmd::Align(how) = cmd {
+            return self.align_many(text, how);
+        }
         let Some(part) = root.at(&path) else { return };
         if cmd == PartCmd::Copy {
             if part.removable {
@@ -150,7 +153,7 @@ impl EditorUi {
             root.at(&p).filter(|s| s.removable).map(|s| (s, p))
         };
         let (result, select) = match cmd {
-            PartCmd::Focus | PartCmd::Copy | PartCmd::Paste => return,
+            PartCmd::Focus | PartCmd::Copy | PartCmd::Paste | PartCmd::Align(_) => return,
             PartCmd::Cut => {
                 if part.removable {
                     self.world.shape_clipboard = Some(text[part.outer.clone()].to_owned());
@@ -585,7 +588,7 @@ impl EditorUi {
             text: shape.text,
             root: &root,
             selected: &self.world.shape_selected,
-            more: &[],
+            more: &self.world.shape_more,
             closed: &self.world.shape_closed,
             hidden: shape.hidden,
             locked: &self.world.shape_locked,
@@ -1918,6 +1921,47 @@ impl EditorUi {
         }
     }
 
+    /// Выровнять или расставить выбранные предметы уровня одной правкой (Ур.6).
+    fn align_many(&mut self, text: &str, how: Align3) {
+        let all: Vec<Vec<usize>> = std::iter::once(self.world.shape_selected.clone())
+            .chain(self.world.shape_more.iter().cloned())
+            .filter(|p| p.len() == 1 && !self.part_locked(p))
+            .collect();
+        let Ok(root) = shape_edit::parse(text) else {
+            return;
+        };
+        let items: Vec<_> = all
+            .iter()
+            .filter_map(|p| {
+                let (lo, hi) = crate::editor::shapes::part_bounds(text, p)?;
+                let part = root.at(p)?;
+                Some((
+                    p.clone(),
+                    lo,
+                    hi,
+                    shape_edit::read_vec3(text, part.moved, "at", [0.0; 3]),
+                ))
+            })
+            .collect();
+        let mut out = text.to_owned();
+        for (p, at) in arrange3(&items, how) {
+            let Ok(r) = shape_edit::parse(&out) else {
+                return;
+            };
+            let Some(part) = r.at(&p) else { continue };
+            match shape_edit::set_moved(&out, part, "at", &shape_edit::triple(at)) {
+                Ok(t) => out = t,
+                Err(e) => return tracing::warn!("Не выровнять: {e}"),
+            }
+        }
+        if out != text {
+            self.actions.push(Action::ShapeText {
+                text: out,
+                commit: true,
+            });
+        }
+    }
+
     /// Где стоят ещё выбранные предметы уровня: им ехать вместе со стрелкой (Ур.2).
     fn more_starts(&self, text: &str, h: Handle) -> Vec<(Vec<usize>, [f64; 3])> {
         if !matches!(h, Handle::Move(_)) {
@@ -3082,6 +3126,50 @@ impl ShapeTree<'_> {
             .clicked()
         {
             pick = Some(PartCmd::Split);
+        }
+        // Несколько предметов уровня (Ур.6): выровнять и расставить.
+        if object && !self.more.is_empty() {
+            m.sub(
+                "align-center-vertical",
+                "Выровнять выбранные",
+                |m| {
+                    for (a, axis, lo, hi) in [
+                        (0, "X", "левый край", "правый край"),
+                        (1, "Y", "низ", "верх"),
+                        (2, "Z", "дальний край", "ближний край"),
+                    ] {
+                        if m.item("align-start-vertical", format!("{axis}: {lo}"))
+                            .clicked()
+                        {
+                            pick = Some(PartCmd::Align(Align3::Min(a)));
+                        }
+                        if m.item("align-center-vertical", format!("{axis}: середина"))
+                            .clicked()
+                        {
+                            pick = Some(PartCmd::Align(Align3::Mid(a)));
+                        }
+                        if m.item("align-end-vertical", format!("{axis}: {hi}"))
+                            .clicked()
+                        {
+                            pick = Some(PartCmd::Align(Align3::Max(a)));
+                        }
+                        if a != 1 {
+                            m.separator();
+                        }
+                    }
+                    m.separator();
+                    if m.item("align-horizontal-space-between", "Ровные промежутки по X")
+                        .clicked()
+                    {
+                        pick = Some(PartCmd::Align(Align3::Spread(0)));
+                    }
+                    if m.item("align-vertical-space-between", "Ровные промежутки по Z")
+                        .clicked()
+                    {
+                        pick = Some(PartCmd::Align(Align3::Spread(2)));
+                    }
+                },
+            );
         }
         m.separator();
         let hidden = self.hidden.iter().any(|h| h.as_slice() == path);
