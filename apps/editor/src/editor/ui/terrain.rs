@@ -271,7 +271,13 @@ impl EditorUi {
                 ground_hit(map, o, d, shape.camera.far)
             });
         if let Some(s) = spot {
-            self.terrain_ring(ui, shape, map, s);
+            let color = match self.world.terrain.tool {
+                TerrainTool::Raise => GOOD,
+                TerrainTool::Lower => BAD,
+                TerrainTool::Paint => WARN,
+                _ => ACCENT,
+            };
+            self.ground_ring(ui, shape, map, s, self.world.terrain.radius, color);
         }
         if !held {
             if self.world.terrain.stroke.is_some() {
@@ -351,8 +357,16 @@ impl EditorUi {
         }
     }
 
-    /// Кружок кисти по земле: где и какого размера.
-    fn terrain_ring(&self, ui: &Ui, shape: &ShapeInfo, map: &HeightMap, s: Vec3) {
+    /// Кружок кисти радиуса `r` по земле вокруг точки `s`.
+    pub(super) fn ground_ring(
+        &self,
+        ui: &Ui,
+        shape: &ShapeInfo,
+        map: &HeightMap,
+        s: Vec3,
+        r: f32,
+        color: egui::Color32,
+    ) {
         let screen = self.shape_screen(ui, shape);
         let aspect = screen.width() / screen.height().max(1.0);
         let shift = Vec3::from(shape.shift);
@@ -365,7 +379,6 @@ impl EditorUi {
                 )
             })
         };
-        let r = self.world.terrain.radius;
         let ring: Vec<Pos2> = (0..=40)
             .filter_map(|i| {
                 let a = i as f32 / 40.0 * std::f32::consts::TAU;
@@ -373,12 +386,6 @@ impl EditorUi {
                 to_screen(Vec3::new(x, map.height(x, z) + 0.05, z))
             })
             .collect();
-        let color = match self.world.terrain.tool {
-            TerrainTool::Raise => GOOD,
-            TerrainTool::Lower => BAD,
-            TerrainTool::Paint => WARN,
-            _ => ACCENT,
-        };
         let painter = ui.painter_at(screen);
         painter.add(egui::Shape::line(ring, Stroke::new(2.0, color)));
         if let Some(c) = to_screen(s) {
