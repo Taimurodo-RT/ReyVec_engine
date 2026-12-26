@@ -54,6 +54,14 @@ pub struct SpacePhysics {
     fixed_of: Vec<(usize, BodyId3)>,
     /// Спрятан ли предмет скриптом (С.6), по номеру в файле.
     hidden: Vec<bool>,
+    /// Части уровня с подгрузкой (Ур.13б) и есть ли каждая сейчас в игре.
+    streams: Vec<(reyvec_space::StreamPart, bool)>,
+    /// Предмет вне игры: его часть далеко от героя (Ур.13б). По номеру в файле.
+    out_far: Vec<bool>,
+    /// Лампа вне игры (Ур.13б).
+    far_lamps: Vec<bool>,
+    /// Номер формы шарика каждой лампы в кадре.
+    bulb_shapes: Vec<Option<usize>>,
     /// Тело улеглось: рисование держит его неподвижным (9.16). По номеру в `bodies`.
     settled: Vec<bool>,
     /// Сколько раз набор улёгшихся менялся (столько пересборок готового у рисования).
@@ -616,6 +624,10 @@ impl SpacePhysics {
             sheet: None,
             fixed_of: Vec::new(),
             hidden: vec![false; scene.objects().len()],
+            streams: scene.streams().iter().map(|s| (s.clone(), true)).collect(),
+            out_far: vec![false; scene.objects().len()],
+            far_lamps: vec![false; scene.bulb_shapes().len()],
+            bulb_shapes: scene.bulb_shapes(),
         };
         for (i, o) in scene.objects().iter().enumerate() {
             let here = |e: String| format!("{}: {e}", label(o, i));
@@ -1217,6 +1229,14 @@ impl SpacePhysics {
             return;
         }
         *slot = hidden;
+        self.sync_enabled(object);
+    }
+
+    /// Тела и части предмета `object` в мире столкновений, только если его не спрятал
+    /// скрипт и его часть уровня в игре.
+    fn sync_enabled(&mut self, object: usize) {
+        let off = self.hidden.get(object).copied().unwrap_or(false)
+            || self.out_far.get(object).copied().unwrap_or(false);
         let ids = self
             .bodies
             .iter()
@@ -1231,8 +1251,51 @@ impl SpacePhysics {
             )
             .collect::<Vec<_>>();
         for id in ids {
-            self.world.set_enabled(id, !hidden);
+            self.world.set_enabled(id, !off);
         }
+    }
+
+    /// Подгрузка частей уровня (Ур.13б): части ближе своего радиуса к герою (человечку)
+    /// в игре, дальние убираются — не рисуются и ни с чем не сталкиваются, а их тела
+    /// остаются, где были, и вернутся оттуда же. Без героя в игре все части. `true` —
+    /// набор частей поменялся.
+    pub fn stream_parts(&mut self) -> bool {
+        let eye = self.walker_eye().map(|(e, _)| Vec3::from(e));
+        let mut changed = Vec::new();
+        for (k, (part, now_in)) in self.streams.iter_mut().enumerate() {
+            let want = eye.is_none_or(|e| part.wanted(e, *now_in));
+            if want != *now_in {
+                *now_in = want;
+                changed.push(k);
+            }
+        }
+        for &k in &changed {
+            let (part, now_in) = self.streams[k].clone();
+            for o in part.objects.clone() {
+                if let Some(f) = self.out_far.get_mut(o) {
+                    *f = !now_in;
+                }
+                self.sync_enabled(o);
+            }
+            for l in part.lamps.clone() {
+                if let Some(f) = self.far_lamps.get_mut(l) {
+                    *f = !now_in;
+                }
+            }
+        }
+        !changed.is_empty()
+    }
+
+    /// Номера ламп, которых нет в игре (Ур.13б) — для кадра.
+    pub fn hidden_lamps(&self) -> Vec<usize> {
+        (0..self.far_lamps.len())
+            .filter(|&i| self.far_lamps[i])
+            .collect()
+    }
+
+    /// Предмет в игре: его часть уровня рядом с героем (Ур.13б).
+    pub fn is_near(&self, object: usize) -> bool {
+        !self.out_far.get(object).copied().unwrap_or(false)
     }
 
     /// Образцы (С.6г): сам образец и его копии спрятаны, пока скрипт их не бросит.
@@ -1320,7 +1383,16 @@ impl SpacePhysics {
 
     /// Номера спрятанных предметов — для кадра ([`reyvec_space::SpaceMotion::hidden`]).
     pub fn hidden(&self) -> Vec<usize> {
-        (0..self.hidden.len()).filter(|&i| self.hidden[i]).collect()
+        // И предметы дальних частей уровня (Ур.13б), и шарики их ламп.
+        let lamps = self
+            .bulb_shapes
+            .iter()
+            .zip(&self.far_lamps)
+            .filter_map(|(b, &far)| b.filter(|_| far));
+        (0..self.hidden.len())
+            .filter(|&i| self.hidden[i] || self.out_far[i])
+            .chain(lamps)
+            .collect()
     }
 
     /// Где сейчас предметы с телом — для [`SpaceScene::frame_with`].
