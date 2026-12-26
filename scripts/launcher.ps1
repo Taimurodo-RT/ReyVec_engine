@@ -63,6 +63,7 @@ $Actions = @(
     @{ Group = "misc"; Title = "Проверить всё"; Hint = "Редактор и игра сами проходят шаги, 2 минуты"; Bat = "tools\proverit.bat"; Args = ""; Needs = "reyvec-editor.exe"; Lock = $true },
     @{ Group = "misc"; Title = "Собрать игру в архив"; Hint = "Демо в zip для другого ПК"; Bat = "tools\sobrat-igru.bat"; Args = ""; Needs = ""; Lock = $true },
     @{ Group = "misc"; Title = "Собрать витрину в архив"; Hint = "Приложение games\vitrina в zip"; Bat = "tools\sobrat-igru.bat"; Args = "-Game games\vitrina -ExeName vitrina"; Needs = ""; Lock = $true },
+    @{ Group = "misc"; Title = "Модели из Unreal"; Hint = "Выбрать проект, модели появятся в IsoClay"; Bat = "tools\unreal.bat"; Args = ""; Needs = ""; Lock = $true },
     @{ Group = "misc"; Title = "Папка dist"; Hint = "Собранные программы и журналы"; Special = "dist" },
     @{ Group = "misc"; Title = "Журнал песочницы"; Hint = "dist\reyvec.log — прислать, если упало"; Special = "log" },
     @{ Group = "misc"; Title = "Проверки на ПК"; Hint = "Список того, что ждёт проверки"; Special = "checks" },

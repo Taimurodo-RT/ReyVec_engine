@@ -45,6 +45,7 @@ impl Ui {
     ) -> Vec<Action> {
         let mut out = Vec::new();
         self.mesh_keys(ui.ctx(), m, &mut out);
+        let can_save = crate::import::can_save(m, &self.roots);
         egui::Panel::top("isoclay-bar")
             .exact_size(TITLE_HEIGHT)
             .frame(widgets::bar_frame())
@@ -68,7 +69,7 @@ impl Ui {
             .show(ui, |ui| {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
-                    .show(ui, |ui| facts(ui, m, &mut out));
+                    .show(ui, |ui| facts(ui, m, can_save, &mut out));
             });
         egui::CentralPanel::no_frame().show(ui, |ui| {
             let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
@@ -142,12 +143,8 @@ impl Ui {
                 m.wire = !m.wire;
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let source = match &m.origin {
-                    Some(o) => o.source.as_deref(),
-                    None => Some(&*m.path),
-                };
                 let name = ui.label(m.title());
-                if let Some(path) = source {
+                if let Some(path) = m.source() {
                     name.on_hover_text(path.display().to_string());
                 }
             });
@@ -156,17 +153,21 @@ impl Ui {
 }
 
 /// Что в файле: размер, треугольники, анимации, материалы.
-fn facts(ui: &mut egui::Ui, m: &mut MeshView, out: &mut Vec<Action>) {
-    if let Some(o) = &m.origin {
-        widgets::card(ui, "mesh-import", "Перевод в .glb", |ui| {
+fn facts(ui: &mut egui::Ui, m: &mut MeshView, can_save: bool, out: &mut Vec<Action>) {
+    if can_save {
+        let title = match m.origin {
+            Some(_) => "Перевод в .glb",
+            None => "Модель не в проекте",
+        };
+        widgets::card(ui, "mesh-import", title, |ui| {
             let hint = "Записать в проект: дальше модель можно ставить в сцену";
             if ui.button("Сохранить .glb").on_hover_text(hint).clicked() {
                 out.push(Action::SaveMesh);
             }
-            if let Some(path) = &o.saved {
+            if let Some(path) = &m.saved {
                 ui.label(format!("Сохранено: {}", path.display()));
             }
-            for note in &o.notes {
+            for note in m.origin.iter().flat_map(|o| &o.notes) {
                 ui.label(
                     egui::RichText::new(format!("• {note}"))
                         .color(MUTED)

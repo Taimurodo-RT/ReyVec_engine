@@ -85,8 +85,6 @@ pub struct Origin {
     pub notes: Vec<String>,
     /// Файл на диске, за которым следим (у модели из пака его нет).
     pub source: Option<PathBuf>,
-    /// Куда уже сохранили.
-    pub saved: Option<PathBuf>,
     _temp: Temp,
 }
 
@@ -105,7 +103,6 @@ impl Origin {
             title,
             notes: made.notes,
             source,
-            saved: None,
             _temp: temp,
         };
         Ok((path, origin))
@@ -160,6 +157,17 @@ impl<T: Send + 'static> Job<T> {
 
 pub fn file_job(path: PathBuf) -> Job<MeshView> {
     Job::start(move || open_file(&path))
+}
+
+/// Слова поиска, маленькими буквами.
+pub fn words(search: &str) -> Vec<String> {
+    search.split_whitespace().map(str::to_lowercase).collect()
+}
+
+/// Есть ли в имени все слова поиска.
+pub fn fits(name: &str, words: &[String]) -> bool {
+    let name = name.to_lowercase();
+    words.iter().all(|w| name.contains(w.as_str()))
 }
 
 /// Пак Unity в окне: распаковывается или уже показывает список.
@@ -217,17 +225,10 @@ impl PackView {
 
     /// Номера моделей, в пути которых есть все слова поиска.
     pub fn found(&self) -> Vec<usize> {
-        let words: Vec<String> = self
-            .search
-            .split_whitespace()
-            .map(str::to_lowercase)
-            .collect();
+        let words = words(&self.search);
         let models = self.pack.iter().flat_map(|p| p.models.iter().enumerate());
         models
-            .filter(|(_, m)| {
-                let name = m.name.to_lowercase();
-                words.iter().all(|w| name.contains(w.as_str()))
-            })
+            .filter(|(_, m)| fits(&m.name, &words))
             .map(|(k, _)| k)
             .collect()
     }
@@ -267,23 +268,32 @@ fn packs_in(root: &Path) -> Vec<(PathBuf, String)> {
     out
 }
 
-/// Сохранить переведённую модель: в папку `import` первой папки моделей, а без неё —
-/// рядом с исходником. Готовые файлы не затираются. Ответ — куда.
+/// Папка моделей проекта: среди `roots` бывает и `dist/unreal`, она не в счёт.
+pub fn project(roots: &[PathBuf]) -> Option<&PathBuf> {
+    roots
+        .iter()
+        .find(|r| r.file_name().is_some_and(|n| n == "models"))
+}
+
+/// Можно ли сохранить модель в проект: она переведена из другого формата или её `.glb`
+/// лежит в стороне (`.gltf` не копируем: у него рядом свои файлы).
+pub fn can_save(m: &MeshView, roots: &[PathBuf]) -> bool {
+    m.origin.is_some()
+        || has_ext(&m.path, &["glb"]) && project(roots).is_some_and(|r| !m.path.starts_with(r))
+}
+
+/// Сохранить модель `.glb`: в папку `import` моделей проекта, а без неё — рядом с
+/// исходником. Готовые файлы не затираются. Ответ — куда.
 pub fn save(m: &mut MeshView, roots: &[PathBuf]) -> Result<PathBuf, String> {
-    let Some(origin) = &mut m.origin else {
-        return Err("эта модель уже файл .glb".into());
-    };
-    let near = origin.source.as_deref().and_then(Path::parent);
-    let dir = match (roots.first(), near) {
+    let title = m.title();
+    let near = m.source().and_then(Path::parent);
+    let dir = match (project(roots), near) {
         (Some(root), _) => root.join("import"),
         (None, Some(dir)) => dir.to_path_buf(),
         (None, None) => std::env::current_dir().map_err(|e| e.to_string())?,
     };
     std::fs::create_dir_all(&dir).map_err(|e| format!("«{}»: {e}", dir.display()))?;
-    let stem = origin
-        .title
-        .rsplit_once('.')
-        .map_or(&*origin.title, |s| s.0);
+    let stem = title.rsplit_once('.').map_or(&*title, |s| s.0);
     // Имя из пака может содержать то, чего Windows в именах не любит.
     let stem: String = stem
         .chars()
@@ -313,7 +323,7 @@ pub fn save(m: &mut MeshView, roots: &[PathBuf]) -> Result<PathBuf, String> {
                     std::fs::remove_file(&path).ok();
                     return Err(fail(e));
                 }
-                origin.saved = Some(path.clone());
+                m.saved = Some(path.clone());
                 return Ok(path);
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
@@ -351,6 +361,16 @@ pub mod tests {
         let two = save(&mut m, &roots).unwrap();
         assert!(two.ends_with("Стол-2.glb"), "готовый файл не затирается");
         assert_eq!(MeshView::open(&one).unwrap().triangle_count(), 2);
+        assert!(!can_save(&MeshView::open(&one).unwrap(), &roots));
+        // Модель из Unreal: уже `.glb`, но не в проекте.
+        let far = dir.join("unreal").join("Дом.glb");
+        std::fs::create_dir_all(far.parent().unwrap()).unwrap();
+        std::fs::copy(&one, &far).unwrap();
+        let mut house = MeshView::open(&far).unwrap();
+        let both = [dir.join("unreal"), roots[0].clone()];
+        assert!(can_save(&house, &both));
+        let saved = save(&mut house, &both).unwrap();
+        assert_eq!(saved, roots[0].join("import").join("Дом.glb"));
         // Без папки проекта — рядом с исходником.
         assert_eq!(save(&mut m, &[]).unwrap(), dir.join("Стол.glb"));
         drop(m);
@@ -415,7 +435,7 @@ pub mod tests {
         };
         assert_eq!(m.title(), "Стол.obj");
         assert!(m.reload_if_saved().is_none());
-        assert!(save(&mut m, std::slice::from_ref(&dir)).unwrap().is_file());
+        assert!(save(&mut m, &[dir.join("models")]).unwrap().is_file());
         std::fs::remove_dir_all(&dir).ok();
     }
 
