@@ -421,7 +421,8 @@ impl EditorUi {
                     .clone()
                     .filter(|m| layers.contains(m))
                     .or_else(|| layers.first().cloned());
-                egui::ComboBox::from_label("материал")
+                ui.label(RichText::new("материал").color(MUTED).size(FONT_SMALL));
+                crate::editor::widgets::combo("terrain-paint-material")
                     .selected_text(current.clone().unwrap_or_else(|| "—".into()))
                     .show_ui(ui, |ui| {
                         for m in &layers {
