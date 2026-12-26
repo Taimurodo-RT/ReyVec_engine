@@ -667,6 +667,10 @@ pub struct SpaceFile {
     /// Земля картой высот (10.13).
     #[serde(default)]
     pub terrain: Option<TerrainEntry>,
+    /// Растительность (Ур.11): копии одного вида (ель, куст, камень) по местам, как
+    /// Foliage у Unreal. При чтении каждая копия встаёт предметом в конец списка.
+    #[serde(default)]
+    pub foliage: Vec<FoliageEntry>,
     /// Герой от третьего лица (Жн.23): сцена открывается сразу ходьбой, камера за плечом.
     #[serde(default)]
     pub hero: Option<Hero3Entry>,
@@ -720,6 +724,45 @@ pub struct TerrainLayerEntry {
 
 fn any_slope() -> [f32; 2] {
     [0.0, 90.0]
+}
+
+/// Вид растительности (Ур.11): имя вида, материал, форма одной копии и места копий.
+/// Форма — источник вида, его можно заменить: простая форма, модель `Use(model: …)`,
+/// позже — дерево генератора. Место копии — `(x, y, z, поворот вокруг Y в градусах,
+/// размер)`.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FoliageEntry {
+    pub name: String,
+    #[serde(default)]
+    pub material: String,
+    pub shape: Shape3,
+    #[serde(default)]
+    pub items: Vec<[f32; 5]>,
+}
+
+impl FoliageEntry {
+    /// Копии вида предметами сцены: «ель 1», «ель 2»…
+    fn objects(&self, sample: &ObjectEntry) -> Vec<ObjectEntry> {
+        self.items
+            .iter()
+            .enumerate()
+            .map(|(i, &[x, y, z, turn, scale])| {
+                let mut o = sample.clone();
+                o.name = format!("{} {}", self.name, i + 1);
+                o.material.clone_from(&self.material);
+                o.at = [x, y, z];
+                o.turn = [0.0, turn, 0.0];
+                o.shape = Shape3::Move {
+                    at: [0.0; 3],
+                    turn: [0.0; 3],
+                    scale: if scale > 0.0 { scale } else { 1.0 },
+                    shape: Box::new(self.shape.clone()),
+                };
+                o
+            })
+            .collect()
+    }
 }
 
 /// Мазок лепки земли (Ур.10): кисть `brush` радиуса `radius` силой `strength` прошла
@@ -1405,6 +1448,18 @@ impl SpaceScene {
                 "version: {}, а движок знает только 1",
                 file.version
             ));
+        }
+        // Растительность (Ур.11): копии видов — предметы в конце списка (номера предметов
+        // из файла не сдвигаются).
+        if !file.foliage.is_empty() {
+            let sample: ObjectEntry = ron::Options::default()
+                .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
+                .from_str("(material: \"\", shape: Sphere(radius: 1.0))")
+                .map_err(|e| e.to_string())?;
+            let foliage = std::mem::take(&mut file.foliage);
+            for f in &foliage {
+                file.objects.extend(f.objects(&sample));
+            }
         }
         // Модели (М.0): ссылки Use раскрываются в деревья, их материалы ложатся в конец
         // списка материалов сцены.
@@ -3249,6 +3304,28 @@ mod tests {
         assert!(!empty.edit_terrain(&crater));
     }
 
+    /// Ур.11: вид растительности даёт столько предметов, сколько у него мест, — после
+    /// предметов файла, с поворотом и размером каждой копии.
+    #[test]
+    fn foliage_items_become_objects_after_the_file_objects() {
+        let text = EXAMPLE.replacen(
+            "\n    objects:",
+            "\n    foliage: [(name: \"ель\", material: \"пол\", \
+             shape: Cone(height: 3.0, bottom: 1.0), \
+             items: [(1.0, 0.0, 2.0, 45.0, 1.5), (4.0, 0.0, 4.0, 0.0, 1.0)])],\n    objects:",
+            1,
+        );
+        let plain = SpaceScene::parse(EXAMPLE).unwrap();
+        let scene = SpaceScene::parse(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+        let n = plain.object_count();
+        assert_eq!(scene.object_count(), n + 2);
+        let frame = scene.frame(0.0);
+        assert_eq!(frame.shapes.len(), plain.frame(0.0).shapes.len() + 2);
+        assert_eq!(scene.objects[n].name, "ель 1");
+        assert_eq!(scene.objects[n].turn, [0.0, 45.0, 0.0]);
+        assert!(matches!(scene.objects[n].shape, Shape3::Move { scale, .. } if scale == 1.5));
+    }
+
     /// Ур.10: мазки лепки из файла лепят землю при чтении — так же, как те же правки по
     /// одной у готовой сцены (редактор показывает мазок сразу, файл даёт то же).
     #[test]
@@ -3278,7 +3355,10 @@ mod tests {
             assert!((a.height(x, z) - b.height(x, z)).abs() < 1e-4, "({x}, {z})");
         }
         assert!(a.height(-30.0, 10.0) > y0 + 1.5, "холм поднялся");
-        assert!((a.height(40.0, -40.0) - 12.0).abs() < 1e-3, "выровнено до 12 м");
+        assert!(
+            (a.height(40.0, -40.0) - 12.0).abs() < 1e-3,
+            "выровнено до 12 м"
+        );
     }
 
     /// 10.23: «Долина» размыта дождём при сборке: склоны изрезаны, низины засыпаны
