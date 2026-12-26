@@ -675,9 +675,19 @@ thread_local! {
     static WHOLE: RefCell<Option<(String, Option<Shape3>)>> = const { RefCell::new(None) };
 }
 
+/// Файл сцены 3D, прочитанный, как его читает движок (`SpaceScene::parse_in`): поле-«может
+/// быть» пишется без `Some(…)` (`camera: (eye: …)`, `body: ()`). Без этого сцена, где так
+/// записано, не читалась, и в окне уровня не работали ни выбор мышью, ни ручки.
+pub(crate) fn read_space(text: &str) -> Option<SpaceFile> {
+    ron::Options::default()
+        .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
+        .from_str(text)
+        .ok()
+}
+
 /// Раскрыть и запомнить модели, на которые ссылается сцена `text` из папки `dir`.
 fn remember_models(text: &str, dir: &Path) {
-    let Ok(file) = ron::from_str::<SpaceFile>(text) else {
+    let Some(file) = read_space(text) else {
         return;
     };
     let mut uses = Vec::new();
@@ -745,25 +755,23 @@ fn whole(text: &str) -> Option<Shape3> {
         with_clay(&mut f.shape);
         Some(f.shape)
     } else {
-        ron::from_str::<SpaceFile>(text)
-            .ok()
-            .map(|f| Shape3::Union {
-                shapes: f
-                    .objects
-                    .into_iter()
-                    .map(|o| {
-                        let mut shape = o.shape;
-                        with_models(&mut shape);
-                        Shape3::Move {
-                            at: o.at,
-                            turn: o.turn,
-                            scale: 1.0,
-                            shape: Box::new(shape),
-                        }
-                    })
-                    .collect(),
-                smooth: 0.0,
-            })
+        read_space(text).map(|f| Shape3::Union {
+            shapes: f
+                .objects
+                .into_iter()
+                .map(|o| {
+                    let mut shape = o.shape;
+                    with_models(&mut shape);
+                    Shape3::Move {
+                        at: o.at,
+                        turn: o.turn,
+                        scale: 1.0,
+                        shape: Box::new(shape),
+                    }
+                })
+                .collect(),
+            smooth: 0.0,
+        })
     };
     WHOLE.with_borrow_mut(|w| *w = Some((text.to_owned(), shape.clone())));
     shape
@@ -1493,6 +1501,35 @@ mod tests {
         let before = view.target;
         view.pan(50.0, 0.0);
         assert!((view.target - before).length() > 1e-3);
+    }
+
+    #[test]
+    fn scene_without_some_is_picked() {
+        // Роман (2026-12-26): в «Лесной башне» щелчок по башне её не выбирал и ручек не было:
+        // камера записана без `Some(…)`, а редактор читал сцену строже движка.
+        let text = r#"(format: "reyvec-space", version: 1,
+            camera: (eye: (0.0, 1.0, 9.0), look_at: (0.0, 1.0, 0.0)),
+            materials: [(name: "камень", color: (0.5, 0.5, 0.5))],
+            objects: [(name: "башня", at: (0.0, 1.0, 0.0), material: "камень", shape: Box(size: (1.0, 1.0, 1.0)))])"#;
+        assert!(part_bounds(text, &[0]).is_some(), "рамка башни");
+        let hit = pick(
+            text,
+            &[],
+            Vec3::new(0.0, 1.0, 9.0),
+            Vec3::new(0.0, 0.0, -1.0),
+            50.0,
+        );
+        assert_eq!(hit, Some(vec![0]), "щелчок выбирает башню");
+    }
+
+    #[test]
+    fn demo_scenes_3d_are_read() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../games/demo/scenes/vitrina");
+        for f in ["bashnya-1.rspace", "strazh-1.rspace"] {
+            let text = std::fs::read_to_string(dir.join(f)).unwrap();
+            assert!(read_space(&text).is_some(), "{f} не читается редактором");
+        }
     }
 
     #[test]
