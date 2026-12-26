@@ -1442,6 +1442,18 @@ impl EditorUi {
                     quality_menu(ui, shape, actions);
                     ui.separator();
                     ui.spacing_mut().item_spacing.x = GAP_XS;
+                    // Плоский вид (Ур.5): чертёж без перспективы, как виды Top/Front в Unreal.
+                    let ortho = crate::editor::shapes::is_ortho(&shape.camera);
+                    if ui
+                        .selectable_label(ortho, RichText::new("Плоско").size(FONT_CHIP))
+                        .on_hover_text(
+                            "Вид без перспективы, как чертёж: вместе с кнопками видов слева \
+                             (сверху, спереди, сбоку) удобно ровнять предметы",
+                        )
+                        .clicked()
+                    {
+                        actions.push(cam(ShapeCam::Ortho(!ortho)));
+                    }
                     for (free, name, hint) in [
                         (
                             true,
