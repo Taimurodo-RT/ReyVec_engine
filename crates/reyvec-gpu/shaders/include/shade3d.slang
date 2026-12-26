@@ -195,8 +195,8 @@ SurfaceMaterial surface_material(float3 p, float3 dir, float mat, float3 n, floa
 #ifdef REYVEC_SOLID
     if ((pc.scene[m + 3] & MATERIAL_SOLID) != 0)
     {
-        // Ширина пикселя в метрах: мельче её узор гаснет, а не рябит.
-        SolidSurface solid = solid_surface(pc.scene[m + 5], p, n, max(length(ax), length(ay)));
+        // Четыре пробы внутри пикселя: узор сглажен, а не рвётся «лесенкой».
+        SolidSurface solid = solid_surface_filtered(pc.scene[m + 5], p, n, dir, ax, ay);
         albedo = solid.albedo;
         normal = solid.normal;
         spec = lerp(float3(saturate(1.15 - solid.rough)), solid.albedo * 3.0, solid.metal);

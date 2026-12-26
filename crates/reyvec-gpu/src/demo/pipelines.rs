@@ -19,7 +19,10 @@ impl Demo {
         self.vector2d.vector.reload(ctx, res, shaders, names);
         // Освещение со сплошными материалами (0028) соберётся заново при следующем кадре
         // с ними.
-        if names.iter().any(|n| n.starts_with("raymarch_shade")) {
+        if names
+            .iter()
+            .any(|n| n.starts_with("raymarch_shade") || n.starts_with("raymarch_edges"))
+        {
             self.drop_solid_shade(ctx);
         }
         // Счётчики лучей (7.18д2): собранный набор — заново целиком.

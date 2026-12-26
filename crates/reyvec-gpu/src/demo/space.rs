@@ -1054,7 +1054,8 @@ impl Demo {
     }
 
     /// Конвейер освещения «3D»: `which` 0 — в «сцену», 1 — в картинку «цвет 3D», 2 —
-    /// прямо в окно. Со сплошными материалами (0028), если они в кадре и собраны.
+    /// прямо в окно, 3 — «края 3D». Со сплошными материалами (0028), если они в кадре
+    /// и собраны.
     pub(super) fn space_shade_for(&self, solid: bool, which: usize) -> vk::Pipeline {
         match self.space3d.space_shade_solid {
             Some(set) if solid => set[which],
@@ -1062,6 +1063,7 @@ impl Demo {
                 self.space3d.space_shade,
                 self.space3d.space_shade_small,
                 self.space3d.space_shade_present,
+                self.space3d.space_edges,
             ][which],
         }
     }
@@ -1111,7 +1113,27 @@ impl Demo {
                 }
             }
         }
-        self.space3d.space_shade_solid = Some([made[0], made[1], made[2]]);
+        // Края (Л-края, вычислительный шейдер) — только если есть обычные края.
+        let mut edges = vk::Pipeline::null();
+        if self.space3d.space_edges != vk::Pipeline::null() {
+            match crate::pipeline::compute_pipeline(
+                &ctx.device,
+                res.bindless.pipeline_layout,
+                shaders.compute("raymarch_edges_solid"),
+            ) {
+                Ok(p) => edges = p,
+                Err(e) => {
+                    tracing::error!("края со сплошными материалами не собрались: {e}");
+                    // SAFETY: конвейеры только что созданы и нигде не используются.
+                    for p in made {
+                        unsafe { ctx.device.destroy_pipeline(p, None) };
+                    }
+                    self.space3d.space_shade_solid_failed = true;
+                    return;
+                }
+            }
+        }
+        self.space3d.space_shade_solid = Some([made[0], made[1], made[2], edges]);
     }
 
     /// Убирает конвейеры освещения со сплошными материалами: при следующем кадре с ними
