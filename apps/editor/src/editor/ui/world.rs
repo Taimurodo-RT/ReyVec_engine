@@ -66,6 +66,8 @@ pub(crate) struct World {
     pub(in crate::editor::ui) shape_marquee: Option<Pos2>,
     /// Привязки ручек (Ур.4): сетка сдвига и шаг поворота, как полоса привязок Unreal.
     pub(in crate::editor::ui) snap: Snap,
+    /// Скорость полёта камеры (Ур.5): колесо с зажатой правой кнопкой, как в Unreal.
+    pub(in crate::editor::ui) fly_speed: f32,
     /// Поиск в иерархии 3D-уровня или модели (Ур.3).
     pub(in crate::editor::ui) shape_search: String,
     /// Как новая деталь из палитры складывается с выбранной.
@@ -118,6 +120,7 @@ impl World {
             shape_selected: Vec::new(),
             shape_clipboard: None,
             shape_search: String::new(),
+            fly_speed: 1.0,
             snap: Snap::default(),
             shape_more: Vec::new(),
             shape_marquee: None,

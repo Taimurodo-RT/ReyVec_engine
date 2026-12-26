@@ -1569,7 +1569,16 @@ impl EditorUi {
             let steps = ui.input(wheel_steps);
             // Колесо с Alt у кисти глины — её размер.
             let brush_size = sculpting && ui.input(|i| i.modifiers.alt);
-            if steps != 0.0 && !brush_size {
+            // Колесо с зажатой правой кнопкой в полёте — скорость полёта (Ур.5, как в Unreal).
+            let speed = shape.free && ui.input(|i| i.pointer.secondary_down());
+            if steps != 0.0 && speed {
+                let v = (self.world.fly_speed * 1.25_f32.powf(steps)).clamp(0.1, 16.0);
+                self.world.fly_speed = v;
+                self.world.space.note = Some((
+                    format!("Скорость полёта ×{v:.2}"),
+                    std::time::Instant::now(),
+                ));
+            } else if steps != 0.0 && !brush_size {
                 self.actions.push(cam(ShapeCam::Zoom(steps)));
             }
             // W A S D, Q E ведут камеру в полёте и, как в других редакторах, пока зажата
@@ -1593,6 +1602,7 @@ impl EditorUi {
                     )
                 });
                 if dir != [0.0; 3] {
+                    let dt = dt * self.world.fly_speed;
                     self.actions.push(cam(ShapeCam::Fly(dir, dt)));
                 }
             }
@@ -1615,6 +1625,8 @@ impl EditorUi {
                 ("Левая с пустого места", "рамка: выбрать всех внутри"),
                 ("W / E / R", "ручки: двигать / повернуть / размер"),
                 ("End", "поставить на пол"),
+                ("Ctrl+1…9, 1…9", "запомнить вид камеры, вернуться к нему"),
+                ("Правая + колесо", "скорость полёта"),
                 ("H", "скрыть в редакторе"),
                 ("Значки", "лампы, модели, герой: тянуть, с Shift — вверх"),
                 ("Из «Ассетов»", "перетащить модель в окно"),

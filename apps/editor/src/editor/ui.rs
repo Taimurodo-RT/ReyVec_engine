@@ -304,6 +304,10 @@ pub(crate) enum ShapeCam {
     Free(bool),
     /// Вращать модель на подставке или остановить.
     Spin(bool),
+    /// Запомнить вид в закладку (Ур.5, Ctrl+1…9).
+    Mark(usize),
+    /// Вернуться к виду из закладки (1…9).
+    Recall(usize),
 }
 
 pub(crate) struct ShapeInfo<'a> {
@@ -5429,6 +5433,58 @@ mod tests {
         };
         let file = crate::editor::shapes::read_space(&t).expect("сцена читается");
         assert!(file.objects.is_empty(), "{t}");
+    }
+
+    /// Ур.5: Ctrl+3 запоминает вид камеры уровня, 3 — возвращает к нему.
+    #[test]
+    fn level_camera_bookmarks_keys() {
+        let text = "(format: \"reyvec-space\", version: 1, materials: [(name: \"м\", color: (1.0, 1.0, 1.0))], \
+                    objects: [(name: \"а\", material: \"м\", shape: Sphere(radius: 0.2))])";
+        let ctx = new_ctx();
+        let mut ui = EditorUi::new(None);
+        let mut level = info(None, PlayState::Edit);
+        level.shape = Some(ShapeInfo {
+            name: "уровень",
+            spin: false,
+            free: true,
+            hidden: &[],
+            scale: reyvec_gpu::SpaceScale::Full,
+            triangles: false,
+            post_aa: false,
+            in_view: true,
+            passes: &[],
+            camera: reyvec_sdf::Camera3D::default(),
+            shift: [0.0; 3],
+            error: None,
+            text,
+            preview: &NO_PREVIEW,
+            cost: None,
+            scene: true,
+            root: std::path::Path::new("."),
+            live: None,
+        });
+        frame(&ctx, &mut ui, &level, Vec::new());
+        ui.take_actions();
+        frame(
+            &ctx,
+            &mut ui,
+            &level,
+            vec![key(egui::Key::Num3, egui::Modifiers::COMMAND)],
+        );
+        assert!(
+            ui.take_actions()
+                .contains(&Action::ShapeCamera(ShapeCam::Mark(2)))
+        );
+        frame(
+            &ctx,
+            &mut ui,
+            &level,
+            vec![key(egui::Key::Num3, egui::Modifiers::NONE)],
+        );
+        assert!(
+            ui.take_actions()
+                .contains(&Action::ShapeCamera(ShapeCam::Recall(2)))
+        );
     }
 
     /// Ур.4: End ставит предмет уровня низом на пол под ним; полоса привязок есть.

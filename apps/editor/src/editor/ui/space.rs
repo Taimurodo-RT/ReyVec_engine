@@ -28,7 +28,7 @@ pub(crate) struct SceneUi {
     pub mark: Option<Mark>,
     drag: Option<LampDrag>,
     /// Подсказка в окне (например, почему модель не встала).
-    note: Option<(String, Instant)>,
+    pub(crate) note: Option<(String, Instant)>,
     /// Имя материала в поле правки (номер, текст).
     material_name: Option<(usize, String)>,
 }

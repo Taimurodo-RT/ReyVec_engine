@@ -162,6 +162,8 @@ pub(crate) struct ShapeView {
     pub shift: Vec3,
     /// Камера плавно едет к готовому виду или к детали.
     goal: Option<Goal>,
+    /// Закладки камеры (Ур.5): Ctrl+1…9 запоминает вид, 1…9 — плавно вернуться.
+    bookmarks: [Option<Goal>; 9],
     /// Свободный полёт: мышь крутит голову камеры на месте, клавиши её двигают.
     pub free: bool,
     /// Модель вращается сама.
@@ -225,6 +227,7 @@ impl ShapeView {
             near: 1.0,
             shift: Vec3::ZERO,
             goal: None,
+            bookmarks: [None; 9],
             // Сцену смотрят изнутри: камера поворачивается на месте и летает, как в
             // других редакторах (модель — вокруг её середины).
             free: scene,
@@ -572,6 +575,28 @@ impl ShapeView {
         let c = self.camera_now();
         let k = self.distance * PAN_PER_POINT;
         self.target += (-c.right() * dx + c.up() * dy) * k;
+    }
+
+    /// Запомнить вид камеры в закладку `k` (0…8).
+    pub(crate) fn mark(&mut self, k: usize) {
+        if let Some(b) = self.bookmarks.get_mut(k) {
+            *b = Some(Goal {
+                yaw: self.yaw,
+                pitch: self.pitch,
+                distance: self.distance,
+                target: self.target,
+            });
+        }
+    }
+
+    /// Плавно вернуться к виду из закладки `k`. `false` — закладка пуста.
+    pub(crate) fn recall(&mut self, k: usize) -> bool {
+        let Some(Some(g)) = self.bookmarks.get(k).copied() else {
+            return false;
+        };
+        self.spin = false;
+        self.goal = Some(g);
+        true
     }
 
     /// Полёт клавишами: `dir` — вправо, вверх, вперёд (от −1 до 1) за `seconds` секунд.
@@ -1250,6 +1275,24 @@ mod tests {
 
     fn scenes() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/3d")
+    }
+
+    /// Ур.5: закладка камеры запоминает вид и плавно возвращает к нему.
+    #[test]
+    fn camera_bookmark_returns_to_the_view() {
+        let mut view = ShapeView::open(scenes().join("forge.rspace")).expect("сцена");
+        view.load().expect("сцена читается");
+        view.step(10.0);
+        let saved = view.camera_now().eye;
+        view.mark(0);
+        view.fly([1.0, 0.0, 0.0], 2.0);
+        assert!((view.camera_now().eye - saved).length() > 1.0);
+        assert!(!view.recall(4), "пустая закладка");
+        assert!(view.recall(0));
+        for _ in 0..200 {
+            view.step(0.05);
+        }
+        assert!((view.camera_now().eye - saved).length() < 1e-2);
     }
 
     #[test]
