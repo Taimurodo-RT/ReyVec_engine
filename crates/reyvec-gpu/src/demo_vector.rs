@@ -13,7 +13,7 @@
 
 use std::f64::consts::{FRAC_PI_2, TAU};
 
-use reyvec_motif::{MorphShape, load_morph_file};
+use reyvec_motif::{Clips, MorphShape, load_clips_file, load_morph_file};
 use reyvec_svg::{SvgDrawing, SvgOptions, load_svg};
 use reyvec_text::{Align, TextBlock, TextLibrary};
 use reyvec_vector::{
@@ -64,6 +64,8 @@ pub(crate) struct VectorDemo {
     user_svg: bool,
     /// Сцена «Motif»: перетекающие фигуры из файла (пример или свой).
     motif: Vec<MorphShape>,
+    /// Сцена «Motif», нижний ряд: персонаж с клипами из Motif (пример или свой файл клипов).
+    hero: Option<Clips>,
     /// Сцена «поток»: фигуры, добавленные во время работы (по одной каждые
     /// 1 / [`STREAM_RATE`] секунды), и когда каждая появилась.
     stream: Vec<(ShapeId, f32)>,
@@ -120,6 +122,8 @@ const TEXT_SIZES: [f32; 6] = [10.0, 12.0, 14.0, 18.0, 24.0, 32.0];
 
 /// Пример файла от Motif: круг → звезда → сердце, «плей» → «пауза», рот.
 const MOTIF_EXAMPLE: &[u8] = include_bytes!("../../../assets/motif/morph.reyvec.json");
+/// Пример клипов от Motif: герой платформера (стоит, идёт, бежит, прыгает).
+const MOTIF_HERO: &[u8] = include_bytes!("../../../assets/motif/hero.reyvec-clips.json");
 /// Доля клетки, которую занимает фигура Motif.
 const MOTIF_FIT: f64 = 0.8;
 
@@ -268,6 +272,7 @@ impl VectorDemo {
             svgs: Vec::new(),
             user_svg: false,
             motif: Vec::new(),
+            hero: None,
             stream: Vec::new(),
             text,
             text_scene,
@@ -277,9 +282,40 @@ impl VectorDemo {
         .with_motif(files.motif.as_deref())
     }
 
-    /// Загружает фигуры сцены «Motif»: свой файл, а если его нет или он не читается,
+    /// Загружает сцену «Motif»: перетекающие фигуры и персонажа с клипами. Свой файл
+    /// заменяет пример того же вида (фигуры или клипы), а если он не читается — остаётся
     /// пример. Ошибки и предупреждения пишутся в лог.
     fn with_motif(mut self, user: Option<&[u8]>) -> Self {
+        let clips = |data: &[u8]| data.windows(14).any(|w| w == b"\"reyvec-clips\"");
+        let (user_clips, user) = match user {
+            Some(data) if clips(data) => (Some(data), None),
+            other => (None, other),
+        };
+        let mut load_hero = |name: &str, data: &[u8]| {
+            let _zone = crate::cpu_zone!("загрузка клипов Motif");
+            let started = std::time::Instant::now();
+            match load_clips_file(data, &mut self.library) {
+                Ok(c) => {
+                    tracing::info!(
+                        "Motif «{name}»: {} деталей, {} клипов за {:.1} мс",
+                        c.parts.len(),
+                        c.clips.len(),
+                        started.elapsed().as_secs_f64() * 1000.0
+                    );
+                    for w in &c.warnings {
+                        tracing::warn!("Motif «{name}»: {w}");
+                    }
+                    Some(c)
+                }
+                Err(e) => {
+                    tracing::error!("Motif «{name}»: {e}");
+                    None
+                }
+            }
+        };
+        self.hero = user_clips
+            .and_then(|data| load_hero("свои клипы", data))
+            .or_else(|| load_hero("пример клипов", MOTIF_HERO));
         let mut load = |name: &str, data: &[u8]| {
             let _zone = crate::cpu_zone!("загрузка файла Motif");
             let started = std::time::Instant::now();
@@ -350,19 +386,24 @@ impl VectorDemo {
     /// Сцена «Motif» в момент `time`: фигуры в ряд (до четырёх в ряду), каждая по
     /// первой своей анимации из Motif (без анимации стоит на своём значении `morph`).
     /// Каждый кадр процессор только берёт значение анимации, формы смешивает видеокарта.
+    ///
+    /// Под фигурами — персонаж из файла клипов, по разу на каждый клип (до четырёх): Motif
+    /// уже посчитал кости и физику, каждый кадр здесь только места, оттенки и `morph` деталей.
     pub fn motif_items(&self, time: f32, aspect: f32) -> Vec<SceneItem> {
-        let n = self.motif.len();
-        if n == 0 {
-            return Vec::new();
-        }
+        let mut out = Vec::new();
         let aspect = f64::from(aspect);
-        let cols = n.min(4);
-        let rows = n.div_ceil(cols);
-        let (cw, ch) = (2.0 * aspect / cols as f64, 2.0 / rows as f64);
-        self.motif
-            .iter()
-            .enumerate()
-            .map(|(i, m)| {
+        // Фигуры занимают верх кадра, персонаж — низ (если есть и то и другое).
+        let split = match (self.motif.is_empty(), self.hero.is_some()) {
+            (_, false) => -1.0,
+            (true, true) => 1.0,
+            (false, true) => 0.1,
+        };
+        let n = self.motif.len();
+        if n > 0 {
+            let cols = n.min(4);
+            let rows = n.div_ceil(cols);
+            let (cw, ch) = (2.0 * aspect / cols as f64, (1.0 - split) / rows as f64);
+            out.extend(self.motif.iter().enumerate().map(|(i, m)| {
                 let (c, r) = (i % cols, i / cols);
                 let center = (-aspect + cw * (c as f64 + 0.5), 1.0 - ch * (r as f64 + 0.5));
                 let (w, h) = m.size;
@@ -372,8 +413,27 @@ impl VectorDemo {
                     Instance::new(m.shape, Affine::translate(center) * Affine::scale(k))
                         .with_morph(morph),
                 )
-            })
-            .collect()
+            }));
+        }
+        if let Some(hero) = &self.hero {
+            let shown = hero.clips.len().min(4);
+            let (cw, ch) = (2.0 * aspect / shown.max(1) as f64, split + 1.0);
+            let (w, h) = hero.size;
+            let k = (ch * MOTIF_FIT / h.max(1e-6)).min(cw * MOTIF_FIT / w.max(1e-6));
+            for (i, clip) in hero.clips.iter().take(shown).enumerate() {
+                // Холст персонажа по центру клетки: от его левого нижнего угла.
+                let center = (-aspect + cw * (i as f64 + 0.5), -1.0 + ch * 0.5);
+                let place = Affine::translate(center)
+                    * Affine::scale(k)
+                    * Affine::translate((-w / 2.0, -h / 2.0));
+                out.extend(
+                    hero.instances(clip, time, place)
+                        .into_iter()
+                        .map(SceneItem::Shape),
+                );
+            }
+        }
+        out
     }
 
     /// Сцена «текст» в момент `time`: заголовок, четыре колонки с разным выравниванием,
@@ -1159,7 +1219,11 @@ mod tests {
         demo.stream_items(100.0, 1.0);
         assert_eq!(demo.library.len(), before + 200);
         let motif = demo.motif_items(1.0, 16.0 / 9.0);
-        assert_eq!(motif.len(), 3);
+        // Три фигуры и четыре героя (стоит, идёт, бежит, прыгает) из своих деталей.
+        let hero = demo.hero.as_ref().expect("пример клипов читается");
+        assert!(hero.warnings.is_empty(), "{:?}", hero.warnings);
+        assert_eq!(hero.clips.len(), 4);
+        assert!(motif.len() > 3 + 4 * 50, "{}", motif.len());
         assert_eq!(demo.library.method(demo.heart), Some(FillMethod::Stencil));
         assert_eq!(demo.library.morph_keyframes(demo.morph).len(), 3);
         let morphs = demo.morph_instances(1.0);
