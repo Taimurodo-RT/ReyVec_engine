@@ -1,14 +1,19 @@
 //! Вкладка «Ассеты»: дерево папок проекта слева, строка «крошек» (путь до открытой папки)
 //! и плитки файлов справа. Рисунок SVG можно перетащить в сцену — появится предмет с ним.
-//! Двойной щелчок по модели формы (`*.shape.ron`) открывает её на подставке «Форм» (М.2).
+//! Двойной щелчок по модели формы (`*.shape.ron`) открывает её на подставке «Форм» (М.2),
+//! по уровню 2D или 3D — во «Мире». У уровня видно, 2D он или 3D, открыт ли он сейчас и
+//! начинается ли с него игра; правая кнопка — «Открыть», «Сделать первой сценой»,
+//! «Дублировать» и общие пункты файла.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use egui::{Align2, Color32, FontId, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
 
+use super::menu;
 use super::shapes::{EXTENSION, is_shape};
 use super::theme::*;
+use super::tool::Request;
 
 /// Папки, которые показываются в дереве: сцены и ассеты проекта.
 const ROOTS: [&str; 2] = ["scenes", "assets"];
@@ -22,6 +27,8 @@ pub(crate) struct Dir {
     pub name: String,
     pub dirs: Vec<Dir>,
     pub files: Vec<String>,
+    /// Для каждого файла из `files`: уровень 3D (`true`), 2D (`false`) или не уровень.
+    pub levels: Vec<Option<bool>>,
     /// Где папка на диске.
     pub path: PathBuf,
 }
@@ -51,6 +58,21 @@ impl Dir {
         }
         dir.dirs.sort_by(|a, b| a.name.cmp(&b.name));
         dir.files.sort();
+        // Уровень узнаётся по тексту файла; заготовки — не уровни.
+        let prefabs = dir.name == PREFABS;
+        dir.levels = dir
+            .files
+            .iter()
+            .map(|f| {
+                let level_ext = matches!(
+                    f.to_lowercase().rsplit_once('.').map(|(_, e)| e),
+                    Some("rscene" | "rspace" | "rlevel" | "ron")
+                );
+                (level_ext && !prefabs && !is_shape(f))
+                    .then(|| super::files::level_kind(&path.join(f)))
+                    .flatten()
+            })
+            .collect();
         dir
     }
 
@@ -80,6 +102,30 @@ pub(crate) struct Assets {
     current: Vec<usize>,
     /// Раскрытые папки в дереве.
     open: HashSet<Vec<usize>>,
+    /// Уровень, с которого начинается игра (`first_scene` в `project.ron`).
+    first: Option<PathBuf>,
+    /// Уровень, открытый сейчас во «Мире»: его плитка отмечена.
+    pub(crate) now: Option<PathBuf>,
+}
+
+/// Что попросили «Ассеты» за кадр.
+#[derive(Default)]
+pub(crate) struct Drawn {
+    /// Модель или уровень, по которому дважды щёлкнули (или «Открыть» в меню).
+    pub open: Option<PathBuf>,
+    /// Общие просьбы файла: показать в «Ассетах», в проводнике, записи в «Консоль».
+    pub requests: Vec<Request>,
+}
+
+/// Отметки плитки уровня.
+#[derive(Clone, Copy, Default)]
+struct Mark {
+    /// Уровень 3D (`true`) или 2D (`false`); `None` — не уровень.
+    level: Option<bool>,
+    /// Открыт сейчас.
+    now: bool,
+    /// С него начинается игра.
+    first: bool,
 }
 
 impl Assets {
@@ -91,6 +137,7 @@ impl Assets {
                 .map(|r| Dir::read(&p.join(r), (*r).into(), 1))
                 .collect(),
             files: Vec::new(),
+            levels: Vec::new(),
             path: p.to_owned(),
         });
         // Сразу открыты сцены: с них начинается работа.
@@ -98,6 +145,8 @@ impl Assets {
             root,
             current: vec![0],
             open: [vec![], vec![0], vec![1]].into(),
+            first: project.and_then(super::project::first_scene),
+            now: None,
         }
     }
 
@@ -105,6 +154,7 @@ impl Assets {
     pub(crate) fn rescan(&mut self, project: Option<&Path>) {
         let fresh = Self::scan(project);
         self.root = fresh.root;
+        self.first = fresh.first;
         if self
             .root
             .as_ref()
@@ -121,15 +171,22 @@ impl Assets {
         self.root.as_ref()
     }
 
-    /// Рисует вкладку; возвращает файл модели формы или сцены 3D, по которому дважды
-    /// щёлкнули.
-    pub(crate) fn draw(&mut self, ui: &mut Ui) -> Option<PathBuf> {
+    /// Рисует вкладку; отвечает, что открыть и что ещё попросили.
+    pub(crate) fn draw(&mut self, ui: &mut Ui) -> Drawn {
+        let mut out = Drawn::default();
         let Some(root) = &self.root else {
             ui.label(RichText::new("Папка проекта не найдена").color(MUTED));
-            return None;
+            return out;
         };
         let mut go = None;
         let mut opened = None;
+        let mut first = None;
+        let mut copy = None;
+        let same = |a: &Option<PathBuf>, b: &Path| {
+            a.as_deref().is_some_and(|a| {
+                super::project_files::path_key(a) == super::project_files::path_key(b)
+            })
+        };
         let tree_width = 180.0_f32.min(ui.available_width() * 0.4);
         ui.horizontal_top(|ui| {
             ui.vertical(|ui| {
@@ -165,17 +222,25 @@ impl Assets {
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing = vec2(GAP_XL, GAP_XL);
                             for (i, d) in dir.dirs.iter().enumerate() {
-                                if tile(ui, &d.name, true, false).double_clicked() {
+                                if tile(ui, &d.name, true, false, Mark::default()).double_clicked()
+                                {
                                     let mut p = self.current.clone();
                                     p.push(i);
                                     go = Some(p);
                                 }
                             }
                             let prefabs = dir.name == PREFABS;
-                            for f in &dir.files {
+                            for (n, f) in dir.files.iter().enumerate() {
                                 // Модель формы тащат в открытую сцену 3D (М.8б).
                                 let drag = droppable(f) || is_shape(f) || (prefabs && is_prefab(f));
-                                let r = tile(ui, f, false, drag);
+                                let file = dir.path.join(f);
+                                let level = dir.levels.get(n).copied().flatten();
+                                let mark = Mark {
+                                    level,
+                                    now: level.is_some() && same(&self.now, &file),
+                                    first: level.is_some() && same(&self.first, &file),
+                                };
+                                let r = tile(ui, f, false, drag, mark);
                                 if drag {
                                     r.dnd_set_drag_payload(AssetFile(dir.path.join(f)));
                                 }
@@ -187,13 +252,34 @@ impl Assets {
                                     if r.double_clicked() {
                                         opened = Some(dir.path.join(f));
                                     }
-                                } else if !prefabs
-                                    && super::ext::is_game_text(std::path::Path::new(f))
-                                    && r.double_clicked()
-                                    && super::files::level_kind(&dir.path.join(f)).is_some()
-                                {
+                                } else if level.is_some() {
                                     // Уровень, 2D или 3D, открывается во «Мире».
-                                    opened = Some(dir.path.join(f));
+                                    if r.double_clicked() {
+                                        opened = Some(file.clone());
+                                    }
+                                    menu::show(&r, |m| {
+                                        if m.item("folder-open", "Открыть")
+                                            .enabled(!mark.now)
+                                            .clicked()
+                                        {
+                                            opened = Some(file.clone());
+                                        }
+                                        if m.item("flag", "Сделать первой сценой")
+                                            .hint("С этого уровня начнётся игра")
+                                            .checked(mark.first)
+                                            .enabled(!mark.first)
+                                            .clicked()
+                                        {
+                                            first = Some(file.clone());
+                                        }
+                                        if m.item("copy", "Дублировать")
+                                            .hint("Копия рядом: имя с «- копия»")
+                                            .clicked()
+                                        {
+                                            copy = Some(file.clone());
+                                        }
+                                        menu::file_items(m, &file, &mut out.requests, false);
+                                    });
                                 }
                             }
                         });
@@ -207,8 +293,48 @@ impl Assets {
             }
             self.current = p;
         }
-        opened
+        let project = self.root.as_ref().map(|r| r.path.clone());
+        if let (Some(file), Some(project)) = (first, &project) {
+            match set_first_scene(project, &file) {
+                Ok(()) => {
+                    self.first = Some(file.clone());
+                    out.requests.push(Request::Log(
+                        GOOD,
+                        format!(
+                            "Игра начнётся с «{}»",
+                            super::project_files::path_key(&file)
+                        ),
+                    ));
+                }
+                Err(e) => out.requests.push(Request::Log(BAD, e)),
+            }
+        }
+        if let (Some(file), Some(project)) = (copy, &project) {
+            let dir = file.parent().unwrap_or(project).to_path_buf();
+            match super::project_files::copy_into(project, &dir, &[file]) {
+                Ok(_) => out.requests.push(Request::FilesChanged),
+                Err(e) => out.requests.push(Request::Log(BAD, e)),
+            }
+        }
+        out.open = opened;
+        out
     }
+}
+
+/// Записать в `project.ron` уровень, с которого начинается игра. Правится только поле
+/// `first_scene`, комментарии и остальные поля остаются.
+fn set_first_scene(project: &Path, file: &Path) -> Result<(), String> {
+    let rel = file
+        .strip_prefix(project)
+        .map_err(|_| "Уровень не в папке проекта".to_owned())?
+        .to_string_lossy()
+        .replace('\\', "/");
+    let path = project.join(super::project::FILE);
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|_| "()".to_owned());
+    let out = super::ron_edit::set_root_field(&text, "first_scene", &format!("{rel:?}"))
+        .map_err(|e| e.0)?;
+    reyvec_files::project::parse(&out)?;
+    super::disk::write(&path, out).map_err(|e| format!("Не записать {}: {e}", path.display()))
 }
 
 /// Дерево папок: строка на папку, стрелка раскрывает, щелчок открывает.
@@ -354,24 +480,66 @@ pub(crate) fn kind_of(name: &str, folder: bool, prefab: bool) -> (&'static str, 
 
 /// Цвет вида «видео» (Вд.5).
 const FILE_VIDEO: Color32 = Color32::from_rgb(96, 165, 250);
+/// Имя под плиткой: до двух строк по `per_line` знаков, лишнее — «…». Конец имени
+/// (у сцен «2.rscene» и есть разница) виден, пока имя влезает в две строки.
+fn name_lines(name: &str, per_line: usize) -> Vec<String> {
+    let chars: Vec<char> = name.chars().collect();
+    if chars.len() <= per_line {
+        return vec![name.to_owned()];
+    }
+    // Перенос по пробелу, если он не слишком близко к началу.
+    let cut = chars[..=per_line]
+        .iter()
+        .rposition(|c| *c == ' ')
+        .filter(|&k| k >= per_line / 2);
+    // Без пробела — перед окончанием файла: «masterskaya-1» и «.rscene».
+    let dot = chars[..=per_line]
+        .iter()
+        .rposition(|c| *c == '.')
+        .filter(|&k| k >= per_line / 2);
+    let (first, rest) = match (cut, dot) {
+        (Some(k), _) => (&chars[..k], &chars[k + 1..]),
+        (None, Some(k)) => (&chars[..k], &chars[k..]),
+        (None, None) => (&chars[..per_line], &chars[per_line..]),
+    };
+    let first: String = first.iter().collect();
+    let second: String = if rest.len() <= per_line {
+        rest.iter().collect()
+    } else {
+        rest[..per_line - 1].iter().chain(['…'].iter()).collect()
+    };
+    vec![first, second]
+}
+
 /// Плитка файла или папки: цветная полоса и подпись по виду файла.
-fn tile(ui: &mut Ui, name: &str, folder: bool, drag: bool) -> egui::Response {
+fn tile(ui: &mut Ui, name: &str, folder: bool, drag: bool, mark: Mark) -> egui::Response {
     let sense = if drag {
         Sense::click_and_drag()
     } else {
         Sense::click()
     };
-    let (rect, response) = ui.allocate_exact_size(vec2(96.0, 92.0), sense);
+    let (rect, response) = ui.allocate_exact_size(vec2(96.0, 104.0), sense);
     let thumb = Rect::from_min_size(rect.min, vec2(rect.width(), 64.0));
     let prefab = drag && !droppable(name);
     let (kind, color) = kind_of(name, folder, prefab);
+    let kind = match mark.level {
+        Some(true) => "уровень 3D",
+        Some(false) => "уровень 2D",
+        None => kind,
+    };
     let fill = if response.hovered() { HOVER } else { CARD };
     let painter = ui.painter();
+    // Открытый сейчас уровень обведён цветом выбора.
+    let (border, width) = if mark.now {
+        (ACCENT, 2.0)
+    } else {
+        (BORDER_STRONG, LINE)
+    };
     painter.rect(
         thumb,
         RADIUS_M,
         fill,
-        Stroke::new(LINE, BORDER_STRONG),
+        Stroke::new(width, border),
         egui::StrokeKind::Inside,
     );
     // Цвет вида: лёгкая заливка и полоса сверху.
@@ -415,18 +583,38 @@ fn tile(ui: &mut Ui, name: &str, folder: bool, drag: bool) -> egui::Response {
             MUTED,
         );
     }
-    let short: String = if name.chars().count() > 14 {
-        name.chars().take(13).chain(['…']).collect()
-    } else {
-        name.to_owned()
-    };
-    ui.painter().text(
-        pos2(rect.left() + GAP_XS, thumb.bottom() + GAP_L),
-        Align2::LEFT_TOP,
-        short,
-        FontId::proportional(FONT_SMALL),
-        TEXT_DIM,
-    );
+    // Игра начинается с этого уровня: флажок в углу.
+    if mark.first {
+        super::icons::paint_sized(
+            painter,
+            thumb.left_top() + vec2(12.0, 14.0),
+            12.0,
+            "flag",
+            GOOD,
+        );
+    }
+    if mark.now {
+        painter.text(
+            thumb.right_top() + vec2(-GAP_S, 12.0),
+            Align2::RIGHT_CENTER,
+            "открыт",
+            FontId::proportional(FONT_SMALL - 1.5),
+            ACCENT,
+        );
+    }
+    let line_h = FONT_SMALL + 2.0;
+    for (i, line) in name_lines(name, 15).into_iter().enumerate() {
+        ui.painter().text(
+            pos2(
+                rect.left() + GAP_XS,
+                thumb.bottom() + GAP_M + i as f32 * line_h,
+            ),
+            Align2::LEFT_TOP,
+            line,
+            FontId::proportional(FONT_SMALL),
+            if mark.now { TEXT } else { TEXT_DIM },
+        );
+    }
     let hint = if folder {
         format!("{name}\nДвойной щелчок — открыть папку")
     } else if drag && name.to_lowercase().ends_with(".rspace") {
@@ -438,8 +626,19 @@ fn tile(ui: &mut Ui, name: &str, folder: bool, drag: bool) -> egui::Response {
         format!("{name}\nПеретащите в сцену — появится предмет с этим рисунком")
     } else if drag {
         format!("{name}\nЗаготовка: перетащите в сцену — появится такой же предмет")
-    } else if kind == "сцена" && !prefab {
-        format!("{name}\nУровень: двойной щелчок — открыть во «Мире»")
+    } else if mark.level.is_some() {
+        let mut s = format!(
+            "{name}\n{}: двойной щелчок — открыть во «Мире»",
+            capital(kind)
+        );
+        if mark.first {
+            s.push_str("\nС него начинается игра");
+        }
+        if mark.now {
+            s.push_str("\nОткрыт сейчас");
+        }
+        s.push_str("\nПравая кнопка — меню");
+        s
     } else {
         format!("{name}\n{}", capital(kind))
     };
@@ -493,6 +692,44 @@ mod tests {
         assert_eq!(names, ROOTS);
         assert!(root.dirs[0].files.iter().any(|f| f == "first-room.rscene"));
         assert!(Assets::scan(None).root().is_none());
+    }
+
+    #[test]
+    fn long_names_take_two_lines_and_keep_their_end() {
+        assert_eq!(name_lines("лес.rscene", 15), ["лес.rscene"]);
+        // Разница двух сцен — в конце имени: она видна.
+        assert_eq!(
+            name_lines("новая сцена 2.rscene", 15),
+            ["новая сцена", "2.rscene"]
+        );
+        assert_eq!(
+            name_lines("masterskaya-1.rscene", 15),
+            ["masterskaya-1", ".rscene"]
+        );
+        let long = name_lines("очень длинное имя уровня номер 7.rscene", 15);
+        assert_eq!(long.len(), 2);
+        assert!(long[1].ends_with('…'));
+        assert_eq!(long[1].chars().count(), 15);
+    }
+
+    #[test]
+    fn first_scene_is_written_into_the_project_file() {
+        let dir = std::env::temp_dir().join(format!("reyvec-first-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        std::fs::write(
+            dir.join(super::super::project::FILE),
+            "// мой проект\n(\n    name: \"Лес\",\n    first_scene: \"scenes/a.rscene\",\n)\n",
+        )
+        .unwrap();
+        set_first_scene(&dir, &dir.join("scenes").join("b.rscene")).unwrap();
+        let text = std::fs::read_to_string(dir.join(super::super::project::FILE)).unwrap();
+        assert!(text.contains("first_scene: \"scenes/b.rscene\""), "{text}");
+        assert!(
+            text.contains("// мой проект"),
+            "комментарий остался: {text}"
+        );
+        assert!(set_first_scene(&dir, Path::new("C:/elsewhere/c.rscene")).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
