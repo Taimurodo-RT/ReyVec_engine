@@ -368,7 +368,7 @@ impl EditorUi {
 
     /// Модели, герой и лампы строками под предметами в иерархии (Ур.3: в иерархии всё,
     /// что есть в сцене, как в Unreal).
-    pub(super) fn lamp_rows(&mut self, ui: &mut Ui, text: &str) {
+    pub(super) fn lamp_rows(&mut self, ui: &mut Ui, text: &str, query: &str) {
         let meshes = space_edit::meshes(text);
         let lamps = space_edit::lamps(text);
         let hero = space_edit::hero_at(text).is_some();
@@ -399,6 +399,7 @@ impl EditorUi {
                 "Выбрать лампу (её кружок в окне тянут мышью)",
             ));
         }
+        rows.retain(|(_, name, _)| name.to_lowercase().contains(query));
         if rows.is_empty() {
             return;
         }

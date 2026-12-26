@@ -59,6 +59,8 @@ pub(crate) struct World {
     pub(in crate::editor::ui) shape_selected: Vec<usize>,
     /// Скопированная деталь модели или предмет сцены 3D (текст из файла).
     pub(in crate::editor::ui) shape_clipboard: Option<String>,
+    /// Поиск в иерархии 3D-уровня или модели (Ур.3).
+    pub(in crate::editor::ui) shape_search: String,
     /// Как новая деталь из палитры складывается с выбранной.
     pub(in crate::editor::ui) shape_combine: shape_edit::Combine,
     /// Свёрнутые части в дереве модели.
@@ -108,6 +110,7 @@ impl World {
             walk_drag: None,
             shape_selected: Vec::new(),
             shape_clipboard: None,
+            shape_search: String::new(),
             shape_combine: shape_edit::Combine::Add,
             shape_closed: HashSet::new(),
             shape_locked: HashSet::new(),

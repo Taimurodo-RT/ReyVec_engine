@@ -3204,10 +3204,20 @@ fn status_bar(ui: &mut Ui, info: &Info, on: &[bool; STATUS_ITEMS.len()]) {
         if on[ST_GPU] {
             ui.label(small(info.adapter.to_owned(), MUTED));
         }
+        // Открыта сцена 3D — счёт её предметов, а не 2D-сцены, что была открыта до неё.
+        let count = match &info.shape {
+            Some(s) if s.scene => shape_edit::parse(s.text).ok().map(|r| {
+                r.children.len()
+                    + crate::editor::space_edit::meshes(s.text).len()
+                    + crate::editor::space_edit::lamps(s.text).len()
+            }),
+            Some(_) => None,
+            None => info.scene.map(outline::count),
+        };
         if on[ST_COUNT]
-            && let Some(file) = info.scene
+            && let Some(n) = count
         {
-            ui.label(small(format!("Предметов: {}", outline::count(file)), MUTED));
+            ui.label(small(format!("Предметов: {n}"), MUTED));
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if on[ST_HINT] {
@@ -3546,6 +3556,8 @@ struct ShapeTree<'a> {
     materials: &'a [String],
     /// Есть ли скопированная деталь (Ctrl+V в меню).
     can_paste: bool,
+    /// Поиск в иерархии маленькими буквами (Ур.3): пусто — все строки.
+    query: String,
     out: &'a mut TreeOut,
 }
 
@@ -5333,6 +5345,15 @@ mod tests {
                 "нет «{want}»: {seen:?}"
             );
         }
+        assert!(seen.iter().any(|l| l.starts_with("ящик")), "{seen:?}");
+        // Поиск в иерархии оставляет только подходящее.
+        ui.world.shape_search = "стр".into();
+        let seen = labels(&ctx, &mut ui, &shape_info);
+        assert!(seen.iter().any(|l| l.trim() == "страж"), "{seen:?}");
+        assert!(!seen.iter().any(|l| l.starts_with("ящик")), "{seen:?}");
+        assert!(!seen.iter().any(|l| l.trim() == "Герой"), "{seen:?}");
+        ui.world.shape_search.clear();
+        frame(&ctx, &mut ui, &shape_info, Vec::new());
         let mid = ui.viewport().expect("окно сцены").center();
         frame(&ctx, &mut ui, &shape_info, pointer(mid, Some(true)));
         frame(&ctx, &mut ui, &shape_info, pointer(mid, Some(false)));

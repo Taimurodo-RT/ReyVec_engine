@@ -38,7 +38,31 @@ impl EditorUi {
                 .size(FONT_SMALL),
             );
         }
+        ui.add_space(GAP_S);
+        // Поиск по иерархии (Ур.3), как в 2D.
+        Frame::NONE
+            .fill(BG)
+            .corner_radius(RADIUS_S)
+            .inner_margin(PAD_FIELD)
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    paint_search(ui);
+                    ui.add(
+                        crate::editor::widgets::line(&mut self.world.shape_search)
+                            .hint_text("Поиск")
+                            .frame(Frame::NONE)
+                            .desired_width(ui.available_width() - 24.0),
+                    );
+                    if !self.world.shape_search.is_empty()
+                        && crate::editor::widgets::cross(ui, true, "Сбросить поиск").clicked()
+                    {
+                        self.world.shape_search.clear();
+                    }
+                });
+            });
         ui.add_space(GAP_M);
+        let query = self.world.shape_search.trim().to_lowercase();
         let mut out = TreeOut::default();
         let mut tree = ShapeTree {
             text: shape.text,
@@ -49,6 +73,7 @@ impl EditorUi {
             locked: &self.world.shape_locked,
             materials: &materials,
             can_paste: self.world.shape_clipboard.is_some(),
+            query: query.clone(),
             out: &mut out,
         };
         tree.rows(ui, &root, &mut Vec::new());
@@ -73,7 +98,7 @@ impl EditorUi {
             self.shape_command(shape.text, cmd);
         }
         if shape.scene {
-            self.lamp_rows(ui, shape.text);
+            self.lamp_rows(ui, shape.text, &query);
         }
     }
 
@@ -516,6 +541,7 @@ impl EditorUi {
             locked: &self.world.shape_locked,
             materials: &materials,
             can_paste: self.world.shape_clipboard.is_some(),
+            query: String::new(),
             out: &mut out,
         };
         menu::show(response, |m| tree.menu(m, part, &path));
@@ -2448,18 +2474,14 @@ impl ShapeTree<'_> {
         part: &shape_edit::Part,
         path: &mut Vec<usize>,
     ) {
-        let mut title = shape_edit::label(&part.kind).to_owned();
-        // Предмет сцены 3D (М.8) — по имени.
-        if let Some(name) = part.name.as_deref().filter(|n| !n.is_empty()) {
-            title = format!("{name} · {title}");
+        // Поиск (Ур.3): строка видна, если подходит она или что-то внутри неё; найденное
+        // внутри свёрнутого показывается развёрнутым.
+        let searching = !self.query.is_empty();
+        if searching && !self.found(part) {
+            return;
         }
-        if let Some(o) = part.painted {
-            let m = shape_edit::read_num(self.text, Some(o), "material", 0.0).round() as usize;
-            if let Some(name) = self.materials.get(m) {
-                title = format!("{title} · {name}");
-            }
-        }
-        let closed = self.closed.contains(path.as_slice());
+        let title = self.title(part);
+        let closed = !searching && self.closed.contains(path.as_slice());
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = GAP_XS;
             ui.add_space(path.len() as f32 * 14.0);
@@ -2554,6 +2576,28 @@ impl ShapeTree<'_> {
             self.rows(ui, c, path);
             path.pop();
         }
+    }
+
+    /// Название строки: что за деталь, имя предмета сцены, материал.
+    fn title(&self, part: &shape_edit::Part) -> String {
+        let mut title = shape_edit::label(&part.kind).to_owned();
+        // Предмет сцены 3D (М.8) — по имени.
+        if let Some(name) = part.name.as_deref().filter(|n| !n.is_empty()) {
+            title = format!("{name} · {title}");
+        }
+        if let Some(o) = part.painted {
+            let m = shape_edit::read_num(self.text, Some(o), "material", 0.0).round() as usize;
+            if let Some(name) = self.materials.get(m) {
+                title = format!("{title} · {name}");
+            }
+        }
+        title
+    }
+
+    /// Подходит ли под поиск деталь или что-то внутри неё.
+    fn found(&self, part: &shape_edit::Part) -> bool {
+        self.title(part).to_lowercase().contains(&self.query)
+            || part.children.iter().any(|c| self.found(c))
     }
 
     /// Меню детали по правой кнопке.
