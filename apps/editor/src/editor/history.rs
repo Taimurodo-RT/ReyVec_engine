@@ -98,6 +98,15 @@ impl<T> Steps<T> {
         self.redo.last().map(|(l, _)| l.as_str())
     }
 
+    /// Подписи всей истории для окна «История правок» (Ур.14): отменяемое от старого к
+    /// новому и отменённое от ближайшего к дальнему.
+    pub(crate) fn labels(&self) -> (Vec<&str>, Vec<&str>) {
+        (
+            self.undo.iter().map(|(l, _)| l.as_str()).collect(),
+            self.redo.iter().rev().map(|(l, _)| l.as_str()).collect(),
+        )
+    }
+
     /// Сколько шагов можно отменить.
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {

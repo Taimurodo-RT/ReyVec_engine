@@ -219,6 +219,11 @@ impl SceneDoc {
         self.steps.redo_label()
     }
 
+    /// Вся история для окна «История правок» (Ур.14).
+    pub(crate) fn history(&self) -> (Vec<&str>, Vec<&str>) {
+        self.steps.labels()
+    }
+
     /// Сколько шагов в истории отмены.
     #[cfg(test)]
     pub(crate) fn history_len(&self) -> usize {

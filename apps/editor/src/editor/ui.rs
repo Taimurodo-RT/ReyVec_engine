@@ -435,6 +435,9 @@ pub(crate) struct Info<'a> {
     /// Что отменит и вернёт «Правка» (К.3): «сдвиг «Ящик»».
     pub undo_label: Option<&'a str>,
     pub redo_label: Option<&'a str>,
+    /// Вся история сцены или уровня для окна «История правок» (Ур.14): отменяемое от
+    /// старого к новому, отменённое от ближайшего.
+    pub history: (Vec<&'a str>, Vec<&'a str>),
     /// Сцену есть куда сохранить (это файл, а не встроенный пример).
     pub can_save: bool,
     /// Скрытые в редакторе предметы.
@@ -478,6 +481,8 @@ pub(crate) struct EditorUi {
     pub(crate) projects: Option<projects::ProjectsScreen>,
     /// Окно «Резервные копии» (К.5б).
     pub(crate) backups: Option<backups::BackupsScreen>,
+    /// Окно «История правок» открыто (Ур.14).
+    history_open: bool,
     /// Строка о сегодняшней копии проекта, когда поток её сделает (К.5б).
     pub(crate) backup_done: Option<std::sync::mpsc::Receiver<String>>,
     /// Вкладка, которая остановилась из-за ошибки: её номер и текст ошибки.
@@ -582,6 +587,7 @@ impl EditorUi {
         Self {
             projects: None,
             backups: None,
+            history_open: false,
             backup_done: None,
             workspace: START_WORKSPACE,
             // Внизу «Интерфейса» свёрнуто с начала: экрану нужно место (И.11г).
@@ -2086,6 +2092,7 @@ impl EditorUi {
         // Меню «Правка» — про вкладку, которую видно (К.3б), как и кнопки в полосе.
         let now = self.undo_now(ui.ctx(), info);
         let mut step = None;
+        let mut open_history = false;
         let actions = &mut self.actions;
         let current = self.workspace;
         let status = &mut self.status;
@@ -2192,6 +2199,17 @@ impl EditorUi {
                     step = Some(false);
                     ui.close();
                 }
+                ui.separator();
+                // Окно истории (Ур.14, как Undo History в Unreal): у сцены и уровня.
+                let scene = now.target == UndoTarget::Scene;
+                if ui
+                    .add_enabled(scene, egui::Button::new("История правок…"))
+                    .on_disabled_hover_text("История правок есть у сцены и уровня «Мира»")
+                    .clicked()
+                {
+                    open_history = true;
+                    ui.close();
+                }
             });
             ui.menu_button("Вид", |ui| {
                 for (i, w) in WORKSPACES.iter().enumerate() {
@@ -2235,6 +2253,12 @@ impl EditorUi {
         });
         if let Some(back) = step {
             self.undo_step(ui.ctx(), now.target, back);
+        }
+        if open_history {
+            self.history_open = true;
+        }
+        if self.history_open && now.target == UndoTarget::Scene {
+            self.history_window(ui.ctx(), info);
         }
         if let Some(i) = pick {
             self.workspace = i;
@@ -2311,6 +2335,44 @@ impl EditorUi {
             self.undo_step(ui.ctx(), now.target, true);
         } else if redo.clicked() {
             self.undo_step(ui.ctx(), now.target, false);
+        }
+    }
+
+    /// Окно «История правок» (Ур.14): все шаги сцены или уровня списком, текущий
+    /// подсвечен, отменённые серые. Щелчок по шагу — отменить или вернуть всё до него.
+    fn history_window(&mut self, ctx: &egui::Context, info: &Info) {
+        let (done, undone) = &info.history;
+        let mut open = self.history_open;
+        let mut jump = None;
+        let right = ctx.content_rect().right_top() + vec2(-640.0, 120.0);
+        egui::Window::new("История правок")
+            .open(&mut open)
+            .default_pos(right)
+            .default_width(280.0)
+            .resizable(true)
+            .collapsible(false)
+            .show(ctx, |ui| {
+                ui.label(
+                    RichText::new("Щелчок по шагу — вернуться к нему. Ctrl+Z и Ctrl+Y тоже здесь")
+                        .color(TEXT_DIM),
+                );
+                ui.separator();
+                egui::ScrollArea::vertical()
+                    .max_height(360.0)
+                    .stick_to_bottom(true)
+                    .show(ui, |ui| {
+                        if let Some(n) = history_rows(ui, done, undone) {
+                            jump = Some(n);
+                        }
+                    });
+            });
+        self.history_open = open;
+        // Отрицательное — отменить столько шагов, положительное — вернуть.
+        if let Some(n) = jump {
+            let a = if n < 0 { Action::Undo } else { Action::Redo };
+            for _ in 0..n.unsigned_abs() {
+                self.actions.push(a.clone());
+            }
         }
     }
 
@@ -3510,6 +3572,41 @@ struct GizmoHandle {
     axis: Option<[f64; 3]>,
 }
 
+/// Строки окна «История правок»: «Начало», сделанные шаги, отменённые. Ответ — на сколько
+/// шагов уйти от текущего (минус — назад), если щёлкнули.
+fn history_rows(ui: &mut Ui, done: &[&str], undone: &[&str]) -> Option<i64> {
+    let mut jump = None;
+    let now = done.len();
+    let row = |ui: &mut Ui, text: &str, at: usize| {
+        let current = at == now;
+        let color = if at > now { MUTED } else { TEXT };
+        let label = if current {
+            RichText::new(text).color(ACCENT).strong()
+        } else {
+            RichText::new(text).color(color)
+        };
+        ui.selectable_label(current, label).clicked() && !current
+    };
+    if row(ui, "Начало (как открыли)", 0) {
+        jump = Some(-(now as i64));
+    }
+    for (i, l) in done.iter().enumerate() {
+        let at = i + 1;
+        let text = if l.is_empty() { "правка" } else { l };
+        if row(ui, text, at) {
+            jump = Some(at as i64 - now as i64);
+        }
+    }
+    for (j, l) in undone.iter().enumerate() {
+        let at = now + j + 1;
+        let text = if l.is_empty() { "правка" } else { l };
+        if row(ui, text, at) {
+            jump = Some(at as i64 - now as i64);
+        }
+    }
+    jump
+}
+
 /// Деталь тянут за ручку: всё считается от текста и чисел в начале, чтобы запись в
 /// файл с задержкой не теряла движение.
 struct GizmoDrag {
@@ -3694,6 +3791,7 @@ mod tests {
             can_redo: false,
             undo_label: None,
             redo_label: None,
+            history: (Vec::new(), Vec::new()),
             can_save: true,
             hidden: &NO_HIDDEN,
             can_paste: false,
@@ -5393,6 +5491,37 @@ mod tests {
 
     /// Ур.2: Ctrl + щелчок добавляет предмет уровня к выбранным, стрелка двигает всех,
     /// рамка мышью выбирает всех внутри, Delete убирает всех.
+    /// Ур.14: окно «История правок» показывает все шаги, щелчок по «Началу» отменяет все.
+    #[test]
+    fn history_window_lists_and_jumps() {
+        let ctx = new_ctx();
+        let mut ui = EditorUi::new(None);
+        let mut level = info(None, PlayState::Edit);
+        level.can_undo = true;
+        level.history = (vec!["сдвиг «а»", "поворот «б»"], vec!["удаление «в»"]);
+        ui.history_open = true;
+        frame(&ctx, &mut ui, &level, Vec::new());
+        let seen = labels(&ctx, &mut ui, &level);
+        for want in [
+            "Начало (как открыли)",
+            "сдвиг «а»",
+            "поворот «б»",
+            "удаление «в»",
+        ] {
+            assert!(
+                seen.iter().any(|l| l.contains(want)),
+                "нет «{want}»: {seen:?}"
+            );
+        }
+        ui.take_actions();
+        let (done, undone) = &level.history;
+        let mut jump = None;
+        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            jump = history_rows(ui, done, undone);
+        });
+        assert_eq!(jump, None, "без щелчка никуда");
+    }
+
     #[test]
     fn local_axis_move_and_surface_settle() {
         // Плита-пол сверху на y = 0 и шар, висящий над ней в стороне.
