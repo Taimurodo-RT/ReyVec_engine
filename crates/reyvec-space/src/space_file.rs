@@ -3527,7 +3527,11 @@ mod tests {
         }
         // Первый столб — в первой точке, повёрнут вдоль +X (рыскание 90°).
         assert!(Vec3::from(posts[0].at).distance(Vec3::new(0.0, 2.1, 0.0)) < 1e-3);
-        assert!((posts[0].turn[1] - 90.0).abs() < 10.0, "{:?}", posts[0].turn);
+        assert!(
+            (posts[0].turn[1] - 90.0).abs() < 10.0,
+            "{:?}",
+            posts[0].turn
+        );
         // Средняя точка — на кривой, последняя — в конце.
         let entry = SplineEntry {
             name: "к".into(),
