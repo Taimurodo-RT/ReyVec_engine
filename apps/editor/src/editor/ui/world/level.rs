@@ -67,8 +67,21 @@ impl EditorUi {
                     }
                 }
             }
-            // Выбрана лампа сцены 3D — Delete убирает её.
-            let del = del && !(shape.scene && self.lamp_delete(shape.text));
+            // End — поставить выбранные предметы уровня на то, что под ними (Ур.4).
+            if shape.scene && ctx.input(|i| i.modifiers.is_none() && i.key_pressed(Key::End)) {
+                self.drop_to_floor(shape);
+            }
+            // H — спрятать выбранную деталь в редакторе или показать её снова (как в 2D).
+            let path = self.world.shape_selected.clone();
+            if !path.is_empty() && ctx.input(|i| i.modifiers.is_none() && i.key_pressed(Key::H)) {
+                let hidden = shape.hidden.contains(&path);
+                self.actions.push(Action::ShapeHide(path, !hidden));
+            }
+            // Выбрана лампа сцены 3D — Delete убирает её; выбрано несколько предметов
+            // уровня — убирает все (Ур.2).
+            let del = del
+                && !(shape.scene && self.lamp_delete(shape.text))
+                && !(shape.scene && self.remove_many(shape.text));
             for (on, cmd) in [
                 (f, PartCmd::Focus),
                 (copy && !cut, PartCmd::Copy),
@@ -98,6 +111,9 @@ impl EditorUi {
             }
             if dup {
                 self.actions.push(Action::Duplicate(path.clone()));
+            }
+            if ctx.input(|i| i.modifiers.is_none() && i.key_pressed(Key::H)) {
+                self.actions.push(Action::ToggleHidden(path.clone()));
             }
             if del {
                 self.actions.push(Action::Delete(path.clone()));
@@ -660,7 +676,7 @@ impl EditorUi {
         } else {
             ("eye-off", "Скрыть в редакторе")
         };
-        if m.item(icon, text).clicked() {
+        if m.item(icon, text).key("H").clicked() {
             self.actions.push(Action::ToggleHidden(p.clone()));
         }
         let locked = self.world.locked.contains(path);

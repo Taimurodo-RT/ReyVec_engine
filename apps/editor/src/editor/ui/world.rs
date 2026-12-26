@@ -59,6 +59,15 @@ pub(crate) struct World {
     pub(in crate::editor::ui) shape_selected: Vec<usize>,
     /// Скопированная деталь модели или предмет сцены 3D (текст из файла).
     pub(in crate::editor::ui) shape_clipboard: Option<String>,
+    /// Ещё выбранные предметы 3D-уровня, кроме главного (Ур.2: Ctrl или Shift + щелчок,
+    /// рамка). Только предметы верхнего уровня.
+    pub(in crate::editor::ui) shape_more: Vec<Vec<usize>>,
+    /// Рамку выбора тянут в окне 3D-уровня: где нажали (Ур.2).
+    pub(in crate::editor::ui) shape_marquee: Option<Pos2>,
+    /// Привязки ручек (Ур.4): сетка сдвига и шаг поворота, как полоса привязок Unreal.
+    pub(in crate::editor::ui) snap: Snap,
+    /// Поиск в иерархии 3D-уровня или модели (Ур.3).
+    pub(in crate::editor::ui) shape_search: String,
     /// Как новая деталь из палитры складывается с выбранной.
     pub(in crate::editor::ui) shape_combine: shape_edit::Combine,
     /// Свёрнутые части в дереве модели.
@@ -108,6 +117,10 @@ impl World {
             walk_drag: None,
             shape_selected: Vec::new(),
             shape_clipboard: None,
+            shape_search: String::new(),
+            snap: Snap::default(),
+            shape_more: Vec::new(),
+            shape_marquee: None,
             shape_combine: shape_edit::Combine::Add,
             shape_closed: HashSet::new(),
             shape_locked: HashSet::new(),
@@ -123,3 +136,31 @@ impl World {
         }
     }
 }
+
+/// Привязки ручек в окне модели и уровня (Ур.4). Включённая привязка действует всегда,
+/// Ctrl на время протяжки переключает её наоборот.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::editor::ui) struct Snap {
+    pub(in crate::editor::ui) grid_on: bool,
+    /// Шаг сетки сдвига, м (0 — свой у модели и уровня: 1 см и 25 см).
+    pub(in crate::editor::ui) grid: f64,
+    pub(in crate::editor::ui) angle_on: bool,
+    /// Шаг поворота, градусы.
+    pub(in crate::editor::ui) angle: f64,
+}
+
+impl Default for Snap {
+    fn default() -> Self {
+        Self {
+            grid_on: false,
+            grid: 0.0,
+            angle_on: false,
+            angle: 15.0,
+        }
+    }
+}
+
+/// Шаги сетки на выбор, м.
+pub(in crate::editor::ui) const GRID_STEPS: [f64; 6] = [0.01, 0.05, 0.1, 0.25, 0.5, 1.0];
+/// Шаги поворота на выбор, градусы.
+pub(in crate::editor::ui) const ANGLE_STEPS: [f64; 4] = [5.0, 15.0, 45.0, 90.0];

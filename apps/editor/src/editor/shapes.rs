@@ -1117,6 +1117,13 @@ pub(crate) fn pick(
     best.map(|(_, p)| p)
 }
 
+/// Где первая поверхность под точкой `from` (луч вниз), без деталей `hidden`: высота
+/// точки встречи (Ур.4, End — поставить на пол).
+pub(crate) fn floor_below(text: &str, hidden: &[Vec<usize>], from: Vec3, far: f32) -> Option<f32> {
+    let shape = whole(text)?;
+    march(&shape, hidden, from, Vec3::NEG_Y, far).map(|p| p.y)
+}
+
 /// Сдвиг одной части: место, поворот, масштаб.
 type Placing = ([f32; 3], [f32; 3], f32);
 

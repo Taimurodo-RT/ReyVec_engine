@@ -3204,10 +3204,20 @@ fn status_bar(ui: &mut Ui, info: &Info, on: &[bool; STATUS_ITEMS.len()]) {
         if on[ST_GPU] {
             ui.label(small(info.adapter.to_owned(), MUTED));
         }
+        // Открыта сцена 3D — счёт её предметов, а не 2D-сцены, что была открыта до неё.
+        let count = match &info.shape {
+            Some(s) if s.scene => shape_edit::parse(s.text).ok().map(|r| {
+                r.children.len()
+                    + crate::editor::space_edit::meshes(s.text).len()
+                    + crate::editor::space_edit::lamps(s.text).len()
+            }),
+            Some(_) => None,
+            None => info.scene.map(outline::count),
+        };
         if on[ST_COUNT]
-            && let Some(file) = info.scene
+            && let Some(n) = count
         {
-            ui.label(small(format!("Предметов: {}", outline::count(file)), MUTED));
+            ui.label(small(format!("Предметов: {n}"), MUTED));
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if on[ST_HINT] {
@@ -3506,6 +3516,10 @@ struct GizmoDrag {
     moved: Vec2,
     /// Шаг сетки сдвига с Ctrl, м: у модели 1 см, у уровня 3D (Жн.27) — 25 см.
     grid: f64,
+    /// Ещё выбранные предметы уровня и где они стояли (Ур.2): едут вместе с главным.
+    others: Vec<(Vec<usize>, [f64; 3])>,
+    /// Шаг поворота с привязкой, градусы (Ур.4).
+    angle: f64,
 }
 
 /// Действие над деталью модели из меню дерева или с клавиатуры./// Действие над деталью модели из меню дерева или с клавиатуры.
@@ -3540,10 +3554,16 @@ struct ShapeTree<'a> {
     text: &'a str,
     root: &'a shape_edit::Part,
     selected: &'a [usize],
+    /// Ещё выбранные предметы уровня (Ур.2).
+    more: &'a [Vec<usize>],
     closed: &'a HashSet<Vec<usize>>,
     hidden: &'a [Vec<usize>],
     locked: &'a HashSet<Vec<usize>>,
     materials: &'a [String],
+    /// Есть ли скопированная деталь (Ctrl+V в меню).
+    can_paste: bool,
+    /// Поиск в иерархии маленькими буквами (Ур.3): пусто — все строки.
+    query: String,
     out: &'a mut TreeOut,
 }
 
@@ -4592,6 +4612,76 @@ mod tests {
         assert_eq!(ui.world.gizmo_mode, GizmoMode::Turn);
     }
 
+    /// Ур.2: в уровне 3D щелчок выбирает предмет целиком, двойной — деталь внутри.
+    #[test]
+    fn click_in_level_selects_the_whole_object() {
+        let text = "(format: \"reyvec-space\", version: 1, camera: (eye: (0.0, 0.0, 3.0), look_at: (0.0, 0.0, 0.0)), \
+                    materials: [(name: \"м\", color: (1.0, 1.0, 1.0))], objects: [\
+                    (name: \"башня\", material: \"м\", shape: Union(shapes: [Sphere(radius: 0.3), Move(at: (30.0, 0.0, 0.0), shape: Sphere(radius: 0.1))]))])";
+        let ctx = new_ctx();
+        let mut ui = EditorUi::new(None);
+        let mut level = info(None, PlayState::Edit);
+        let mut camera =
+            reyvec_sdf::Camera3D::looking_at(glam::Vec3::new(0.0, 0.0, 3.0), glam::Vec3::ZERO);
+        camera.far = 100.0;
+        level.shape = Some(ShapeInfo {
+            name: "уровень",
+            spin: false,
+            free: false,
+            hidden: &[],
+            scale: reyvec_gpu::SpaceScale::Full,
+            triangles: false,
+            post_aa: false,
+            in_view: true,
+            passes: &[],
+            camera,
+            shift: [0.0; 3],
+            error: None,
+            text,
+            preview: &NO_PREVIEW,
+            cost: None,
+            scene: true,
+            root: std::path::Path::new("."),
+            live: None,
+        });
+        frame(&ctx, &mut ui, &level, Vec::new());
+        let mid = ui.viewport().unwrap().center();
+        frame(&ctx, &mut ui, &level, pointer(mid, Some(true)));
+        frame(&ctx, &mut ui, &level, pointer(mid, Some(false)));
+        assert_eq!(ui.world.shape_selected, vec![0], "башня целиком");
+        // Второй щелчок сразу же — двойной: деталь внутри башни.
+        frame(&ctx, &mut ui, &level, pointer(mid, Some(true)));
+        frame(&ctx, &mut ui, &level, pointer(mid, Some(false)));
+        assert_eq!(ui.world.shape_selected, vec![0, 0], "двойной щелчок — шар");
+        // Ур.3: меню предмета 3D — те же действия, что у предмета 2D.
+        let right = |pressed| egui::Event::PointerButton {
+            pos: mid,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(
+            &ctx,
+            &mut ui,
+            &level,
+            vec![egui::Event::PointerMoved(mid), right(true)],
+        );
+        frame(&ctx, &mut ui, &level, vec![right(false)]);
+        let seen = labels(&ctx, &mut ui, &level);
+        for want in ["Копировать", "Вырезать", "Скрыть в редакторе", "Закрепить"]
+        {
+            assert!(
+                seen.iter().any(|l| l.starts_with(want)),
+                "нет «{want}»: {seen:?}"
+            );
+        }
+        assert_eq!(
+            ui.world.shape_selected,
+            vec![0],
+            "правая кнопка — предмет целиком"
+        );
+    }
+
     #[test]
     fn click_on_the_stand_selects_a_part_and_right_click_opens_its_menu() {
         let text = "(format: \"reyvec-shape\", version: 1, shape: Union(shapes: [Sphere(radius: 0.3), Move(at: (30.0, 0.0, 0.0), shape: Box(size: (0.2, 0.2, 0.2)))]))";
@@ -4852,6 +4942,8 @@ mod tests {
             pointer: pos2(150.0, 100.0),
             moved,
             grid: 0.01,
+            others: Vec::new(),
+            angle: 15.0,
         };
         // Ручка размера по X: протянули на 5 % её длины — коробка на 5 % шире.
         let t = drag(Handle::Size(0), vec2(1.0, 0.0), vec2(5.0, 0.0))
@@ -5158,7 +5250,7 @@ mod tests {
         // Щелчок по кружку лампы выбирает её.
         frame(&ctx, &mut ui, &shape_info, pointer(at, Some(true)));
         frame(&ctx, &mut ui, &shape_info, pointer(at, Some(false)));
-        assert_eq!(ui.world.space.lamp, Some(0));
+        assert_eq!(ui.world.space.lamp(), Some(0));
         assert!(ui.world.shape_selected.is_empty());
         ui.take_actions();
         // У выбранной лампы своя карточка в инспекторе: окно сцены могло сдвинуться.
@@ -5189,7 +5281,7 @@ mod tests {
                 } => Some(text.clone()),
                 _ => None,
             })
-            .unwrap_or_else(|| panic!("лампа не сдвинулась: {acts:?} {:?}", ui.world.space.lamp));
+            .unwrap_or_else(|| panic!("лампа не сдвинулась: {acts:?} {:?}", ui.world.space.lamp()));
         assert!(acts.contains(&Action::EndEdit));
         let file: reyvec_space::space_file::SpaceFile = ron::from_str(&moved).unwrap();
         let now = glam::Vec3::from(file.lamps[0].at);
@@ -5211,7 +5303,292 @@ mod tests {
         };
         let file: reyvec_space::space_file::SpaceFile = ron::from_str(&t).unwrap();
         assert!(file.lamps.is_empty() && file.objects.len() == 1);
-        assert_eq!(ui.world.space.lamp, None);
+        assert_eq!(ui.world.space.lamp(), None);
+    }
+
+    /// Ур.2: Ctrl + щелчок добавляет предмет уровня к выбранным, стрелка двигает всех,
+    /// рамка мышью выбирает всех внутри, Delete убирает всех.
+    #[test]
+    fn level_selects_many_moves_and_deletes_them() {
+        let text = "(format: \"reyvec-space\", version: 1, camera: (eye: (0.0, 0.0, 3.0), look_at: (0.0, 0.0, 0.0)), \
+                    materials: [(name: \"м\", color: (1.0, 1.0, 1.0))], objects: [\
+                    (name: \"а\", material: \"м\", at: (-0.6, 0.0, 0.0), shape: Sphere(radius: 0.2)),\
+                    (name: \"б\", material: \"м\", at: (0.0, 0.0, 0.0), shape: Sphere(radius: 0.2)),\
+                    (name: \"в\", material: \"м\", at: (0.6, 0.0, 0.0), shape: Sphere(radius: 0.2))])";
+        let ctx = new_ctx();
+        let mut ui = EditorUi::new(None);
+        let mut level = info(None, PlayState::Edit);
+        let mut camera =
+            reyvec_sdf::Camera3D::looking_at(glam::Vec3::new(0.0, 0.0, 3.0), glam::Vec3::ZERO);
+        camera.far = 100.0;
+        level.shape = Some(ShapeInfo {
+            name: "уровень",
+            spin: false,
+            free: false,
+            hidden: &[],
+            scale: reyvec_gpu::SpaceScale::Full,
+            triangles: false,
+            post_aa: false,
+            in_view: true,
+            passes: &[],
+            camera,
+            shift: [0.0; 3],
+            error: None,
+            text,
+            preview: &NO_PREVIEW,
+            cost: None,
+            scene: true,
+            root: std::path::Path::new("."),
+            live: None,
+        });
+        let ctrl = |ui: &mut EditorUi, mut events: Vec<egui::Event>| {
+            events.insert(0, egui::Event::ModifiersChanged(egui::Modifiers::COMMAND));
+            frame(&ctx, ui, &level, events);
+            frame(
+                &ctx,
+                ui,
+                &level,
+                vec![egui::Event::ModifiersChanged(egui::Modifiers::NONE)],
+            );
+        };
+        frame(&ctx, &mut ui, &level, Vec::new());
+        let screen = ui.viewport().unwrap();
+        let aspect = screen.width() / screen.height();
+        let at = |x: f32| {
+            let n = camera
+                .project(glam::Vec3::new(x, 0.0, 0.0), aspect)
+                .unwrap();
+            pos2(
+                screen.left() + (n.x * 0.5 + 0.5) * screen.width(),
+                screen.top() + (0.5 - n.y * 0.5) * screen.height(),
+            )
+        };
+        frame(&ctx, &mut ui, &level, pointer(at(0.0), Some(true)));
+        frame(&ctx, &mut ui, &level, pointer(at(0.0), Some(false)));
+        assert_eq!(ui.world.shape_selected, vec![1]);
+        // Ждём, пока второй щелчок не станет двойным.
+        for _ in 0..40 {
+            frame(&ctx, &mut ui, &level, Vec::new());
+        }
+        ctrl(&mut ui, pointer(at(-0.6), Some(true)));
+        ctrl(&mut ui, pointer(at(-0.6), Some(false)));
+        assert_eq!(ui.world.shape_selected, vec![1]);
+        assert_eq!(ui.world.shape_more, vec![vec![0]]);
+        // Стрелка X главного предмета: «а» едет вместе с «б».
+        let g = GizmoDrag {
+            handle: Handle::Move(0),
+            path: vec![1],
+            text: text.to_owned(),
+            start: GizmoStart {
+                at: [0.0; 3],
+                turn: [0.0; 3],
+                scale: 1.0,
+            },
+            dir: vec2(1.0, 0.0),
+            px_per_unit: 100.0,
+            origin: at(0.0),
+            pointer: at(0.0),
+            moved: vec2(50.0, 0.0),
+            grid: 0.25,
+            others: vec![(vec![0], [-0.6, 0.0, 0.0])],
+            angle: 15.0,
+        };
+        let root = shape_edit::parse(text).unwrap();
+        let moved = g
+            .edit(root.at(&[1]).unwrap(), false)
+            .and_then(|t| g.carry(t))
+            .unwrap();
+        assert!(moved.contains("at: (-0.1, 0.0, 0.0)"), "{moved}");
+        assert!(moved.contains("at: (0.5, 0.0, 0.0)"), "{moved}");
+        // Рамка с пустого места над всеми тремя.
+        let from = at(-1.2) + vec2(0.0, -60.0);
+        let to = at(1.2) + vec2(0.0, 60.0);
+        frame(&ctx, &mut ui, &level, pointer(from, Some(true)));
+        for k in 1..=5 {
+            let p = from + (to - from) * (k as f32 / 5.0);
+            frame(&ctx, &mut ui, &level, pointer(p, None));
+        }
+        frame(&ctx, &mut ui, &level, pointer(to, Some(false)));
+        let mut all = ui.world.shape_more.clone();
+        all.push(ui.world.shape_selected.clone());
+        all.sort();
+        assert_eq!(all, vec![vec![0], vec![1], vec![2]]);
+        ui.take_actions();
+        frame(
+            &ctx,
+            &mut ui,
+            &level,
+            vec![key(egui::Key::Delete, egui::Modifiers::NONE)],
+        );
+        let Some(Action::ShapeText {
+            text: t,
+            commit: true,
+        }) = ui.take_actions().pop()
+        else {
+            panic!("не убрались");
+        };
+        let file = crate::editor::shapes::read_space(&t).expect("сцена читается");
+        assert!(file.objects.is_empty(), "{t}");
+    }
+
+    /// Ур.4: End ставит предмет уровня низом на пол под ним; полоса привязок есть.
+    #[test]
+    fn end_drops_level_object_to_the_floor() {
+        let text = "(format: \"reyvec-space\", version: 1, camera: (eye: (0.0, 2.0, 6.0), look_at: (0.0, 0.0, 0.0)), \
+                    materials: [(name: \"м\", color: (1.0, 1.0, 1.0))], objects: [\
+                    (name: \"пол\", material: \"м\", shape: Plane(normal: (0.0, 1.0, 0.0), offset: 0.0)),\
+                    (name: \"ящик\", material: \"м\", at: (0.0, 2.0, 0.0), shape: Box(size: (0.5, 0.5, 0.5)))])";
+        let ctx = new_ctx();
+        let mut ui = EditorUi::new(None);
+        let mut level = info(None, PlayState::Edit);
+        level.shape = Some(ShapeInfo {
+            name: "уровень",
+            spin: false,
+            free: false,
+            hidden: &[],
+            scale: reyvec_gpu::SpaceScale::Full,
+            triangles: false,
+            post_aa: false,
+            in_view: true,
+            passes: &[],
+            camera: reyvec_sdf::Camera3D::default(),
+            shift: [0.0; 3],
+            error: None,
+            text,
+            preview: &NO_PREVIEW,
+            cost: None,
+            scene: true,
+            root: std::path::Path::new("."),
+            live: None,
+        });
+        frame(&ctx, &mut ui, &level, Vec::new());
+        let seen = labels(&ctx, &mut ui, &level);
+        for want in ["Сетка", "Угол"] {
+            assert!(seen.iter().any(|l| l == want), "нет «{want}»: {seen:?}");
+        }
+        ui.world.shape_selected = vec![1];
+        frame(
+            &ctx,
+            &mut ui,
+            &level,
+            vec![key(egui::Key::End, egui::Modifiers::NONE)],
+        );
+        let Some(Action::ShapeText { text: t, .. }) = ui.take_actions().pop() else {
+            panic!("ящик не опустился");
+        };
+        let file = crate::editor::shapes::read_space(&t).expect("сцена читается");
+        let y = file.objects[1].at[1];
+        assert!(
+            (y - 0.25).abs() < 0.01,
+            "ящик стоит на полу серединой на 25 см: {y} {t}"
+        );
+    }
+
+    /// Ур.3: модель из файла и герой — строки в иерархии и значки в окне: щелчок выбирает,
+    /// протяжка двигает по полу, Delete убирает модель.
+    #[test]
+    fn scene_meshes_and_hero_are_in_hierarchy_and_move() {
+        let cam = reyvec_sdf::Camera3D::default();
+        let (o, d) = cam.ray([0.0, 0.0], 1.0);
+        let at = o + d * 3.0;
+        let text = format!(
+            r##"(format: "reyvec-space", version: 1,
+    materials: [(name: "серый", color: "#808080")],
+    hero: (at: (40.0, 0.0, 0.0)),
+    meshes: [(name: "страж", mesh: Model(file: "m.glb"), at: ({}, {}, {}))],
+    objects: [(name: "ящик", material: "серый", at: (-40.0, 0.0, 0.0), shape: Box(size: (0.2, 0.2, 0.2)))],
+)"##,
+            at.x, at.y, at.z
+        );
+        let ctx = new_ctx();
+        let mut ui = EditorUi::new(None);
+        let mut shape_info = info(None, PlayState::Edit);
+        shape_info.shape = Some(ShapeInfo {
+            name: "сцена",
+            spin: false,
+            free: false,
+            hidden: &[],
+            scale: reyvec_gpu::SpaceScale::Full,
+            triangles: false,
+            post_aa: false,
+            in_view: true,
+            passes: &[],
+            camera: cam,
+            shift: [0.0; 3],
+            error: None,
+            text: &text,
+            preview: &NO_PREVIEW,
+            cost: None,
+            scene: true,
+            root: std::path::Path::new("."),
+            live: None,
+        });
+        frame(&ctx, &mut ui, &shape_info, Vec::new());
+        let seen = labels(&ctx, &mut ui, &shape_info);
+        for want in ["Модели", "страж", "Герой"] {
+            assert!(
+                seen.iter().any(|l| l.trim() == want),
+                "нет «{want}»: {seen:?}"
+            );
+        }
+        assert!(seen.iter().any(|l| l.starts_with("ящик")), "{seen:?}");
+        // Поиск в иерархии оставляет только подходящее.
+        ui.world.shape_search = "стр".into();
+        let seen = labels(&ctx, &mut ui, &shape_info);
+        assert!(seen.iter().any(|l| l.trim() == "страж"), "{seen:?}");
+        assert!(!seen.iter().any(|l| l.starts_with("ящик")), "{seen:?}");
+        assert!(!seen.iter().any(|l| l.trim() == "Герой"), "{seen:?}");
+        ui.world.shape_search.clear();
+        frame(&ctx, &mut ui, &shape_info, Vec::new());
+        let mid = ui.viewport().expect("окно сцены").center();
+        frame(&ctx, &mut ui, &shape_info, pointer(mid, Some(true)));
+        frame(&ctx, &mut ui, &shape_info, pointer(mid, Some(false)));
+        assert_eq!(ui.world.space.mark, Some(space::Mark::Mesh(0)));
+        ui.take_actions();
+        frame(&ctx, &mut ui, &shape_info, Vec::new());
+        frame(&ctx, &mut ui, &shape_info, Vec::new());
+        let mid = ui.viewport().expect("окно сцены").center();
+        frame(&ctx, &mut ui, &shape_info, pointer(mid, Some(true)));
+        for k in 1..=6 {
+            frame(
+                &ctx,
+                &mut ui,
+                &shape_info,
+                pointer(mid + vec2(10.0 * k as f32, 0.0), None),
+            );
+        }
+        frame(
+            &ctx,
+            &mut ui,
+            &shape_info,
+            pointer(mid + vec2(60.0, 0.0), Some(false)),
+        );
+        let moved = ui
+            .take_actions()
+            .into_iter()
+            .rev()
+            .find_map(|a| match a {
+                Action::ShapeText { text, .. } => Some(text),
+                _ => None,
+            })
+            .expect("модель не сдвинулась");
+        let m = &crate::editor::space_edit::meshes(&moved)[0];
+        let now = glam::Vec3::from(m.as_ref().unwrap().at);
+        assert!(now.x > at.x + 0.05, "{now} {at}");
+        frame(
+            &ctx,
+            &mut ui,
+            &shape_info,
+            vec![key(egui::Key::Delete, egui::Modifiers::NONE)],
+        );
+        let Some(Action::ShapeText {
+            text: t,
+            commit: true,
+        }) = ui.take_actions().pop()
+        else {
+            panic!("модель не убралась");
+        };
+        assert!(crate::editor::space_edit::meshes(&t).is_empty());
     }
 
     #[test]
