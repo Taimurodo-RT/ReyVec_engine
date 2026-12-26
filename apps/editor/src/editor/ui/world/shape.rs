@@ -1403,6 +1403,15 @@ impl EditorUi {
         let full = ui.max_rect();
         let bar = Rect::from_min_size(full.min, vec2(full.width(), TOOLBAR_HEIGHT));
         let rect = Rect::from_min_max(pos2(full.left(), bar.bottom()), full.max);
+        // Четыре вида (Ур.9): движок рисует камеру в левой верхней четверти, остальные три —
+        // плоские чертежи редактора.
+        let quad = self
+            .four_views(shape, shape.scene && self.play_now != PlayState::Edit)
+            .then(|| super::super::ortho::quarters(rect));
+        let rect = quad.map_or(rect, |q| q[0]);
+        if let Some(q) = quad {
+            self.ortho_views(ui, shape, [q[1], q[2], q[3]]);
+        }
         self.viewport = Some(rect);
         ui.painter().rect_filled(bar, 0, PANEL);
         ui.painter()
@@ -1411,6 +1420,7 @@ impl EditorUi {
         let selected = &self.world.shape_selected;
         let snap = &mut self.world.snap;
         let view = &mut self.world.view;
+        let four = &mut self.world.ortho;
         let cam = |c| Action::ShapeCamera(c);
         ui.scope_builder(
             egui::UiBuilder::new()
@@ -1526,6 +1536,20 @@ impl EditorUi {
                             && shape.free != free
                         {
                             actions.push(cam(ShapeCam::Free(free)));
+                        }
+                    }
+                    if shape.scene {
+                        ui.separator();
+                        if ui
+                            .selectable_label(four.on, RichText::new("4 вида").size(FONT_CHIP))
+                            .on_hover_text(
+                                "Четыре вида, как у Unreal: камера, сверху, спереди и сбоку. \
+                                 В плоских видах щелчок выбирает предмет, левая по выбранному — \
+                                 двигать, правая — сдвинуть вид, колесо — ближе",
+                            )
+                            .clicked()
+                        {
+                            four.on = !four.on;
                         }
                     }
                 });

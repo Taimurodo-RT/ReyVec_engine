@@ -1063,6 +1063,23 @@ fn placed(node: &Shape3, around: &[Around], copies: bool) -> Shape3 {
     shape
 }
 
+/// Коробки предметов уровня в мире по порядку `objects` (Ур.9: плоские виды); у
+/// бесконечных (пол-плоскость) и ссылок без размера — `None`. Модель (не уровень) — одна
+/// коробка всей формы.
+pub(crate) fn object_boxes(text: &str) -> Vec<Option<(Vec3, Vec3)>> {
+    let ok = |b: Option<(Vec3, Vec3)>| {
+        b.filter(|(lo, hi)| {
+            let d = *hi - *lo;
+            d.is_finite() && d.max_element() > 1e-6 && d.max_element() < 1e5
+        })
+    };
+    match whole(text) {
+        Some(Shape3::Union { shapes, .. }) => shapes.iter().map(|s| ok(s.bounds_box())).collect(),
+        Some(s) => vec![ok(s.bounds_box())],
+        None => Vec::new(),
+    }
+}
+
 /// Коробка детали по пути `path` в дереве частей (`shape_edit::parse`) в координатах
 /// модели: со всеми сдвигами вокруг неё. Копии зеркала и повтора не входят — коробка
 /// самой детали. `None` — модель не читается или у детали нет размера (ссылка `Use`).
