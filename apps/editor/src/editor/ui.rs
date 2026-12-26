@@ -44,6 +44,7 @@ use super::viewport::{self, TOOLBAR_HEIGHT, Tool, View, Viewport};
 mod backups;
 mod clay;
 mod docks;
+mod foliage;
 mod projects;
 mod space;
 mod terrain;
