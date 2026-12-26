@@ -43,13 +43,13 @@ impl EditorUi {
                         ui.label(RichText::new(part_label(p)).color(TEXT))
                             .on_hover_text(&p.file);
                         if ui
-                            .small_button("Открыть")
+                            .add(crate::editor::widgets::mini("Открыть"))
                             .on_hover_text("Открыть файл части: правка видна во всех уровнях")
                             .clicked()
                         {
                             open = Some(shape.root.join(&p.file));
                         }
-                        if ui.small_button("Убрать").clicked() {
+                        if ui.add(crate::editor::widgets::mini("Убрать")).clicked() {
                             edit = Some(shape_edit::level_part_remove(shape.text, k));
                         }
                     });
