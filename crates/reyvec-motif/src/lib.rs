@@ -6,9 +6,14 @@
 //! и возвращает записанные в Motif анимации числа `morph`. Каждый кадр игре остаётся только
 //! взять значение анимации ([`MorphAnimation::sample`]) и записать его в экземпляр.
 //!
+//! Клипы персонажа целиком (`*.reyvec-clips.json`, часть 7) читает [`load_clips_file`].
+//!
 //! Координаты: y вверх, как в движке; пиксели Motif делятся на 100 (100 пикселей = 1
 //! единица сцены).
 
+mod clips;
+
+pub use clips::{Clip, ClipEvent, ClipPart, Clips, Placed, Track, load_clips_file};
 use kurbo::{Affine, BezPath};
 use reyvec_vector::{Color, FillRule, Gradient, Paint, ShapeId, ShapeSink, Spread};
 use serde::Deserialize;
@@ -22,7 +27,9 @@ pub const PIXELS_PER_UNIT: f64 = 100.0;
 pub enum MotifError {
     #[error("файл не JSON или не того вида: {0}")]
     Json(#[from] serde_json::Error),
-    #[error("это не файл перетекающих фигур («format» = «{0}», а нужно «reyvec-morph»)")]
+    #[error(
+        "это не тот файл Motif («format» = «{0}»: перетекающие фигуры — «reyvec-morph», клипы — «reyvec-clips»)"
+    )]
     Format(String),
     #[error("файл версии {0}, а движок читает только версию 1: обновите движок")]
     Version(u32),
@@ -222,7 +229,7 @@ fn shape(
     Ok((id, (bounds.width(), bounds.height())))
 }
 
-fn gradient(g: &GradientJson, scale: Affine) -> Result<Gradient, String> {
+pub(crate) fn gradient(g: &GradientJson, scale: Affine) -> Result<Gradient, String> {
     let point = |p: [f64; 2]| kurbo::Point::new(p[0], p[1]);
     let mut out = match g.kind.as_str() {
         "linear" => {
@@ -259,7 +266,7 @@ fn gradient(g: &GradientJson, scale: Affine) -> Result<Gradient, String> {
 }
 
 /// Цвет sRGB из `#rgb`, `#rrggbb` или `#rrggbbaa`.
-fn hex(s: &str) -> Option<Color> {
+pub(crate) fn hex(s: &str) -> Option<Color> {
     let h = s.strip_prefix('#')?;
     if !h.is_ascii() {
         return None;
@@ -291,7 +298,7 @@ struct FileJson {
     shapes: Vec<ShapeJson>,
 }
 
-fn up() -> String {
+pub(crate) fn up() -> String {
     "up".into()
 }
 
@@ -321,7 +328,7 @@ struct ShapeJson {
 }
 
 #[derive(Deserialize)]
-struct GradientJson {
+pub(crate) struct GradientJson {
     kind: String,
     start: Option<[f64; 2]>,
     end: Option<[f64; 2]>,
