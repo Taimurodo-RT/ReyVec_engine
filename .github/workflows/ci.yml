@@ -261,6 +261,12 @@ jobs:
           echo "--- PNG valley ---"
           base64 -w 4000 "$RUNNER_TEMP/valley.png"
           echo "--- конец PNG ---"
+          # Материалы из формул Matsynth (Мт.1): дерево, кирпич, бетон, сталь, огонь и вода.
+          ./target/debug/reyvec-sandbox --validation --scene 3d --space-file scenes/3d/materials.rspace --snapshot "$RUNNER_TEMP/materials.png" --time 1.0 --size 640x360
+          test -s "$RUNNER_TEMP/materials.png"
+          echo "--- PNG materials ---"
+          base64 -w 4000 "$RUNNER_TEMP/materials.png"
+          echo "--- конец PNG ---"
           # Лист в объёме (С.4): плоский вид и объёмный (поле слоя) одного мира.
           ./target/debug/reyvec-sandbox --validation --world-file scenes/worlds/door-room.rlevel --snapshot "$RUNNER_TEMP/world-flat.png" --time 1.5 --size 640x360
           ./target/debug/reyvec-sandbox --validation --world-file scenes/worlds/door-room.rlevel --snapshot "$RUNNER_TEMP/world-3d.png" --time 1.5 --size 640x360 --level-view field

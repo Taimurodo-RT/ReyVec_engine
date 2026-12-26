@@ -48,6 +48,9 @@ dlg-lang-en = { path = "crates/dlg-lang-en" }
 dlg-core = { path = "crates/dlg-core" }
 dlg-build = { path = "crates/dlg-build" }
 dlg-studio = { path = "crates/dlg-studio" }
+# «Сплошные» материалы из формул (решение 0028): часть Matsynth своей копией в
+# `third_party/matsynth`, лицензия MPL-2.0 (Роман разрешил 2026-12-25, только для неё).
+matsynth = { path = "third_party/matsynth" }
 # Математика 3D (этап 7): векторы, матрицы камеры.
 glam = "0.30"
 # Модели из файлов glTF (8.14): только разбор файла, без картинок и встроенных data:-данных.

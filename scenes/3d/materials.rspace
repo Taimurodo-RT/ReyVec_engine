@@ -1,0 +1,90 @@
+// Сцена «материалы» (решение 0028): сплошные материалы Matsynth — цвет считается по
+// точке внутри предмета, а не по картинке на коже. Запуск:
+//     .\run.bat --space-file scenes\3d\materials.rspace
+// потом клавиша I (или выбрать «материалы» на панели справа).
+//
+// Что где стоит (слева направо):
+// - передний ряд — сосна: целый брус, брус с вырезанным шаром (на срезе годовые
+//   кольца), брус подпаленный (burn 0,35) и обугленный (burn 1);
+// - средний ряд — кирпич сухой и мокрый (wet 1), бетон сухой и мокрый, ржавая
+//   прокатная сталь (mill_steel) с вырезом. Кирпич у Matsynth — одна штука глины, не
+//   кладка: здесь это один большой кирпич;
+// - задний ряд — дуб, старые половицы (floorboard, wear 0,6), гранит, колотый камень,
+//   кожа, хром;
+// - пол — бетонная плита.
+//
+// На панели галочка «Материалы Matsynth»: выключите — у всех простой цвет `color`,
+// так видно и вид, и сколько стоит кадр (строки «освещение 3D» и «края 3D»).
+//
+// Кусок материала пока привязан к миру: `center` и `size` у `solid` — это середина и
+// размер предмета. Двигающийся предмет «поплыл» бы сквозь свой рисунок, поэтому здесь
+// всё стоит. Имена всех 27 материалов — в docs/guide/07-3d-i-25d.md.
+(
+    format: "reyvec-space",
+    version: 1,
+    camera: Some((eye: (0.2, 1.7, 3.6), look_at: (0.0, 0.35, -0.6))),
+
+    materials: [
+        (name: "плита", color: (0.50, 0.50, 0.48),
+            solid: (matter: "concrete", along: X, center: (0.0, -0.1, -0.8), size: (8.0, 0.2, 6.0))),
+
+        (name: "сосна", color: "#b07a45",
+            solid: (matter: "pine", center: (-1.65, 0.1, 0.4), size: (0.9, 0.2, 0.3), seed: 3)),
+        (name: "сосна срез", color: "#b07a45",
+            solid: (matter: "pine", center: (-0.6, 0.1, 0.4), size: (0.9, 0.2, 0.3), seed: 8)),
+        (name: "сосна подпалена", color: "#7a4a25",
+            solid: (matter: "pine", burn: 0.35, center: (0.45, 0.1, 0.4), size: (0.9, 0.2, 0.3), seed: 5)),
+        (name: "сосна обуглена", color: "#1a1410",
+            solid: (matter: "pine", burn: 1.0, center: (1.5, 0.1, 0.4), size: (0.9, 0.2, 0.3), seed: 6)),
+
+        (name: "кирпич", color: "#8a3a22",
+            solid: (matter: "brick", along: X, center: (-1.8, 0.3, -0.6), size: (0.7, 0.6, 0.25))),
+        (name: "кирпич мокрый", color: "#5a2414",
+            solid: (matter: "brick", wet: 1.0, along: X, center: (-1.0, 0.3, -0.6), size: (0.7, 0.6, 0.25), seed: 2)),
+        (name: "бетон", color: (0.55, 0.55, 0.53),
+            solid: (matter: "concrete", center: (-0.15, 0.25, -0.6), size: (0.6, 0.5, 0.5))),
+        (name: "бетон мокрый", color: (0.35, 0.35, 0.34),
+            solid: (matter: "concrete", wet: 1.0, center: (0.6, 0.25, -0.6), size: (0.6, 0.5, 0.5), seed: 4)),
+        (name: "сталь", color: (0.40, 0.33, 0.28),
+            solid: (matter: "mill_steel", center: (1.55, 0.2, -0.6), size: (0.9, 0.4, 0.3))),
+
+        (name: "дуб", color: "#6b4a2b",
+            solid: (matter: "oak", along: Z, center: (-1.9, 0.15, -1.8), size: (0.3, 0.3, 0.9))),
+        (name: "половицы", color: "#8a6a48",
+            solid: (matter: "floorboard", wear: 0.6, center: (-1.15, 0.03, -1.8), size: (0.9, 0.06, 0.18))),
+        (name: "гранит", color: (0.45, 0.42, 0.40),
+            solid: (matter: "granite", center: (-0.15, 0.3, -1.8))),
+        (name: "камень", color: (0.50, 0.47, 0.42),
+            solid: (matter: "stone", center: (0.6, 0.25, -1.8), size: (0.6, 0.5, 0.3))),
+        (name: "кожа", color: "#6a3a1e",
+            solid: (matter: "leather", center: (1.3, 0.15, -1.8), size: (0.5, 0.3, 0.5))),
+        (name: "хром", color: (0.75, 0.75, 0.78), shine: 0.6,
+            solid: (matter: "chrome", center: (2.0, 0.25, -1.8))),
+    ],
+
+    objects: [
+        (name: "плита", material: "плита", at: (0.0, -0.1, -0.8), shape: Box(size: (8.0, 0.2, 6.0), round: 0.0)),
+
+        (name: "сосна", material: "сосна", at: (-1.65, 0.1, 0.4), shape: Box(size: (0.9, 0.2, 0.3), round: 0.004)),
+        (name: "сосна срез", material: "сосна срез", at: (-0.6, 0.1, 0.4),
+            shape: Subtract(base: Box(size: (0.9, 0.2, 0.3), round: 0.004),
+                cut: [Move(at: (0.3, 0.12, 0.12), shape: Sphere(radius: 0.22))])),
+        (name: "сосна подпалена", material: "сосна подпалена", at: (0.45, 0.1, 0.4), shape: Box(size: (0.9, 0.2, 0.3), round: 0.004)),
+        (name: "сосна обуглена", material: "сосна обуглена", at: (1.5, 0.1, 0.4), shape: Box(size: (0.9, 0.2, 0.3), round: 0.01)),
+
+        (name: "кирпич", material: "кирпич", at: (-1.8, 0.3, -0.6), shape: Box(size: (0.7, 0.6, 0.25), round: 0.0)),
+        (name: "кирпич мокрый", material: "кирпич мокрый", at: (-1.0, 0.3, -0.6), shape: Box(size: (0.7, 0.6, 0.25), round: 0.0)),
+        (name: "бетон", material: "бетон", at: (-0.15, 0.25, -0.6), shape: Box(size: (0.6, 0.5, 0.5), round: 0.01)),
+        (name: "бетон мокрый", material: "бетон мокрый", at: (0.6, 0.25, -0.6), shape: Box(size: (0.6, 0.5, 0.5), round: 0.01)),
+        (name: "сталь", material: "сталь", at: (1.55, 0.2, -0.6),
+            shape: Subtract(base: Box(size: (0.9, 0.4, 0.3), round: 0.005),
+                cut: [Move(at: (-0.3, 0.2, 0.15), shape: Sphere(radius: 0.18))])),
+
+        (name: "дуб", material: "дуб", at: (-1.9, 0.15, -1.8), shape: Box(size: (0.3, 0.3, 0.9), round: 0.006)),
+        (name: "половицы", material: "половицы", at: (-1.15, 0.03, -1.8), shape: Box(size: (0.9, 0.06, 0.18), round: 0.003)),
+        (name: "гранит", material: "гранит", at: (-0.15, 0.3, -1.8), shape: Sphere(radius: 0.3)),
+        (name: "камень", material: "камень", at: (0.6, 0.25, -1.8), shape: Box(size: (0.6, 0.5, 0.3), round: 0.0)),
+        (name: "кожа", material: "кожа", at: (1.3, 0.15, -1.8), shape: Box(size: (0.5, 0.3, 0.5), round: 0.06)),
+        (name: "хром", material: "хром", at: (2.0, 0.25, -1.8), shape: Cylinder(height: 0.5, radius: 0.2, round: 0.02)),
+    ],
+)

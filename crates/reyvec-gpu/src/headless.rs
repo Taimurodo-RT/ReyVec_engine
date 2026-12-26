@@ -723,6 +723,9 @@ fn render(
             );
             let world = world_for(demo, game, warm, time);
             let data = demo.prepare(ctx, gpu, 0, extent, time, scene.shader_error, warm, world);
+            if data.has_solid() {
+                demo.ensure_solid_shade(ctx, gpu, &ShaderLibrary::new(false), &data);
+            }
             let mut graph = RenderGraph::new();
             let target = graph.import(
                 "картинка теста",
@@ -765,6 +768,9 @@ fn render(
             scene.scene,
             world,
         );
+        if data.has_solid() {
+            demo.ensure_solid_shade(ctx, gpu, &ShaderLibrary::new(false), &data);
+        }
         let demo = &*demo;
         #[cfg(test)]
         tests::UPLOADS.set(demo.has_uploads());
