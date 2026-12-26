@@ -94,6 +94,8 @@ pub(crate) struct World {
     pub(in crate::editor::ui) space: space::SceneUi,
     /// Лепка глины (М.9б).
     pub(in crate::editor::ui) clay: clay::ClayUi,
+    /// Земля кистями в уровне 3D (Ур.10).
+    pub(in crate::editor::ui) terrain: super::terrain::TerrainUi,
     /// Заметки на карте уровня (тред «режим бога»).
     pub(in crate::editor::ui) notes: notes::NotesUi,
 }
@@ -138,6 +140,7 @@ impl World {
             shape_menu: None,
             space: space::SceneUi::default(),
             clay: clay::ClayUi::default(),
+            terrain: super::terrain::TerrainUi::default(),
             notes: notes::NotesUi::default(),
         }
     }

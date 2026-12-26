@@ -258,6 +258,11 @@ impl EditorEngine {
         self.game.set_space_file_in(&mut self.renderer, text, dir)
     }
 
+    /// Правка земли уровня 3D сразу на экране (Ур.10: мазок кисти, пока его тянут).
+    pub(crate) fn space_edit_terrain(&mut self, edit: &reyvec_space::TerrainEdit) -> bool {
+        self.renderer.space_edit_terrain(edit)
+    }
+
     /// Меняет разрешение сцены «3D» со следующего кадра.
     pub(crate) fn set_space_scale(&mut self, scale: SpaceScale) {
         self.renderer.settings_mut().space_scale = scale

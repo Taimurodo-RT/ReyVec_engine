@@ -705,6 +705,11 @@ impl EditorUi {
         let scene = shape_edit::is_scene(&root);
         // Предмет сцены 3D (М.8): у него имя, место и материал по имени.
         let object = scene && path.len() == 1;
+        // Земля кистью (Ур.10): в инспекторе — её карточка, как панель Landscape.
+        if scene && self.terraining(shape) {
+            self.terrain_card(ui, shape);
+            return;
+        }
         if scene && path.is_empty() {
             self.scene_inspector(ui, shape, &root);
             return;
@@ -1531,12 +1536,17 @@ impl EditorUi {
         let sculpting = self.clay_file(shape).is_some();
         // Игра в уровне 3D (Р.14): только полёт камеры — ни ручек, ни ламп, ни выбора.
         let playing = shape.scene && self.play_now != PlayState::Edit;
+        // Земля кистями (Ур.10): левая кнопка у кисти, в столбике — кисти.
+        let terraining = !playing && self.terraining(shape);
+        let has_ground = shape.scene && shape.terrain.is_some();
         // Режимы ручек детали — столбик значков у левого края окна.
         // Под ручками ещё «оси» и, в уровне, «на поверхность» (Ур.4).
         let extra = if sculpting {
             0.0
+        } else if terraining {
+            3.0 * 28.0 + GAP_S
         } else {
-            GAP_S + if shape.scene { 2.0 } else { 1.0 } * 28.0
+            GAP_S + if shape.scene { 2.0 } else { 1.0 } * 28.0 + if has_ground { 28.0 } else { 0.0 }
         };
         let tools = Rect::from_min_size(
             rect.left_top() + vec2(12.0, 72.0),
@@ -1562,6 +1572,18 @@ impl EditorUi {
                             {
                                 self.world.clay.brush = b;
                             }
+                        }
+                        return;
+                    }
+                    // Кисти земли (Ур.10) вместо ручек; «гора» внизу — назад к ручкам.
+                    if terraining {
+                        self.terrain_tools(ui);
+                        ui.add_space(GAP_S);
+                        if icon_toggle(ui, "mountain", true)
+                            .on_hover_text("Земля кистью включена. Щелчок — назад к ручкам")
+                            .clicked()
+                        {
+                            self.world.terrain.on = false;
                         }
                         return;
                     }
@@ -1598,6 +1620,16 @@ impl EditorUi {
                     {
                         self.world.snap.surface = !self.world.snap.surface;
                     }
+                    if has_ground
+                        && icon_toggle(ui, "mountain", false)
+                            .on_hover_text(
+                                "Земля кистью (как Landscape у Unreal): поднять, опустить, \
+                                 сгладить, выровнять, раскрасить",
+                            )
+                            .clicked()
+                    {
+                        self.world.terrain.on = true;
+                    }
                 },
             );
         }
@@ -1605,7 +1637,7 @@ impl EditorUi {
         // сдвинуть.
         // Ручки модели не как в файле (М.6, «Посмотреть»): на подставке не то, что в
         // тексте, поэтому стрелки деталей спрятаны.
-        let gizmo = if shape.preview.is_empty() && !sculpting && !playing {
+        let gizmo = if shape.preview.is_empty() && !sculpting && !terraining && !playing {
             self.shape_gizmo(ui, shape)
         } else {
             None
@@ -1621,7 +1653,8 @@ impl EditorUi {
             && self.world.gizmo_drag.is_none()
             && self.lamp_pointer(ui, &response, shape, &dots);
         let clay_busy = !lamp_busy && !playing && self.clay_pointer(ui, &response, shape);
-        if !lamp_busy && !clay_busy && !playing {
+        let ground_busy = !lamp_busy && !playing && self.terrain_pointer(ui, &response, shape);
+        if !lamp_busy && !clay_busy && !ground_busy && !playing {
             self.shape_pointer(ui, &response, shape, gizmo.as_ref());
         }
         if shape.scene && !playing {
@@ -1649,7 +1682,7 @@ impl EditorUi {
         if response.hovered() || response.dragged() {
             let steps = ui.input(wheel_steps);
             // Колесо с Alt у кисти глины — её размер.
-            let brush_size = sculpting && ui.input(|i| i.modifiers.alt);
+            let brush_size = (sculpting || terraining) && ui.input(|i| i.modifiers.alt);
             // Колесо с зажатой правой кнопкой в полёте — скорость полёта (Ур.5, как в Unreal).
             let speed = shape.free && ui.input(|i| i.pointer.secondary_down());
             if steps != 0.0 && speed {
@@ -1690,7 +1723,15 @@ impl EditorUi {
         }
         let painter = ui.painter_at(rect);
         // Подсказка по клавишам — значок «?»: при наведении сразу всплывает список.
-        let tools: &[(&str, &str)] = if sculpting {
+        let tools: &[(&str, &str)] = if terraining {
+            &[
+                ("Левая по земле", "кисть"),
+                ("Ctrl", "наоборот: поднять ↔ опустить"),
+                ("Shift", "сгладить"),
+                ("Alt + колесо", "радиус кисти"),
+                ("Значок «гора»", "назад к ручкам"),
+            ]
+        } else if sculpting {
             &[
                 ("Левая на глине", "лепить кистью"),
                 ("Ctrl", "наоборот: нарастить ↔ вдавить"),
@@ -1752,7 +1793,16 @@ impl EditorUi {
                 .show(ui.ctx(), |ui| {
                     Frame::popup(ui.style()).show(ui, |ui| {
                         for (title, rows) in [
-                            (if sculpting { "Лепка" } else { "Мышь" }, tools),
+                            (
+                                if sculpting {
+                                    "Лепка"
+                                } else if terraining {
+                                    "Земля"
+                                } else {
+                                    "Мышь"
+                                },
+                                tools,
+                            ),
                             ("Камера", camera),
                             ("Ещё", common),
                         ] {

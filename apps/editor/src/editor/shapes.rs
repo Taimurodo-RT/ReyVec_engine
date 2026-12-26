@@ -199,6 +199,8 @@ pub(crate) struct ShapeView {
     pub scene: bool,
     /// Радиус подставки.
     stand: f32,
+    /// Земля уровня 3D (Ур.10): по ней водит кисть, мазки сразу правят и её.
+    pub terrain: Option<reyvec_space::HeightMap>,
 }
 
 impl ShapeView {
@@ -253,6 +255,7 @@ impl ShapeView {
             cost: super::cost::CostJob::default(),
             scene,
             stand: 0.15,
+            terrain: None,
         })
     }
 
@@ -340,6 +343,7 @@ impl ShapeView {
             }
         };
         remember_models(&self.text, &self.root);
+        self.terrain = scene.terrain().cloned();
         // Коробка всех конечных предметов (пол-плоскость не в счёт).
         let frame = scene.frame(0.0);
         let mut bounds: Option<(Vec3, Vec3)> = None;
