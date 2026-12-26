@@ -101,6 +101,13 @@ fn model_roots(model: Option<&std::path::Path>) -> Vec<PathBuf> {
             out.push(here);
         }
     }
+    // Сюда складывает модели из Unreal `tools\unreal.bat` (С.9д).
+    if let Ok(dir) = std::env::current_dir() {
+        let unreal = dir.join("dist").join("unreal");
+        if unreal.is_dir() {
+            out.push(unreal);
+        }
+    }
     if let Some(m) = model {
         let mut dir = m.parent();
         while let Some(d) = dir {

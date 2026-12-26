@@ -37,6 +37,8 @@ pub struct MeshView {
     pub path: PathBuf,
     /// Модель переведена из другого формата; тогда `path` — временный `.glb`.
     pub origin: Option<Origin>,
+    /// Куда сохранили в проект.
+    pub saved: Option<PathBuf>,
     /// Модель в размере подставки.
     model: Model,
     /// Во сколько раз модель на подставке больше настоящей (обычно 1).
@@ -141,6 +143,7 @@ impl MeshView {
         Ok(Self {
             path: path.to_path_buf(),
             origin: None,
+            saved: None,
             view_scale,
             size,
             at: Placement::around(lo, hi),
@@ -171,7 +174,7 @@ impl MeshView {
     }
 
     /// Файл, который открыл человек; у модели из пака его нет.
-    fn source(&self) -> Option<&Path> {
+    pub fn source(&self) -> Option<&Path> {
         match &self.origin {
             Some(o) => o.source.as_deref(),
             None => Some(&self.path),
