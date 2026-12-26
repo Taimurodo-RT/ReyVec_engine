@@ -3504,6 +3504,8 @@ struct GizmoHandle {
     dir: Vec2,
     /// Точек экрана на единицу числа вдоль `dir`.
     px_per_unit: f32,
+    /// У стрелки «своих осей» — ось детали в осях родителя.
+    axis: Option<[f64; 3]>,
 }
 
 /// Деталь тянут за ручку: всё считается от текста и чисел в начале, чтобы запись в
@@ -3526,9 +3528,15 @@ struct GizmoDrag {
     others: Vec<(Vec<usize>, [f64; 3])>,
     /// Шаг поворота с привязкой, градусы (Ур.4).
     angle: f64,
+    /// Шаг размера с привязкой, доля (Ур.4).
+    size: f64,
+    /// Своя ось детали в осях родителя: стрелка «своих осей» двигает вдоль неё (Ур.4).
+    axis: Option<[f64; 3]>,
+    /// Садиться на поверхность при сдвиге по X и Z (Ур.4).
+    surface: bool,
 }
 
-/// Действие над деталью модели из меню дерева или с клавиатуры./// Действие над деталью модели из меню дерева или с клавиатуры.
+/// Действие над деталью модели из меню дерева или с клавиатуры.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum PartCmd {
     Focus,
@@ -5016,6 +5024,9 @@ mod tests {
             grid: 0.01,
             others: Vec::new(),
             angle: 15.0,
+            size: 0.05,
+            axis: None,
+            surface: false,
         };
         // Ручка размера по X: протянули на 5 % её длины — коробка на 5 % шире.
         let t = drag(Handle::Size(0), vec2(1.0, 0.0), vec2(5.0, 0.0))
@@ -5381,6 +5392,49 @@ mod tests {
     /// Ур.2: Ctrl + щелчок добавляет предмет уровня к выбранным, стрелка двигает всех,
     /// рамка мышью выбирает всех внутри, Delete убирает всех.
     #[test]
+    fn local_axis_move_and_surface_settle() {
+        // Плита-пол сверху на y = 0 и шар, висящий над ней в стороне.
+        let text = "(format: \"reyvec-space\", version: 1, materials: [(name: \"м\", color: (1.0, 1.0, 1.0))], objects: [\
+                    (name: \"пол\", material: \"м\", at: (0.0, -0.5, 0.0), shape: Box(size: (10.0, 1.0, 10.0))),\
+                    (name: \"шар\", material: \"м\", at: (0.0, 2.0, 0.0), turn: (0.0, 90.0, 0.0), shape: Sphere(radius: 0.5))])";
+        let root = shape_edit::parse(text).unwrap();
+        let part = root.at(&[1]).unwrap();
+        let mut g = GizmoDrag {
+            handle: Handle::Move(0),
+            path: vec![1],
+            text: text.to_owned(),
+            start: GizmoStart {
+                at: [0.0, 2.0, 0.0],
+                turn: [0.0, 90.0, 0.0],
+                scale: 1.0,
+            },
+            dir: vec2(1.0, 0.0),
+            px_per_unit: 100.0,
+            origin: pos2(0.0, 0.0),
+            pointer: pos2(0.0, 0.0),
+            moved: vec2(100.0, 0.0),
+            grid: 0.25,
+            others: Vec::new(),
+            angle: 15.0,
+            size: 0.05,
+            axis: Some([0.0, 0.0, -1.0]),
+            surface: false,
+        };
+        // Своя ось X повёрнутого шара смотрит в мировую -Z: метр по ней — z = -1.
+        let t = g.edit(part, false).unwrap();
+        assert!(t.contains("at: (0.0, 2.0, -1.0)"), "{t}");
+        // На поверхность: шар садится на пол низом (центр на 0.5).
+        g.surface = true;
+        let t = g.settle_all(t, &[]);
+        assert!(t.contains("at: (0.0, 0.5, -1.0)"), "{t}");
+        // Стрелка Y в осях мира не сажает: подняли — висит.
+        g.axis = None;
+        g.handle = Handle::Move(1);
+        let up = g.edit(part, false).unwrap();
+        assert_eq!(g.settle_all(up.clone(), &[]), up);
+    }
+
+    #[test]
     fn level_selects_many_moves_and_deletes_them() {
         let text = "(format: \"reyvec-space\", version: 1, camera: (eye: (0.0, 0.0, 3.0), look_at: (0.0, 0.0, 0.0)), \
                     materials: [(name: \"м\", color: (1.0, 1.0, 1.0))], objects: [\
@@ -5464,6 +5518,9 @@ mod tests {
             grid: 0.25,
             others: vec![(vec![0], [-0.6, 0.0, 0.0])],
             angle: 15.0,
+            size: 0.05,
+            axis: None,
+            surface: false,
         };
         let root = shape_edit::parse(text).unwrap();
         let moved = g

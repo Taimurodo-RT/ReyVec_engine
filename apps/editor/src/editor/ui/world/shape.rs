@@ -341,8 +341,11 @@ impl EditorUi {
         let own = frame.matrix3
             * glam::Mat3A::from(reyvec_sdf::shape3d::rotation(turn.map(|v| v as f32)));
         let mut hot = None;
+        // «Свои оси» (Ур.4): стрелки сдвига вдоль осей самой детали.
+        let local = mode == GizmoMode::Move && self.world.snap.local;
+        let turn_m = reyvec_sdf::shape3d::rotation(turn.map(|v| v as f32));
         for (i, color) in colors.into_iter().enumerate() {
-            let axes = if mode == GizmoMode::Size {
+            let axes = if mode == GizmoMode::Size || local {
                 own
             } else {
                 frame.matrix3
@@ -377,10 +380,15 @@ impl EditorUi {
                     } else {
                         screen_len
                     };
+                    let axis = local.then(|| {
+                        let a = turn_m.col(i);
+                        [f64::from(a.x), f64::from(a.y), f64::from(a.z)]
+                    });
                     handles.push(GizmoHandle {
                         handle: h,
                         dir: (t - o) / screen_len,
                         px_per_unit,
+                        axis,
                     });
                     let (lit, c) = lit_color(h, near, color);
                     painter.line_segment([o, t], Stroke::new(if lit { 3.0 } else { 2.0 }, c));
@@ -422,6 +430,7 @@ impl EditorUi {
                         handle: h,
                         dir: vec2(if toward { 1.0 } else { -1.0 }, 0.0),
                         px_per_unit: 1.0,
+                        axis: None,
                     });
                     let (lit, c) = lit_color(h, near, color);
                     painter.add(egui::Shape::line(
@@ -444,6 +453,7 @@ impl EditorUi {
                 handle: h,
                 dir: vec2(1.0, -1.0).normalized(),
                 px_per_unit: 1.0,
+                axis: None,
             });
             let (_, c) = lit_color(h, near, TEXT);
             painter.rect_stroke(r, 1, Stroke::new(2.0, c), egui::StrokeKind::Middle);
@@ -503,6 +513,9 @@ impl EditorUi {
                 },
                 others: self.more_starts(shape.text, h),
                 angle: self.world.snap.angle,
+                size: self.world.snap.size,
+                axis: a.axis,
+                surface: shape.scene && self.world.snap.surface,
             });
         }
         if let Some(g) = self.world.gizmo_drag.as_mut() {
@@ -515,13 +528,18 @@ impl EditorUi {
                 // Привязка с полосы (Ур.4); Ctrl на время протяжки — наоборот.
                 let on = match g.handle {
                     Handle::Turn(_) => self.world.snap.angle_on,
-                    _ => self.world.snap.grid_on,
+                    Handle::Size(_) | Handle::Scale => self.world.snap.size_on,
+                    Handle::Move(_) => self.world.snap.grid_on,
                 };
                 let snap = on != ui.input(|i| i.modifiers.command);
                 let edit = shape_edit::parse(&g.text)
                     .ok()
                     .and_then(|r| r.at(&g.path).cloned())
-                    .map(|part| g.edit(&part, snap).and_then(|t| g.carry(t)));
+                    .map(|part| {
+                        g.edit(&part, snap)
+                            .and_then(|t| g.carry(t))
+                            .map(|t| g.settle_all(t, shape.hidden))
+                    });
                 if let Some(Ok(text)) = edit {
                     self.actions.push(Action::ShapeText {
                         text,
@@ -1497,9 +1515,15 @@ impl EditorUi {
         // Игра в уровне 3D (Р.14): только полёт камеры — ни ручек, ни ламп, ни выбора.
         let playing = shape.scene && self.play_now != PlayState::Edit;
         // Режимы ручек детали — столбик значков у левого края окна.
+        // Под ручками ещё «оси» и, в уровне, «на поверхность» (Ур.4).
+        let extra = if sculpting {
+            0.0
+        } else {
+            GAP_S + if shape.scene { 2.0 } else { 1.0 } * 28.0
+        };
         let tools = Rect::from_min_size(
             rect.left_top() + vec2(12.0, 72.0),
-            vec2(36.0, 3.0 * 28.0 + 8.0),
+            vec2(36.0, 3.0 * 28.0 + 8.0 + extra),
         );
         if !playing {
             ui.painter()
@@ -1531,6 +1555,31 @@ impl EditorUi {
                         {
                             self.world.gizmo_mode = m;
                         }
+                    }
+                    // Оси стрелок и посадка на поверхность (Ур.4), как у Unreal рядом с
+                    // ручками.
+                    ui.add_space(GAP_S);
+                    let local = self.world.snap.local;
+                    if icon_toggle(ui, if local { "box" } else { "globe" }, local)
+                        .on_hover_text(if local {
+                            "Свои оси: стрелки сдвига вдоль повёрнутой детали. Щелчок — оси мира"
+                        } else {
+                            "Оси мира: стрелки сдвига вдоль X, Y, Z мира (родителя). Щелчок — \
+                             свои оси детали"
+                        })
+                        .clicked()
+                    {
+                        self.world.snap.local = !local;
+                    }
+                    if shape.scene
+                        && icon_toggle(ui, "arrow-down-to-line", self.world.snap.surface)
+                            .on_hover_text(
+                                "На поверхность: предмет, сдвинутый по X или Z, сам садится \
+                                 на то, что под ним (землю, ступени, крышу)",
+                            )
+                            .clicked()
+                    {
+                        self.world.snap.surface = !self.world.snap.surface;
                     }
                 },
             );
@@ -1732,11 +1781,7 @@ impl EditorUi {
     }
 }
 
-/// Кнопка готового вида: кубик, у которого выделена грань, на которую смотрит камера
-/// (у невидимых граней — пунктир); название при наведении.
-/// Кнопка режима ручек значком: крест стрелок — двигать, дуга со стрелкой — повернуть,
-/// квадрат со стрелкой из угла — размер.
-/// Полоса привязок (Ур.4): сетка сдвига и шаг поворота. Щелчок по названию включает
+/// Полоса привязок (Ур.4): сетка сдвига, шаг поворота и шаг размера. Щелчок по названию включает
 /// привязку, по числу — следующий шаг.
 fn snap_bar(ui: &mut Ui, snap: &mut super::Snap, scene: bool) {
     let grid = match snap.grid {
@@ -1786,6 +1831,24 @@ fn snap_bar(ui: &mut Ui, snap: &mut super::Snap, scene: bool) {
             .position(|&a| (a - snap.angle).abs() < 1e-9);
         snap.angle = super::ANGLE_STEPS[i.map_or(0, |i| (i + 1) % super::ANGLE_STEPS.len())];
         snap.angle_on = true;
+    }
+    if ui
+        .selectable_label(snap.size_on, RichText::new("Размер").size(FONT_CHIP))
+        .on_hover_text("Привязка размера к шагу. Ctrl на время протяжки — наоборот")
+        .clicked()
+    {
+        snap.size_on = !snap.size_on;
+    }
+    if ui
+        .button(RichText::new(format!("{}%", (snap.size * 100.0).round())).size(FONT_CHIP))
+        .on_hover_text("Шаг размера: щелчок — следующий")
+        .clicked()
+    {
+        let i = super::SIZE_STEPS
+            .iter()
+            .position(|&a| (a - snap.size).abs() < 1e-9);
+        snap.size = super::SIZE_STEPS[i.map_or(0, |i| (i + 1) % super::SIZE_STEPS.len())];
+        snap.size_on = true;
     }
 }
 
@@ -1893,23 +1956,7 @@ impl EditorUi {
         let mut text = shape.text.to_owned();
         let mut moved = false;
         for p in &all {
-            let Some((lo, hi)) = crate::editor::shapes::part_bounds(&text, p) else {
-                continue;
-            };
-            let mut hidden = shape.hidden.to_vec();
-            hidden.push(p.clone());
-            let top = glam::Vec3::new((lo.x + hi.x) * 0.5, hi.y, (lo.z + hi.z) * 0.5);
-            let Some(floor) = crate::editor::shapes::floor_below(&text, &hidden, top, 1000.0)
-            else {
-                continue;
-            };
-            let Ok(root) = shape_edit::parse(&text) else {
-                break;
-            };
-            let Some(part) = root.at(p) else { continue };
-            let mut at = shape_edit::read_vec3(&text, part.moved, "at", [0.0; 3]);
-            at[1] = ((at[1] + f64::from(floor - lo.y)) * 1000.0).round() / 1000.0;
-            if let Ok(t) = shape_edit::set_moved(&text, part, "at", &shape_edit::triple(at)) {
+            if let Some(t) = settle(&text, shape.hidden, p) {
                 text = t;
                 moved = true;
             }
@@ -2072,6 +2119,22 @@ pub(in crate::editor::ui) fn level_pick(scene: bool, part: Vec<usize>, deep: boo
     }
 }
 
+/// Кнопка-переключатель значком в столбце ручек (подсвечена, когда включена).
+fn icon_toggle(ui: &mut Ui, name: &str, on: bool) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(28.0, 24.0), Sense::click());
+    let painter = ui.painter();
+    if on {
+        painter.rect_filled(rect, RADIUS_S, ACCENT.gamma_multiply(0.25));
+    } else if resp.hovered() {
+        painter.rect_filled(rect, RADIUS_S, HOVER);
+    }
+    let col = if on || resp.hovered() { TEXT } else { MUTED };
+    crate::editor::icons::paint(painter, rect.center(), name, col);
+    resp
+}
+
+/// Кнопка режима ручек значком: крест стрелок — двигать, дуга со стрелкой — повернуть,
+/// квадрат со стрелкой из угла — размер.
 pub(in crate::editor::ui) fn gizmo_button(ui: &mut Ui, mode: GizmoMode, on: bool) -> Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(28.0, 24.0), Sense::click());
     let painter = ui.painter();
@@ -2091,6 +2154,8 @@ pub(in crate::editor::ui) fn gizmo_button(ui: &mut Ui, mode: GizmoMode, on: bool
     resp
 }
 
+/// Кнопка готового вида: кубик, у которого выделена грань, на которую смотрит камера
+/// (у невидимых граней — пунктир); название при наведении.
 pub(in crate::editor::ui) fn angle_button(ui: &mut Ui, angle: ShapeAngle) -> Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(28.0, 24.0), Sense::click());
     let painter = ui.painter();
@@ -2838,7 +2903,44 @@ impl GizmoMode {
     }
 }
 
+/// Поставить предмет уровня `p` низом на то, что под ним (End, Ур.4). `None` — под ним
+/// пусто.
+pub(in crate::editor::ui) fn settle(
+    text: &str,
+    hidden: &[Vec<usize>],
+    p: &[usize],
+) -> Option<String> {
+    let (lo, hi) = crate::editor::shapes::part_bounds(text, p)?;
+    let mut hidden = hidden.to_vec();
+    hidden.push(p.to_vec());
+    let top = glam::Vec3::new((lo.x + hi.x) * 0.5, hi.y, (lo.z + hi.z) * 0.5);
+    let floor = crate::editor::shapes::floor_below(text, &hidden, top, 1000.0)?;
+    let root = shape_edit::parse(text).ok()?;
+    let part = root.at(p)?;
+    let mut at = shape_edit::read_vec3(text, part.moved, "at", [0.0; 3]);
+    at[1] = ((at[1] + f64::from(floor - lo.y)) * 1000.0).round() / 1000.0;
+    shape_edit::set_moved(text, part, "at", &shape_edit::triple(at)).ok()
+}
+
 impl GizmoDrag {
+    /// С привязкой к поверхности (Ур.4) сдвинутые по X или Z предметы садятся на то, что под
+    /// ними.
+    pub(in crate::editor::ui) fn settle_all(&self, text: String, hidden: &[Vec<usize>]) -> String {
+        if !self.surface || !matches!(self.handle, Handle::Move(_)) || self.path.len() != 1 {
+            return text;
+        }
+        if self.axis.is_none() && self.handle == Handle::Move(1) {
+            return text;
+        }
+        let mut text = text;
+        for p in std::iter::once(&self.path).chain(self.others.iter().map(|(p, _)| p)) {
+            if let Some(t) = settle(&text, hidden, p) {
+                text = t;
+            }
+        }
+        text
+    }
+
     /// Ещё выбранные предметы уровня едут на столько же, на сколько уехал главный (Ур.2).
     pub(in crate::editor::ui) fn carry(&self, text: String) -> Result<String, ron_edit::EditError> {
         if self.others.is_empty() {
@@ -2877,7 +2979,16 @@ impl GizmoDrag {
         match self.handle {
             Handle::Move(i) => {
                 let mut at = s.at;
-                at[i] = round(at[i] + f64::from(along), self.grid);
+                match self.axis {
+                    // Вдоль своей оси: шаг сетки — по длине сдвига.
+                    Some(a) => {
+                        let d = round(f64::from(along), self.grid);
+                        for k in 0..3 {
+                            at[k] = s.at[k] + a[k] * d;
+                        }
+                    }
+                    None => at[i] = round(at[i] + f64::from(along), self.grid),
+                }
                 shape_edit::set_moved(&self.text, part, "at", &shape_edit::triple(at))
             }
             Handle::Turn(i) => {
@@ -2892,12 +3003,12 @@ impl GizmoDrag {
             Handle::Size(i) => {
                 // Конец ручки идёт за курсором, деталь растягивается по оси в обе стороны.
                 let mut f = [1.0; 3];
-                f[i] = round(1.0 + f64::from(along), 0.05).max(0.05);
+                f[i] = round(1.0 + f64::from(along), self.size).max(self.size.max(0.01));
                 shape_edit::stretch(&self.text, part, f)
             }
             Handle::Scale => {
                 let k = f64::from(self.moved.dot(self.dir) / 120.0).exp();
-                let scale = round(s.scale * k, 0.05).max(0.01);
+                let scale = round(s.scale * k, self.size).max(0.01);
                 shape_edit::set_moved(&self.text, part, "scale", &ron_edit::num(scale))
             }
         }
