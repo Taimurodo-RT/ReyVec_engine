@@ -963,6 +963,8 @@ pub(crate) struct LevelPart {
     pub file: String,
     pub at: [f64; 3],
     pub turn: f64,
+    /// Подгрузка по ходу игры (Ур.13б): радиус, м; 0 — часть всегда в игре.
+    pub stream: f64,
 }
 
 /// Части уровня по порядку.
@@ -973,6 +975,9 @@ pub(crate) fn level_parts(text: &str) -> Vec<LevelPart> {
             file: read_string(text, Some(k), "file").unwrap_or_default(),
             at: read_vec3(text, Some(k), "at", [0.0; 3]),
             turn: field_text(text, k, "turn")
+                .and_then(|v| v.trim().parse().ok())
+                .unwrap_or(0.0),
+            stream: field_text(text, k, "stream")
                 .and_then(|v| v.trim().parse().ok())
                 .unwrap_or(0.0),
         })
