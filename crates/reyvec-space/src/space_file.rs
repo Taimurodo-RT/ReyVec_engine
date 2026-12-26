@@ -676,6 +676,10 @@ pub struct SpaceFile {
     /// конец списка, после растительности.
     #[serde(default)]
     pub splines: Vec<SplineEntry>,
+    /// Части уровня (Ур.13): другие файлы сцены, вставленные со сдвигом и поворотом — общий
+    /// кусок (дом, мост, лагерь) правится один раз и меняется во всех уровнях.
+    #[serde(default)]
+    pub parts: Vec<PartEntry>,
     /// Герой от третьего лица (Жн.23): сцена открывается сразу ходьбой, камера за плечом.
     #[serde(default)]
     pub hero: Option<Hero3Entry>,
@@ -767,6 +771,105 @@ impl FoliageEntry {
                 o
             })
             .collect()
+    }
+}
+
+/// Часть уровня (Ур.13, как подуровень у Unreal): файл сцены `file` (путь от папки этого
+/// уровня) встаёт в точку `at`, повёрнутый на `turn` градусов вокруг вертикали. Из части
+/// берутся предметы (с растительностью и сплайнами), лампы и недостающие материалы; её
+/// земля, камера, герой и небо — нет.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PartEntry {
+    pub file: String,
+    #[serde(default)]
+    pub at: [f32; 3],
+    #[serde(default)]
+    pub turn: f32,
+}
+
+/// Глубже частей в частях не заходим: файл, вставленный сам в себя, иначе не кончится.
+const MAX_PART_DEPTH: usize = 8;
+
+/// Пустой предмет-образец для копий (растительность, сплайны).
+fn sample_object() -> Result<ObjectEntry, String> {
+    ron::Options::default()
+        .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
+        .from_str("(material: \"\", shape: Sphere(radius: 1.0))")
+        .map_err(|e| e.to_string())
+}
+
+impl SpaceFile {
+    /// Копии растительности и всё вдоль сплайнов — предметы в конце списка (номера
+    /// предметов из файла не сдвигаются). `ground` — земля для сплайнов «по земле».
+    fn expand_copies(&mut self, ground: Option<&reyvec_terrain::HeightMap>) -> Result<(), String> {
+        if self.foliage.is_empty() && self.splines.is_empty() {
+            return Ok(());
+        }
+        let sample = sample_object()?;
+        let foliage = std::mem::take(&mut self.foliage);
+        for f in &foliage {
+            self.objects.extend(f.objects(&sample));
+        }
+        let splines = std::mem::take(&mut self.splines);
+        for s in &splines {
+            self.objects.extend(s.objects(&sample, ground));
+        }
+        Ok(())
+    }
+
+    /// Вставляет части (Ур.13): их предметы и лампы — в конец списков, со сдвигом и
+    /// поворотом части; материалы, которых здесь нет, — в конец материалов. `chain` — файлы
+    /// по пути сюда (часть не вставляет саму себя).
+    fn expand_parts(
+        &mut self,
+        dir: Option<&Path>,
+        chain: &mut Vec<std::path::PathBuf>,
+    ) -> Result<(), String> {
+        let parts = std::mem::take(&mut self.parts);
+        for p in &parts {
+            let Some(dir) = dir else {
+                return Err(format!(
+                    "часть «{}»: у уровня нет папки, файл не найти",
+                    p.file
+                ));
+            };
+            let path = dir.join(&p.file);
+            let key = path.canonicalize().unwrap_or_else(|_| path.clone());
+            if chain.contains(&key) || chain.len() >= MAX_PART_DEPTH {
+                return Err(format!("часть «{}» вставлена сама в себя", p.file));
+            }
+            let text =
+                std::fs::read_to_string(&path).map_err(|e| format!("часть «{}»: {e}", p.file))?;
+            let mut part: SpaceFile = ron::Options::default()
+                .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
+                .from_str(&text)
+                .map_err(|e| format!("часть «{}»: {e}", p.file))?;
+            if part.format != "reyvec-space" {
+                return Err(format!("часть «{}»: это не файл сцены 3D", p.file));
+            }
+            chain.push(key);
+            part.expand_parts(path.parent(), chain)?;
+            chain.pop();
+            part.expand_copies(None)?;
+            for m in part.materials {
+                if !self.materials.iter().any(|h| h.name == m.name) {
+                    self.materials.push(m);
+                }
+            }
+            let rot = glam::Quat::from_rotation_y(p.turn.to_radians());
+            let place = |at: [f32; 3]| (Vec3::from(p.at) + rot * Vec3::from(at)).to_array();
+            for mut o in part.objects {
+                o.at = place(o.at);
+                o.turn[1] += p.turn;
+                self.objects.push(o);
+            }
+            for mut l in part.lamps {
+                l.at = place(l.at);
+                self.lamps.push(l);
+            }
+        }
+        Ok(())
     }
 }
 
@@ -1637,21 +1740,9 @@ impl SpaceScene {
             .map(|t| SceneTerrain::new(t, &file.materials))
             .transpose()?;
         // Растительность (Ур.11) и сплайны (Ур.12): копии — предметы в конце списка (номера
-        // предметов из файла не сдвигаются).
-        if !file.foliage.is_empty() || !file.splines.is_empty() {
-            let sample: ObjectEntry = ron::Options::default()
-                .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
-                .from_str("(material: \"\", shape: Sphere(radius: 1.0))")
-                .map_err(|e| e.to_string())?;
-            let foliage = std::mem::take(&mut file.foliage);
-            for f in &foliage {
-                file.objects.extend(f.objects(&sample));
-            }
-            let ground = terrain.as_ref().map(|t| &t.map);
-            for s in &file.splines {
-                file.objects.extend(s.objects(&sample, ground));
-            }
-        }
+        // предметов из файла не сдвигаются). Потом части уровня (Ур.13) — за ними.
+        file.expand_copies(terrain.as_ref().map(|t| &t.map))?;
+        file.expand_parts(dir, &mut Vec::new())?;
         // Модели (М.0): ссылки Use раскрываются в деревья, их материалы ложатся в конец
         // списка материалов сцены.
         let mut resolver = reyvec_sdf::shape_model::Resolver::new(dir, &mut file.materials);
@@ -3492,6 +3583,47 @@ mod tests {
 
     /// Ур.11: вид растительности даёт столько предметов, сколько у него мест, — после
     /// предметов файла, с поворотом и размером каждой копии.
+    /// Ур.13: часть уровня из другого файла встаёт со сдвигом и поворотом, её материалы
+    /// дописываются, часть в самой себе — ошибка, а не зависание.
+    #[test]
+    fn parts_bring_objects_from_other_files() {
+        let dir = std::env::temp_dir().join(format!("reyvec-parts-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("куски")).unwrap();
+        std::fs::write(
+            dir.join("куски/дом.rspace"),
+            r#"(format: "reyvec-space", version: 1,
+                materials: [(name: "кирпич", color: (0.6, 0.3, 0.2))],
+                lamps: [(at: (0.0, 3.0, 0.0), color: (1.0, 0.9, 0.8), power: 2.0, range: 6.0)],
+                objects: [(name: "стена", material: "кирпич", at: (2.0, 1.0, 0.0), shape: Box(size: (0.2, 2.0, 4.0)))])"#,
+        )
+        .unwrap();
+        let level = r#"(format: "reyvec-space", version: 1,
+            materials: [(name: "пол", color: (0.3, 0.3, 0.3))],
+            parts: [(file: "куски/дом.rspace", at: (10.0, 0.0, 0.0), turn: 90.0),
+                    (file: "куски/дом.rspace", at: (-10.0, 0.0, 0.0))],
+            objects: [(name: "пол", material: "пол", shape: Plane(normal: (0.0, 1.0, 0.0), offset: 0.0))])"#;
+        let s = SpaceScene::parse_in(level, Some(&dir)).unwrap();
+        let walls: Vec<_> = s.objects().iter().filter(|o| o.name == "стена").collect();
+        assert_eq!(walls.len(), 2, "дом вставлен дважды");
+        // Повёрнутый на 90°: x = 2 уходит в z = −2.
+        let a = Vec3::from(walls[0].at);
+        assert!(a.distance(Vec3::new(10.0, 1.0, -2.0)) < 1e-4, "{a}");
+        assert!((walls[0].turn[1] - 90.0).abs() < 1e-4);
+        assert!(Vec3::from(walls[1].at).distance(Vec3::new(-8.0, 1.0, 0.0)) < 1e-4);
+        assert_eq!(s.objects()[0].name, "пол", "предметы файла — первые");
+        // Сам в себя — ошибка.
+        std::fs::write(
+            dir.join("петля.rspace"),
+            r#"(format: "reyvec-space", version: 1, parts: [(file: "петля.rspace")], objects: [])"#,
+        )
+        .unwrap();
+        let looped =
+            r#"(format: "reyvec-space", version: 1, parts: [(file: "петля.rspace")], objects: [])"#;
+        let e = SpaceScene::parse_in(looped, Some(&dir)).unwrap_err();
+        assert!(e.contains("сама в себя"), "{e}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Ур.12: забор вдоль кривой — столбы через 2 м, жердь полосой; по земле — на её
     /// высоте. Кривая проходит через свои точки.
     #[test]
