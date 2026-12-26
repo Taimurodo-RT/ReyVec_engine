@@ -182,10 +182,8 @@ mod tests {
         let mut m = map("Flat(height: 2.0)", 2);
         m.apply(&brush(Brush::Raise, [0.0, 0.0, 0.0], 6.0, 3.0));
         m.apply(&brush(Brush::Flatten, [0.0, 2.5, 0.0], 3.0, 1.0));
-        assert!(
-            (m.height(0.0, 0.0) - 2.5).abs() < 1e-4,
-            "в середине — ровно 2,5"
-        );
+        let mid = m.height(0.0, 0.0);
+        assert!((mid - 2.5).abs() < 1e-4, "в середине — ровно 2,5: {mid}");
         let edge = m.height(2.5, 0.0);
         assert!(edge > 2.5, "к краю круга слабее: {edge}");
         assert_eq!(m.height(10.0, 10.0), 2.0, "за кругом не тронуто");
