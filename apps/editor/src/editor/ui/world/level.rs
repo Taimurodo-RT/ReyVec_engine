@@ -67,6 +67,10 @@ impl EditorUi {
                     }
                 }
             }
+            // End — поставить выбранные предметы уровня на то, что под ними (Ур.4).
+            if shape.scene && ctx.input(|i| i.modifiers.is_none() && i.key_pressed(Key::End)) {
+                self.drop_to_floor(shape);
+            }
             // H — спрятать выбранную деталь в редакторе или показать её снова (как в 2D).
             let path = self.world.shape_selected.clone();
             if !path.is_empty() && ctx.input(|i| i.modifiers.is_none() && i.key_pressed(Key::H)) {
