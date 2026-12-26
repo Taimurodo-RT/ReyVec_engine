@@ -1014,8 +1014,15 @@ impl Editor {
     }
 
     /// Подпись шага истории модели: названная заранее или «правка модели «Стеллаж»».
-    fn shape_step_label(&mut self) -> String {
-        self.shape_label.take().unwrap_or_else(|| {
+    fn shape_step_label(&mut self, before: &str, after: &str) -> String {
+        if let Some(l) = self.shape_label.take() {
+            return l;
+        }
+        // Ур.14: подпись по разнице — что именно сделали.
+        if let Some(l) = shape_edit::describe(before, after) {
+            return l;
+        }
+        {
             let Some(shape) = self.shape.as_ref() else {
                 return "правка модели".into();
             };
@@ -1030,7 +1037,7 @@ impl Editor {
             } else {
                 format!("правка {what} «{name}»")
             }
-        })
+        }
     }
 
     /// Правка модели из инспектора «Форм», её отмена и повтор (М.3). Правка сразу
@@ -1059,8 +1066,8 @@ impl Editor {
                 self.shape_pending.take()
             }
             Action::ShapeText { text, commit: true } => {
-                let label = self.shape_step_label();
                 let before = self.shape_drag.take().unwrap_or(current);
+                let label = self.shape_step_label(&before, &text);
                 self.shape_steps
                     .push(label, clay_edit::ShapeStep::Text(before));
                 self.shape_pending = None;
@@ -1068,7 +1075,11 @@ impl Editor {
             }
             Action::EndEdit => match self.shape_drag.take() {
                 Some(before) => {
-                    let label = self.shape_step_label();
+                    let after = self
+                        .shape_pending
+                        .clone()
+                        .unwrap_or_else(|| current.clone());
+                    let label = self.shape_step_label(&before, &after);
                     self.shape_steps
                         .push(label, clay_edit::ShapeStep::Text(before));
                     self.shape_pending.take()
@@ -2265,6 +2276,11 @@ impl Editor {
                 self.shape_steps.redo_label()
             } else {
                 doc.and_then(SceneDoc::redo_label)
+            },
+            history: if self.shape.is_some() {
+                self.shape_steps.labels()
+            } else {
+                doc.map(SceneDoc::history).unwrap_or_default()
             },
             can_save: self.config.scene_file.is_some(),
             hidden: &self.hidden,

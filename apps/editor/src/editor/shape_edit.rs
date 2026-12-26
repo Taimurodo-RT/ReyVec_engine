@@ -873,8 +873,87 @@ pub(crate) fn part_shape(kind: &str, size: f64) -> String {
     }
 }
 
+/// Подпись шага истории по разнице текстов (Ур.14): «сдвиг «башня»», «поворот «ель»»,
+/// «добавлено «Коробка»», «убрано «пень»», «правка 3 предметов». `None` — верхние предметы не
+/// менялись (лампы, материалы, свойства сцены): подпись даст тот, кто зовёт.
+pub(crate) fn describe(before: &str, after: &str) -> Option<String> {
+    let (a, b) = (parse(before).ok()?, parse(after).ok()?);
+    let title = |p: &Part| p.name.clone().unwrap_or_else(|| label(&p.kind).to_owned());
+    let same = |x: &Part, y: &Part| before[x.outer.clone()] == after[y.outer.clone()];
+    let (na, nb) = (a.children.len(), b.children.len());
+    // Первый, кто отличается: при добавлении — новый, при удалении — убранный.
+    let first = (0..na.min(nb))
+        .find(|&i| !same(&a.children[i], &b.children[i]))
+        .unwrap_or(na.min(nb));
+    if nb == na + 1 {
+        return Some(format!("добавлено «{}»", title(&b.children[first])));
+    }
+    if na == nb + 1 {
+        return Some(format!("убрано «{}»", title(&a.children[first])));
+    }
+    if na != nb {
+        return Some(if nb > na {
+            format!("добавлено предметов: {}", nb - na)
+        } else {
+            format!("убрано предметов: {}", na - nb)
+        });
+    }
+    let changed: Vec<usize> = (0..na)
+        .filter(|&i| !same(&a.children[i], &b.children[i]))
+        .collect();
+    match changed.as_slice() {
+        [] => None,
+        [i] => {
+            let (x, y) = (&a.children[*i], &b.children[*i]);
+            let vec = |t: &str, p: &Part, f: &str, d: f64| read_vec3(t, p.moved, f, [d; 3]);
+            let verb = if vec(before, x, "turn", 0.0) != vec(after, y, "turn", 0.0) {
+                "поворот"
+            } else if vec(before, x, "at", 0.0) != vec(after, y, "at", 0.0) {
+                "сдвиг"
+            } else {
+                "правка"
+            };
+            Some(format!("{verb} «{}»", title(y)))
+        }
+        many => Some(format!("правка {} предметов", many.len())),
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn history_labels_say_what_changed() {
+        let a = "(format: \"reyvec-space\", version: 1, objects: [\
+                 (name: \"башня\", material: \"м\", at: (0.0, 0.0, 0.0), shape: Box(size: (1.0, 1.0, 1.0))),\
+                 (name: \"ель\", material: \"м\", shape: Sphere(radius: 1.0))])";
+        let moved = a.replace("at: (0.0, 0.0, 0.0)", "at: (1.0, 0.0, 0.0)");
+        assert_eq!(super::describe(a, &moved).as_deref(), Some("сдвиг «башня»"));
+        let turned = a.replace(
+            "at: (0.0, 0.0, 0.0),",
+            "at: (0.0, 0.0, 0.0), turn: (0.0, 15.0, 0.0),",
+        );
+        assert_eq!(
+            super::describe(a, &turned).as_deref(),
+            Some("поворот «башня»")
+        );
+        let gone = a.replace(
+            ",\
+                 (name: \"ель\", material: \"м\", shape: Sphere(radius: 1.0))",
+            "",
+        );
+        assert_eq!(super::describe(a, &gone).as_deref(), Some("убрано «ель»"));
+        assert_eq!(
+            super::describe(&gone, a).as_deref(),
+            Some("добавлено «ель»")
+        );
+        let both = moved.replace("radius: 1.0", "radius: 2.0");
+        assert_eq!(
+            super::describe(a, &both).as_deref(),
+            Some("правка 2 предметов")
+        );
+        assert_eq!(super::describe(a, a), None);
+    }
+
     use super::*;
 
     const MODEL: &str = r##"// Табурет.
