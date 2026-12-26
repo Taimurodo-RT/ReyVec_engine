@@ -100,6 +100,8 @@ pub(crate) struct World {
     pub(in crate::editor::ui) foliage: super::foliage::FoliageUi,
     /// Четыре вида уровня 3D (Ур.9).
     pub(in crate::editor::ui) ortho: super::ortho::OrthoUi,
+    /// Сплайны в уровне 3D (Ур.12).
+    pub(in crate::editor::ui) spline: super::spline::SplineUi,
     /// Заметки на карте уровня (тред «режим бога»).
     pub(in crate::editor::ui) notes: notes::NotesUi,
 }
@@ -147,6 +149,7 @@ impl World {
             terrain: super::terrain::TerrainUi::default(),
             foliage: super::foliage::FoliageUi::default(),
             ortho: super::ortho::OrthoUi::default(),
+            spline: super::spline::SplineUi::default(),
             notes: notes::NotesUi::default(),
         }
     }

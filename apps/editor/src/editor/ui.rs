@@ -48,6 +48,7 @@ mod foliage;
 mod ortho;
 mod projects;
 mod space;
+mod spline;
 mod terrain;
 mod world;
 
