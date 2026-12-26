@@ -11,6 +11,7 @@ use reyvec_files::import::{ImportSettings, MESH_EXTS, MeshSettings, Up, settings
 use reyvec_sdf::mesh3d::MAX_TRIANGLES;
 use reyvec_sdf::model3d::{Model, load_turned, pose_part};
 
+use crate::import::{Origin, open_file};
 use crate::stand::Placement;
 use crate::wire::{self, Edge, Wire};
 
@@ -34,6 +35,8 @@ pub struct MaterialInfo {
 
 pub struct MeshView {
     pub path: PathBuf,
+    /// Модель переведена из другого формата; тогда `path` — временный `.glb`.
+    pub origin: Option<Origin>,
     /// Модель в размере подставки.
     model: Model,
     /// Во сколько раз модель на подставке больше настоящей (обычно 1).
@@ -137,6 +140,7 @@ impl MeshView {
             .collect();
         Ok(Self {
             path: path.to_path_buf(),
+            origin: None,
             view_scale,
             size,
             at: Placement::around(lo, hi),
@@ -155,6 +159,33 @@ impl MeshView {
         })
     }
 
+    /// Модель, переведённая из другого формата: `glb` — временный файл.
+    pub fn open_import(glb: &Path, origin: Origin) -> Result<Self, String> {
+        // В ошибке имя исходника, а не временного файла.
+        let temp = format!("«{}»", glb.display());
+        let mut m =
+            Self::open(glb).map_err(|e| e.replace(&temp, &format!("«{}»", origin.title)))?;
+        m.stamp = origin.source.as_deref().and_then(stamp_of);
+        m.origin = Some(origin);
+        Ok(m)
+    }
+
+    /// Файл, который открыл человек; у модели из пака его нет.
+    fn source(&self) -> Option<&Path> {
+        match &self.origin {
+            Some(o) => o.source.as_deref(),
+            None => Some(&self.path),
+        }
+    }
+
+    /// Имя для человека.
+    pub fn title(&self) -> String {
+        self.origin
+            .as_ref()
+            .map_or_else(|| self.name(), |o| o.title.clone())
+    }
+
+    /// Имя файла, который рисует движок.
     pub fn name(&self) -> String {
         self.path
             .file_name()
@@ -196,12 +227,17 @@ impl MeshView {
             return None;
         }
         self.looked = Instant::now();
-        let stamp = stamp_of(&self.path);
+        let source = self.source()?.to_path_buf();
+        let stamp = stamp_of(&source);
         if stamp.is_none() || stamp == self.stamp {
             return None;
         }
         self.stamp = stamp;
-        Some(Self::open(&self.path).map(|mut new| {
+        let new = match self.origin {
+            Some(_) => open_file(&source),
+            None => Self::open(&source),
+        };
+        Some(new.map(|mut new| {
             let playing = self.clip.map(|c| &self.clips[c].0);
             new.clip = playing.and_then(|name| new.clips.iter().position(|c| c.0 == *name));
             new.paused = self.paused;
