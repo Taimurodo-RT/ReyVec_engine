@@ -694,8 +694,8 @@ impl Editor {
             tracing::warn!("Во время игры модель не открыть: сначала «Стоп»");
             return;
         }
-        let level = files::level_kind(&path) == Some(true);
-        if level {
+        // Уровень 2D или 3D из «Ассетов» открывается во «Мире», а не как модель.
+        if files::level_kind(&path).is_some() {
             return self.open_level(path, false);
         }
         let shape = match shapes::ShapeView::open(path) {

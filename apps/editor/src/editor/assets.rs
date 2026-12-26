@@ -190,9 +190,9 @@ impl Assets {
                                 } else if !prefabs
                                     && super::ext::is_game_text(std::path::Path::new(f))
                                     && r.double_clicked()
-                                    && is_space_scene(&dir.path.join(f))
+                                    && super::files::level_kind(&dir.path.join(f)).is_some()
                                 {
-                                    // Сцена 3D (М.8) открывается, как модель: в окне сцены.
+                                    // Уровень, 2D или 3D, открывается во «Мире».
                                     opened = Some(dir.path.join(f));
                                 }
                             }
@@ -438,6 +438,8 @@ fn tile(ui: &mut Ui, name: &str, folder: bool, drag: bool) -> egui::Response {
         format!("{name}\nПеретащите в сцену — появится предмет с этим рисунком")
     } else if drag {
         format!("{name}\nЗаготовка: перетащите в сцену — появится такой же предмет")
+    } else if kind == "сцена" && !prefab {
+        format!("{name}\nУровень: двойной щелчок — открыть во «Мире»")
     } else {
         format!("{name}\n{}", capital(kind))
     };
