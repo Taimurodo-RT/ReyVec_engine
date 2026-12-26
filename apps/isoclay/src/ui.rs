@@ -257,7 +257,7 @@ impl Ui {
                 ui.painter().text(
                     rect.center(),
                     egui::Align2::CENTER_CENTER,
-                    "Откройте модель: «Открыть» вверху или перетащите файл .rshape в окно",
+                    "Откройте модель: «Открыть» вверху или перетащите файл .rshape или .glb в окно",
                     egui::FontId::proportional(reyvec_tool_theme::theme::FONT_HEADING),
                     DIM,
                 );
@@ -298,14 +298,7 @@ impl Ui {
                 let alt = ui.input(|i| i.modifiers.alt);
                 self.click(m, orbit, rect, pos, alt);
             }
-            let d = resp.drag_delta();
-            if resp.dragged_by(PointerButton::Primary) {
-                orbit.orbit(d.x, d.y);
-            } else if resp.dragged_by(PointerButton::Secondary)
-                || resp.dragged_by(PointerButton::Middle)
-            {
-                orbit.pan(d.x, d.y);
-            }
+            move_camera(&resp, orbit);
             if resp.hovered() {
                 let (wheel, shift) = ui.input(|i| {
                     // С Shift egui отдаёт колесо по горизонтали.
@@ -410,6 +403,17 @@ impl Ui {
                 m.apply(Command::SetHidden { id, hidden }).ok();
             }
         }
+    }
+
+    /// Модель закрыли (открыта треугольная): выбор, заготовка и ведение забываются.
+    pub fn close_model(&mut self) {
+        self.selected = None;
+        self.name_edit = None;
+        self.tool = None;
+        self.wheel_group = None;
+        self.grab = None;
+        self.handle = None;
+        self.layer_drag = None;
     }
 
     pub fn show_open(&mut self) {
@@ -1172,7 +1176,7 @@ impl Ui {
         }
     }
 
-    fn open_window(&mut self, ctx: &egui::Context, out: &mut Vec<Action>) {
+    pub(crate) fn open_window(&mut self, ctx: &egui::Context, out: &mut Vec<Action>) {
         let Some(list) = &self.open_list else {
             return;
         };
@@ -1184,7 +1188,7 @@ impl Ui {
             .default_size([420.0, 520.0])
             .show(ctx, |ui| {
                 if list.is_empty() {
-                    ui.label("Моделей не нашлось. Перетащите файл .rshape в окно.");
+                    ui.label("Моделей не нашлось. Перетащите файл .rshape или .glb в окно.");
                 }
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     for (path, name) in list {
@@ -1229,8 +1233,18 @@ impl Ui {
     }
 }
 
+/// Камера мышью: левая кнопка — вращать, правая или средняя — сдвигать.
+pub(crate) fn move_camera(resp: &egui::Response, orbit: &mut Orbit) {
+    let d = resp.drag_delta();
+    if resp.dragged_by(PointerButton::Primary) {
+        orbit.orbit(d.x, d.y);
+    } else if resp.dragged_by(PointerButton::Secondary) || resp.dragged_by(PointerButton::Middle) {
+        orbit.pan(d.x, d.y);
+    }
+}
+
 /// Кнопка-значок верхней полосы (название и клавиша — при наведении).
-fn bar_icon(
+pub(crate) fn bar_icon(
     ui: &mut egui::Ui,
     name: &str,
     label: &str,
@@ -1336,19 +1350,24 @@ fn status(ui: &mut egui::Ui, model: Option<&Model>, info: &Info) {
             let color = if m.cost.error.is_some() { BAD } else { DIM };
             ui.label(egui::RichText::new(m.cost.text()).color(color));
         }
-        if let Some(e) = info.space_error {
-            ui.separator();
-            ui.label(egui::RichText::new(format!("сцена: {e}")).color(BAD));
+        status_tail(ui, info);
+    });
+}
+
+/// Конец полосы внизу: ошибка сцены, сообщение программы и время кадра.
+pub(crate) fn status_tail(ui: &mut egui::Ui, info: &Info) {
+    if let Some(e) = info.space_error {
+        ui.separator();
+        ui.label(egui::RichText::new(format!("сцена: {e}")).color(BAD));
+    }
+    if let Some((bad, text)) = info.message {
+        ui.separator();
+        ui.label(egui::RichText::new(text).color(if *bad { BAD } else { DIM }));
+    }
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        if let Some(ms) = info.gpu_ms {
+            ui.label(egui::RichText::new(format!("кадр {ms:.2} мс")).color(DIM));
         }
-        if let Some((bad, text)) = info.message {
-            ui.separator();
-            ui.label(egui::RichText::new(text).color(if *bad { BAD } else { DIM }));
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if let Some(ms) = info.gpu_ms {
-                ui.label(egui::RichText::new(format!("кадр {ms:.2} мс")).color(DIM));
-            }
-        });
     });
 }
 
@@ -1378,6 +1397,9 @@ mod tests {
             "arrow-down",
             "volume-2",
             "volume-x",
+            "grid-3x3",
+            "play",
+            "pause",
         ];
         names.extend(new_shapes(1.0).iter().map(|(n, _)| shape_icon(n)));
         for name in names {

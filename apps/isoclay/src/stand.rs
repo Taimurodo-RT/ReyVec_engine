@@ -28,6 +28,11 @@ impl Placement {
             .bounds_box()
             .filter(|(lo, hi)| lo.is_finite() && hi.is_finite() && hi.cmpge(*lo).all())
             .unwrap_or((Vec3::splat(-0.5), Vec3::splat(0.5)));
+        Self::around(lo, hi)
+    }
+
+    /// По углам коробки модели.
+    pub fn around(lo: Vec3, hi: Vec3) -> Self {
         let mid = (lo + hi) * 0.5;
         let half = (hi - lo) * 0.5;
         let shift = Vec3::new(-mid.x, -lo.y, -mid.z);
@@ -64,10 +69,31 @@ pub fn scene_text(shape: &Shape3, materials: &[MaterialEntry], at: &Placement) -
         .iter()
         .map(|m| format!("        {},\n", material_text(m)))
         .collect();
+    let Vec3 { x, y, z } = at.shift;
+    let object = format!(
+        "        (name: \"модель\", material: \"подставка: форма\", at: ({x:.4}, {y:.4}, {z:.4}),\n            \
+         shape: {shape}),\n"
+    );
+    with_stand(&materials, &object, "", at)
+}
+
+/// Текст сцены подставки с треугольной моделью `file` (имя в папке сцены) в `scale` раз
+/// больше настоящей; `play` — имя анимации.
+pub fn mesh_scene_text(file: &str, scale: f32, play: Option<&str>, at: &Placement) -> String {
+    let Vec3 { x, y, z } = at.shift;
+    let play = play.map_or_else(String::new, |p| format!(", play: {p:?}"));
+    let mesh = format!(
+        "        (name: \"модель\", at: ({x:?}, {y:?}, {z:?}), \
+         mesh: Model(file: {file:?}, scale: {scale:?}){play}),\n"
+    );
+    with_stand("", "", &mesh, at)
+}
+
+/// Пол, круг и лампы подставки, а с ними строки материалов, предметов и сеток.
+fn with_stand(materials: &str, objects: &str, meshes: &str, at: &Placement) -> String {
     let r = at.radius.max(0.3);
     let key = [r * 1.6, r * 2.6, r * 2.0];
     let fill = [-r * 2.2, r * 1.4, -r * 1.2];
-    let Vec3 { x, y, z } = at.shift;
     let stand = at.stand;
     format!(
         r#"// Подставка IsoClay: собрана редактором, в файл не пишется.
@@ -87,9 +113,9 @@ pub fn scene_text(shape: &Shape3, materials: &[MaterialEntry], at: &Placement) -
         (name: "пол", material: "подставка: пол", shape: Plane(normal: (0.0, 1.0, 0.0), offset: -0.03)),
         (name: "подставка", material: "подставка: круг", at: (0.0, -0.015, 0.0),
             shape: Cylinder(height: 0.03, radius: {stand:.4}, round: 0.005)),
-        (name: "модель", material: "подставка: форма", at: ({x:.4}, {y:.4}, {z:.4}),
-            shape: {shape}),
-    ],
+{objects}    ],
+    meshes: [
+{meshes}    ],
 )
 "#,
         key[0],
@@ -142,6 +168,25 @@ mod tests {
             let text = scene_text(&shape, doc.materials(), &at);
             if let Err(e) = SpaceScene::parse_in(&text, Some(&scenes)) {
                 panic!("{}: {e}", path.display());
+            }
+        }
+    }
+
+    #[test]
+    fn meshes_stand_in_a_scene_the_engine_reads() {
+        for file in [
+            "scenes/3d/models/crate.glb",
+            "scenes/3d/models/machine.glb",
+            "games/demo/modeli/strazh.glb",
+        ] {
+            let path = crate::mesh::tests::repo(file);
+            let m = crate::mesh::MeshView::open(&path).unwrap();
+            let name = path.file_name().unwrap().to_string_lossy();
+            for play in std::iter::once(None).chain(m.clips.iter().map(|c| Some(c.0.as_str()))) {
+                let text = mesh_scene_text(&name, m.view_scale, play, &m.at);
+                let scene = SpaceScene::parse_in(&text, path.parent())
+                    .unwrap_or_else(|e| panic!("{file}: {e}"));
+                assert!(scene.mesh_count() > 0);
             }
         }
     }

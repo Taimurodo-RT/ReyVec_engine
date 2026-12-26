@@ -2070,6 +2070,7 @@ dependencies = [
  "glam 0.30.10",
  "reyvec-app",
  "reyvec-audio",
+ "reyvec-files",
  "reyvec-gpu",
  "reyvec-sdf",
  "reyvec-shape-doc",
