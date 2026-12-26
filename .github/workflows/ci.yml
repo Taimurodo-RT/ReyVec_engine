@@ -401,6 +401,14 @@ jobs:
           echo "--- PNG isoclay ---"
           base64 -w 4000 "$RUNNER_TEMP/isoclay.png"
           echo "--- конец PNG ---"
+      # Треугольная модель (С.9а): анимация и сетка линиями.
+      - name: IsoClay mesh view with validation, snapshot
+        run: |
+          xvfb-run -a -s "-screen 0 1920x1080x24" ./target/debug/isoclay "games/demo/modeli/strazh.glb" --wire --play Walk --validation --snapshot "$RUNNER_TEMP/isoclay-mesh.png" --snapshot-after 6
+          test -s "$RUNNER_TEMP/isoclay-mesh.png"
+          echo "--- PNG isoclay-mesh ---"
+          base64 -w 4000 "$RUNNER_TEMP/isoclay-mesh.png"
+          echo "--- конец PNG ---"
 
   # Та же команда, что у EmbarkStudios/cargo-deny-action@v2, но без его
   # Docker-образа: тот скачивает cargo-deny с GitHub Releases без повторов и
