@@ -495,6 +495,8 @@ impl Demo {
                         let mut frame = self.space3d.space.frame_with(time, &game.places);
                         // Спрятанное скриптом (С.6) в кадр не идёт.
                         space_gone = frame.remove_objects(&game.hidden);
+                        // Свет ламп дальних частей уровня (Ур.13б) — тоже.
+                        frame.remove_lamps(&game.hidden_lamps);
                         // Текущая вода (10.20): последняя карта верха воды от потока.
                         frame.flow = game.flow;
                         frame

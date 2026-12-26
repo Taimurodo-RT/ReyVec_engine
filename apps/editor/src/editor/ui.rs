@@ -1696,8 +1696,18 @@ impl EditorUi {
             .color(TEXT_DIM),
         );
         ui.add_space(GAP_M);
-        if let Some(path) = self.assets.draw(ui) {
+        self.assets_panel(ui);
+    }
+
+    /// Нижние «Ассеты»: открытый уровень отмечен, просьбы плиток выполняются.
+    fn assets_panel(&mut self, ui: &mut Ui) {
+        self.assets.now = self.level_now.clone();
+        let drawn = self.assets.draw(ui);
+        if let Some(path) = drawn.open {
             self.actions.push(Action::OpenShape(path));
+        }
+        if !drawn.requests.is_empty() {
+            self.handle_requests(drawn.requests);
         }
     }
 
@@ -2726,9 +2736,7 @@ impl EditorUi {
             // по месту и прокрутки не имеет.
             match tab {
                 Tab::Assets => {
-                    if let Some(path) = self.assets.draw(ui) {
-                        self.actions.push(Action::OpenShape(path));
-                    }
+                    self.assets_panel(ui);
                     return;
                 }
                 Tab::Profiler => return profiler(ui, info, &self.frames),
