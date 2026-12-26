@@ -1,19 +1,21 @@
 //! Окно IsoClay, когда открыта треугольная модель (С.9а): слева — что в файле, посередине
-//! подставка, сверху «Сетка». Правки здесь нет: сетки правят в Blender.
+//! подставка, справа правка модели целиком (`tools_ui`). Отдельные вершины правят в
+//! Blender.
 
 use egui::{Color32, Key, KeyboardShortcut, Modifiers, Sense};
 use reyvec_tool_theme::theme::{
-    BUTTON_HEIGHT, FONT_BRAND, GAP_L, GAP_M, LEFT_WIDTH, MUTED, SIDE_RANGE, STATUS_HEIGHT,
-    TITLE_HEIGHT,
+    BUTTON_HEIGHT, FONT_BRAND, GAP_L, GAP_M, LEFT_WIDTH, MUTED, RIGHT_WIDTH, SIDE_RANGE,
+    STATUS_HEIGHT, TITLE_HEIGHT,
 };
 use reyvec_tool_theme::widgets;
 
 use crate::mesh::MeshView;
+use crate::tools_ui::{pivot_lines, undo_keys};
 use crate::ui::{Action, Info, Ui, bar_icon, move_camera, status_tail};
 use crate::view::Orbit;
 
 /// Число с пробелами между тысячами: 16 384.
-fn thousands(n: usize) -> String {
+pub fn thousands(n: usize) -> String {
     let digits = n.to_string();
     let mut out = String::new();
     for (i, c) in digits.chars().enumerate() {
@@ -26,7 +28,7 @@ fn thousands(n: usize) -> String {
 }
 
 /// Длина человеку: миллиметры, сантиметры или метры.
-fn length(m: f32) -> String {
+pub fn length(m: f32) -> String {
     match m {
         m if m < 0.01 => format!("{:.1} мм", m * 1000.0),
         m if m < 1.0 => format!("{:.1} см", m * 100.0),
@@ -45,7 +47,7 @@ impl Ui {
     ) -> Vec<Action> {
         let mut out = Vec::new();
         self.mesh_keys(ui.ctx(), m, &mut out);
-        let can_save = crate::import::can_save(m, &self.roots);
+        let outside = crate::import::is_outside(m, &self.roots);
         egui::Panel::top("isoclay-bar")
             .exact_size(TITLE_HEIGHT)
             .frame(widgets::bar_frame())
@@ -57,7 +59,13 @@ impl Ui {
                 ui.horizontal(|ui| {
                     ui.label(format!("Треугольников {}", thousands(m.triangle_count())));
                     ui.separator();
-                    ui.label(egui::RichText::new("только просмотр").color(MUTED));
+                    let text = match &m.tools {
+                        Err(_) => "только просмотр",
+                        Ok(t) if t.busy() => "собираю модель…",
+                        Ok(_) if m.dirty() => "есть несохранённые правки",
+                        Ok(_) => "",
+                    };
+                    ui.label(egui::RichText::new(text).color(MUTED));
                     status_tail(ui, info);
                 });
             });
@@ -69,7 +77,17 @@ impl Ui {
             .show(ui, |ui| {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
-                    .show(ui, |ui| facts(ui, m, can_save, &mut out));
+                    .show(ui, |ui| facts(ui, m, outside, &mut out));
+            });
+        egui::Panel::right("isoclay-tools")
+            .default_size(RIGHT_WIDTH)
+            .size_range(SIDE_RANGE)
+            .resizable(true)
+            .frame(widgets::panel_frame())
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| self.mesh_tools(ui, m, &mut out));
             });
         egui::CentralPanel::no_frame().show(ui, |ui| {
             let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
@@ -85,8 +103,15 @@ impl Ui {
                 let lines = m.wire_mesh(&orbit.camera(), rect);
                 ui.painter_at(rect).add(egui::Shape::Mesh(lines));
             }
+            if m.tools.is_ok() {
+                let lines = pivot_lines(m, &orbit.camera(), rect);
+                ui.painter_at(rect).extend(lines);
+            }
         });
         self.open_window(ui.ctx(), &mut out);
+        self.work_window(ui.ctx(), m.file.as_deref(), &mut out);
+        self.picture_window(ui.ctx(), &mut out);
+        self.close_window(ui.ctx(), &m.title(), &mut out);
         out
     }
 
@@ -100,8 +125,14 @@ impl Ui {
         if key(Modifiers::COMMAND, Key::N) {
             out.push(Action::New);
         }
+        if key(Modifiers::COMMAND, Key::S) && m.tools.as_ref().is_ok_and(|t| t.unwritten()) {
+            out.push(Action::Save);
+        }
         if ctx.egui_wants_keyboard_input() {
             return;
+        }
+        if let Ok(t) = &mut m.tools {
+            undo_keys(ctx, t);
         }
         if key(Modifiers::NONE, Key::F) {
             out.push(Action::Fit);
@@ -132,6 +163,18 @@ impl Ui {
             if bar_icon(ui, "folder-open", "Открыть…", "Ctrl+O", true).clicked() {
                 self.show_open();
             }
+            if let Ok(t) = &mut m.tools {
+                if bar_icon(ui, "save", "Сохранить", "Ctrl+S", t.unwritten()).clicked() {
+                    out.push(Action::Save);
+                }
+                ui.separator();
+                if bar_icon(ui, "undo-2", "Отменить", "Ctrl+Z", t.can_undo()).clicked() {
+                    t.undo();
+                }
+                if bar_icon(ui, "redo-2", "Повторить", "Ctrl+Y", t.can_redo()).clicked() {
+                    t.redo();
+                }
+            }
             ui.separator();
             if bar_icon(ui, "scan", "Вписать", "F: модель в середину окна", true).clicked()
             {
@@ -153,16 +196,22 @@ impl Ui {
 }
 
 /// Что в файле: размер, треугольники, анимации, материалы.
-fn facts(ui: &mut egui::Ui, m: &mut MeshView, can_save: bool, out: &mut Vec<Action>) {
-    if can_save {
+fn facts(ui: &mut egui::Ui, m: &mut MeshView, outside: bool, out: &mut Vec<Action>) {
+    let notes = m.origin.as_ref().is_some_and(|o| !o.notes.is_empty());
+    if outside || notes || m.saved.is_some() {
         let title = match m.origin {
             Some(_) => "Перевод в .glb",
             None => "Модель не в проекте",
         };
         widgets::card(ui, "mesh-import", title, |ui| {
             let hint = "Записать в проект: дальше модель можно ставить в сцену";
-            if ui.button("Сохранить .glb").on_hover_text(hint).clicked() {
-                out.push(Action::SaveMesh);
+            if outside
+                && ui
+                    .button("Скопировать в проект")
+                    .on_hover_text(hint)
+                    .clicked()
+            {
+                out.push(Action::ToProject);
             }
             if let Some(path) = &m.saved {
                 ui.label(format!("Сохранено: {}", path.display()));
@@ -224,6 +273,10 @@ fn facts(ui: &mut egui::Ui, m: &mut MeshView, can_save: bool, out: &mut Vec<Acti
                 });
             }
         });
+    }
+    if m.tools.is_ok() {
+        // Материалы — в панели правки справа.
+        return;
     }
     ui.add_space(GAP_M);
     let title = format!("Материалы ({})", m.materials.len());
@@ -321,8 +374,8 @@ mod tests {
         };
         let mut picked = Vec::new();
         // Щёлкаем сверху вниз по окну, пока не попадём в строку.
-        for step in 0..120 {
-            let pos = egui::pos2(445.0, 125.0 + step as f32 * 4.0);
+        for step in 0..140 {
+            let pos = egui::pos2(325.0, 90.0 + step as f32 * 4.0);
             for pressed in [true, false] {
                 let input = egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(

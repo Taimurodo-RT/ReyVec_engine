@@ -22,6 +22,7 @@ use crate::model::Model;
 use crate::stand;
 use crate::ui::{Action, After, Info, Ui};
 use crate::view::Orbit;
+use crate::work::{self, WorkView};
 
 /// Новую сцену подставки шлём не чаще (перетаскивание ползунка — десятки правок в секунду).
 const RESEND_EVERY: Duration = Duration::from_millis(40);
@@ -49,7 +50,7 @@ struct IsoClay {
     egui_state: Option<egui_winit::State>,
     ui: Ui,
     model: Option<Model>,
-    /// Треугольная модель (только просмотр); тогда `model` нет.
+    /// Треугольная модель; тогда `model` нет.
     mesh: Option<MeshView>,
     /// Модель другого формата переводится в `.glb`; номер — если она из пака.
     job: Option<(Job<MeshView>, Option<usize>)>,
@@ -127,7 +128,12 @@ impl IsoClay {
                 reyvec_app::engine_title()
             ),
             None => match &self.mesh {
-                Some(m) => format!("{} — IsoClay — {}", m.title(), reyvec_app::engine_title()),
+                Some(m) => format!(
+                    "{}{} — IsoClay — {}",
+                    m.title(),
+                    if m.dirty() { " •" } else { "" },
+                    reyvec_app::engine_title()
+                ),
                 None => format!("IsoClay — {}", reyvec_app::engine_title()),
             },
         }
@@ -232,14 +238,32 @@ impl IsoClay {
             self.ui.pack = Some(PackView::open(&path));
             return;
         }
+        if work::is_work(&path) {
+            match WorkView::open(&path) {
+                Ok(w) => {
+                    self.ui.work = Some(w);
+                    self.ui.pack = None;
+                }
+                Err(e) => {
+                    tracing::warn!("{e}");
+                    self.message = Some((true, e));
+                }
+            }
+            return;
+        }
         // Прошлую модель, которая ещё переводится, больше не ждём.
         self.job = None;
-        if crate::mesh::is_mesh(&path) {
-            return self.show_mesh(MeshView::open(&path));
-        }
-        if import::is_import(&path) {
+        if crate::mesh::is_mesh(&path) || import::is_import(&path) {
             let name = path.file_name().unwrap_or_default().to_string_lossy();
             self.message = Some((false, format!("читаю {name}…")));
+            // Модель из рабочей папки пака: рядом показываем и саму папку.
+            let folder = path.ancestors().skip(1);
+            let folder = folder.map(|d| d.join(reyvec_mesh_import::folder::FILE));
+            if self.ui.work.is_none()
+                && let Some(file) = folder.into_iter().find(|f| f.is_file())
+            {
+                self.ui.work = WorkView::open(&file).ok();
+            }
             self.job = Some((import::file_job(path), None));
             return;
         }
@@ -304,11 +328,16 @@ impl IsoClay {
             }
             _ => {}
         }
+        if let Some(Err(e)) = self.ui.work.as_mut().map(WorkView::poll) {
+            tracing::warn!("{e}");
+            self.message = Some((true, e));
+            self.ui.work = None;
+        }
         let Some(mesh) = self.job.as_ref().and_then(|j| j.0.poll()) else {
             return;
         };
         let index = self.job.take().and_then(|j| j.1);
-        if self.model.as_ref().is_some_and(|m| m.doc.dirty) {
+        if self.dirty() {
             // Пока модель читалась, у открытой появились правки: не теряем их.
             let text = "есть несохранённые правки: сохраните их и откройте модель ещё раз";
             self.message = Some((true, text.into()));
@@ -322,8 +351,9 @@ impl IsoClay {
 
     /// Открыть другую модель; у этой несохранённые правки — сначала вопрос.
     fn switch_to(&mut self, path: PathBuf) {
-        // Пак только показывает список: открытую модель он не закрывает.
-        if !import::is_pack(&path) && self.model.as_ref().is_some_and(|m| m.doc.dirty) {
+        // Пак и рабочая папка только показывают список: открытую модель они не закрывают.
+        let list = import::is_pack(&path) || work::is_work(&path);
+        if !list && self.dirty() {
             self.ui.ask = Some(After::Open(path));
         } else {
             self.open(path);
@@ -358,6 +388,13 @@ impl IsoClay {
     /// Записать модель. `false` — не записалось (тогда закрывать или открывать другую
     /// нельзя: правки пропадут).
     fn save(&mut self) -> bool {
+        if let Some(m) = &mut self.mesh {
+            let done = match m.origin {
+                Some(_) => import::save(m, &self.config.roots),
+                None => m.write(),
+            };
+            return self.saved(done);
+        }
         let Some(m) = &mut self.model else {
             return true;
         };
@@ -375,6 +412,54 @@ impl IsoClay {
                 tracing::error!("{e}");
                 self.message = Some((true, e));
                 false
+            }
+        }
+    }
+
+    /// Треугольная модель записалась (или нет): сказать об этом.
+    fn saved(&mut self, done: Result<PathBuf, String>) -> bool {
+        let ok = done.is_ok();
+        self.message = Some(match done {
+            Ok(p) => {
+                tracing::info!("Записано: {}", p.display());
+                (false, format!("сохранено: {}", p.display()))
+            }
+            Err(e) => {
+                tracing::error!("{e}");
+                (true, e)
+            }
+        });
+        if let Some(w) = &mut self.ui.work {
+            w.refresh();
+        }
+        ok
+    }
+
+    /// Есть ли у открытой модели несохранённые правки.
+    fn dirty(&self) -> bool {
+        self.model.as_ref().is_some_and(|m| m.doc.dirty)
+            || self.mesh.as_ref().is_some_and(MeshView::dirty)
+    }
+
+    /// Дать материалу картинку; ошибка — в полосе внизу.
+    fn paint(&mut self, key: Option<usize>, file: &std::path::Path) {
+        if let Some(Ok(t)) = self.mesh.as_mut().map(|m| m.tools.as_mut()) {
+            self.message = t.paint(key, file).err().map(|e| (true, e));
+        }
+    }
+
+    /// Картинку бросили в окно: она идёт материалу, для которого её выбирают, а если
+    /// материал один — ему.
+    fn drop_picture(&mut self, file: &std::path::Path) {
+        let one = self.mesh.as_ref().and_then(|m| match &m.tools {
+            Ok(t) if t.base.materials.len() == 1 => Some(t.base.materials[0].index),
+            _ => None,
+        });
+        match self.ui.picture_for.as_ref().map(|p| p.key).or(one) {
+            Some(key) => self.paint(key, file),
+            None => {
+                let text = "сначала нажмите «Картинка…» у материала, потом перетащите файл";
+                self.message = Some((true, text.into()));
             }
         }
     }
@@ -422,10 +507,19 @@ impl IsoClay {
             Some(Err(e)) => self.message = Some((true, e)),
             None => {}
         }
+        let radius = m.at.radius;
+        if let Err(e) = m.poll_tools(self.egui_ctx.input(|i| i.pointer.any_down())) {
+            tracing::warn!("{e}");
+            self.message = Some((true, e));
+        }
         if !m.changed {
             return;
         }
         m.changed = false;
+        // Модель заметно выросла или уменьшилась: камера отходит вместе с ней.
+        if !(0.7..=1.4).contains(&(m.at.radius / radius)) {
+            self.orbit = self.orbit.refit(m.at.center, m.at.radius);
+        }
         let play = m.clip.map(|c| m.clips[c].0.as_str());
         let text = stand::mesh_scene_text(&m.name(), m.view_scale, play, &m.at);
         let dir = m.path.parent().map(std::path::Path::to_path_buf);
@@ -503,25 +597,35 @@ impl IsoClay {
                 }
                 Action::Then(After::Quit) => return self.close(event_loop),
                 Action::Then(After::Open(p)) => self.open(p),
-                Action::Packed(k) if self.model.as_ref().is_some_and(|m| m.doc.dirty) => {
+                Action::Packed(k) if self.dirty() => {
                     self.ui.ask = Some(After::Packed(k));
                 }
                 Action::Packed(k) | Action::Then(After::Packed(k)) => self.open_packed(k),
-                Action::SaveMesh => {
+                Action::ToProject => {
                     if let Some(m) = &mut self.mesh {
-                        self.message = Some(match import::save(m, &self.config.roots) {
-                            Ok(p) => {
-                                tracing::info!("Записано: {}", p.display());
-                                (false, format!("сохранено: {}", p.display()))
-                            }
-                            Err(e) => {
-                                tracing::error!("{e}");
-                                (true, e)
-                            }
+                        let done = import::save(m, &self.config.roots);
+                        self.saved(done);
+                    }
+                }
+                Action::Revert => {
+                    if let Some(m) = &mut self.mesh {
+                        let text = "показан исходный вид: сохраните, чтобы записать его";
+                        self.message = Some(match m.revert() {
+                            Ok(()) => (false, text.into()),
+                            Err(e) => (true, e),
                         });
                     }
                 }
-                Action::New if self.model.as_ref().is_some_and(|m| m.doc.dirty) => {
+                Action::Paint(key, file) => self.paint(key, &file),
+                Action::Unfold => {
+                    if let Some(p) = self.ui.pack.take()
+                        && let Some(pack) = p.pack.clone()
+                    {
+                        let to = work::place_of(&work::root(), &p.path);
+                        self.ui.work = Some(WorkView::start(pack, p.path.clone(), to));
+                    }
+                }
+                Action::New if self.dirty() => {
                     self.ui.ask = Some(After::New);
                 }
                 Action::New | Action::Then(After::New) => self.new_model(),
@@ -625,7 +729,7 @@ impl ApplicationHandler for IsoClay {
         }
         match event {
             WindowEvent::CloseRequested => {
-                if self.model.as_ref().is_some_and(|m| m.doc.dirty) {
+                if self.dirty() {
                     self.ui.ask = Some(After::Quit);
                 } else {
                     self.close(event_loop);
@@ -638,7 +742,15 @@ impl ApplicationHandler for IsoClay {
                 }
             }
             WindowEvent::DroppedFile(path) => {
-                if crate::model::is_model(&path)
+                let ext = path.extension().unwrap_or_default().to_string_lossy();
+                let folder = path.join(reyvec_mesh_import::folder::FILE);
+                if self.mesh.is_some()
+                    && reyvec_mesh_import::picture::EXTS.contains(&&*ext.to_lowercase())
+                {
+                    self.drop_picture(&path);
+                } else if folder.is_file() {
+                    self.switch_to(folder);
+                } else if crate::model::is_model(&path)
                     || crate::mesh::is_mesh(&path)
                     || import::is_import(&path)
                     || import::is_pack(&path)

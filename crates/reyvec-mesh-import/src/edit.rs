@@ -1,0 +1,972 @@
+//! Правка готового `.glb` (С.9ж): место и размер, цвета и картинки материалов, спрятанные
+//! материалы, меньше треугольников. Остальное в файле — скелет, анимации, карты
+//! шероховатости — остаётся как было. Исходник не меняется: ответ — новый файл.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use glam::{Mat4, Quat, Vec3};
+use serde_json::{Map, Value, json};
+
+use crate::glb::pack_glb;
+use crate::picture;
+
+/// Узел, который двигает всю модель. При новой правке он не вкладывается в себя, а
+/// меняется.
+const PLACE_NODE: &str = "IsoClay";
+
+/// Картинка цвета материала.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Texture {
+    /// Как в файле.
+    #[default]
+    Keep,
+    /// Без картинки.
+    None,
+    /// Другая: содержимое файла картинки как есть.
+    New(std::sync::Arc<Vec<u8>>),
+}
+
+/// Правка одного материала.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MaterialEdit {
+    /// Новый цвет, линейный.
+    pub color: Option<[f32; 3]>,
+    pub texture: Texture,
+    /// Убрать всё, что покрашено этим материалом.
+    pub remove: bool,
+}
+
+/// Что сделать с моделью.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Edits {
+    pub scale: f32,
+    pub turn: Quat,
+    pub shift: Vec3,
+    /// По номеру материала в файле; `None` — сетки без материала.
+    pub materials: BTreeMap<Option<usize>, MaterialEdit>,
+    /// Какую долю треугольников оставить, 0–1.
+    pub keep: f32,
+}
+
+impl Default for Edits {
+    fn default() -> Self {
+        Self {
+            scale: 1.0,
+            turn: Quat::IDENTITY,
+            shift: Vec3::ZERO,
+            materials: BTreeMap::new(),
+            keep: 1.0,
+        }
+    }
+}
+
+/// Материал файла, у которого есть треугольники.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Material {
+    pub index: Option<usize>,
+    pub name: String,
+    /// Цвет, линейный.
+    pub color: [f32; 3],
+    /// Размер картинки цвета, если она есть.
+    pub texture: Option<[u32; 2]>,
+    pub triangles: usize,
+}
+
+/// Разобранный `.glb`.
+#[derive(Clone, Debug)]
+pub struct Source {
+    root: Value,
+    data: Vec<u8>,
+}
+
+fn list<'a>(root: &'a Value, name: &str) -> &'a [Value] {
+    root[name].as_array().map_or(&[], Vec::as_slice)
+}
+
+/// То же для правки. Просто `root[name]` дописал бы в файл пустое поле.
+fn items<'a>(v: &'a mut Value, name: &str) -> impl Iterator<Item = &'a mut Value> {
+    let list = v.get_mut(name).and_then(Value::as_array_mut);
+    list.into_iter().flatten()
+}
+
+fn number(v: &Value) -> Option<usize> {
+    v.as_u64().and_then(|n| usize::try_from(n).ok())
+}
+
+/// Номер нового элемента списка `name` (списка могло и не быть).
+fn push(root: &mut Value, name: &str, v: Value) -> usize {
+    if !root[name].is_array() {
+        root[name] = json!([]);
+    }
+    match root[name].as_array_mut() {
+        Some(a) => {
+            a.push(v);
+            a.len() - 1
+        }
+        None => 0,
+    }
+}
+
+impl Source {
+    pub fn parse(glb: &[u8]) -> Result<Self, String> {
+        let word = |at: usize| -> Option<usize> {
+            let b = glb.get(at..at + 4)?;
+            Some(u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize)
+        };
+        if !glb.starts_with(b"glTF") || word(4) != Some(2) {
+            return Err("это не файл .glb второй версии".into());
+        }
+        let (mut root, mut data) = (None, Vec::new());
+        let mut at = 12;
+        while let (Some(len), Some(kind)) = (word(at), glb.get(at + 4..at + 8)) {
+            let body = glb
+                .get(at + 8..at + 8 + len)
+                .ok_or("файл .glb обрывается")?;
+            match kind {
+                b"JSON" if root.is_none() => {
+                    root = Some(serde_json::from_slice(body).map_err(|e| format!(".glb: {e}"))?);
+                }
+                b"BIN\0" if data.is_empty() => data = body.to_vec(),
+                _ => {}
+            }
+            at += 8 + len.next_multiple_of(4);
+        }
+        let root: Value = root.ok_or("в .glb нет описания модели")?;
+        if !root.is_object() {
+            return Err("в .glb нет описания модели".into());
+        }
+        let buffers = list(&root, "buffers");
+        if buffers.len() > 1 || buffers.iter().any(|b| b.get("uri").is_some()) {
+            return Err("часть данных модели лежит в других файлах".into());
+        }
+        // Сжатая геометрия ссылается на данные по-своему; движок её тоже не читает.
+        let packed = ["KHR_draco_mesh_compression", "EXT_meshopt_compression"];
+        if list(&root, "extensionsUsed")
+            .iter()
+            .any(|e| packed.iter().any(|p| e == p))
+        {
+            return Err("геометрия в файле сжата, такие файлы не правятся".into());
+        }
+        Ok(Self { root, data })
+    }
+
+    fn view(&self, index: usize) -> Option<&[u8]> {
+        let v = self.root["bufferViews"].get(index)?;
+        let from = number(&v["byteOffset"]).unwrap_or(0);
+        self.data
+            .get(from..from.checked_add(number(&v["byteLength"])?)?)
+    }
+
+    fn primitives(&self) -> impl Iterator<Item = &Value> {
+        list(&self.root, "meshes")
+            .iter()
+            .flat_map(|m| list(m, "primitives"))
+    }
+
+    fn triangles_of(&self, p: &Value) -> usize {
+        if number(&p["mode"]).unwrap_or(4) != 4 {
+            return 0;
+        }
+        let accessor = number(&p["indices"]).or_else(|| number(&p["attributes"]["POSITION"]));
+        accessor
+            .and_then(|a| number(&self.root["accessors"][a]["count"]))
+            .unwrap_or(0)
+            / 3
+    }
+
+    /// Материалы, которыми что-то покрашено, в порядке появления.
+    pub fn materials(&self) -> Vec<Material> {
+        let mut out: Vec<Material> = Vec::new();
+        for p in self.primitives() {
+            let (index, triangles) = (number(&p["material"]), self.triangles_of(p));
+            if triangles == 0 {
+                continue;
+            }
+            if let Some(m) = out.iter_mut().find(|m| m.index == index) {
+                m.triangles += triangles;
+                continue;
+            }
+            let m = index.map_or(&Value::Null, |i| &self.root["materials"][i]);
+            let pbr = &m["pbrMetallicRoughness"];
+            let channel = |k: usize| pbr["baseColorFactor"][k].as_f64().map_or(1.0, |v| v as f32);
+            out.push(Material {
+                index,
+                name: match (m["name"].as_str(), index) {
+                    (Some(n), _) => n.to_string(),
+                    (None, Some(i)) => format!("материал {}", i + 1),
+                    (None, None) => "без материала".into(),
+                },
+                color: [channel(0), channel(1), channel(2)],
+                texture: self.picture_size(&pbr["baseColorTexture"]),
+                triangles,
+            });
+        }
+        out
+    }
+
+    fn picture_size(&self, info: &Value) -> Option<[u32; 2]> {
+        let texture = &self.root["textures"][number(&info["index"])?];
+        let image = &self.root["images"][number(&texture["source"])?];
+        picture::size(self.view(number(&image["bufferView"])?)?)
+    }
+
+    /// Новый файл с правками.
+    pub fn apply(&self, edits: &Edits) -> Result<Vec<u8>, String> {
+        let mut out = self.clone();
+        for (index, e) in &edits.materials {
+            out.repaint(*index, e)?;
+        }
+        out.remove(edits);
+        if edits.keep < 1.0 {
+            out.reduce(edits.keep.max(0.0))?;
+        }
+        out.place(edits)?;
+        out.sweep();
+        pack_glb(out.root, out.data)
+    }
+
+    fn append(&mut self, bytes: &[u8]) -> usize {
+        while !self.data.len().is_multiple_of(4) {
+            self.data.push(0);
+        }
+        let view = json!({
+            "buffer": 0, "byteOffset": self.data.len(), "byteLength": bytes.len(),
+        });
+        self.data.extend_from_slice(bytes);
+        push(&mut self.root, "bufferViews", view)
+    }
+
+    fn repaint(&mut self, index: Option<usize>, e: &MaterialEdit) -> Result<(), String> {
+        if e.remove || (e.color.is_none() && e.texture == Texture::Keep) {
+            return Ok(());
+        }
+        let index = match index {
+            Some(i) => i,
+            // У сеток без материала он появляется.
+            None => {
+                let new = push(&mut self.root, "materials", json!({ "name": "цвет" }));
+                self.each_primitive(|p| {
+                    if p.get("material").is_none() {
+                        p["material"] = json!(new);
+                    }
+                    true
+                });
+                new
+            }
+        };
+        let texture = match &e.texture {
+            Texture::New(bytes) => {
+                let (bytes, mime) = picture::for_gltf(bytes.to_vec())?;
+                let view = self.append(&bytes);
+                let image = json!({ "bufferView": view, "mimeType": mime });
+                let source = push(&mut self.root, "images", image);
+                let texture = push(&mut self.root, "textures", json!({ "source": source }));
+                Some(texture)
+            }
+            _ => None,
+        };
+        let m = self.root["materials"]
+            .get_mut(index)
+            .ok_or("в модели нет такого материала")?;
+        if !m["pbrMetallicRoughness"].is_object() {
+            // Без этого раздела glTF считает материал металлом.
+            m["pbrMetallicRoughness"] = json!({ "metallicFactor": 0.0, "roughnessFactor": 0.8 });
+        }
+        let pbr = &mut m["pbrMetallicRoughness"];
+        if let Some([r, g, b]) = e.color {
+            let alpha = pbr["baseColorFactor"][3].as_f64().unwrap_or(1.0);
+            pbr["baseColorFactor"] = json!([r, g, b, alpha]);
+        }
+        match (&e.texture, texture) {
+            (_, Some(t)) => {
+                // Сдвиг и повтор прежней картинки остаются.
+                if pbr["baseColorTexture"].is_object() {
+                    pbr["baseColorTexture"]["index"] = json!(t);
+                } else {
+                    pbr["baseColorTexture"] = json!({ "index": t });
+                }
+            }
+            (Texture::None, _) => {
+                if let Some(p) = pbr.as_object_mut() {
+                    p.remove("baseColorTexture");
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Обойти сетки; `false` — выкинуть эту.
+    fn each_primitive(&mut self, mut keep: impl FnMut(&mut Value) -> bool) {
+        for m in items(&mut self.root, "meshes") {
+            if let Some(list) = m.get_mut("primitives").and_then(Value::as_array_mut) {
+                list.retain_mut(&mut keep);
+            }
+        }
+    }
+
+    fn remove(&mut self, edits: &Edits) {
+        let gone = |p: &Value| {
+            let e = edits.materials.get(&number(&p["material"]));
+            e.is_some_and(|e| e.remove)
+        };
+        if !edits.materials.values().any(|e| e.remove) {
+            return;
+        }
+        self.each_primitive(|p| !gone(p));
+        // Пустых сеток в glTF не бывает: узлы остаются (на них держатся кости), а сетка
+        // у них пропадает.
+        let mut next = 0;
+        let mut map = HashMap::new();
+        if let Some(meshes) = self.root.get_mut("meshes").and_then(Value::as_array_mut) {
+            let mut at = 0;
+            meshes.retain(|m| {
+                let full = !list(m, "primitives").is_empty();
+                if full {
+                    map.insert(at, next);
+                    next += 1;
+                }
+                at += 1;
+                full
+            });
+        }
+        for n in items(&mut self.root, "nodes") {
+            let Some(n) = n.as_object_mut() else { continue };
+            let Some(mesh) = n.get("mesh").and_then(number) else {
+                continue;
+            };
+            match map.get(&mesh) {
+                Some(new) => {
+                    n.insert("mesh".into(), json!(new));
+                }
+                None => {
+                    n.remove("mesh");
+                    n.remove("skin");
+                    n.remove("weights");
+                }
+            }
+        }
+    }
+
+    /// Меньше треугольников: у каждой сетки остаётся доля `keep`.
+    fn reduce(&mut self, keep: f32) -> Result<(), String> {
+        let count = list(&self.root, "meshes").len();
+        for m in 0..count {
+            for p in 0..list(&self.root["meshes"][m], "primitives").len() {
+                let old = self.root["meshes"][m]["primitives"][p].clone();
+                if let Some(new) = self.reduced(&old, keep)? {
+                    self.root["meshes"][m]["primitives"][p] = new;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn reduced(&mut self, p: &Value, keep: f32) -> Result<Option<Value>, String> {
+        let before = self.triangles_of(p);
+        // Совсем мелкие детали не трогаем: от них ничего не останется.
+        if before < 12 {
+            return Ok(None);
+        }
+        let Some(points) = number(&p["attributes"]["POSITION"]).and_then(|a| self.floats(a, 3))
+        else {
+            return Ok(None);
+        };
+        let count = points.len() / 3;
+        let indices = match number(&p["indices"]) {
+            Some(a) => self.indices(a).ok_or("номера вершин модели не читаются")?,
+            None => (0..count as u32).collect(),
+        };
+        if indices.iter().any(|i| *i as usize >= count) {
+            return Err("номер вершины за концом списка".into());
+        }
+        // Кроме формы, бережём нормали и точки картинки.
+        let read = |name: &str, n: usize| {
+            let v = number(&p["attributes"][name]).and_then(|a| self.floats(a, n));
+            v.filter(|v| v.len() == count * n)
+        };
+        let (normals, uvs) = (read("NORMAL", 3), read("TEXCOORD_0", 2));
+        let mut extra = vec![0.0f32; count * 5];
+        for (i, e) in extra.chunks_exact_mut(5).enumerate() {
+            if let Some(n) = &normals {
+                e[..3].copy_from_slice(&n[i * 3..i * 3 + 3]);
+            }
+            if let Some(u) = &uvs {
+                e[3..].copy_from_slice(&u[i * 2..i * 2 + 2]);
+            }
+        }
+        let target = ((before as f32 * keep).round() as usize).max(4) * 3;
+        let small = shrink(&indices, &points, &extra, target)?;
+        if small.is_empty() || small.len() >= indices.len() {
+            return Ok(None);
+        }
+        // Лишние вершины не пишем.
+        let mut map = vec![u32::MAX; count];
+        let mut used = Vec::new();
+        let small: Vec<u32> = small
+            .iter()
+            .map(|i| {
+                let to = &mut map[*i as usize];
+                if *to == u32::MAX {
+                    *to = used.len() as u32;
+                    used.push(*i as usize);
+                }
+                *to
+            })
+            .collect();
+        let mut new = p.clone();
+        let attributes = |s: &mut Self, set: &mut Value| -> Result<(), String> {
+            for (name, a) in set.as_object_mut().into_iter().flatten() {
+                let a_old = number(a).ok_or("данные вершин модели не читаются")?;
+                *a = json!(s.picked(a_old, &used, name == "POSITION")?);
+            }
+            Ok(())
+        };
+        attributes(self, &mut new["attributes"])?;
+        for t in new
+            .get_mut("targets")
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            attributes(self, t)?;
+        }
+        let bytes: Vec<u8> = small.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let view = self.append(&bytes);
+        let accessor = json!({
+            "bufferView": view, "componentType": 5125, "count": small.len(), "type": "SCALAR",
+        });
+        new["indices"] = json!(push(&mut self.root, "accessors", accessor));
+        Ok(Some(new))
+    }
+
+    /// Записи данных `index` как есть: байты каждой и вид чисел.
+    fn rows(&self, index: usize) -> Option<(Vec<&[u8]>, u64)> {
+        let a = self.root["accessors"].get(index)?;
+        if a.get("sparse").is_some() {
+            return None;
+        }
+        let kind = a["componentType"].as_u64()?;
+        let part = match kind {
+            5120 | 5121 => 1,
+            5122 | 5123 => 2,
+            _ => 4,
+        };
+        let parts = match a["type"].as_str()? {
+            "SCALAR" => 1,
+            "VEC2" => 2,
+            "VEC3" => 3,
+            "VEC4" => 4,
+            // Матриц у вершин не бывает.
+            _ => return None,
+        };
+        let (size, view) = (part * parts, number(&a["bufferView"])?);
+        let bytes = self.view(view)?;
+        let step = number(&self.root["bufferViews"][view]["byteStride"]).unwrap_or(size);
+        let from = number(&a["byteOffset"]).unwrap_or(0);
+        (0..number(&a["count"])?)
+            .map(|i| {
+                let at = i.checked_mul(step)?.checked_add(from)?;
+                bytes.get(at..at.checked_add(size)?)
+            })
+            .collect::<Option<Vec<_>>>()
+            .map(|rows| (rows, kind))
+    }
+
+    fn floats(&self, index: usize, parts: usize) -> Option<Vec<f32>> {
+        let (rows, kind) = self.rows(index)?;
+        if kind != 5126 || rows.first().is_some_and(|r| r.len() != parts * 4) {
+            return None;
+        }
+        let read = |b: &[u8]| f32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+        let out: Vec<f32> = rows
+            .iter()
+            .flat_map(|r| r.chunks_exact(4).map(read))
+            .collect();
+        out.iter().all(|v| v.is_finite()).then_some(out)
+    }
+
+    fn indices(&self, index: usize) -> Option<Vec<u32>> {
+        let (rows, _) = self.rows(index)?;
+        rows.iter()
+            .map(|r| match r {
+                [a] => Some(u32::from(*a)),
+                [a, b] => Some(u32::from(u16::from_le_bytes([*a, *b]))),
+                [a, b, c, d] => Some(u32::from_le_bytes([*a, *b, *c, *d])),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Те же данные только для вершин `used`; ответ — их номер.
+    fn picked(&mut self, index: usize, used: &[usize], range: bool) -> Result<usize, String> {
+        let bad = "данные вершин модели не читаются";
+        let (rows, _) = self.rows(index).ok_or(bad)?;
+        let step = rows.first().map_or(4, |r| r.len()).next_multiple_of(4);
+        let mut bytes = Vec::with_capacity(used.len() * step);
+        for i in used {
+            bytes.extend_from_slice(rows.get(*i).ok_or(bad)?);
+            bytes.resize(bytes.len().next_multiple_of(4), 0);
+        }
+        let mut accessor = self.root["accessors"][index].clone();
+        let view = self.append(&bytes);
+        self.root["bufferViews"][view]["byteStride"] = json!(step);
+        if let Some(a) = accessor.as_object_mut() {
+            for key in ["byteOffset", "min", "max"] {
+                a.remove(key);
+            }
+        }
+        accessor["bufferView"] = json!(view);
+        accessor["count"] = json!(used.len());
+        let new = push(&mut self.root, "accessors", accessor);
+        if range && let Some(v) = self.floats(new, 3) {
+            let edge = |start: f32, pick: fn(f32, f32) -> f32| -> Vec<f32> {
+                (0..3)
+                    .map(|k| v.iter().skip(k).step_by(3).fold(start, |m, x| pick(m, *x)))
+                    .collect()
+            };
+            self.root["accessors"][new]["min"] = json!(edge(f32::INFINITY, f32::min));
+            self.root["accessors"][new]["max"] = json!(edge(f32::NEG_INFINITY, f32::max));
+        }
+        Ok(new)
+    }
+
+    /// Размер, поворот и сдвиг: общий узел над всей моделью (кости и анимации идут с ним).
+    fn place(&mut self, e: &Edits) -> Result<(), String> {
+        if (e.scale, e.turn, e.shift) == (1.0, Quat::IDENTITY, Vec3::ZERO) {
+            return Ok(());
+        }
+        let scene = number(&self.root["scene"]).unwrap_or(0);
+        let roots = self.root["scenes"][scene]["nodes"].clone();
+        let roots = roots.as_array().filter(|r| !r.is_empty());
+        let roots = roots.ok_or("в файле нет сцены")?.clone();
+        let own = match &roots[..] {
+            [one] => number(one).filter(|i| self.root["nodes"][*i]["name"] == PLACE_NODE),
+            _ => None,
+        };
+        let new = Mat4::from_scale_rotation_translation(Vec3::splat(e.scale), e.turn, e.shift);
+        let (at, all) = match own {
+            Some(i) => {
+                let n = &self.root["nodes"][i];
+                let floats = |name: &str| -> Vec<f32> {
+                    list(n, name)
+                        .iter()
+                        .filter_map(|v| v.as_f64().map(|v| v as f32))
+                        .collect()
+                };
+                let (t, r, s) = (floats("translation"), floats("rotation"), floats("scale"));
+                let vec = |v: &[f32], or: Vec3| match v {
+                    [x, y, z] => Vec3::new(*x, *y, *z),
+                    _ => or,
+                };
+                let turn = match r[..] {
+                    [x, y, z, w] => Quat::from_xyzw(x, y, z, w),
+                    _ => Quat::IDENTITY,
+                };
+                let old = Mat4::from_scale_rotation_translation(
+                    vec(&s, Vec3::ONE),
+                    turn,
+                    vec(&t, Vec3::ZERO),
+                );
+                (i, new * old)
+            }
+            None => {
+                let node = json!({ "name": PLACE_NODE, "children": roots });
+                let at = push(&mut self.root, "nodes", node);
+                self.root["scenes"][scene]["nodes"] = json!([at]);
+                (at, new)
+            }
+        };
+        let (s, r, t) = all.to_scale_rotation_translation();
+        let n = &mut self.root["nodes"][at];
+        n["scale"] = json!(s.to_array());
+        n["rotation"] = json!(r.normalize().to_array());
+        n["translation"] = json!(t.to_array());
+        Ok(())
+    }
+
+    /// Выкинуть данные, на которые больше никто не ссылается (прежние картинки и вершины).
+    fn sweep(&mut self) {
+        // Незнакомые расширения могут ссылаться на данные по-своему: тогда файл просто
+        // останется больше.
+        let known = |e: &Value| {
+            let e = e.as_str().unwrap_or_default();
+            e.starts_with("KHR_materials_")
+                || ["KHR_texture_transform", "KHR_lights_punctual"].contains(&e)
+        };
+        if !list(&self.root, "extensionsUsed").iter().all(known) {
+            return;
+        }
+        let gone = |p: &Value| p.get("extensions").is_some();
+        if self.primitives().any(gone) {
+            return;
+        }
+        self.sweep_list("textures", &mut |root, f| {
+            for m in items(root, "materials") {
+                texture_refs(m, f);
+            }
+        });
+        self.sweep_list("images", &mut |root, f| {
+            for t in items(root, "textures") {
+                reference(t, "source", f);
+            }
+        });
+        self.sweep_list("accessors", &mut |root, f| {
+            for m in items(root, "meshes") {
+                for p in items(m, "primitives") {
+                    reference(p, "indices", f);
+                    items(p, "targets").for_each(|t| all_refs(t, f));
+                    if let Some(a) = p.get_mut("attributes") {
+                        all_refs(a, f);
+                    }
+                }
+            }
+            for s in items(root, "skins") {
+                reference(s, "inverseBindMatrices", f);
+            }
+            for a in items(root, "animations") {
+                for s in items(a, "samplers") {
+                    reference(s, "input", f);
+                    reference(s, "output", f);
+                }
+            }
+        });
+        let mut views = |root: &mut Value, f: &mut dyn FnMut(&mut Value)| {
+            for name in ["accessors", "images"] {
+                for a in items(root, name) {
+                    reference(a, "bufferView", f);
+                    if let Some(s) = a.get_mut("sparse") {
+                        reference(&mut s["indices"], "bufferView", f);
+                        reference(&mut s["values"], "bufferView", f);
+                    }
+                }
+            }
+        };
+        self.sweep_list("bufferViews", &mut views);
+        let mut data = Vec::with_capacity(self.data.len());
+        for i in 0..list(&self.root, "bufferViews").len() {
+            let from = data.len();
+            data.extend_from_slice(self.view(i).unwrap_or_default());
+            data.resize(data.len().next_multiple_of(4), 0);
+            self.root["bufferViews"][i]["byteOffset"] = json!(from);
+        }
+        self.data = data;
+    }
+
+    /// Оставить в списке `name` только то, на что есть ссылки; `refs` обходит все ссылки.
+    fn sweep_list(&mut self, name: &str, refs: &mut Refs) {
+        let mut used = HashSet::new();
+        refs(&mut self.root, &mut |v| {
+            used.extend(number(v));
+        });
+        let old = list(&self.root, name).len();
+        if (0..old).all(|i| used.contains(&i)) {
+            return;
+        }
+        let mut map = vec![0; old];
+        let mut at = 0;
+        let mut next = 0;
+        if let Some(l) = self.root.get_mut(name).and_then(Value::as_array_mut) {
+            l.retain(|_| {
+                let keep = used.contains(&at);
+                map[at] = next;
+                next += usize::from(keep);
+                at += 1;
+                keep
+            });
+        }
+        refs(&mut self.root, &mut |v| {
+            if let Some(new) = number(v).and_then(|i| map.get(i)) {
+                *v = json!(new);
+            }
+        });
+        // Пустых списков в glTF не бывает.
+        if next == 0
+            && let Some(root) = self.root.as_object_mut()
+        {
+            root.remove(name);
+        }
+    }
+}
+
+type Refs<'a> = dyn FnMut(&mut Value, &mut dyn FnMut(&mut Value)) + 'a;
+
+fn reference(v: &mut Value, name: &str, f: &mut dyn FnMut(&mut Value)) {
+    if let Some(r) = v.get_mut(name) {
+        f(r);
+    }
+}
+
+fn all_refs(v: &mut Value, f: &mut dyn FnMut(&mut Value)) {
+    v.as_object_mut()
+        .into_iter()
+        .flat_map(Map::values_mut)
+        .for_each(f);
+}
+
+/// Ссылки материала на картинки: `…Texture: { index }`, в том числе в расширениях.
+fn texture_refs(v: &mut Value, f: &mut dyn FnMut(&mut Value)) {
+    for (name, v) in v.as_object_mut().into_iter().flatten() {
+        if name.ends_with("Texture") {
+            reference(v, "index", f);
+        } else {
+            texture_refs(v, f);
+        }
+    }
+}
+
+/// Не больше `target` номеров вершин (если форма позволяет).
+fn shrink(
+    indices: &[u32],
+    points: &[f32],
+    extra: &[f32],
+    target: usize,
+) -> Result<Vec<u32>, String> {
+    use meshopt::{SimplifyOptions as O, VertexDataAdapter};
+    let bytes: Vec<u8> = points.iter().flat_map(|v| v.to_ne_bytes()).collect();
+    let vertices = VertexDataAdapter::new(&bytes, 12, 0).map_err(|e| e.to_string())?;
+    let locks = vec![false; points.len() / 3];
+    let run = |options: O, error: f32| {
+        let weights = [0.5, 0.5, 0.5, 1.0, 1.0];
+        meshopt::simplify_with_attributes_and_locks(
+            indices,
+            &vertices,
+            extra,
+            &weights,
+            5 * size_of::<f32>(),
+            &locks,
+            target,
+            error,
+            options,
+            None,
+        )
+    };
+    // Первый способ, который дошёл до цели; не дошёл ни один — лучший из них.
+    // Предела ошибки почти нет: сколько оставить, решает человек и видит, что вышло.
+    let any = 1.0e10;
+    let ways = [
+        (O::None, any),
+        // Мешают швы (у гранёных моделей они на каждом ребре): разрешаем их сдвигать.
+        (O::Permissive, any),
+        // Мешают мелкие отдельные куски (листья, болты): самые незаметные пропадают.
+        // Без предела ошибки так пропала бы вся модель.
+        (O::Permissive | O::Prune, 0.1),
+    ];
+    let mut best = indices.to_vec();
+    for (options, error) in ways {
+        let new = run(options, error);
+        if !new.is_empty() && new.len() < best.len() {
+            best = new;
+        }
+        if best.len() <= target + target / 10 {
+            break;
+        }
+    }
+    Ok(best)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Look, Looks, convert_bytes};
+
+    struct Red;
+
+    impl Looks for Red {
+        fn look(&self, _: &str, _: usize, _: &[String]) -> Look {
+            Look {
+                color: Some([1.0, 0.0, 0.0]),
+                texture: None,
+            }
+        }
+    }
+
+    /// Гладкая волнистая сетка `n`×`n` клеток материалом `a` и треугольник материалом `b`.
+    fn hills(n: usize) -> Vec<u8> {
+        let mut t = String::new();
+        for y in 0..=n {
+            for x in 0..=n {
+                let (x, y) = (x as f32 / n as f32, y as f32 / n as f32);
+                let h = (x * 6.0).sin() * (y * 5.0).cos() * 0.1;
+                t += &format!("v {x} {h} {y}\nvt {x} {y}\n");
+            }
+        }
+        t += "v 0 1 0\nv 1 1 0\nv 0 2 0\nusemtl a\n";
+        let at = |x: usize, y: usize| y * (n + 1) + x + 1;
+        for y in 0..n {
+            for x in 0..n {
+                let q = [at(x, y), at(x, y + 1), at(x + 1, y + 1), at(x + 1, y)];
+                t += &format!(
+                    "f {0}/{0} {1}/{1} {2}/{2} {3}/{3}\n",
+                    q[0], q[1], q[2], q[3]
+                );
+            }
+        }
+        let k = (n + 1) * (n + 1);
+        t += &format!("usemtl b\nf {} {} {}\n", k + 1, k + 2, k + 3);
+        convert_bytes(t.as_bytes(), &Red).unwrap().glb
+    }
+
+    fn png(side: u32) -> Vec<u8> {
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_pixel(side, side, image::Rgb([9, 200, 30]))
+            .write_to(&mut out, image::ImageFormat::Png)
+            .unwrap();
+        out.into_inner()
+    }
+
+    fn load(glb: &[u8]) -> reyvec_sdf::model3d::Model {
+        reyvec_sdf::model3d::from_bytes(glb, None, 1.0).unwrap()
+    }
+
+    fn edge(m: &reyvec_sdf::model3d::Model) -> (Vec3, Vec3) {
+        let all = m.parts.iter().flat_map(|p| p.triangles.iter().flatten());
+        all.fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(a, b), p| {
+            (a.min(*p), b.max(*p))
+        })
+    }
+
+    #[test]
+    fn nothing_to_do_keeps_the_model() {
+        let glb = hills(8);
+        let s = Source::parse(&glb).unwrap();
+        let new = s.apply(&Edits::default()).unwrap();
+        let (a, b) = (load(&glb), load(&new));
+        assert_eq!(a.triangle_count(), b.triangle_count());
+        assert_eq!(edge(&a), edge(&b));
+        assert!(new.len() <= glb.len() + 64);
+    }
+
+    #[test]
+    fn placing_twice_adds_up_in_one_node() {
+        let glb = hills(4);
+        let e = Edits {
+            scale: 2.0,
+            turn: Quat::from_rotation_y(std::f32::consts::FRAC_PI_2),
+            shift: Vec3::new(1.0, 2.0, 3.0),
+            ..Default::default()
+        };
+        let one = Source::parse(&glb).unwrap().apply(&e).unwrap();
+        let s = Source::parse(&one).unwrap();
+        let nodes = list(&s.root, "nodes").len();
+        let two = s.apply(&e).unwrap();
+        assert_eq!(
+            list(&Source::parse(&two).unwrap().root, "nodes").len(),
+            nodes
+        );
+        let place = |p: Vec3| e.turn * (p * e.scale) + e.shift;
+        let points = |g: &[u8]| -> Vec<Vec3> {
+            let m = load(g);
+            let all = m.parts.iter().flat_map(|p| p.triangles.iter().flatten());
+            all.copied().collect()
+        };
+        for (a, b) in points(&glb).iter().zip(points(&two)) {
+            assert!(place(place(*a)).distance(b) < 1e-4);
+        }
+    }
+
+    #[test]
+    fn materials_change_colour_picture_and_go_away() {
+        let glb = hills(4);
+        let s = Source::parse(&glb).unwrap();
+        let old = s.materials();
+        assert_eq!(old.len(), 2);
+        assert_eq!((old[0].triangles, old[1].triangles), (32, 1));
+        assert_eq!(old[0].color, [1.0, 0.0, 0.0]);
+        let picture = png(64);
+        let mut e = Edits::default();
+        e.materials.insert(
+            old[0].index,
+            MaterialEdit {
+                color: Some([0.5, 0.25, 1.0]),
+                texture: Texture::New(picture.clone().into()),
+                remove: false,
+            },
+        );
+        let hide = MaterialEdit {
+            remove: true,
+            ..Default::default()
+        };
+        e.materials.insert(old[1].index, hide.clone());
+        let new = s.apply(&e).unwrap();
+        let s = Source::parse(&new).unwrap();
+        let now = s.materials();
+        assert_eq!(now.len(), 1);
+        assert_eq!(now[0].color, [0.5, 0.25, 1.0]);
+        assert_eq!(now[0].texture, Some([64, 64]));
+        let m = load(&new);
+        assert_eq!((m.triangle_count(), m.textures.len()), (32, 1));
+        // Картинку убрали — её байтов в файле больше нет.
+        let mut e = Edits::default();
+        e.materials.insert(
+            now[0].index,
+            MaterialEdit {
+                texture: Texture::None,
+                ..Default::default()
+            },
+        );
+        let bare = s.apply(&e).unwrap();
+        assert!(bare.len() + picture.len() <= new.len());
+        assert!(load(&bare).textures.is_empty());
+        // Убрали всё — движок такое не нарисует, но и паники нет.
+        let mut e = Edits::default();
+        for m in &old {
+            e.materials.insert(m.index, hide.clone());
+        }
+        let none = Source::parse(&glb).unwrap().apply(&e).unwrap();
+        assert!(reyvec_sdf::model3d::from_bytes(&none, None, 1.0).is_err());
+    }
+
+    #[test]
+    fn fewer_triangles_keep_the_shape() {
+        let glb = hills(60);
+        let e = Edits {
+            keep: 0.1,
+            ..Default::default()
+        };
+        let new = Source::parse(&glb).unwrap().apply(&e).unwrap();
+        let (a, b) = (load(&glb), load(&new));
+        assert_eq!(a.triangle_count(), 7201);
+        assert!(
+            (500..=800).contains(&b.triangle_count()),
+            "{}",
+            b.triangle_count()
+        );
+        let ((lo, hi), (lo2, hi2)) = (edge(&a), edge(&b));
+        assert!(lo.distance(lo2) < 0.03 && hi.distance(hi2) < 0.03);
+        assert!(new.len() * 4 < glb.len(), "лишние вершины не пишутся");
+    }
+
+    #[test]
+    fn skeleton_and_clips_survive() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../games/demo/modeli/strazh.glb"
+        );
+        let glb = std::fs::read(path).unwrap();
+        let e = Edits {
+            scale: 2.0,
+            keep: 0.5,
+            ..Default::default()
+        };
+        let new = Source::parse(&glb).unwrap().apply(&e).unwrap();
+        let (a, b) = (load(&glb), load(&new));
+        assert!(b.triangle_count() < a.triangle_count());
+        let ((lo, hi), (lo2, hi2)) = (edge(&a), edge(&b));
+        assert!((hi2.y - lo2.y - 2.0 * (hi.y - lo.y)).abs() < 0.1);
+        let (sa, sb) = (a.skeleton.unwrap(), b.skeleton.unwrap());
+        assert_eq!(sa.clips.len(), sb.clips.len());
+        let (ma, mb) = (sa.matrices(Some(0), 0.3), sb.matrices(Some(0), 0.3));
+        let twice = Mat4::from_scale(Vec3::splat(2.0));
+        for (a, b) in ma.iter().zip(&mb) {
+            assert!((twice * *a).abs_diff_eq(*b, 1e-3));
+        }
+    }
+
+    #[test]
+    fn broken_files_are_refused() {
+        assert!(Source::parse(b"oops").is_err());
+        let glb = hills(4);
+        assert!(Source::parse(&glb[..glb.len() / 2]).is_err());
+    }
+}

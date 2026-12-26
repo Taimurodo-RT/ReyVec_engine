@@ -34,8 +34,14 @@ pub enum Action {
     Open(PathBuf),
     /// Показать модель пака с этим номером.
     Packed(usize),
-    /// Сохранить переведённую модель в `.glb`.
-    SaveMesh,
+    /// Скопировать `.glb` в проект.
+    ToProject,
+    /// Вернуть исходный вид треугольной модели.
+    Revert,
+    /// Дать материалу треугольной модели картинку из файла.
+    Paint(Option<usize>, PathBuf),
+    /// Перевести открытый пак в рабочую папку.
+    Unfold,
     /// Новая модель: файл с одним шаром рядом с другими моделями.
     New,
     Save,
@@ -69,6 +75,10 @@ pub struct Ui {
     open_search: String,
     /// Открытый пак Unity: окно со списком его моделей.
     pub pack: Option<PackView>,
+    /// Рабочая папка пака.
+    pub work: Option<crate::work::WorkView>,
+    /// Окно выбора картинки для материала треугольной модели.
+    pub picture_for: Option<crate::tools_ui::PictureFor>,
     /// Где искать модели для «Открыть».
     pub roots: Vec<PathBuf>,
     /// Спросить, сохранить ли, а потом сделать это.
@@ -324,7 +334,9 @@ impl Ui {
             self.end_wheel(model.as_deref_mut());
         });
         self.open_window(ui.ctx(), &mut out);
-        self.close_window(ui.ctx(), model.as_deref(), &mut out);
+        self.work_window(ui.ctx(), None, &mut out);
+        let name = model.as_deref().map(Model::name).unwrap_or_default();
+        self.close_window(ui.ctx(), &name, &mut out);
         out
     }
 
@@ -423,11 +435,13 @@ impl Ui {
         self.grab = None;
         self.handle = None;
         self.layer_drag = None;
+        self.picture_for = None;
     }
 
     pub fn show_open(&mut self) {
         self.open_list = Some({
-            let mut list = crate::model::list_models(&self.roots);
+            let mut list = crate::work::list(&crate::work::root());
+            list.extend(crate::model::list_models(&self.roots));
             list.extend(crate::import::store_packs());
             list
         });
@@ -1246,8 +1260,8 @@ impl Ui {
             .id(egui::Id::unique("isoclay-pack"))
             .open(&mut open)
             .collapsible(true)
-            .default_pos(egui::pos2(420.0, 90.0))
-            .default_size([440.0, 520.0])
+            .default_pos(egui::pos2(292.0, 56.0))
+            .default_size([330.0, 520.0])
             .show(ctx, |ui| {
                 let Some(pack) = view.pack.clone() else {
                     ui.label("Распаковываю…");
@@ -1267,6 +1281,28 @@ impl Ui {
                     ui.label("В паке нет моделей .fbx, .obj и .glb.");
                     return;
                 }
+                let place = crate::work::place_of(&crate::work::root(), &view.path);
+                let ready = place.join(reyvec_mesh_import::folder::FILE);
+                ui.horizontal(|ui| {
+                    if ready.is_file() {
+                        if ui.button("Открыть рабочую папку").clicked() {
+                            out.push(Action::Open(ready));
+                        }
+                    } else {
+                        let hint = format!(
+                            "Все модели пака станут файлами .glb в папке {}. Правки \
+                             сохраняются там, сам пак не меняется",
+                            place.display()
+                        );
+                        if ui
+                            .button("Взять пак в работу")
+                            .on_hover_text(hint)
+                            .clicked()
+                        {
+                            out.push(Action::Unfold);
+                        }
+                    }
+                });
                 ui.add(
                     widgets::line(&mut view.search)
                         .hint_text("Поиск по имени")
@@ -1294,11 +1330,10 @@ impl Ui {
         }
     }
 
-    fn close_window(&mut self, ctx: &egui::Context, model: Option<&Model>, out: &mut Vec<Action>) {
+    pub(crate) fn close_window(&mut self, ctx: &egui::Context, name: &str, out: &mut Vec<Action>) {
         let Some(after) = self.ask.clone() else {
             return;
         };
-        let name = model.map(Model::name).unwrap_or_default();
         egui::Modal::new(egui::Id::unique("isoclay-ask")).show(ctx, |ui| {
             ui.label(format!("В «{name}» есть несохранённые правки. Сохранить?"));
             ui.add_space(8.0);

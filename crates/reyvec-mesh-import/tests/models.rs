@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use glam::Vec3;
+use reyvec_mesh_import::folder::{self, Folder, Unfolding};
 use reyvec_mesh_import::{Pack, convert_file, pack::Progress};
 use reyvec_sdf::model3d::{Model, from_bytes, pose_part};
 
@@ -284,4 +285,53 @@ fn bad_packs_leave_nothing_behind() {
     progress.stop.store(true, Ordering::Relaxed);
     assert!(open(&good, &progress).is_err(), "остановили");
     assert!(!out.exists());
+}
+
+/// Пак целиком в рабочую папку: модели на своих местах, цветные картинки рядом, битая
+/// модель названа, а при остановке папки нет.
+#[test]
+fn pack_becomes_a_working_folder() {
+    let dir = Dir::new("folder");
+    let picture = tga([10, 200, 30]);
+    let data = pack(&[
+        (&guid(1), "Assets/Farm/Models/Cow.obj", OBJ.as_bytes(), ""),
+        (
+            &guid(2),
+            "Assets/Farm/Models/Big/Barn.obj",
+            OBJ.as_bytes(),
+            "",
+        ),
+        (&guid(3), "Assets/Farm/Models/Bad.fbx", b"oops", ""),
+        (&guid(4), "Assets/Farm/T_Red.tga", &picture, ""),
+        (&guid(5), "Assets/Farm/T_Red_Normal.tga", &picture, ""),
+    ]);
+    let file = dir.write("ферма.unitypackage", &data);
+    let progress = Arc::new(Progress::default());
+    let p = Pack::open(&file, &dir.0.join("out"), &progress).unwrap();
+    let to = dir.0.join("packs").join("ферма");
+
+    let stopped = Unfolding::default();
+    stopped.stop.store(true, Ordering::Relaxed);
+    assert!(folder::unfold(&p, &file, &to, &stopped).is_err());
+    assert!(!to.exists());
+
+    let seen = Unfolding::default();
+    folder::unfold(&p, &file, &to, &seen).unwrap();
+    assert_eq!(seen.done.load(Ordering::Relaxed), 3);
+    let f = Folder::open(&to).unwrap();
+    assert_eq!(f.name, "ферма");
+    let names = |l: &[folder::Item]| l.iter().map(|i| i.name.clone()).collect::<Vec<_>>();
+    assert_eq!(names(&f.models), ["Big/Barn.glb", "Cow.glb"]);
+    assert_eq!(names(&f.pictures), ["T_Red.tga"]);
+    assert_eq!(f.skipped.len(), 1);
+    assert_eq!(f.skipped[0].0, "Assets/Farm/Models/Bad.fbx");
+    assert!(f.models.iter().all(|m| !m.changed));
+    assert_eq!(
+        read(&std::fs::read(&f.models[1].path).unwrap()).triangle_count(),
+        3
+    );
+    // Готовую папку второй раз не трогаем: в ней могут быть правки.
+    assert!(folder::unfold(&p, &file, &to, &seen).is_err());
+    let left = std::fs::read_dir(to.parent().unwrap()).unwrap().count();
+    assert_eq!(left, 1, "черновика не осталось");
 }
