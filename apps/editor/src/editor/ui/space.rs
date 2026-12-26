@@ -24,8 +24,8 @@ const LAMP_DOT: f32 = 7.0;
 /// Что помнит окно сцены 3D между кадрами.
 #[derive(Default)]
 pub(crate) struct SceneUi {
-    /// Выбранная лампа (номер в списке `lamps`).
-    pub lamp: Option<usize>,
+    /// Выбранная метка сцены: лампа, модель или герой (Ур.3).
+    pub mark: Option<Mark>,
     drag: Option<LampDrag>,
     /// Подсказка в окне (например, почему модель не встала).
     note: Option<(String, Instant)>,
@@ -33,9 +33,55 @@ pub(crate) struct SceneUi {
     material_name: Option<(usize, String)>,
 }
 
-/// Лампу тянут мышью.
+/// Метка в окне сцены 3D: то, что не деталь формы, но выбирается и тянется мышью.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Mark {
+    /// Лампа (номер в списке `lamps`).
+    Lamp(usize),
+    /// Модель из файла (номер в списке `meshes`, Ур.3).
+    Mesh(usize),
+    /// Герой: где он стоит в начале (Ур.3).
+    Hero,
+}
+
+impl SceneUi {
+    /// Номер выбранной лампы.
+    pub(crate) fn lamp(&self) -> Option<usize> {
+        match self.mark {
+            Some(Mark::Lamp(i)) => Some(i),
+            _ => None,
+        }
+    }
+}
+
+/// Где метка в сцене (`None` — её нет или запись не читается; модель в руке — у камеры).
+fn mark_at(text: &str, m: Mark) -> Option<Vec3> {
+    match m {
+        Mark::Lamp(i) => space_edit::lamps(text)
+            .get(i)?
+            .as_ref()
+            .map(|l| Vec3::from(l.at)),
+        Mark::Mesh(i) => space_edit::meshes(text)
+            .get(i)?
+            .as_ref()
+            .filter(|m| !m.held)
+            .map(|m| Vec3::from(m.at)),
+        Mark::Hero => space_edit::hero_at(text).map(Vec3::from),
+    }
+}
+
+/// Поставить метку на место `at`.
+fn move_mark(text: &str, m: Mark, at: [f64; 3]) -> Result<String, EditError> {
+    match m {
+        Mark::Lamp(i) => space_edit::move_lamp(text, i, at),
+        Mark::Mesh(i) => space_edit::move_mesh(text, i, at),
+        Mark::Hero => space_edit::move_hero(text, at),
+    }
+}
+
+/// Лампу (модель, героя) тянут мышью.
 struct LampDrag {
-    index: usize,
+    mark: Mark,
     text: String,
     at: Vec3,
     /// По вертикали (Shift в начале), иначе по полу.
@@ -59,7 +105,7 @@ fn plane_hit(o: Vec3, d: Vec3, point: Vec3, normal: Vec3) -> Option<Vec3> {
 
 impl LampDrag {
     /// Начать тянуть лампу с места `at` лучом `o + d·t`.
-    fn new(index: usize, text: String, at: Vec3, vertical: bool, o: Vec3, d: Vec3) -> Self {
+    fn new(mark: Mark, text: String, at: Vec3, vertical: bool, o: Vec3, d: Vec3) -> Self {
         let mut wall = at - o;
         wall.y = 0.0;
         let wall = wall.try_normalize().unwrap_or(Vec3::Z);
@@ -71,7 +117,7 @@ impl LampDrag {
         };
         let grab = plane_hit(o, d, at, normal).unwrap_or(at);
         Self {
-            index,
+            mark,
             text,
             at,
             vertical,
@@ -175,33 +221,37 @@ impl EditorUi {
         match space_edit::add_model(shape.text, &model, at) {
             Ok((text, i)) => {
                 self.world.shape_selected = vec![i];
-                self.world.space.lamp = None;
+                self.world.space.mark = None;
                 self.actions.push(Action::ShapeText { text, commit: true });
             }
             Err(e) => self.scene_note(format!("Модель не встала: {}", e.0)),
         }
     }
 
-    /// Кружки ламп в окне. Ответ — где какая лампа на экране.
-    pub(super) fn lamp_dots(&self, ui: &Ui, shape: &ShapeInfo, rect: Rect) -> Vec<(usize, Pos2)> {
+    /// Метки в окне: кружки ламп, значки моделей и героя. Ответ — где какая на экране.
+    pub(super) fn lamp_dots(&self, ui: &Ui, shape: &ShapeInfo, rect: Rect) -> Vec<(Mark, Pos2)> {
         let screen = self.shape_screen(ui, shape);
         let aspect = screen.width() / screen.height().max(1.0);
         let painter = ui.painter_at(rect);
         let shift = Vec3::from(shape.shift);
+        let to_screen = |at: Vec3| {
+            let n = shape.camera.project(at + shift, aspect)?;
+            (n.z > 0.0 && n.z <= 1.0).then(|| {
+                Pos2::new(
+                    screen.left() + (n.x * 0.5 + 0.5) * screen.width(),
+                    screen.top() + (0.5 - n.y * 0.5) * screen.height(),
+                )
+            })
+        };
+        let chosen =
+            |m: Mark| self.world.space.mark == Some(m) && self.world.shape_selected.is_empty();
         let mut out = Vec::new();
         for (i, lamp) in space_edit::lamps(shape.text).iter().enumerate() {
             let Some(l) = lamp else { continue };
-            let Some(n) = shape.camera.project(Vec3::from(l.at) + shift, aspect) else {
+            let Some(p) = to_screen(Vec3::from(l.at)) else {
                 continue;
             };
-            if !(n.z > 0.0 && n.z <= 1.0) {
-                continue;
-            }
-            let p = Pos2::new(
-                screen.left() + (n.x * 0.5 + 0.5) * screen.width(),
-                screen.top() + (0.5 - n.y * 0.5) * screen.height(),
-            );
-            let selected = self.world.space.lamp == Some(i) && self.world.shape_selected.is_empty();
+            let selected = chosen(Mark::Lamp(i));
             let ring = if selected { ACCENT } else { TEXT };
             // Лучики, кружок цвета лампы и обводка.
             for k in 0..8 {
@@ -218,7 +268,28 @@ impl EditorUi {
                 LAMP_DOT,
                 Stroke::new(if selected { 2.5 } else { 1.5 }, ring),
             );
-            out.push((i, p));
+            out.push((Mark::Lamp(i), p));
+        }
+        // Модели из файлов и герой (Ур.3): значок в кружке у ног.
+        let count = space_edit::meshes(shape.text).len();
+        let others = (0..count)
+            .map(Mark::Mesh)
+            .chain(std::iter::once(Mark::Hero));
+        for m in others {
+            let Some(p) = mark_at(shape.text, m).and_then(to_screen) else {
+                continue;
+            };
+            let selected = chosen(m);
+            let ring = if selected { ACCENT } else { TEXT };
+            painter.circle_filled(p, LAMP_DOT + 3.0, PANEL.gamma_multiply(0.85));
+            painter.circle_stroke(
+                p,
+                LAMP_DOT + 3.0,
+                Stroke::new(if selected { 2.5 } else { 1.5 }, ring),
+            );
+            let icon = if m == Mark::Hero { "person" } else { "box" };
+            crate::editor::icons::paint_sized(&painter, p, 12.0, icon, ring);
+            out.push((m, p));
         }
         out
     }
@@ -230,15 +301,14 @@ impl EditorUi {
         ui: &Ui,
         response: &Response,
         shape: &ShapeInfo,
-        dots: &[(usize, Pos2)],
+        dots: &[(Mark, Pos2)],
     ) -> bool {
         if let Some(drag) = &self.world.space.drag {
             if response.dragged_by(egui::PointerButton::Primary) {
                 if let Some(pos) = response.interact_pointer_pos() {
                     let (o, d) = self.scene_ray(ui, shape, pos);
                     if let Some(at) = drag.at(o, d) {
-                        let r =
-                            space_edit::move_lamp(&drag.text, drag.index, space_edit::rounded(at));
+                        let r = move_mark(&drag.text, drag.mark, space_edit::rounded(at));
                         self.scene_send(r, false);
                     }
                 }
@@ -253,7 +323,7 @@ impl EditorUi {
         let under = |p: Option<Pos2>| {
             let p = p?;
             dots.iter()
-                .filter(|(_, d)| d.distance(p) <= LAMP_DOT + 4.0)
+                .filter(|(_, d)| d.distance(p) <= LAMP_DOT + 5.0)
                 .min_by(|a, b| a.1.distance(p).total_cmp(&b.1.distance(p)))
                 .map(|(i, _)| *i)
         };
@@ -263,22 +333,22 @@ impl EditorUi {
         // Тянуть начинают, сдвинув мышь: лампа — та, где кнопку нажали.
         let pressed = ui.input(|i| i.pointer.press_origin());
         if response.drag_started_by(egui::PointerButton::Primary)
-            && let Some(i) = under(pressed)
-            && let Some(Some(l)) = space_edit::lamps(shape.text).get(i)
+            && let Some(m) = under(pressed)
+            && let Some(at) = mark_at(shape.text, m)
             && let Some(pos) = pressed
         {
             let vertical = ui.input(|i| i.modifiers.shift);
             let (o, d) = self.scene_ray(ui, shape, pos);
-            let drag = LampDrag::new(i, shape.text.to_owned(), Vec3::from(l.at), vertical, o, d);
-            self.world.space.lamp = Some(i);
+            let drag = LampDrag::new(m, shape.text.to_owned(), at, vertical, o, d);
+            self.world.space.mark = Some(m);
             self.world.shape_selected.clear();
             self.world.space.drag = Some(drag);
             return true;
         }
         if response.clicked_by(egui::PointerButton::Primary)
-            && let Some(i) = under(response.interact_pointer_pos())
+            && let Some(m) = under(response.interact_pointer_pos())
         {
-            self.world.space.lamp = Some(i);
+            self.world.space.mark = Some(m);
             self.world.shape_selected.clear();
             return true;
         }
@@ -296,22 +366,61 @@ impl EditorUi {
         }
     }
 
-    /// Лампы строками под предметами в иерархии.
+    /// Модели, герой и лампы строками под предметами в иерархии (Ур.3: в иерархии всё,
+    /// что есть в сцене, как в Unreal).
     pub(super) fn lamp_rows(&mut self, ui: &mut Ui, text: &str) {
+        let meshes = space_edit::meshes(text);
         let lamps = space_edit::lamps(text);
-        if lamps.is_empty() {
+        let hero = space_edit::hero_at(text).is_some();
+        let mut rows: Vec<(Mark, String, &str)> = Vec::new();
+        for (i, m) in meshes.iter().enumerate() {
+            let name = m
+                .as_ref()
+                .map(|m| m.name.clone())
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| format!("Модель {}", i + 1));
+            rows.push((
+                Mark::Mesh(i),
+                name,
+                "Выбрать модель (её значок в окне тянут мышью)",
+            ));
+        }
+        if hero {
+            rows.push((
+                Mark::Hero,
+                "Герой".into(),
+                "Где герой стоит в начале (значок тянут мышью)",
+            ));
+        }
+        for i in 0..lamps.len() {
+            rows.push((
+                Mark::Lamp(i),
+                format!("Лампа {}", i + 1),
+                "Выбрать лампу (её кружок в окне тянут мышью)",
+            ));
+        }
+        if rows.is_empty() {
             return;
         }
         ui.add_space(GAP_M);
-        ui.label(RichText::new("Лампы").color(MUTED).size(FONT_SMALL));
-        for i in 0..lamps.len() {
-            let on = self.world.space.lamp == Some(i) && self.world.shape_selected.is_empty();
+        let mut last = None;
+        for (m, name, hint) in rows {
+            let group = match m {
+                Mark::Mesh(_) => "Модели",
+                Mark::Hero => "Герой",
+                Mark::Lamp(_) => "Лампы",
+            };
+            if last != Some(group) {
+                ui.label(RichText::new(group).color(MUTED).size(FONT_SMALL));
+                last = Some(group);
+            }
+            let on = self.world.space.mark == Some(m) && self.world.shape_selected.is_empty();
             if ui
-                .selectable_label(on, format!("    Лампа {}", i + 1))
-                .on_hover_text("Выбрать лампу (её кружок в окне тянут мышью)")
+                .selectable_label(on, format!("    {name}"))
+                .on_hover_text(hint)
                 .clicked()
             {
-                self.world.space.lamp = Some(i);
+                self.world.space.mark = Some(m);
                 self.world.shape_selected.clear();
             }
         }
@@ -320,10 +429,17 @@ impl EditorUi {
     /// Инспектор всей сцены: новый предмет, материалы, лампы.
     pub(super) fn scene_inspector(&mut self, ui: &mut Ui, shape: &ShapeInfo, root: &Part) {
         if self.world.shape_selected.is_empty()
-            && let Some(i) = self.world.space.lamp
+            && let Some(i) = self.world.space.lamp()
             && i < space_edit::lamps(shape.text).len()
         {
             self.lamp_inspector(ui, shape, i);
+            return;
+        }
+        if self.world.shape_selected.is_empty()
+            && let Some(m @ (Mark::Mesh(_) | Mark::Hero)) = self.world.space.mark
+            && mark_at(shape.text, m).is_some()
+        {
+            self.mark_inspector(ui, shape, m);
             return;
         }
         ui.label(RichText::new("Сцена 3D").size(FONT_TITLE).color(TEXT));
@@ -403,14 +519,14 @@ impl EditorUi {
             }
         });
         if let Some(i) = pick {
-            self.world.space.lamp = Some(i);
+            self.world.space.mark = Some(Mark::Lamp(i));
         }
         if add && let Some(rect) = self.viewport {
             let mut p = self.scene_point(ui, shape, rect.center());
             p.y = p.y.max(0.0) + 1.5;
             let r = space_edit::add_lamp(shape.text, space_edit::rounded(p));
             if r.is_ok() {
-                self.world.space.lamp = Some(lamps.len());
+                self.world.space.mark = Some(Mark::Lamp(lamps.len()));
             }
             self.scene_send(r, true);
         }
@@ -594,10 +710,10 @@ impl EditorUi {
             .clicked()
         {
             out.push((space_edit::remove_lamp(text, i), true));
-            self.world.space.lamp = None;
+            self.world.space.mark = None;
         }
         if ui.button("← Вся сцена").clicked() {
-            self.world.space.lamp = None;
+            self.world.space.mark = None;
         }
         if let Some((r, commit)) = out.pop() {
             self.scene_send(r, commit);
@@ -607,18 +723,82 @@ impl EditorUi {
         }
     }
 
-    /// Delete при выбранной лампе: убрать её. `true` — клавиша ушла лампе.
-    pub(super) fn lamp_delete(&mut self, text: &str) -> bool {
-        let Some(i) = self
-            .world
-            .space
-            .lamp
-            .filter(|_| self.world.shape_selected.is_empty())
-        else {
-            return false;
+    /// Инспектор модели из файла или героя (Ур.3): место, поворот модели, убрать.
+    fn mark_inspector(&mut self, ui: &mut Ui, shape: &ShapeInfo, m: Mark) {
+        let text = shape.text;
+        let mesh = match m {
+            Mark::Mesh(i) => space_edit::meshes(text).get(i).cloned().flatten(),
+            _ => None,
         };
-        let r = space_edit::remove_lamp(text, i);
-        self.world.space.lamp = None;
+        let title = match (&m, &mesh) {
+            (Mark::Hero, _) => "Герой".to_owned(),
+            (_, Some(e)) if !e.name.is_empty() => e.name.clone(),
+            (Mark::Mesh(i), _) => format!("Модель {}", i + 1),
+            _ => String::new(),
+        };
+        ui.label(RichText::new(title).size(FONT_TITLE).color(TEXT));
+        ui.label(
+            RichText::new(match m {
+                Mark::Hero => "Где герой стоит в начале игры. Значок в окне тянут мышью.",
+                _ => "Модель из файла. Значок у её ног тянут мышью по полу, с Shift — вверх.",
+            })
+            .color(MUTED)
+            .size(FONT_SMALL),
+        );
+        ui.add_space(GAP_M);
+        let Some(at) = mark_at(text, m) else { return };
+        let mut out: Vec<(Result<String, EditError>, bool)> = Vec::new();
+        let mut end = false;
+        card(ui, "Место", |ui| {
+            prop(ui, "Положение, м");
+            match vec3_fields(ui, at.to_array().map(f64::from), 0.005, 0.1) {
+                Some((Some((x, commit)), _)) => out.push((move_mark(text, m, x), commit)),
+                Some((None, true)) => end = true,
+                _ => {}
+            }
+            if let (Mark::Mesh(i), Some(e)) = (m, &mesh) {
+                prop(ui, "Поворот, °");
+                match vec3_fields(ui, e.turn.map(f64::from), 0.5, 15.0) {
+                    Some((Some((x, commit)), _)) => out.push((
+                        space_edit::set_mesh(text, i, "turn", &shape_edit::triple(x)),
+                        commit,
+                    )),
+                    Some((None, true)) => end = true,
+                    _ => {}
+                }
+            }
+        });
+        if ui.input(|i| i.pointer.any_released()) && !out.iter().any(|(_, c)| *c) {
+            end = true;
+        }
+        if let Mark::Mesh(i) = m
+            && ui
+                .button(RichText::new("Убрать модель").color(BAD))
+                .on_hover_text("Убрать модель из сцены (Delete, Ctrl+Z вернёт)")
+                .clicked()
+        {
+            out.push((space_edit::remove_mesh(text, i), true));
+            self.world.space.mark = None;
+        }
+        if let Some((r, commit)) = out.pop() {
+            self.scene_send(r, commit);
+        }
+        if end {
+            self.actions.push(Action::EndEdit);
+        }
+    }
+
+    /// Delete при выбранной лампе или модели: убрать её. `true` — клавиша ушла метке.
+    pub(super) fn lamp_delete(&mut self, text: &str) -> bool {
+        if !self.world.shape_selected.is_empty() {
+            return false;
+        }
+        let r = match self.world.space.mark {
+            Some(Mark::Lamp(i)) => space_edit::remove_lamp(text, i),
+            Some(Mark::Mesh(i)) => space_edit::remove_mesh(text, i),
+            _ => return false,
+        };
+        self.world.space.mark = None;
         self.scene_send(r, true);
         true
     }
@@ -634,18 +814,18 @@ mod tests {
         let eye = Vec3::new(0.0, 4.0, 4.0);
         let ray = |to: Vec3| (to - eye).normalize();
         // Сверху под углом — по полу на высоте лампы.
-        let d = LampDrag::new(0, String::new(), lamp, false, eye, ray(lamp));
+        let d = LampDrag::new(Mark::Lamp(0), String::new(), lamp, false, eye, ray(lamp));
         assert_eq!(d.normal, Vec3::Y);
         let at = d.at(eye, ray(Vec3::new(1.0, 2.0, 0.0))).unwrap();
         assert!((at - Vec3::new(1.0, 2.0, 0.0)).length() < 1e-4, "{at}");
         // С Shift — только вверх и вниз.
-        let d = LampDrag::new(0, String::new(), lamp, true, eye, ray(lamp));
+        let d = LampDrag::new(Mark::Lamp(0), String::new(), lamp, true, eye, ray(lamp));
         let at = d.at(eye, ray(Vec3::new(0.3, 3.0, 0.0))).unwrap();
         assert!((at - Vec3::new(0.0, 3.0, 0.0)).length() < 1e-4, "{at}");
         // Камера смотрит вдоль пола — лампа ходит вбок по стене к камере, высота та же.
         let eye = Vec3::new(0.0, 2.0, 4.0);
         let ray = |to: Vec3| (to - eye).normalize();
-        let d = LampDrag::new(0, String::new(), lamp, false, eye, ray(lamp));
+        let d = LampDrag::new(Mark::Lamp(0), String::new(), lamp, false, eye, ray(lamp));
         let at = d.at(eye, ray(Vec3::new(0.5, 2.2, 0.0))).unwrap();
         assert!((at - Vec3::new(0.5, 2.0, 0.0)).length() < 1e-4, "{at}");
     }

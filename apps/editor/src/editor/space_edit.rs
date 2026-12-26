@@ -7,7 +7,7 @@
 
 use std::path::Path;
 
-use reyvec_space::space_file::{Arena3Entry, Color3, LampEntry, MaterialEntry};
+use reyvec_space::space_file::{Arena3Entry, Color3, LampEntry, MaterialEntry, MeshEntry};
 
 use super::ron_edit::{
     EditError, fields, insert_item, items, num, remove_item, remove_span, set_field_at,
@@ -49,6 +49,71 @@ pub(crate) fn lamps(text: &str) -> Vec<Option<LampEntry>> {
         .into_iter()
         .map(|t| ron::from_str(t).ok())
         .collect()
+}
+
+/// Модели сцены по порядку (`meshes`, Ур.3; `None` — запись не читается). Поле-«может
+/// быть» в записи пишут и без `Some(…)`, как читает движок.
+pub(crate) fn meshes(text: &str) -> Vec<Option<MeshEntry>> {
+    list(text, "meshes")
+        .into_iter()
+        .map(|t| {
+            ron::Options::default()
+                .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
+                .from_str(t)
+                .ok()
+        })
+        .collect()
+}
+
+/// Поле `field` модели `i` (значение уже текстом RON).
+pub(crate) fn set_mesh(
+    text: &str,
+    i: usize,
+    field: &str,
+    value: &str,
+) -> Result<String, EditError> {
+    set_item_field(text, &[], "meshes", i, field, value)
+}
+
+/// Место модели `i`.
+pub(crate) fn move_mesh(text: &str, i: usize, at: [f64; 3]) -> Result<String, EditError> {
+    set_mesh(text, i, "at", &triple(at))
+}
+
+pub(crate) fn remove_mesh(text: &str, i: usize) -> Result<String, EditError> {
+    remove_item(text, &[], "meshes", i)
+}
+
+/// Скобка записи героя (`hero: (…)` или `hero: Some((…))`).
+fn hero_open(text: &str) -> Option<usize> {
+    let s = text.as_bytes();
+    let root = skip_ws(s, 0);
+    let f = fields(s, root)?.into_iter().find(|f| f.name == "hero")?;
+    let mut at = f.value.start;
+    if text[at..].starts_with("Some") {
+        at = skip_ws(s, at + 4);
+        if s.get(at) != Some(&b'(') {
+            return None;
+        }
+        at = skip_ws(s, at + 1);
+    }
+    (s.get(at) == Some(&b'(')).then_some(at)
+}
+
+/// Где стоит герой сцены 3D в начале (`hero.at`), если герой есть.
+pub(crate) fn hero_at(text: &str) -> Option<[f32; 3]> {
+    let open = hero_open(text)?;
+    let s = text.as_bytes();
+    let f = fields(s, open)?.into_iter().find(|f| f.name == "at")?;
+    ron::from_str::<(f32, f32, f32)>(&text[f.value.clone()])
+        .ok()
+        .map(|(x, y, z)| [x, y, z])
+}
+
+/// Поставить героя в начале на место `at`.
+pub(crate) fn move_hero(text: &str, at: [f64; 3]) -> Result<String, EditError> {
+    let open = hero_open(text).ok_or_else(|| EditError("в сцене нет героя".into()))?;
+    set_field_at(text, open, "at", &triple(at))
 }
 
 /// Цвет для палитры (sRGB, байты).
@@ -521,6 +586,26 @@ pub(crate) fn names(text: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn meshes_and_hero_move_in_text() {
+        let text = "(format: \"reyvec-space\", version: 1,\n    hero: Some((at: (0.0, 0.0, 4.0), distance: 4.0)),\n    meshes: [\n        // страж\n        (name: \"страж\", at: (1.0, 0.0, 2.0), mesh: Model(file: \"m.glb\"), play: \"Wave\"),\n    ],\n)";
+        let m = meshes(text);
+        assert_eq!(m.len(), 1);
+        assert_eq!(m[0].as_ref().map(|m| m.name.as_str()), Some("страж"));
+        let moved = move_mesh(text, 0, [2.0, 0.0, 3.0]).unwrap();
+        assert!(moved.contains("at: (2.0, 0.0, 3.0), mesh"), "{moved}");
+        assert!(moved.contains("// страж"), "комментарий на месте");
+        assert_eq!(hero_at(text), Some([0.0, 0.0, 4.0]));
+        let hero = move_hero(text, [1.0, 0.0, 5.0]).unwrap();
+        assert_eq!(hero_at(&hero), Some([1.0, 0.0, 5.0]));
+        let plain = text.replace(
+            "Some((at: (0.0, 0.0, 4.0), distance: 4.0))",
+            "(at: (0.0, 0.0, 4.0))",
+        );
+        assert_eq!(hero_at(&plain), Some([0.0, 0.0, 4.0]), "герой без Some");
+        assert!(remove_mesh(text, 0).unwrap().contains("meshes: ["));
+    }
     use super::*;
     use reyvec_space::space_file::SpaceFile;
 

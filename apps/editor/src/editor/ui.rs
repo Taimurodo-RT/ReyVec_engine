@@ -5230,7 +5230,7 @@ mod tests {
         // Щелчок по кружку лампы выбирает её.
         frame(&ctx, &mut ui, &shape_info, pointer(at, Some(true)));
         frame(&ctx, &mut ui, &shape_info, pointer(at, Some(false)));
-        assert_eq!(ui.world.space.lamp, Some(0));
+        assert_eq!(ui.world.space.lamp(), Some(0));
         assert!(ui.world.shape_selected.is_empty());
         ui.take_actions();
         // У выбранной лампы своя карточка в инспекторе: окно сцены могло сдвинуться.
@@ -5261,7 +5261,7 @@ mod tests {
                 } => Some(text.clone()),
                 _ => None,
             })
-            .unwrap_or_else(|| panic!("лампа не сдвинулась: {acts:?} {:?}", ui.world.space.lamp));
+            .unwrap_or_else(|| panic!("лампа не сдвинулась: {acts:?} {:?}", ui.world.space.lamp()));
         assert!(acts.contains(&Action::EndEdit));
         let file: reyvec_space::space_file::SpaceFile = ron::from_str(&moved).unwrap();
         let now = glam::Vec3::from(file.lamps[0].at);
@@ -5283,7 +5283,105 @@ mod tests {
         };
         let file: reyvec_space::space_file::SpaceFile = ron::from_str(&t).unwrap();
         assert!(file.lamps.is_empty() && file.objects.len() == 1);
-        assert_eq!(ui.world.space.lamp, None);
+        assert_eq!(ui.world.space.lamp(), None);
+    }
+
+    /// Ур.3: модель из файла и герой — строки в иерархии и значки в окне: щелчок выбирает,
+    /// протяжка двигает по полу, Delete убирает модель.
+    #[test]
+    fn scene_meshes_and_hero_are_in_hierarchy_and_move() {
+        let cam = reyvec_sdf::Camera3D::default();
+        let (o, d) = cam.ray([0.0, 0.0], 1.0);
+        let at = o + d * 3.0;
+        let text = format!(
+            r##"(format: "reyvec-space", version: 1,
+    materials: [(name: "серый", color: "#808080")],
+    hero: (at: (40.0, 0.0, 0.0)),
+    meshes: [(name: "страж", mesh: Model(file: "m.glb"), at: ({}, {}, {}))],
+    objects: [(name: "ящик", material: "серый", at: (-40.0, 0.0, 0.0), shape: Box(size: (0.2, 0.2, 0.2)))],
+)"##,
+            at.x, at.y, at.z
+        );
+        let ctx = new_ctx();
+        let mut ui = EditorUi::new(None);
+        let mut shape_info = info(None, PlayState::Edit);
+        shape_info.shape = Some(ShapeInfo {
+            name: "сцена",
+            spin: false,
+            free: false,
+            hidden: &[],
+            scale: reyvec_gpu::SpaceScale::Full,
+            triangles: false,
+            post_aa: false,
+            in_view: true,
+            passes: &[],
+            camera: cam,
+            shift: [0.0; 3],
+            error: None,
+            text: &text,
+            preview: &NO_PREVIEW,
+            cost: None,
+            scene: true,
+            root: std::path::Path::new("."),
+            live: None,
+        });
+        frame(&ctx, &mut ui, &shape_info, Vec::new());
+        let seen = labels(&ctx, &mut ui, &shape_info);
+        for want in ["Модели", "страж", "Герой"] {
+            assert!(
+                seen.iter().any(|l| l.trim() == want),
+                "нет «{want}»: {seen:?}"
+            );
+        }
+        let mid = ui.viewport().expect("окно сцены").center();
+        frame(&ctx, &mut ui, &shape_info, pointer(mid, Some(true)));
+        frame(&ctx, &mut ui, &shape_info, pointer(mid, Some(false)));
+        assert_eq!(ui.world.space.mark, Some(space::Mark::Mesh(0)));
+        ui.take_actions();
+        frame(&ctx, &mut ui, &shape_info, Vec::new());
+        frame(&ctx, &mut ui, &shape_info, Vec::new());
+        let mid = ui.viewport().expect("окно сцены").center();
+        frame(&ctx, &mut ui, &shape_info, pointer(mid, Some(true)));
+        for k in 1..=6 {
+            frame(
+                &ctx,
+                &mut ui,
+                &shape_info,
+                pointer(mid + vec2(10.0 * k as f32, 0.0), None),
+            );
+        }
+        frame(
+            &ctx,
+            &mut ui,
+            &shape_info,
+            pointer(mid + vec2(60.0, 0.0), Some(false)),
+        );
+        let moved = ui
+            .take_actions()
+            .into_iter()
+            .rev()
+            .find_map(|a| match a {
+                Action::ShapeText { text, .. } => Some(text),
+                _ => None,
+            })
+            .expect("модель не сдвинулась");
+        let m = &crate::editor::space_edit::meshes(&moved)[0];
+        let now = glam::Vec3::from(m.as_ref().unwrap().at);
+        assert!(now.x > at.x + 0.05, "{now} {at}");
+        frame(
+            &ctx,
+            &mut ui,
+            &shape_info,
+            vec![key(egui::Key::Delete, egui::Modifiers::NONE)],
+        );
+        let Some(Action::ShapeText {
+            text: t,
+            commit: true,
+        }) = ui.take_actions().pop()
+        else {
+            panic!("модель не убралась");
+        };
+        assert!(crate::editor::space_edit::meshes(&t).is_empty());
     }
 
     #[test]

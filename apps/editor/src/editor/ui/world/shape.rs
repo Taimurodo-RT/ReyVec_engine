@@ -67,7 +67,7 @@ impl EditorUi {
         }
         if let Some(p) = out.pick {
             self.world.shape_selected = p;
-            self.world.space.lamp = None;
+            self.world.space.mark = None;
         }
         if let Some(cmd) = out.cmd {
             self.shape_command(shape.text, cmd);
@@ -479,7 +479,7 @@ impl EditorUi {
         let deep = response.double_clicked_by(egui::PointerButton::Primary)
             || ui.input(|i| i.modifiers.alt);
         if response.clicked_by(egui::PointerButton::Primary) || deep {
-            self.world.space.lamp = None;
+            self.world.space.mark = None;
             match pick(response.interact_pointer_pos()) {
                 Some(p) if !self.part_locked(&p) => {
                     self.world.shape_selected = level_pick(shape.scene, p, deep)
