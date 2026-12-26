@@ -671,6 +671,11 @@ pub struct SpaceFile {
     /// Foliage у Unreal. При чтении каждая копия встаёт предметом в конец списка.
     #[serde(default)]
     pub foliage: Vec<FoliageEntry>,
+    /// Сплайны (Ур.12): кривая по точкам, вдоль неё — ряд копий (столбы, фонари), полосы
+    /// (дорога, жерди забора) или ничего (путь). При чтении всё вдоль встаёт предметами в
+    /// конец списка, после растительности.
+    #[serde(default)]
+    pub splines: Vec<SplineEntry>,
     /// Герой от третьего лица (Жн.23): сцена открывается сразу ходьбой, камера за плечом.
     #[serde(default)]
     pub hero: Option<Hero3Entry>,
@@ -762,6 +767,181 @@ impl FoliageEntry {
                 o
             })
             .collect()
+    }
+}
+
+/// Сплайн (Ур.12, как Spline у Unreal): кривая Катмулла — Рома через точки `points`;
+/// `closed` — замкнута. `ground` — всё вдоль стоит на земле (высота по карте высот после
+/// лепки), иначе — на кривой. Что вдоль — список `along`; пустой — просто путь.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SplineEntry {
+    pub name: String,
+    #[serde(default)]
+    pub material: String,
+    pub points: Vec<[f32; 3]>,
+    #[serde(default)]
+    pub closed: bool,
+    #[serde(default)]
+    pub ground: bool,
+    #[serde(default)]
+    pub along: Vec<SplineAlong>,
+}
+
+/// Что стоит вдоль сплайна.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub enum SplineAlong {
+    /// Копии формы `shape` через каждые `step` м, повёрнутые вдоль кривой (столбы забора,
+    /// фонари, ряд деревьев). `lift` — выше кривой на столько.
+    Row {
+        shape: Shape3,
+        step: f32,
+        #[serde(default)]
+        lift: f32,
+    },
+    /// Полоса: коробки шириной `width` и высотой `height` от точки к точке кривой через
+    /// `step` м (дорога, стена, жердь забора). Середина полосы — на `lift` выше кривой.
+    Strip {
+        width: f32,
+        height: f32,
+        #[serde(default = "one")]
+        step: f32,
+        #[serde(default)]
+        lift: f32,
+    },
+}
+
+fn one() -> f32 {
+    1.0
+}
+
+impl SplineEntry {
+    /// Точки кривой через каждые `step` м по длине (не реже точки на сегмент): место и
+    /// направление.
+    pub fn samples(&self, step: f32) -> Vec<(Vec3, Vec3)> {
+        let pts: Vec<Vec3> = self.points.iter().map(|p| Vec3::from(*p)).collect();
+        let n = pts.len();
+        if n < 2 {
+            return pts.iter().map(|p| (*p, Vec3::X)).collect();
+        }
+        let segs = if self.closed { n } else { n - 1 };
+        let at = |i: isize| -> Vec3 {
+            if self.closed {
+                pts[i.rem_euclid(n as isize) as usize]
+            } else {
+                pts[i.clamp(0, n as isize - 1) as usize]
+            }
+        };
+        // Плотная ломаная по кривой.
+        let mut dense = Vec::with_capacity(segs * 16 + 1);
+        for s in 0..segs as isize {
+            let (p0, p1, p2, p3) = (at(s - 1), at(s), at(s + 1), at(s + 2));
+            for k in 0..16 {
+                let t = k as f32 / 16.0;
+                let (t2, t3) = (t * t, t * t * t);
+                dense.push(
+                    0.5 * (2.0 * p1
+                        + (p2 - p0) * t
+                        + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2
+                        + (3.0 * p1 - p0 - 3.0 * p2 + p3) * t3),
+                );
+            }
+        }
+        dense.push(at(segs as isize));
+        // Шаги по длине.
+        let step = step.max(0.05);
+        let mut out = vec![dense[0]];
+        let mut left = step;
+        for w in dense.windows(2) {
+            let (mut a, b) = (w[0], w[1]);
+            let mut len = a.distance(b);
+            while len >= left {
+                a = a.lerp(b, left / len);
+                out.push(a);
+                len = a.distance(b);
+                left = step;
+            }
+            left -= len;
+        }
+        if out
+            .last()
+            .is_some_and(|l| l.distance(*dense.last().unwrap()) > step * 0.3)
+        {
+            out.push(*dense.last().unwrap());
+        }
+        let m = out.len();
+        (0..m)
+            .map(|i| {
+                let a = out[i.saturating_sub(1)];
+                let b = out[(i + 1).min(m - 1)];
+                (out[i], (b - a).normalize_or(Vec3::X))
+            })
+            .collect()
+    }
+
+    /// Всё вдоль предметами сцены: «забор 1», «забор 2»… `ground` — высота земли.
+    fn objects(
+        &self,
+        sample: &ObjectEntry,
+        ground: Option<&reyvec_terrain::HeightMap>,
+    ) -> Vec<ObjectEntry> {
+        let on_ground = |p: Vec3| match ground.filter(|_| self.ground) {
+            Some(map) => Vec3::new(p.x, map.height(p.x, p.z), p.z),
+            None => p,
+        };
+        let mut out = Vec::new();
+        let mut put = |at: Vec3, turn: [f32; 3], shape: Shape3| {
+            let mut o = sample.clone();
+            o.name = format!("{} {}", self.name, out.len() + 1);
+            o.material.clone_from(&self.material);
+            o.at = at.to_array();
+            o.turn = turn;
+            o.shape = shape;
+            out.push(o);
+        };
+        for a in &self.along {
+            match a {
+                SplineAlong::Row { shape, step, lift } => {
+                    for (p, d) in self.samples(*step) {
+                        let p = on_ground(p) + Vec3::Y * *lift;
+                        let yaw = d.x.atan2(d.z).to_degrees();
+                        put(p, [0.0, yaw, 0.0], shape.clone());
+                    }
+                }
+                SplineAlong::Strip {
+                    width,
+                    height,
+                    step,
+                    lift,
+                } => {
+                    let pts: Vec<Vec3> = self
+                        .samples(*step)
+                        .into_iter()
+                        .map(|(p, _)| on_ground(p) + Vec3::Y * *lift)
+                        .collect();
+                    for w in pts.windows(2) {
+                        let d = w[1] - w[0];
+                        let len = d.length();
+                        if len < 1e-4 {
+                            continue;
+                        }
+                        let flat = d.x.hypot(d.z);
+                        let yaw = d.x.atan2(d.z).to_degrees();
+                        let pitch = -d.y.atan2(flat).to_degrees();
+                        put(
+                            (w[0] + w[1]) * 0.5,
+                            [pitch, yaw, 0.0],
+                            // Чуть длиннее, чтобы на изгибах не было щелей.
+                            Shape3::Box {
+                                size: [*width, *height, len + width.min(*height) * 0.5],
+                                round: 0.0,
+                            },
+                        );
+                    }
+                }
+            }
+        }
+        out
     }
 }
 
@@ -1449,9 +1629,16 @@ impl SpaceScene {
                 file.version
             ));
         }
-        // Растительность (Ур.11): копии видов — предметы в конце списка (номера предметов
-        // из файла не сдвигаются).
-        if !file.foliage.is_empty() {
+        // Земля — до предметов: сплайны «по земле» (Ур.12) ставят всё на её высоту. Её
+        // материалы — из файла сцены (модели дописывают свои в конец, номера не сдвигаются).
+        let terrain = file
+            .terrain
+            .as_ref()
+            .map(|t| SceneTerrain::new(t, &file.materials))
+            .transpose()?;
+        // Растительность (Ур.11) и сплайны (Ур.12): копии — предметы в конце списка (номера
+        // предметов из файла не сдвигаются).
+        if !file.foliage.is_empty() || !file.splines.is_empty() {
             let sample: ObjectEntry = ron::Options::default()
                 .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
                 .from_str("(material: \"\", shape: Sphere(radius: 1.0))")
@@ -1459,6 +1646,10 @@ impl SpaceScene {
             let foliage = std::mem::take(&mut file.foliage);
             for f in &foliage {
                 file.objects.extend(f.objects(&sample));
+            }
+            let ground = terrain.as_ref().map(|t| &t.map);
+            for s in &file.splines {
+                file.objects.extend(s.objects(&sample, ground));
             }
         }
         // Модели (М.0): ссылки Use раскрываются в деревья, их материалы ложатся в конец
@@ -1876,11 +2067,6 @@ impl SpaceScene {
                 pose,
             });
         }
-        let terrain = file
-            .terrain
-            .as_ref()
-            .map(|t| SceneTerrain::new(t, &file.materials))
-            .transpose()?;
         let mut lamp_colors = Vec::new();
         let mut bulbs = Vec::new();
         for (i, l) in file.lamps.iter().enumerate() {
@@ -3306,6 +3492,72 @@ mod tests {
 
     /// Ур.11: вид растительности даёт столько предметов, сколько у него мест, — после
     /// предметов файла, с поворотом и размером каждой копии.
+    /// Ур.12: забор вдоль кривой — столбы через 2 м, жердь полосой; по земле — на её
+    /// высоте. Кривая проходит через свои точки.
+    #[test]
+    fn spline_fence_follows_the_curve_and_the_ground() {
+        let text = r#"(format: "reyvec-space", version: 1,
+            materials: [(name: "дерево", color: (0.5, 0.35, 0.2)), (name: "трава", color: (0.3, 0.5, 0.2))],
+            terrain: (land: (chunks: (2, 2), shape: Flat(height: 1.5)), layers: [(material: "трава")]),
+            splines: [(name: "забор", material: "дерево", ground: true,
+                points: [(0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (10.0, 0.0, 10.0)],
+                along: [Row(shape: Box(size: (0.2, 1.2, 0.2)), step: 2.0, lift: 0.6),
+                        Strip(width: 0.08, height: 0.12, step: 1.0, lift: 1.0)])],
+            objects: [])"#;
+        let s = SpaceScene::parse(text).unwrap();
+        let objs = s.objects();
+        let posts: Vec<_> = objs
+            .iter()
+            .filter(|o| matches!(o.shape, Shape3::Box { size, .. } if size[1] > 1.0))
+            .collect();
+        let rails: Vec<_> = objs
+            .iter()
+            .filter(|o| matches!(o.shape, Shape3::Box { size, .. } if size[1] < 0.2))
+            .collect();
+        // Кривая длиннее ломаной в 20 м чуть-чуть: столбов 11–12.
+        assert!((11..=13).contains(&posts.len()), "столбов {}", posts.len());
+        assert_eq!(posts[0].name, "забор 1");
+        assert!(rails.len() >= 19, "жердей {}", rails.len());
+        for p in &posts {
+            assert!(
+                (p.at[1] - 2.1).abs() < 1e-4,
+                "столб на земле 1,5 + 0,6: {:?}",
+                p.at
+            );
+        }
+        // Первый столб — в первой точке, повёрнут вдоль +X (рыскание 90°).
+        assert!(Vec3::from(posts[0].at).distance(Vec3::new(0.0, 2.1, 0.0)) < 1e-3);
+        assert!((posts[0].turn[1] - 90.0).abs() < 10.0, "{:?}", posts[0].turn);
+        // Средняя точка — на кривой, последняя — в конце.
+        let entry = SplineEntry {
+            name: "к".into(),
+            material: String::new(),
+            points: vec![[0.0; 3], [10.0, 0.0, 0.0], [10.0, 0.0, 10.0]],
+            closed: false,
+            ground: false,
+            along: Vec::new(),
+        };
+        let samples = entry.samples(0.5);
+        assert!(
+            samples
+                .iter()
+                .any(|(p, _)| p.distance(Vec3::new(10.0, 0.0, 0.0)) < 0.3)
+        );
+        assert!(
+            samples
+                .last()
+                .unwrap()
+                .0
+                .distance(Vec3::new(10.0, 0.0, 10.0))
+                < 1e-3
+        );
+        // Жердь повёрнута вдоль своего куска: её длинная ось Z смотрит от точки к точке.
+        let r = rails[0];
+        let dir = reyvec_sdf::shape3d::rotation(r.turn) * Vec3::Z;
+        let next = Vec3::from(rails[1].at) - Vec3::from(r.at);
+        assert!(dir.dot(next.normalize()) > 0.95, "{dir} {next}");
+    }
+
     #[test]
     fn foliage_items_become_objects_after_the_file_objects() {
         let text = EXAMPLE.replacen(
