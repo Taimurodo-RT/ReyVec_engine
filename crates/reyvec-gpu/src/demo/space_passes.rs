@@ -994,7 +994,7 @@ impl Demo {
                     d.cmd_bind_pipeline(
                         cmd,
                         vk::PipelineBindPoint::COMPUTE,
-                        self.space3d.space_reflect,
+                        self.space_shade_for(frame.space_solid, 4),
                     );
                     d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
                     d.cmd_dispatch(cmd, ext.width.div_ceil(8), ext.height.div_ceil(8), 1);

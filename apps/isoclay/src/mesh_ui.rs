@@ -68,7 +68,7 @@ impl Ui {
             .show(ui, |ui| {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
-                    .show(ui, |ui| facts(ui, m));
+                    .show(ui, |ui| facts(ui, m, &mut out));
             });
         egui::CentralPanel::no_frame().show(ui, |ui| {
             let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
@@ -142,15 +142,40 @@ impl Ui {
                 m.wire = !m.wire;
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(m.name())
-                    .on_hover_text(m.path.display().to_string());
+                let source = match &m.origin {
+                    Some(o) => o.source.as_deref(),
+                    None => Some(&*m.path),
+                };
+                let name = ui.label(m.title());
+                if let Some(path) = source {
+                    name.on_hover_text(path.display().to_string());
+                }
             });
         });
     }
 }
 
 /// Что в файле: размер, треугольники, анимации, материалы.
-fn facts(ui: &mut egui::Ui, m: &mut MeshView) {
+fn facts(ui: &mut egui::Ui, m: &mut MeshView, out: &mut Vec<Action>) {
+    if let Some(o) = &m.origin {
+        widgets::card(ui, "mesh-import", "Перевод в .glb", |ui| {
+            let hint = "Записать в проект: дальше модель можно ставить в сцену";
+            if ui.button("Сохранить .glb").on_hover_text(hint).clicked() {
+                out.push(Action::SaveMesh);
+            }
+            if let Some(path) = &o.saved {
+                ui.label(format!("Сохранено: {}", path.display()));
+            }
+            for note in &o.notes {
+                ui.label(
+                    egui::RichText::new(format!("• {note}"))
+                        .color(MUTED)
+                        .small(),
+                );
+            }
+        });
+        ui.add_space(GAP_M);
+    }
     widgets::card(ui, "mesh-file", "Модель", |ui| {
         let row = |ui: &mut egui::Ui, name: &str, value: String| {
             ui.horizontal(|ui| {
@@ -275,5 +300,53 @@ mod tests {
         let view = state.viewport.unwrap();
         let lines = m.wire_mesh(&orbit.camera(), view);
         assert!(lines.vertices.len() > 100, "сетка видна");
+    }
+
+    /// Окно пака и карточка перевода рисуются; щелчок по модели просит её показать.
+    #[test]
+    fn pack_window_picks_a_model() {
+        let dir = crate::import::tests::dir("ui-pack");
+        let path = dir.join("a.obj");
+        std::fs::write(&path, crate::import::tests::OBJ).unwrap();
+        let ctx = egui::Context::default();
+        let mut state = Ui::default();
+        state.pack = Some(crate::import::tests::packed(&dir));
+        let mut m = crate::import::open_file(&path).unwrap();
+        let mut orbit = Orbit::fit(m.at.center, m.at.radius);
+        let info = Info {
+            gpu_ms: None,
+            space_error: None,
+            message: None,
+        };
+        let mut picked = Vec::new();
+        // Щёлкаем сверху вниз по окну, пока не попадём в строку.
+        for step in 0..120 {
+            let pos = egui::pos2(445.0, 125.0 + step as f32 * 4.0);
+            for pressed in [true, false] {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 800.0),
+                    )),
+                    events: vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: Modifiers::NONE,
+                        },
+                    ],
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| {
+                    picked.extend(state.draw_mesh(ui, &mut m, &mut orbit, &info));
+                });
+                out.textures_delta.clear();
+            }
+        }
+        assert!(picked.contains(&Action::Packed(0)), "{picked:?}");
+        assert!(picked.contains(&Action::Packed(1)), "{picked:?}");
+        std::fs::remove_dir_all(&dir).ok();
     }
 }
