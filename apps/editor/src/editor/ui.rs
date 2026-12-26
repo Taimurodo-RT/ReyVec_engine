@@ -5671,7 +5671,8 @@ mod tests {
         });
         frame(&ctx, &mut ui, &level, Vec::new());
         let seen = labels(&ctx, &mut ui, &level);
-        for want in ["Сетка", "Угол"] {
+        // Привязки — значками с числами шагов (Ур.8).
+        for want in ["25 см", "15°", "5%"] {
             assert!(seen.iter().any(|l| l == want), "нет «{want}»: {seen:?}");
         }
         ui.world.shape_selected = vec![1];
