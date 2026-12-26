@@ -126,6 +126,33 @@ fn warehouse_rack_splits_into_simple_parts() {
     }
 }
 
+/// Ур.11: ель растительности (ствол и конус в масштабе 1,5) — простые части нужного
+/// размера, а не сетка: сотня копий строится быстро.
+#[test]
+fn scaled_tree_splits_into_simple_parts() {
+    let tree: reyvec_sdf::Shape3 = ron::from_str(
+        "Move(scale: 1.5, shape: Union(shapes: [\
+         Move(at: (0.0, 0.8, 0.0), shape: Cylinder(height: 1.6, radius: 0.2)), \
+         Paint(material: 1, shape: Move(at: (0.0, 2.6, 0.0), shape: Cone(height: 3.2, bottom: 1.3)))]))",
+    )
+    .unwrap();
+    let parts = pieces(&tree).expect("ель раскладывается");
+    assert_eq!(parts.len(), 2);
+    let (trunk, at, _) = &parts[0];
+    assert!(
+        matches!(trunk, Shape3D::Cylinder { half_height, r } if (half_height - 1.2).abs() < 1e-5 && (r - 0.3).abs() < 1e-5),
+        "{trunk:?}"
+    );
+    assert!((at.y - 1.2).abs() < 1e-5, "{at}");
+    let (crown, at, _) = &parts[1];
+    let Shape3D::Convex(points) = crown else {
+        panic!("{crown:?}")
+    };
+    let widest = points.iter().map(|p| p[0].hypot(p[2])).fold(0.0, f32::max);
+    assert!((widest - 1.95).abs() < 1e-4, "{widest}");
+    assert!((at.y - 3.9).abs() < 1e-5, "{at}");
+}
+
 #[test]
 fn crate_lands_on_the_model_rack_shelf() {
     // Стеллаж модели — неподвижный, из простых частей; ящик падает на его верх.

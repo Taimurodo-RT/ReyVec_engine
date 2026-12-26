@@ -30,32 +30,34 @@ pub(super) const MAX_PIECES: usize = 256;
 
 /// Форма предмета, разложенная на простые формы физики: форма, где она внутри предмета
 /// и как повёрнута. `None` — в дереве есть то, что так не раскладывается (вычитание,
-/// плавное слияние, выдавливание, конус, масштаб…): тогда берётся сетка.
+/// плавное слияние, выдавливание…): тогда берётся сетка. Ровный масштаб (`Move` со
+/// `scale`) умножает размеры частей, конус — выпуклая оболочка двух колец (Ур.11:
+/// сотня елей растительности — сотня простых тел, а не сотня сеток).
 ///
 /// Зеркало (`Mirror`) отражает части: шар, коробка, цилиндр и капсула симметричны,
 /// поэтому отражённая часть — та же форма в отражённом месте с поворотом без отражения.
 /// Тор (обруч бочки) — цилиндр шириной в его внешний радиус и высотой в толщину.
 pub(super) fn pieces(shape: &Shape3) -> Option<Vec<(Shape3D, Vec3, Quat)>> {
-    fn walk(s: &Shape3, m: Mat3, at: Vec3, out: &mut Vec<(Shape3D, Vec3, Quat)>) -> bool {
+    fn walk(s: &Shape3, m: Mat3, at: Vec3, k: f32, out: &mut Vec<(Shape3D, Vec3, Quat)>) -> bool {
         if out.len() > MAX_PIECES {
             return false;
         }
         let leaf = match s {
-            Shape3::Paint { shape, .. } => return walk(shape, m, at, out),
+            Shape3::Paint { shape, .. } => return walk(shape, m, at, k, out),
             Shape3::Move {
                 at: a,
                 turn,
                 scale,
                 shape,
             } => {
-                if (scale - 1.0).abs() > 1e-4 {
+                if !(*scale > 1e-4 && scale.is_finite()) {
                     return false;
                 }
                 let r = reyvec_sdf::shape3d::rotation(*turn);
-                return walk(shape, m * r, at + m * Vec3::from(*a), out);
+                return walk(shape, m * r, at + m * (Vec3::from(*a) * k), k * scale, out);
             }
             Shape3::Union { shapes, smooth } if *smooth == 0.0 => {
-                return shapes.iter().all(|c| walk(c, m, at, out));
+                return shapes.iter().all(|c| walk(c, m, at, k, out));
             }
             Shape3::Mirror {
                 axis,
@@ -67,7 +69,7 @@ pub(super) fn pieces(shape: &Shape3) -> Option<Vec<(Shape3D, Vec3, Quat)>> {
                     axis.reflect(Vec3::Y),
                     axis.reflect(Vec3::Z),
                 );
-                return walk(shape, m, at, out) && walk(shape, m * flip, at, out);
+                return walk(shape, m, at, k, out) && walk(shape, m * flip, at, k, out);
             }
             Shape3::Repeat {
                 count,
@@ -75,25 +77,48 @@ pub(super) fn pieces(shape: &Shape3) -> Option<Vec<(Shape3D, Vec3, Quat)>> {
                 smooth,
                 shape,
             } if *smooth == 0.0 => {
-                return (0..*count)
-                    .all(|k| walk(shape, m, at + m * (Vec3::from(*step) * k as f32), out));
+                return (0..*count).all(|i| {
+                    walk(
+                        shape,
+                        m,
+                        at + m * (Vec3::from(*step) * (i as f32 * k)),
+                        k,
+                        out,
+                    )
+                });
             }
-            Shape3::Sphere { radius } => Shape3D::Ball { r: *radius },
+            Shape3::Sphere { radius } => Shape3D::Ball { r: radius * k },
             Shape3::Box { size, .. } => Shape3D::Cuboid {
-                half: size.map(|v| v * 0.5),
+                half: size.map(|v| v * 0.5 * k),
             },
             Shape3::Cylinder { height, radius, .. } => Shape3D::Cylinder {
-                half_height: height * 0.5,
-                r: *radius,
+                half_height: height * 0.5 * k,
+                r: radius * k,
             },
             Shape3::Capsule { height, radius } => Shape3D::Capsule {
-                half_height: height * 0.5,
-                r: *radius,
+                half_height: height * 0.5 * k,
+                r: radius * k,
             },
             Shape3::Torus { radius, thickness } => Shape3D::Cylinder {
-                half_height: *thickness,
-                r: radius + thickness,
+                half_height: thickness * k,
+                r: (radius + thickness) * k,
             },
+            Shape3::Cone {
+                height,
+                bottom,
+                top,
+                ..
+            } => {
+                let h = height * 0.5 * k;
+                let mut ring = Vec::with_capacity(24);
+                for i in 0..12 {
+                    let a = i as f32 / 12.0 * std::f32::consts::TAU;
+                    let (c, s) = (a.cos(), a.sin());
+                    ring.push([c * bottom * k, -h, s * bottom * k]);
+                    ring.push([c * top.max(0.01) * k, h, s * top.max(0.01) * k]);
+                }
+                Shape3D::Convex(ring)
+            }
             _ => return false,
         };
         // Отражённая часть: убираем отражение по X — симметричная форма его не заметит.
@@ -106,7 +131,7 @@ pub(super) fn pieces(shape: &Shape3) -> Option<Vec<(Shape3D, Vec3, Quat)>> {
         true
     }
     let mut out = Vec::new();
-    (walk(shape, Mat3::IDENTITY, Vec3::ZERO, &mut out) && !out.is_empty()).then_some(out)
+    (walk(shape, Mat3::IDENTITY, Vec3::ZERO, 1.0, &mut out) && !out.is_empty()).then_some(out)
 }
 
 /// Сетка формы в её координатах: вершины и треугольники.

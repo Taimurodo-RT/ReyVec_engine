@@ -1134,8 +1134,11 @@ impl Editor {
                 None
             }
             Action::TerrainStroke { text, label } => {
+                // Растительность (Ур.11) показывает мазок по ходу (`ShapeText` без
+                // `commit`): шаг истории — от текста до мазка.
+                let before = self.shape_drag.take().unwrap_or(current);
                 self.shape_steps
-                    .push(label, clay_edit::ShapeStep::Text(current));
+                    .push(label, clay_edit::ShapeStep::Text(before));
                 self.shape_pending = None;
                 Some(text)
             }
