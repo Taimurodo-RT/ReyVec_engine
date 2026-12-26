@@ -16,6 +16,7 @@ use winit::window::{Window, WindowId};
 
 use reyvec_shape_doc::bridge::{Lock, TakeError};
 
+use crate::mesh::MeshView;
 use crate::model::Model;
 use crate::stand;
 use crate::ui::{Action, After, Info, Ui};
@@ -30,6 +31,9 @@ pub struct Config {
     pub model: Option<PathBuf>,
     /// Где искать модели для «Открыть».
     pub roots: Vec<PathBuf>,
+    /// Сразу показать сетку треугольной модели и играть анимацию с этим именем.
+    pub wire: bool,
+    pub play: Option<String>,
     pub max_seconds: Option<f64>,
     pub snapshot: Option<PathBuf>,
     pub snapshot_after: f64,
@@ -44,11 +48,15 @@ struct IsoClay {
     egui_state: Option<egui_winit::State>,
     ui: Ui,
     model: Option<Model>,
+    /// Треугольная модель (только просмотр); тогда `model` нет.
+    mesh: Option<MeshView>,
     /// Замок открытой модели (С.3а): «Формы» видят, что её правят здесь, и смотрят
     /// черновик. Нет — замок не записался (папка только для чтения), правка идёт и так.
     lock: Option<Lock>,
     orbit: Orbit,
     start: Instant,
+    /// Когда рисовался прошлый кадр (для времени анимации).
+    last_frame: Instant,
     sent_at: Instant,
     /// Последнее сообщение для полосы внизу (ошибка или нет).
     message: Option<(bool, String)>,
@@ -78,9 +86,11 @@ pub fn run(config: Config) -> Result<(), AppError> {
         egui_state: None,
         ui,
         model: None,
+        mesh: None,
         lock: None,
         orbit,
         start: Instant::now(),
+        last_frame: Instant::now(),
         sent_at: Instant::now() - RESEND_EVERY,
         message: None,
         frames: 0,
@@ -92,6 +102,16 @@ pub fn run(config: Config) -> Result<(), AppError> {
         app.open(path);
         if let Some(m) = &app.model {
             app.orbit = Orbit::fit(m.at.center, m.at.radius);
+        }
+        if let Some(m) = &mut app.mesh {
+            app.orbit = Orbit::fit(m.at.center, m.at.radius);
+            m.wire = app.config.wire;
+            if let Some(name) = &app.config.play {
+                match m.clips.iter().position(|c| c.0 == *name) {
+                    Some(k) => m.play(Some(k)),
+                    None => tracing::warn!("В модели нет анимации «{name}»"),
+                }
+            }
         }
     }
     event_loop
@@ -112,7 +132,10 @@ impl IsoClay {
                 if m.doc.dirty { " •" } else { "" },
                 reyvec_app::engine_title()
             ),
-            None => format!("IsoClay — {}", reyvec_app::engine_title()),
+            None => match &self.mesh {
+                Some(m) => format!("{} — IsoClay — {}", m.name(), reyvec_app::engine_title()),
+                None => format!("IsoClay — {}", reyvec_app::engine_title()),
+            },
         }
     }
 
@@ -167,10 +190,41 @@ impl IsoClay {
         if let Some(m) = &mut self.model {
             m.changed = true;
         }
+        if let Some(m) = &mut self.mesh {
+            m.changed = true;
+        }
         Ok(())
     }
 
+    /// Открыть треугольную модель для просмотра. Не открылась — остаётся прежняя.
+    fn open_mesh(&mut self, path: &std::path::Path) {
+        match MeshView::open(path) {
+            Ok(m) => {
+                tracing::info!(
+                    "Треугольная модель {}: треугольников {}, материалов {}, анимаций {}",
+                    path.display(),
+                    m.triangle_count(),
+                    m.materials.len(),
+                    m.clips.len()
+                );
+                self.orbit = self.orbit.refit(m.at.center, m.at.radius);
+                self.message = None;
+                self.model = None;
+                self.lock = None;
+                self.ui.close_model();
+                self.mesh = Some(m);
+            }
+            Err(e) => {
+                tracing::warn!("{e}");
+                self.message = Some((true, e));
+            }
+        }
+    }
+
     fn open(&mut self, path: PathBuf) {
+        if crate::mesh::is_mesh(&path) {
+            return self.open_mesh(&path);
+        }
         // Та же модель ещё раз: свой замок отпускается, чтобы взяться заново.
         if self.lock.as_ref().is_some_and(|l| l.model() == path) {
             self.lock = None;
@@ -203,6 +257,7 @@ impl IsoClay {
                 self.ui.selected = m.doc.edits().first().map(|e| e.id);
                 self.message = None;
                 self.model = Some(m);
+                self.mesh = None;
                 self.lock = lock;
             }
             Err(e) => {
@@ -298,12 +353,41 @@ impl IsoClay {
         self.sent_at = Instant::now();
     }
 
+    /// Сцена подставки с треугольной моделью: после открытия, другой анимации и нового
+    /// сохранения файла.
+    fn send_mesh(&mut self) {
+        let (Some(m), Some(r)) = (self.mesh.as_mut(), self.renderer.as_mut()) else {
+            return;
+        };
+        match m.reload_if_saved() {
+            Some(Ok(())) => {
+                self.message = Some((false, format!("файл обновился: {}", m.name())));
+            }
+            Some(Err(e)) => self.message = Some((true, e)),
+            None => {}
+        }
+        if !m.changed {
+            return;
+        }
+        m.changed = false;
+        let play = m.clip.map(|c| m.clips[c].0.as_str());
+        let text = stand::mesh_scene_text(&m.name(), m.view_scale, play, &m.at);
+        let dir = m.path.parent().map(std::path::Path::to_path_buf);
+        self.game.set_space_file_in(r, &text, dir);
+    }
+
     fn close(&mut self, event_loop: &ActiveEventLoop) {
         event_loop.exit();
     }
 
     fn redraw(&mut self, event_loop: &ActiveEventLoop) {
+        let dt = self.last_frame.elapsed().as_secs_f32();
+        self.last_frame = Instant::now();
+        if let Some(m) = &mut self.mesh {
+            m.tick(dt);
+        }
         self.send_stand();
+        self.send_mesh();
         if let Some(lock) = &mut self.lock
             && let Err(e) = lock.refresh()
         {
@@ -326,10 +410,14 @@ impl IsoClay {
         let input = state.take_egui_input(&window);
         let ui = &mut self.ui;
         let model = &mut self.model;
+        let mesh = &mut self.mesh;
         let orbit = &mut self.orbit;
         let mut actions = Vec::new();
         let mut out = self.egui_ctx.run_ui(input, |root| {
-            actions = ui.draw(root, model.as_mut(), orbit, &info);
+            actions = match mesh {
+                Some(m) => ui.draw_mesh(root, m, orbit, &info),
+                None => ui.draw(root, model.as_mut(), orbit, &info),
+            };
         });
         state.handle_platform_output(&window, std::mem::take(&mut out.platform_output));
         self.audio.poll();
@@ -347,6 +435,9 @@ impl IsoClay {
                     }
                 }
                 Action::Fit => {
+                    if let Some(m) = &self.mesh {
+                        self.orbit = self.orbit.refit(m.at.center, m.at.radius);
+                    }
                     if let Some(m) = &mut self.model {
                         m.refresh(true);
                         m.changed = true;
@@ -362,6 +453,7 @@ impl IsoClay {
             }
         }
         self.send_stand();
+        self.send_mesh();
         window.set_title(&self.title());
 
         let ppp = out.pixels_per_point;
@@ -401,8 +493,10 @@ impl IsoClay {
             }
         }
         let size = window.inner_size();
-        let world = self.game.feed(renderer, 0.0);
-        match renderer.render([size.width, size.height], 0.0, world, Some(ui_frame)) {
+        // Подставка стоит на месте; время идёт только у анимации треугольной модели.
+        let time = self.mesh.as_ref().map_or(0.0, |m| m.clock);
+        let world = self.game.feed(renderer, time);
+        match renderer.render([size.width, size.height], time, world, Some(ui_frame)) {
             Ok(FrameStatus::Presented) => self.frames += 1,
             Ok(FrameStatus::Skipped) => {}
             Err(e) => {
@@ -469,7 +563,7 @@ impl ApplicationHandler for IsoClay {
                 }
             }
             WindowEvent::DroppedFile(path) => {
-                if crate::model::is_model(&path) {
+                if crate::model::is_model(&path) || crate::mesh::is_mesh(&path) {
                     self.switch_to(path);
                 } else {
                     self.message = Some((true, format!("не модель: {}", path.display())));
