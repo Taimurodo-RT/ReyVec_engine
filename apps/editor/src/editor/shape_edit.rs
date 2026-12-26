@@ -873,6 +873,78 @@ pub(crate) fn part_shape(kind: &str, size: f64) -> String {
     }
 }
 
+/// Скобка `(` земли сцены 3D (`terrain: (…)`, можно и `Some((…))`), Ур.10.
+fn terrain_open(s: &[u8]) -> Option<usize> {
+    let mut t = field_start(s, root_open(s)?, "terrain")?;
+    if s[t..].starts_with(b"Some") {
+        t = skip_ws(s, t + 4);
+        if s.get(t) != Some(&b'(') {
+            return None;
+        }
+        t = skip_ws(s, t + 1);
+    }
+    (s.get(t) == Some(&b'(')).then_some(t)
+}
+
+/// Скобка поля `name` земли (`water: (…)`).
+fn terrain_part(s: &[u8], name: &str) -> Option<usize> {
+    let mut v = field_start(s, terrain_open(s)?, name)?;
+    if s[v..].starts_with(b"Some") {
+        v = skip_ws(s, v + 4);
+        if s.get(v) != Some(&b'(') {
+            return None;
+        }
+        v = skip_ws(s, v + 1);
+    }
+    (s.get(v) == Some(&b'(')).then_some(v)
+}
+
+/// Материалы слоёв земли по порядку (для кисти «раскрасить»).
+pub(crate) fn terrain_layers(text: &str) -> Vec<String> {
+    let s = text.as_bytes();
+    let Some(list) = terrain_open(s).and_then(|t| field_start(s, t, "layers")) else {
+        return Vec::new();
+    };
+    if s.get(list) != Some(&b'[') {
+        return Vec::new();
+    }
+    items(s, list)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|it| {
+            let v = field_start(s, it, "material")?;
+            ron::from_str::<String>(&text[v..value_end(s, v)?]).ok()
+        })
+        .collect()
+}
+
+/// Уровень воды земли (`terrain.water.level`), если вода есть.
+pub(crate) fn terrain_water(text: &str) -> Option<f64> {
+    let open = terrain_part(text.as_bytes(), "water")?;
+    field_text(text, open, "level").and_then(|v| ron::from_str::<f64>(v).ok())
+}
+
+/// Новый уровень воды земли.
+pub(crate) fn set_terrain_water(text: &str, level: f64) -> Result<String, EditError> {
+    let open = terrain_part(text.as_bytes(), "water")
+        .ok_or_else(|| EditError("у земли нет воды".into()))?;
+    set_field_at(text, open, "level", &num(level))
+}
+
+/// Добавляет элементы в список `list` земли (`sculpt`, `paint`); списка нет — заводит.
+pub(crate) fn terrain_add(text: &str, list: &str, new: &[String]) -> Result<String, EditError> {
+    let mut out = text.to_owned();
+    for item in new {
+        let s = out.as_bytes();
+        let t = terrain_open(s).ok_or_else(|| EditError("у сцены нет земли".into()))?;
+        out = match field_start(s, t, list) {
+            Some(l) if s.get(l) == Some(&b'[') => insert_item_at(&out, l, usize::MAX, item)?,
+            _ => set_field_at(&out, t, list, &format!("[{item}]"))?,
+        };
+    }
+    Ok(out)
+}
+
 /// Подпись шага истории по разнице текстов (Ур.14): «сдвиг «башня»», «поворот «ель»»,
 /// «добавлено «Коробка»», «убрано «пень»», «правка 3 предметов». `None` — верхние предметы не
 /// менялись (лампы, материалы, свойства сцены): подпись даст тот, кто зовёт.

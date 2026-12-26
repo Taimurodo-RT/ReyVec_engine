@@ -684,6 +684,10 @@ pub struct TerrainEntry {
     pub layers: Vec<TerrainLayerEntry>,
     #[serde(default)]
     pub paint: Vec<TerrainPaintEntry>,
+    /// Лепка кистью (Ур.10, редактор уровней): мазки «поднять, опустить, сгладить,
+    /// выровнять» по порядку, после эрозии и до пятен материала.
+    #[serde(default)]
+    pub sculpt: Vec<TerrainSculptEntry>,
     /// Вырезы (10.18): пещеры, туннели, навесы — пустоты под картой высот.
     #[serde(default)]
     pub cuts: Vec<reyvec_terrain::Cut>,
@@ -716,6 +720,48 @@ pub struct TerrainLayerEntry {
 
 fn any_slope() -> [f32; 2] {
     [0.0, 90.0]
+}
+
+/// Мазок лепки земли (Ур.10): кисть `brush` радиуса `radius` силой `strength` прошла
+/// по точкам `points` (x, z). У «выровнять» — до высоты `height`.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TerrainSculptEntry {
+    pub brush: SculptBrush,
+    pub radius: f32,
+    pub strength: f32,
+    #[serde(default)]
+    pub height: f32,
+    pub points: Vec<[f32; 2]>,
+}
+
+/// Кисть лепки земли в файле.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub enum SculptBrush {
+    Raise,
+    Lower,
+    Smooth,
+    Flatten,
+}
+
+impl TerrainSculptEntry {
+    /// Правки карты высот этого мазка по порядку точек.
+    pub fn edits(&self) -> impl Iterator<Item = reyvec_terrain::TerrainEdit> + '_ {
+        let brush = match self.brush {
+            SculptBrush::Raise => reyvec_terrain::Brush::Raise,
+            SculptBrush::Lower => reyvec_terrain::Brush::Lower,
+            SculptBrush::Smooth => reyvec_terrain::Brush::Smooth,
+            SculptBrush::Flatten => reyvec_terrain::Brush::Flatten,
+        };
+        self.points
+            .iter()
+            .map(move |p| reyvec_terrain::TerrainEdit::Brush {
+                brush,
+                at: [p[0], self.height, p[1]],
+                radius: self.radius,
+                strength: self.strength,
+            })
+    }
 }
 
 /// Пятно материала кистью: круг радиуса `radius` вокруг (x, z) берёт слой с этим
@@ -778,6 +824,11 @@ impl SceneTerrain {
                 None => None,
             };
             reyvec_terrain::erode(&mut map, e, sand, entry.water.as_ref().map(|w| w.level))?;
+        }
+        for s in &entry.sculpt {
+            for edit in s.edits() {
+                map.apply(&edit);
+            }
         }
         for (i, p) in entry.paint.iter().enumerate() {
             let Some(layer) = entry.layers.iter().position(|l| l.material == p.material) else {
@@ -3196,6 +3247,39 @@ mod tests {
         // Сцена без земли правку не берёт.
         let mut empty = SpaceScene::parse(EXAMPLE).unwrap();
         assert!(!empty.edit_terrain(&crater));
+    }
+
+    /// Ур.10: мазки лепки из файла лепят землю при чтении — так же, как те же правки по
+    /// одной у готовой сцены (редактор показывает мазок сразу, файл даёт то же).
+    #[test]
+    fn sculpt_strokes_shape_the_terrain_like_live_edits() {
+        let text = include_str!("../../../scenes/3d/hills.rspace");
+        let stroke = "sculpt: [(brush: Raise, radius: 4.0, strength: 2.0, \
+                      points: [(-30.0, 10.0), (-29.0, 10.5)]), \
+                      (brush: Flatten, radius: 3.0, strength: 1.0, height: 12.0, \
+                      points: [(40.0, -40.0)])],\n        paint: [";
+        let sculpted = text.replacen("\n        paint: [", &format!("\n        {stroke}"), 1);
+        let from_file = SpaceScene::parse(&sculpted).unwrap();
+        let mut live = SpaceScene::parse(text).unwrap();
+        let entry: TerrainSculptEntry = ron::from_str(
+            "(brush: Raise, radius: 4.0, strength: 2.0, points: [(-30.0, 10.0), (-29.0, 10.5)])",
+        )
+        .unwrap();
+        let flat: TerrainSculptEntry = ron::from_str(
+            "(brush: Flatten, radius: 3.0, strength: 1.0, height: 12.0, points: [(40.0, -40.0)])",
+        )
+        .unwrap();
+        let y0 = live.terrain().unwrap().height(-30.0, 10.0);
+        for e in entry.edits().chain(flat.edits()) {
+            live.edit_terrain(&e);
+        }
+        let (a, b) = (from_file.terrain().unwrap(), live.terrain().unwrap());
+        for (x, z) in [(-30.0, 10.0), (-29.5, 10.2), (40.0, -40.0), (0.0, 0.0)] {
+            assert!((a.height(x, z) - b.height(x, z)).abs() < 1e-4, "({x}, {z})");
+        }
+        assert!(a.height(-30.0, 10.0) > y0 + 1.5, "холм поднялся");
+        let flat = a.height(40.0, -40.0);
+        assert!((flat - 12.0).abs() < 1e-3, "выровнено до 12 м: {flat}");
     }
 
     /// 10.23: «Долина» размыта дождём при сборке: склоны изрезаны, низины засыпаны

@@ -46,6 +46,7 @@ mod clay;
 mod docks;
 mod projects;
 mod space;
+mod terrain;
 mod world;
 
 use world::shape::*;
@@ -284,6 +285,13 @@ pub(crate) enum Action {
     ClayDab(super::clay_edit::Dab),
     /// Кисть отпустили: проход по глине — один шаг истории.
     ClayEnd,
+    /// Мазок кисти по земле уровня 3D (Ур.10): виден сразу, в файл — по `TerrainStroke`.
+    TerrainDab(reyvec_space::TerrainEdit),
+    /// Кисть земли отпустили: новый текст сцены с мазком — один шаг истории.
+    TerrainStroke {
+        text: String,
+        label: String,
+    },
 }
 
 /// Модель на подставке «Форм» (М.2).
@@ -350,6 +358,8 @@ pub(crate) struct ShapeInfo<'a> {
     pub root: &'a std::path::Path,
     /// Модель правят в этой программе (IsoClay, С.3а): здесь только смотреть.
     pub live: Option<&'a str>,
+    /// Земля уровня 3D, как сейчас на экране (Ур.10: кисть водит по ней).
+    pub terrain: Option<&'a reyvec_space::HeightMap>,
 }
 
 /// Поля логики предмета 3D-уровня в файле (9.17б, 9.18) и как их назвать.
@@ -4237,6 +4247,7 @@ mod tests {
             scene: false,
             root: std::path::Path::new("."),
             live: None,
+            terrain: None,
         });
         frame(&ctx, &mut ui, &shape_info, Vec::new());
         assert!(ui.take_actions().is_empty(), "без нажатий нет действий");
@@ -4556,6 +4567,7 @@ mod tests {
             scene: true,
             root: &root,
             live: None,
+            terrain: None,
         });
         ui.open_workspace(UI_WORKSPACE);
         frame(&ctx, &mut ui, &level, Vec::new());
@@ -4606,6 +4618,7 @@ mod tests {
             scene: true,
             root: std::path::Path::new("."),
             live: None,
+            terrain: None,
         });
         ui.open_workspace("Мир");
         frame(&ctx, &mut ui, &level, Vec::new());
@@ -4675,6 +4688,7 @@ mod tests {
             scene: false,
             root: std::path::Path::new("."),
             live: None,
+            terrain: None,
         });
         frame(&ctx, &mut ui, &shape_info, Vec::new());
         let vp = ui.viewport().expect("окно подставки");
@@ -4747,6 +4761,7 @@ mod tests {
             scene: false,
             root: std::path::Path::new("."),
             live: None,
+            terrain: None,
         });
         frame(&ctx, &mut ui, &shape_info, Vec::new());
         frame(&ctx, &mut ui, &shape_info, Vec::new());
@@ -4823,6 +4838,7 @@ mod tests {
             scene: true,
             root: std::path::Path::new("."),
             live: None,
+            terrain: None,
         });
         frame(&ctx, &mut ui, &level, Vec::new());
         let mid = ui.viewport().unwrap().center();
@@ -4890,6 +4906,7 @@ mod tests {
             scene: false,
             root: std::path::Path::new("."),
             live: None,
+            terrain: None,
         });
         frame(&ctx, &mut ui, &shape_info, Vec::new());
         // Середина экрана — шар (камера смотрит на него).
@@ -5008,6 +5025,7 @@ mod tests {
             scene: false,
             root: std::path::Path::new("."),
             live: None,
+            terrain: None,
         });
         frame(&ctx, &mut ui, &shape_info, Vec::new());
         let mid = ui.viewport().unwrap().center();
@@ -5287,6 +5305,7 @@ mod tests {
             scene: true,
             root: std::path::Path::new("."),
             live: None,
+            terrain: None,
         });
         frame(&ctx, &mut ui, &shape_info, Vec::new());
         ui.take_actions();
@@ -5354,6 +5373,7 @@ mod tests {
             scene: true,
             root: std::path::Path::new("."),
             live: None,
+            terrain: None,
         });
         frame(&ctx, &mut ui, &shape_info, Vec::new());
         frame(&ctx, &mut ui, &shape_info, Vec::new());
@@ -5425,6 +5445,7 @@ mod tests {
             scene: true,
             root: std::path::Path::new("."),
             live: None,
+            terrain: None,
         });
         // Раскладка окна устанавливается за пару кадров.
         frame(&ctx, &mut ui, &shape_info, Vec::new());
@@ -5597,6 +5618,7 @@ mod tests {
             scene: true,
             root: std::path::Path::new("."),
             live: None,
+            terrain: None,
         });
         let ctrl = |ui: &mut EditorUi, mut events: Vec<egui::Event>| {
             events.insert(0, egui::Event::ModifiersChanged(egui::Modifiers::COMMAND));
@@ -5743,6 +5765,7 @@ mod tests {
             scene: true,
             root: std::path::Path::new("."),
             live: None,
+            terrain: None,
         });
         frame(&ctx, &mut ui, &level, Vec::new());
         ui.take_actions();
@@ -5797,6 +5820,7 @@ mod tests {
             scene: true,
             root: std::path::Path::new("."),
             live: None,
+            terrain: None,
         });
         frame(&ctx, &mut ui, &level, Vec::new());
         let seen = labels(&ctx, &mut ui, &level);
@@ -5860,6 +5884,7 @@ mod tests {
             scene: true,
             root: std::path::Path::new("."),
             live: None,
+            terrain: None,
         });
         frame(&ctx, &mut ui, &shape_info, Vec::new());
         let seen = labels(&ctx, &mut ui, &shape_info);
@@ -6387,6 +6412,7 @@ mod tests {
                     scene: false,
                     root: std::path::Path::new("."),
                     live: None,
+                    terrain: None,
                 });
                 info.shapes_side = true;
             }
