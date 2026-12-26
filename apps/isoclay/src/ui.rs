@@ -19,6 +19,7 @@ use crate::colors;
 use crate::fields;
 use crate::grab::{self, Grab, Kind};
 use crate::handles::{Handle, Handles};
+use crate::import::PackView;
 use crate::model::Model;
 use crate::view::Orbit;
 
@@ -31,6 +32,10 @@ const ROW_ICON: f32 = 22.0;
 #[derive(Debug, PartialEq)]
 pub enum Action {
     Open(PathBuf),
+    /// Показать модель пака с этим номером.
+    Packed(usize),
+    /// Сохранить переведённую модель в `.glb`.
+    SaveMesh,
     /// Новая модель: файл с одним шаром рядом с другими моделями.
     New,
     Save,
@@ -45,6 +50,7 @@ pub enum Action {
 pub enum After {
     Quit,
     Open(PathBuf),
+    Packed(usize),
     New,
 }
 
@@ -60,6 +66,9 @@ pub struct Ui {
     pub selected: Option<u32>,
     /// Окно «Открыть»: список моделей.
     pub open_list: Option<Vec<(PathBuf, String)>>,
+    open_search: String,
+    /// Открытый пак Unity: окно со списком его моделей.
+    pub pack: Option<PackView>,
     /// Где искать модели для «Открыть».
     pub roots: Vec<PathBuf>,
     /// Спросить, сохранить ли, а потом сделать это.
@@ -257,7 +266,7 @@ impl Ui {
                 ui.painter().text(
                     rect.center(),
                     egui::Align2::CENTER_CENTER,
-                    "Откройте модель: «Открыть» вверху или перетащите файл .rshape или .glb в окно",
+                    "Откройте модель: «Открыть» вверху или перетащите файл модели в окно",
                     egui::FontId::proportional(reyvec_tool_theme::theme::FONT_HEADING),
                     DIM,
                 );
@@ -417,7 +426,11 @@ impl Ui {
     }
 
     pub fn show_open(&mut self) {
-        self.open_list = Some(crate::model::list_models(&self.roots));
+        self.open_list = Some({
+            let mut list = crate::model::list_models(&self.roots);
+            list.extend(crate::import::store_packs());
+            list
+        });
     }
 
     fn bar(&mut self, ui: &mut egui::Ui, model: Option<&mut Model>, out: &mut Vec<Action>) {
@@ -1177,9 +1190,12 @@ impl Ui {
     }
 
     pub(crate) fn open_window(&mut self, ctx: &egui::Context, out: &mut Vec<Action>) {
+        self.pack_window(ctx, out);
         let Some(list) = &self.open_list else {
+            self.open_search.clear();
             return;
         };
+        let search = &mut self.open_search;
         let mut open = true;
         let mut pick = None;
         egui::Window::new("Открыть модель")
@@ -1188,15 +1204,28 @@ impl Ui {
             .default_size([420.0, 520.0])
             .show(ctx, |ui| {
                 if list.is_empty() {
-                    ui.label("Моделей не нашлось. Перетащите файл .rshape или .glb в окно.");
+                    ui.label("Моделей не нашлось. Перетащите файл модели в окно.");
                 }
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    for (path, name) in list {
-                        if ui.selectable_label(false, name).clicked() {
-                            pick = Some(path.clone());
+                ui.add(
+                    widgets::line(search)
+                        .hint_text("Поиск по имени")
+                        .desired_width(f32::INFINITY),
+                );
+                let words = crate::import::words(search);
+                let found: Vec<_> = list
+                    .iter()
+                    .filter(|(_, name)| crate::import::fits(name, &words))
+                    .collect();
+                let row = ui.spacing().interact_size.y;
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show_rows(ui, row, found.len(), |ui, rows| {
+                        for (path, name) in &found[rows] {
+                            if ui.selectable_label(false, name).clicked() {
+                                pick = Some(path.clone());
+                            }
                         }
-                    }
-                });
+                    });
             });
         if let Some(p) = pick {
             out.push(Action::Open(p));
@@ -1204,6 +1233,64 @@ impl Ui {
         }
         if !open {
             self.open_list = None;
+        }
+    }
+
+    /// Модели пака Unity: поиск и список; щелчок ставит модель на подставку.
+    fn pack_window(&mut self, ctx: &egui::Context, out: &mut Vec<Action>) {
+        let Some(view) = &mut self.pack else {
+            return;
+        };
+        let mut open = true;
+        egui::Window::new(format!("Пак {}", view.name))
+            .id(egui::Id::unique("isoclay-pack"))
+            .open(&mut open)
+            .collapsible(true)
+            .default_pos(egui::pos2(420.0, 90.0))
+            .default_size([440.0, 520.0])
+            .show(ctx, |ui| {
+                let Some(pack) = view.pack.clone() else {
+                    ui.label("Распаковываю…");
+                    ui.add(egui::ProgressBar::new(view.done()).show_percentage());
+                    return;
+                };
+                if pack.foreign > 0 {
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "Ещё моделей, которые прочитать нечем (.blend, .max…): {}",
+                            pack.foreign
+                        ))
+                        .color(MUTED),
+                    );
+                }
+                if pack.models.is_empty() {
+                    ui.label("В паке нет моделей .fbx, .obj и .glb.");
+                    return;
+                }
+                ui.add(
+                    widgets::line(&mut view.search)
+                        .hint_text("Поиск по имени")
+                        .desired_width(f32::INFINITY),
+                );
+                let found = view.found();
+                let text = format!("Моделей {} из {}", found.len(), pack.models.len());
+                ui.label(egui::RichText::new(text).color(MUTED).small());
+                let row = ui.spacing().interact_size.y;
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show_rows(ui, row, found.len(), |ui, rows| {
+                        for k in &found[rows] {
+                            let full = &pack.models[*k].name;
+                            let name = full.rsplit('/').next().unwrap_or(full);
+                            let r = ui.selectable_label(view.shown == Some(*k), name);
+                            if r.on_hover_text(full).clicked() {
+                                out.push(Action::Packed(*k));
+                            }
+                        }
+                    });
+            });
+        if !open {
+            self.pack = None;
         }
     }
 

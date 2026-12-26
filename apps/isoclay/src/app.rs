@@ -16,6 +16,7 @@ use winit::window::{Window, WindowId};
 
 use reyvec_shape_doc::bridge::{Lock, TakeError};
 
+use crate::import::{self, Job, PackView};
 use crate::mesh::MeshView;
 use crate::model::Model;
 use crate::stand;
@@ -50,6 +51,8 @@ struct IsoClay {
     model: Option<Model>,
     /// Треугольная модель (только просмотр); тогда `model` нет.
     mesh: Option<MeshView>,
+    /// Модель другого формата переводится в `.glb`; номер — если она из пака.
+    job: Option<(Job<MeshView>, Option<usize>)>,
     /// Замок открытой модели (С.3а): «Формы» видят, что её правят здесь, и смотрят
     /// черновик. Нет — замок не записался (папка только для чтения), правка идёт и так.
     lock: Option<Lock>,
@@ -87,6 +90,7 @@ pub fn run(config: Config) -> Result<(), AppError> {
         ui,
         model: None,
         mesh: None,
+        job: None,
         lock: None,
         orbit,
         start: Instant::now(),
@@ -102,16 +106,6 @@ pub fn run(config: Config) -> Result<(), AppError> {
         app.open(path);
         if let Some(m) = &app.model {
             app.orbit = Orbit::fit(m.at.center, m.at.radius);
-        }
-        if let Some(m) = &mut app.mesh {
-            app.orbit = Orbit::fit(m.at.center, m.at.radius);
-            m.wire = app.config.wire;
-            if let Some(name) = &app.config.play {
-                match m.clips.iter().position(|c| c.0 == *name) {
-                    Some(k) => m.play(Some(k)),
-                    None => tracing::warn!("В модели нет анимации «{name}»"),
-                }
-            }
         }
     }
     event_loop
@@ -133,7 +127,7 @@ impl IsoClay {
                 reyvec_app::engine_title()
             ),
             None => match &self.mesh {
-                Some(m) => format!("{} — IsoClay — {}", m.name(), reyvec_app::engine_title()),
+                Some(m) => format!("{} — IsoClay — {}", m.title(), reyvec_app::engine_title()),
                 None => format!("IsoClay — {}", reyvec_app::engine_title()),
             },
         }
@@ -196,18 +190,30 @@ impl IsoClay {
         Ok(())
     }
 
-    /// Открыть треугольную модель для просмотра. Не открылась — остаётся прежняя.
-    fn open_mesh(&mut self, path: &std::path::Path) {
-        match MeshView::open(path) {
-            Ok(m) => {
+    /// Поставить треугольную модель на подставку. Не открылась — остаётся прежняя.
+    fn show_mesh(&mut self, mesh: Result<MeshView, String>) {
+        match mesh {
+            Ok(mut m) => {
                 tracing::info!(
                     "Треугольная модель {}: треугольников {}, материалов {}, анимаций {}",
-                    path.display(),
+                    m.title(),
                     m.triangle_count(),
                     m.materials.len(),
                     m.clips.len()
                 );
-                self.orbit = self.orbit.refit(m.at.center, m.at.radius);
+                self.orbit = match self.frames {
+                    // Модель из командной строки: вид выбираем сами.
+                    0 => Orbit::fit(m.at.center, m.at.radius),
+                    _ => self.orbit.refit(m.at.center, m.at.radius),
+                };
+                // Просьбы командной строки — только первой модели.
+                m.wire = std::mem::take(&mut self.config.wire);
+                if let Some(name) = self.config.play.take() {
+                    match m.clips.iter().position(|c| c.0 == name) {
+                        Some(k) => m.play(Some(k)),
+                        None => tracing::warn!("В модели нет анимации «{name}»"),
+                    }
+                }
                 self.message = None;
                 self.model = None;
                 self.lock = None;
@@ -222,8 +228,20 @@ impl IsoClay {
     }
 
     fn open(&mut self, path: PathBuf) {
+        if import::is_pack(&path) {
+            self.ui.pack = Some(PackView::open(&path));
+            return;
+        }
+        // Прошлую модель, которая ещё переводится, больше не ждём.
+        self.job = None;
         if crate::mesh::is_mesh(&path) {
-            return self.open_mesh(&path);
+            return self.show_mesh(MeshView::open(&path));
+        }
+        if import::is_import(&path) {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            self.message = Some((false, format!("читаю {name}…")));
+            self.job = Some((import::file_job(path), None));
+            return;
         }
         // Та же модель ещё раз: свой замок отпускается, чтобы взяться заново.
         if self.lock.as_ref().is_some_and(|l| l.model() == path) {
@@ -267,9 +285,45 @@ impl IsoClay {
         }
     }
 
+    fn open_packed(&mut self, index: usize) {
+        if let Some(job) = self.ui.pack.as_ref().and_then(|p| p.model_job(index)) {
+            self.message = Some((false, "читаю модель из пака…".into()));
+            self.job = Some((job, Some(index)));
+        }
+    }
+
+    /// Дела в других потоках: пак распаковался, модель перевелась.
+    fn poll_jobs(&mut self) {
+        match self.ui.pack.as_mut().map(PackView::poll) {
+            // Подставка пуста — сразу показываем первую модель пака.
+            Some(Ok(true)) if self.model.is_none() && self.mesh.is_none() => self.open_packed(0),
+            Some(Err(e)) => {
+                tracing::warn!("{e}");
+                self.message = Some((true, e));
+                self.ui.pack = None;
+            }
+            _ => {}
+        }
+        let Some(mesh) = self.job.as_ref().and_then(|j| j.0.poll()) else {
+            return;
+        };
+        let index = self.job.take().and_then(|j| j.1);
+        if self.model.as_ref().is_some_and(|m| m.doc.dirty) {
+            // Пока модель читалась, у открытой появились правки: не теряем их.
+            let text = "есть несохранённые правки: сохраните их и откройте модель ещё раз";
+            self.message = Some((true, text.into()));
+            return;
+        }
+        if let (Ok(_), Some(p)) = (&mesh, &mut self.ui.pack) {
+            p.shown = index;
+        }
+        self.show_mesh(mesh);
+    }
+
     /// Открыть другую модель; у этой несохранённые правки — сначала вопрос.
     fn switch_to(&mut self, path: PathBuf) {
-        if self.model.as_ref().is_some_and(|m| m.doc.dirty) {
+        // Пак только показывает список: открытую модель он не закрывает.
+        if !import::is_pack(&path) && self.model.as_ref().is_some_and(|m| m.doc.dirty) {
             self.ui.ask = Some(After::Open(path));
         } else {
             self.open(path);
@@ -278,13 +332,15 @@ impl IsoClay {
 
     /// Новая модель с одним шаром: файл в папке `isoclay` первой папки моделей.
     fn new_model(&mut self) {
-        let base = self.config.roots.first().cloned().unwrap_or_else(|| {
-            std::env::current_dir()
-                .unwrap_or_default()
-                .join("scenes")
-                .join("3d")
-                .join("models")
-        });
+        let base = import::project(&self.config.roots)
+            .cloned()
+            .unwrap_or_else(|| {
+                std::env::current_dir()
+                    .unwrap_or_default()
+                    .join("scenes")
+                    .join("3d")
+                    .join("models")
+            });
         match crate::model::create_new(&base.join("isoclay")) {
             Ok(path) => {
                 self.open(path);
@@ -361,7 +417,7 @@ impl IsoClay {
         };
         match m.reload_if_saved() {
             Some(Ok(())) => {
-                self.message = Some((false, format!("файл обновился: {}", m.name())));
+                self.message = Some((false, format!("файл обновился: {}", m.title())));
             }
             Some(Err(e)) => self.message = Some((true, e)),
             None => {}
@@ -386,6 +442,7 @@ impl IsoClay {
         if let Some(m) = &mut self.mesh {
             m.tick(dt);
         }
+        self.poll_jobs();
         self.send_stand();
         self.send_mesh();
         if let Some(lock) = &mut self.lock
@@ -446,6 +503,24 @@ impl IsoClay {
                 }
                 Action::Then(After::Quit) => return self.close(event_loop),
                 Action::Then(After::Open(p)) => self.open(p),
+                Action::Packed(k) if self.model.as_ref().is_some_and(|m| m.doc.dirty) => {
+                    self.ui.ask = Some(After::Packed(k));
+                }
+                Action::Packed(k) | Action::Then(After::Packed(k)) => self.open_packed(k),
+                Action::SaveMesh => {
+                    if let Some(m) = &mut self.mesh {
+                        self.message = Some(match import::save(m, &self.config.roots) {
+                            Ok(p) => {
+                                tracing::info!("Записано: {}", p.display());
+                                (false, format!("сохранено: {}", p.display()))
+                            }
+                            Err(e) => {
+                                tracing::error!("{e}");
+                                (true, e)
+                            }
+                        });
+                    }
+                }
                 Action::New if self.model.as_ref().is_some_and(|m| m.doc.dirty) => {
                     self.ui.ask = Some(After::New);
                 }
@@ -563,7 +638,11 @@ impl ApplicationHandler for IsoClay {
                 }
             }
             WindowEvent::DroppedFile(path) => {
-                if crate::model::is_model(&path) || crate::mesh::is_mesh(&path) {
+                if crate::model::is_model(&path)
+                    || crate::mesh::is_mesh(&path)
+                    || import::is_import(&path)
+                    || import::is_pack(&path)
+                {
                     self.switch_to(path);
                 } else {
                     self.message = Some((true, format!("не модель: {}", path.display())));

@@ -1,13 +1,14 @@
 //! IsoClay — редактор SDF-моделей для ReyVec (этап С.1, `docs/roadmap/isoclay.md`,
 //! решение `docs/decisions/0027-isoclay.md`). Модель — стопка правок на подставке:
 //! слои слева, правка выбранного справа, камера мышью. Треугольные модели (`.glb`,
-//! `.gltf`) открываются для просмотра (С.9а).
+//! `.gltf`, `.fbx`, `.obj`, паки Unity) открываются для просмотра (С.9).
 
 mod app;
 mod colors;
 mod fields;
 mod grab;
 mod handles;
+mod import;
 mod mesh;
 mod mesh_ui;
 mod model;
@@ -22,7 +23,9 @@ use std::process::ExitCode;
 const HELP: &str = "\
 IsoClay — редактор моделей ReyVec
 
-isoclay [файл.rshape | файл.glb | файл.gltf] [параметры]
+isoclay [файл] [параметры]
+
+Открывает .rshape, .glb, .gltf, .fbx, .obj и паки Unity .unitypackage.
 
   --gpu <номер или имя>   какую видеокарту взять
   --no-vsync              без вертикальной синхронизации
@@ -96,6 +99,13 @@ fn model_roots(model: Option<&std::path::Path>) -> Vec<PathBuf> {
         let here = dir.join("scenes").join("3d").join("models");
         if here.is_dir() {
             out.push(here);
+        }
+    }
+    // Сюда складывает модели из Unreal `tools\unreal.bat` (С.9д).
+    if let Ok(dir) = std::env::current_dir() {
+        let unreal = dir.join("dist").join("unreal");
+        if unreal.is_dir() {
+            out.push(unreal);
         }
     }
     if let Some(m) = model {
