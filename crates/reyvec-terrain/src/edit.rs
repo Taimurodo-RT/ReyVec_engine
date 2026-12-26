@@ -23,6 +23,9 @@ pub enum Brush {
     Dig,
     /// Насыпать шар: земля поднимается до верха шара с серединой `at`.
     Fill,
+    /// Выровнять (Ур.10, как Flatten у Unreal): точки тянутся к высоте `at[1]`
+    /// (`strength` от 0 до 1 — на какую долю за мазок, к краю круга слабее).
+    Flatten,
 }
 
 /// Одна правка земли.
@@ -114,6 +117,10 @@ impl HeightMap {
                             }
                             Brush::Dig => old.min(at[1] - ball),
                             Brush::Fill => old.max(at[1] + ball),
+                            Brush::Flatten => {
+                                let k = (strength.clamp(0.0, 1.0) * w).clamp(0.0, 1.0);
+                                old + (at[1] - old) * k
+                            }
                         }
                     }
                     TerrainEdit::Cut(_) => old,
@@ -168,6 +175,17 @@ mod tests {
             radius,
             strength,
         }
+    }
+
+    #[test]
+    fn flatten_pulls_ground_to_the_height() {
+        let mut m = map("Flat(height: 2.0)", 2);
+        m.apply(&brush(Brush::Raise, [0.0, 0.0, 0.0], 6.0, 3.0));
+        m.apply(&brush(Brush::Flatten, [0.0, 2.5, 0.0], 3.0, 1.0));
+        assert!((m.height(0.0, 0.0) - 2.5).abs() < 1e-4, "в середине — ровно 2,5");
+        let edge = m.height(2.5, 0.0);
+        assert!(edge > 2.5, "к краю круга слабее: {edge}");
+        assert_eq!(m.height(10.0, 10.0), 2.0, "за кругом не тронуто");
     }
 
     #[test]

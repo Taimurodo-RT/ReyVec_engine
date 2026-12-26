@@ -25,6 +25,9 @@
 //     layers: [(material: "имя", above: от высоты, below: до высоты,
 //               slope: (от, до) градусов наклона)] — первый подходящий,
 //     paint: [(at: (x, z), radius: м, material: "имя")] — пятна кистью,
+//     sculpt: [(brush: Raise | Lower | Smooth | Flatten, radius: м, strength: сила,
+//               height: высота для Flatten, points: [(x, z), …])] — лепка кистью
+//               в редакторе уровней (Ур.10), после эрозии,
 //     cuts: [Ball(at: (x, y, z), radius: м)
 //            | Tube(from: (x, y, z), to: (x, y, z), radius: м)
 //            | Box(at: (x, y, z), half: (половины размеров), round: скругление)]
