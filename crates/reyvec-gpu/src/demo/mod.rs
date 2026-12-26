@@ -1149,12 +1149,11 @@ pub(crate) struct Space3dPass {
     /// `space_shade`, формат окна, без MSAA.
     space_shade_present: vk::Pipeline,
     /// Те же три конвейера освещения (`space_shade`, `space_shade_small`,
-    /// `space_shade_present`) и четвёртым «края 3D» (`space_edges`), но со сплошными
-    /// материалами (0028, `raymarch_shade_solid.slang`, `raymarch_edges_solid.slang`).
+    /// `space_shade_present`), четвёртым «края 3D» (`space_edges`) и пятым «отражения
+    /// 3D» (`space_reflect`), но со сплошными материалами (0028, `raymarch_*_solid.slang`).
     /// Собираются, когда в кадре впервые есть такой материал: их шейдеры большие, сцены
-    /// без них их не ждут. Края — null, если видеокарта не умеет края вычислительным
-    /// шейдером.
-    space_shade_solid: Option<[vk::Pipeline; 4]>,
+    /// без них их не ждут. Края и отражения — null, если у видеокарты нет обычных.
+    space_shade_solid: Option<[vk::Pipeline; 5]>,
     /// Конвейеры со сплошными материалами не собрались: не пробовать каждый кадр (до
     /// перезагрузки шейдеров).
     space_shade_solid_failed: bool,
