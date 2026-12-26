@@ -1,0 +1,255 @@
+// Стресс-тест 3: игровой экран с необычными раскладками. «Котёл алхимика» — экран,
+// где почти ничего не стоит в обычную строку или столбец:
+//   • в центре котёл, вокруг него по кругу 8 ингредиентов (места считает скрипт);
+//   • кольцо готовности зелья из 36 точек вокруг котла;
+//   • соты рун справа — шестиугольная сетка со сдвигом рядов;
+//   • снизу веер карт заклинаний, повёрнутых дугой; наведённая карта поднимается;
+//   • слева вкладки с текстом сверху вниз;
+//   • сверху слева наклонные полосы здоровья и маны, сверху справа круглая мини-карта;
+//   • счётчик комбо с обводкой и пульсом, всплывающие числа урона.
+// Клавиши 1–8 кидают ингредиент, Пробел варит. Данные — ui/igra.luau.
+
+head {
+    theme("system:forge")
+    script("ui/igra.luau")
+}
+
+style Text.big { .weight(900) .text_outline(#1A0E05, 6) .text_shadow(#000000, 0, 4, 8) }
+style Column.slot {
+    .spacing(2) .size(104, 104) .radius(52)
+    .background(#1B1424E8) .border(#6B4FA0, 2)
+    .transition(0.15)
+    .hover { .border(#E8C46A, 3) .scale(1.12) .glow(#E8C46A80, 18) }
+    .pressed { .scale(0.95) }
+}
+style Column.card {
+    .size(170, 240) .padding(14) .spacing(8) .radius(14)
+    .background(gradient(#2B2140, #120E1A, 0))
+    .border(#8A6BC8, 2)
+    .shadow(#000000C0, 18, y: 8)
+    .transition(0.18)
+    .hover { .border(#E8C46A, 3) .glow(#E8C46A60, 22) .scale(1.15) }
+}
+style Stack.hex {
+    .size(66, 66)
+    .hover { .scale(1.1) }
+}
+style Text.tab {
+    .vertical(true) .text_size(18) .weight(700) .letter_spacing(4) .text_case(upper)
+    .color(#8F84A8) .padding(18, 10) .radius(10)
+    .hover { .color(#E8C46A) }
+    .selected { .color(#1A0E05) .background(#E8C46A) }
+}
+
+overlay Kotel {
+    // Сцена-подложка: тёмная лаборатория (в игре здесь был бы мир).
+    Rect().size(100%, 100%).background(gradient(#1A1226, #07060B, 0))
+    Rect().size(1000, 1000).radius(500).background(#3A245010).glow(#6B4FA030, 200).anchor(center)
+
+    // ── Веер карт заклинаний снизу ───────────────────────────────────────
+    Stack {
+        for c in screen.cards {
+            Column(align: center) {
+                Row {
+                    Text("\(c.cost)").text_size(20).weight(900).color(#0E1F18)
+                        .padding(2, 10).radius(12).background(#7FD3FF)
+                    Spacer()
+                    Text("{icon=\(c.icon)}").text_size(20).color(#E8C46A)
+                }
+                .width(142)
+                Rect().size(142, 90).radius(8).background(c.art)
+                Text("\(c.name)").text_size(17).weight(800).color(#F3E6CF).text_align(center).width(142)
+                Text("\(c.text)").text_size(13).color(#B8AECB).text_align(center).width(142).max_lines(3)
+            }
+            .class(card)
+            .align(bottom)
+            .offset(c.x, c.y)
+            .rotate(c.angle)
+            .press()
+            .id(card)
+            .drag(c.id)
+        }
+    }
+    .size(1100, 300)
+    .anchor(bottom)
+    .offset(0, -20)
+
+    // ── Котёл в центре и кольцо готовности ───────────────────────────────
+    Stack {
+        // Кольцо: точки по кругу, горят по мере готовности.
+        for d in screen.ring {
+            Rect().size(12, 12).radius(6).background(#2A2238)
+                .when(d.on) { .background(#7FF0B0) .glow(#7FF0B080, 10) }
+                .align(center).offset(d.x, d.y)
+        }
+        // Ингредиенты по кругу.
+        for s in screen.slots {
+            Column(align: center) {
+                Text("{icon=\(s.icon)}").text_size(36).color(s.color)
+                Text("\(s.n)").text_size(14).color(#8F84A8)
+            }
+            .class(slot)
+            .align(center)
+            .offset(s.x, s.y)
+            .press()
+            .id(slot)
+            .tip("Бросить в котёл")
+            .when(s.n == 0) { .opacity(0.35) }
+        }
+        // Сам котёл.
+        Stack {
+            Rect().size(260, 260).radius(130)
+                .background(gradient(#2D5A44, #0E1F18, 0))
+                .border(#7FF0B0, 3)
+                .glow(#7FF0B030, 40).when(screen.mixing) { .glow(#7FF0B0A0, 40) }
+                .anchor(center)
+            Column(spacing: 4, align: center) {
+                Text("\(screen.potion)").text_size(26).weight(800).color(#DFFFEF).text_align(center).width(220)
+                Text("\(screen.mix)").text_size(16).color(#9FD8BE).text_align(center).width(200).max_lines(2)
+                Text("{icon=flame} \(screen.heat) °").text_size(18).color(#F5A54A)
+            }
+            .anchor(center)
+        }
+        .size(260, 260)
+        .anchor(center)
+        .press()
+        .state_layer(off)   // слой наведения квадратный, а котёл круглый
+        .id(brew)
+        .animation(pulse, 2.4, repeat)
+    }
+    .size(760, 760)
+    .anchor(center)
+    .offset(0, -60)
+
+    // ── Наклонные полосы здоровья и маны (сверху слева) ──────────────────
+    Column(spacing: 10) {
+        Row(spacing: 14, align: center) {
+            Stack {
+                Rect().size(84, 84).radius(42).background(#2B1A10).border(#E8C46A, 3)
+                Text("\(screen.level)").text_size(34).class(big).color(#E8C46A).align(center)
+            }
+            Column(spacing: 2) {
+                Text("Мирра, алхимик").text_size(22).weight(800).color(#F3E6CF)
+                Text("Гильдия трёх котлов").text_size(15).color(#8F84A8)
+            }
+        }
+        Stack {
+            Rect().size(420, 26).radius(4).background(#1A0D0D).border(#5A2020, 2)
+            Bar(screen.hp).size(416, 22).fill(#E83A3A).background(#00000000).radius(3)
+                .align(left).offset(2, 0)
+            Text("\(screen.hp_text)").text_size(15).weight(800).text_outline(#000000, 3).align(center)
+        }
+        .rotate(-6)
+        .offset(10, 6)
+        Stack {
+            Rect().size(340, 20).radius(4).background(#0D101A).border(#20305A, 2)
+            Bar(screen.mana).size(336, 16).fill(#3A8AE8).background(#00000000).radius(3)
+                .align(left).offset(2, 0)
+        }
+        .rotate(-6)
+        .offset(4, 4)
+        // Бафы: значки с полоской оставшегося времени снизу.
+        Row(spacing: 8) {
+            for b in screen.buffs {
+                Stack {
+                    Rect().size(44, 44).radius(8).background(#1B1424).border(b.color, 2)
+                    Text("{icon=\(b.icon)}").text_size(24).color(b.color).align(center)
+                    Rect().size(b.left * 44, 4).background(b.color).align(bottom_left)
+                }
+                .size(44, 44)
+                .tip("Действует ещё немного")
+            }
+        }
+        .margin(18, 0, 0, 24)
+    }
+    .anchor(top_left, margin: 32)
+
+    // ── Круглая мини-карта (сверху справа) ───────────────────────────────
+    Stack {
+        Rect().size(240, 240).radius(120).background(#0E1418).border(#E8C46A, 3)
+        for p in screen.map_dots {
+            Rect().size(p.s, p.s).radius(p.s / 2).background(p.color).anchor(center).offset(p.x, p.y)
+        }
+        Text("{icon=navigation}").text_size(26).color(#FFFFFF).anchor(center).rotate(screen.facing)
+        Text("С").text_size(16).weight(900).color(#E8C46A).anchor(top).offset(0, 8)
+        Text("\(screen.place)").text_size(15).weight(700).padding(4, 12).radius(10)
+            .background(#000000C0).color(#F3E6CF).anchor(bottom).offset(0, 14)
+    }
+    .size(240, 240)
+    .anchor(top_right, margin: 40)
+
+    // ── Вертикальные вкладки слева ────────────────────────────────────────
+    Column(spacing: 6) {
+        Text("Котёл").class(tab).choose($screen.tab, "kotel").id(tab)
+        Text("Книга").class(tab).choose($screen.tab, "kniga").id(tab)
+        Text("Сумка").class(tab).choose($screen.tab, "sumka").id(tab)
+        Text("Карта").class(tab).choose($screen.tab, "karta").id(tab)
+    }
+    .padding(8)
+    .radius(14)
+    .background(#120E1AD0)
+    .border(#3A2E50, 1)
+    .anchor(left, margin: 24)
+    .offset(0, 80)
+
+    // ── Соты рун (справа): ряды со сдвигом на полклетки ──────────────────
+    Column(spacing: 8, align: center) {
+        Text("Руны усиления").text_size(16).weight(800).color(#7FD3FF).letter_spacing(2).text_case(upper)
+        Stack {
+            for h in screen.hexes {
+                Stack {
+                    Rect().size(66, 66).radius(18).rotate(45).background(#141A22E8).border(#3B4B60, 2)
+                        .when(h.on) { .background(#1E3A50) .border(#7FD3FF, 3) .glow(#7FD3FF60, 12) }
+                    Text("{icon=\(h.icon)}").text_size(26).color(#5D7088).align(center)
+                        .when(h.on) { .color(#BFEFFF) }
+                }
+                .class(hex)
+                .anchor(top_left)
+                .offset(h.x, h.y)
+                .press()
+                .id(rune)
+            }
+        }
+        .size(330, 360)
+        Text("\(screen.rune_text)").text_size(15).color(#9FB4C8).width(300).text_align(center)
+    }
+    .anchor(right, margin: 40)
+    .offset(0, 40)
+
+    // ── Комбо (справа сверху от котла) ───────────────────────────────────
+    Column(spacing: 0, align: center) {
+        Text("×\(screen.combo)").text_size(96).class(big).color(#E8C46A).text_glow(#F5A54A, 24)
+            .animation(pulse, 0.8, repeat)
+        Text("КОМБО").text_size(22).weight(900).letter_spacing(8).color(#F3E6CF)
+    }
+    .rotate(8)
+    .anchor(center)
+    .offset(470, -330)
+    .visible(screen.combo > 1)
+
+    // ── Всплывающие числа (над котлом) ───────────────────────────────────
+    for f in screen.floats {
+        Text("\(f.text)").text_size(f.size).class(big).color(f.color)
+            .anchor(center).offset(f.x, f.y)
+            .enter(bottom, 0.4)
+    }
+
+    // ── Подсказка клавиш (снизу слева) ───────────────────────────────────
+    Row(spacing: 10, align: center) {
+        Text("1–8").text_size(14).weight(800).padding(2, 8).radius(6).border(#8F84A8, 1).color(#F3E6CF)
+        Text("бросить").text_size(14).color(#8F84A8)
+        Text("Пробел").text_size(14).weight(800).padding(2, 8).radius(6).border(#8F84A8, 1).color(#F3E6CF)
+        Text("варить").text_size(14).color(#8F84A8)
+    }
+    .anchor(bottom_left, margin: 28)
+
+    // ── Реплика наставника пузырём с хвостиком ───────────────────────────
+    Column(spacing: 0, align: start) {
+        Text("\(screen.say)").text_size(18).color(#2A1A0A).width(300).line_height(1.35)
+            .padding(16, 20).radius(18).background(#F3E6CF)
+        Rect().size(22, 22).background(#F3E6CF).rotate(45).offset(36, -12)
+    }
+    .anchor(top_left, margin: 32)
+    .offset(90, 300)
+    .visible(screen.say != "")
+}
