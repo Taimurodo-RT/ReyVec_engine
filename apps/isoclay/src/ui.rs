@@ -66,6 +66,7 @@ pub struct Ui {
     pub selected: Option<u32>,
     /// Окно «Открыть»: список моделей.
     pub open_list: Option<Vec<(PathBuf, String)>>,
+    open_search: String,
     /// Открытый пак Unity: окно со списком его моделей.
     pub pack: Option<PackView>,
     /// Где искать модели для «Открыть».
@@ -1191,8 +1192,10 @@ impl Ui {
     pub(crate) fn open_window(&mut self, ctx: &egui::Context, out: &mut Vec<Action>) {
         self.pack_window(ctx, out);
         let Some(list) = &self.open_list else {
+            self.open_search.clear();
             return;
         };
+        let search = &mut self.open_search;
         let mut open = true;
         let mut pick = None;
         egui::Window::new("Открыть модель")
@@ -1203,13 +1206,26 @@ impl Ui {
                 if list.is_empty() {
                     ui.label("Моделей не нашлось. Перетащите файл модели в окно.");
                 }
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    for (path, name) in list {
-                        if ui.selectable_label(false, name).clicked() {
-                            pick = Some(path.clone());
+                ui.add(
+                    widgets::line(search)
+                        .hint_text("Поиск по имени")
+                        .desired_width(f32::INFINITY),
+                );
+                let words = crate::import::words(search);
+                let found: Vec<_> = list
+                    .iter()
+                    .filter(|(_, name)| crate::import::fits(name, &words))
+                    .collect();
+                let row = ui.spacing().interact_size.y;
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show_rows(ui, row, found.len(), |ui, rows| {
+                        for (path, name) in &found[rows] {
+                            if ui.selectable_label(false, name).clicked() {
+                                pick = Some(path.clone());
+                            }
                         }
-                    }
-                });
+                    });
             });
         if let Some(p) = pick {
             out.push(Action::Open(p));

@@ -332,13 +332,15 @@ impl IsoClay {
 
     /// Новая модель с одним шаром: файл в папке `isoclay` первой папки моделей.
     fn new_model(&mut self) {
-        let base = self.config.roots.first().cloned().unwrap_or_else(|| {
-            std::env::current_dir()
-                .unwrap_or_default()
-                .join("scenes")
-                .join("3d")
-                .join("models")
-        });
+        let base = import::project(&self.config.roots)
+            .cloned()
+            .unwrap_or_else(|| {
+                std::env::current_dir()
+                    .unwrap_or_default()
+                    .join("scenes")
+                    .join("3d")
+                    .join("models")
+            });
         match crate::model::create_new(&base.join("isoclay")) {
             Ok(path) => {
                 self.open(path);
