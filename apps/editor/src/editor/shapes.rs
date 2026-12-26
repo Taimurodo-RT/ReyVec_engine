@@ -97,6 +97,14 @@ impl ShapeAngle {
     }
 }
 
+/// Угол обзора камеры «Плоско» (Ур.5), радианы: 4°.
+pub(crate) const ORTHO_FOV: f32 = 4.0 * std::f32::consts::PI / 180.0;
+
+/// Камера «Плоско» ли это.
+pub(crate) fn is_ortho(c: &Camera3D) -> bool {
+    matches!(c.projection, reyvec_sdf::camera3d::Projection::Perspective { fov_y } if fov_y <= ORTHO_FOV + 1e-4)
+}
+
 /// Куда плавно едет камера.
 #[derive(Clone, Copy, Debug)]
 struct Goal {
@@ -162,6 +170,10 @@ pub(crate) struct ShapeView {
     pub shift: Vec3,
     /// Камера плавно едет к готовому виду или к детали.
     goal: Option<Goal>,
+    /// Закладки камеры (Ур.5): Ctrl+1…9 запоминает вид, 1…9 — плавно вернуться.
+    bookmarks: [Option<Goal>; 9],
+    /// Плоский вид без перспективы (Ур.5): чертёж сверху, спереди, сбоку.
+    pub ortho: bool,
     /// Свободный полёт: мышь крутит голову камеры на месте, клавиши её двигают.
     pub free: bool,
     /// Модель вращается сама.
@@ -225,6 +237,8 @@ impl ShapeView {
             near: 1.0,
             shift: Vec3::ZERO,
             goal: None,
+            bookmarks: [None; 9],
+            ortho: false,
             // Сцену смотрят изнутри: камера поворачивается на месте и летает, как в
             // других редакторах (модель — вокруг её середины).
             free: scene,
@@ -523,11 +537,32 @@ impl ShapeView {
 
     /// Камера без хода времени.
     pub(crate) fn camera_now(&self) -> Camera3D {
+        if self.ortho {
+            // «Плоско»: длиннофокусная камера издалека. Видно столько метров, сколько
+            // обычная видит на расстоянии до середины, а перспективы почти нет (в 15 раз
+            // меньше). Настоящую плоскую проекцию окно сцены 3D пока не рисует.
+            let tall = 2.0 * self.distance * (reyvec_sdf::camera3d::DEFAULT_FOV_Y * 0.5).tan();
+            let back = tall * 0.5 / (ORTHO_FOV * 0.5).tan();
+            let eye = self.target + self.offset() * back;
+            let mut camera = Camera3D::looking_at(eye, self.target);
+            camera.projection = reyvec_sdf::camera3d::Projection::Perspective { fov_y: ORTHO_FOV };
+            camera.near = (back - self.radius * 2.0 - 20.0).max(0.05);
+            camera.far = back + self.radius * 4.0 + 100.0;
+            return camera;
+        }
         let eye = self.eye();
         let mut camera = Camera3D::looking_at(eye, self.target);
         camera.near = (self.distance.min(self.near * 2.0) * 0.01).max(0.002);
         camera.far = (self.distance * 20.0).max(self.radius * 40.0).max(50.0);
         camera
+    }
+
+    /// Плоский вид (Ур.5): камера ходит вокруг середины, перспективы нет.
+    pub(crate) fn set_ortho(&mut self, on: bool) {
+        if on {
+            self.set_free(false);
+        }
+        self.ortho = on;
     }
 
     /// Направление от середины к камере.
@@ -572,6 +607,28 @@ impl ShapeView {
         let c = self.camera_now();
         let k = self.distance * PAN_PER_POINT;
         self.target += (-c.right() * dx + c.up() * dy) * k;
+    }
+
+    /// Запомнить вид камеры в закладку `k` (0…8).
+    pub(crate) fn mark(&mut self, k: usize) {
+        if let Some(b) = self.bookmarks.get_mut(k) {
+            *b = Some(Goal {
+                yaw: self.yaw,
+                pitch: self.pitch,
+                distance: self.distance,
+                target: self.target,
+            });
+        }
+    }
+
+    /// Плавно вернуться к виду из закладки `k`. `false` — закладка пуста.
+    pub(crate) fn recall(&mut self, k: usize) -> bool {
+        let Some(Some(g)) = self.bookmarks.get(k).copied() else {
+            return false;
+        };
+        self.spin = false;
+        self.goal = Some(g);
+        true
     }
 
     /// Полёт клавишами: `dir` — вправо, вверх, вперёд (от −1 до 1) за `seconds` секунд.
@@ -661,6 +718,10 @@ impl ShapeView {
         }
         self.free = free;
         self.spin = false;
+        // Полёт — с перспективой: плоский вид только вокруг середины.
+        if free {
+            self.ortho = false;
+        }
         if !free {
             self.pitch = self.pitch.clamp(PITCH_RANGE.0, PITCH_RANGE.1);
         }
@@ -1250,6 +1311,29 @@ mod tests {
 
     fn scenes() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/3d")
+    }
+
+    /// Ур.5: закладка камеры запоминает вид и плавно возвращает к нему.
+    #[test]
+    fn camera_bookmark_returns_to_the_view() {
+        let mut view = ShapeView::open(scenes().join("forge.rspace")).expect("сцена");
+        view.load().expect("сцена читается");
+        view.step(10.0);
+        let saved = view.camera_now().eye;
+        view.mark(0);
+        view.fly([1.0, 0.0, 0.0], 2.0);
+        assert!((view.camera_now().eye - saved).length() > 1.0);
+        assert!(!view.recall(4), "пустая закладка");
+        assert!(view.recall(0));
+        for _ in 0..200 {
+            view.step(0.05);
+        }
+        assert!((view.camera_now().eye - saved).length() < 1e-2);
+        // Плоский вид: камера без перспективы, полёт его выключает.
+        view.set_ortho(true);
+        assert!(is_ortho(&view.camera_now()));
+        view.set_free(true);
+        assert!(!view.ortho);
     }
 
     #[test]

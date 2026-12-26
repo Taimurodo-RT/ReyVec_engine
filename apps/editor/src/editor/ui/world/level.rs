@@ -67,6 +67,33 @@ impl EditorUi {
                     }
                 }
             }
+            // Ctrl+1…9 — запомнить вид камеры, 1…9 — вернуться к нему (Ур.5).
+            for (k, key) in [
+                Key::Num1,
+                Key::Num2,
+                Key::Num3,
+                Key::Num4,
+                Key::Num5,
+                Key::Num6,
+                Key::Num7,
+                Key::Num8,
+                Key::Num9,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let (save, go) = ctx.input_mut(|i| {
+                    (
+                        i.consume_key(Modifiers::COMMAND, key),
+                        i.consume_key(Modifiers::NONE, key),
+                    )
+                });
+                if save {
+                    self.actions.push(Action::ShapeCamera(ShapeCam::Mark(k)));
+                } else if go {
+                    self.actions.push(Action::ShapeCamera(ShapeCam::Recall(k)));
+                }
+            }
             // End — поставить выбранные предметы уровня на то, что под ними (Ур.4).
             if shape.scene && ctx.input(|i| i.modifiers.is_none() && i.key_pressed(Key::End)) {
                 self.drop_to_floor(shape);

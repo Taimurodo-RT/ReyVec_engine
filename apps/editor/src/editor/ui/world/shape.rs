@@ -124,6 +124,9 @@ impl EditorUi {
         if cmd == PartCmd::Paste {
             return self.shape_paste(text, &root, &path);
         }
+        if let PartCmd::Align(how) = cmd {
+            return self.align_many(text, how);
+        }
         let Some(part) = root.at(&path) else { return };
         if cmd == PartCmd::Copy {
             if part.removable {
@@ -150,7 +153,7 @@ impl EditorUi {
             root.at(&p).filter(|s| s.removable).map(|s| (s, p))
         };
         let (result, select) = match cmd {
-            PartCmd::Focus | PartCmd::Copy | PartCmd::Paste => return,
+            PartCmd::Focus | PartCmd::Copy | PartCmd::Paste | PartCmd::Align(_) => return,
             PartCmd::Cut => {
                 if part.removable {
                     self.world.shape_clipboard = Some(text[part.outer.clone()].to_owned());
@@ -585,7 +588,7 @@ impl EditorUi {
             text: shape.text,
             root: &root,
             selected: &self.world.shape_selected,
-            more: &[],
+            more: &self.world.shape_more,
             closed: &self.world.shape_closed,
             hidden: shape.hidden,
             locked: &self.world.shape_locked,
@@ -1442,6 +1445,18 @@ impl EditorUi {
                     quality_menu(ui, shape, actions);
                     ui.separator();
                     ui.spacing_mut().item_spacing.x = GAP_XS;
+                    // Плоский вид (Ур.5): чертёж без перспективы, как виды Top/Front в Unreal.
+                    let ortho = crate::editor::shapes::is_ortho(&shape.camera);
+                    if ui
+                        .selectable_label(ortho, RichText::new("Плоско").size(FONT_CHIP))
+                        .on_hover_text(
+                            "Вид без перспективы, как чертёж: вместе с кнопками видов слева \
+                             (сверху, спереди, сбоку) удобно ровнять предметы",
+                        )
+                        .clicked()
+                    {
+                        actions.push(cam(ShapeCam::Ortho(!ortho)));
+                    }
                     for (free, name, hint) in [
                         (
                             true,
@@ -1569,7 +1584,16 @@ impl EditorUi {
             let steps = ui.input(wheel_steps);
             // Колесо с Alt у кисти глины — её размер.
             let brush_size = sculpting && ui.input(|i| i.modifiers.alt);
-            if steps != 0.0 && !brush_size {
+            // Колесо с зажатой правой кнопкой в полёте — скорость полёта (Ур.5, как в Unreal).
+            let speed = shape.free && ui.input(|i| i.pointer.secondary_down());
+            if steps != 0.0 && speed {
+                let v = (self.world.fly_speed * 1.25_f32.powf(steps)).clamp(0.1, 16.0);
+                self.world.fly_speed = v;
+                self.world.space.note = Some((
+                    format!("Скорость полёта ×{v:.2}"),
+                    std::time::Instant::now(),
+                ));
+            } else if steps != 0.0 && !brush_size {
                 self.actions.push(cam(ShapeCam::Zoom(steps)));
             }
             // W A S D, Q E ведут камеру в полёте и, как в других редакторах, пока зажата
@@ -1593,6 +1617,7 @@ impl EditorUi {
                     )
                 });
                 if dir != [0.0; 3] {
+                    let dt = dt * self.world.fly_speed;
                     self.actions.push(cam(ShapeCam::Fly(dir, dt)));
                 }
             }
@@ -1615,6 +1640,8 @@ impl EditorUi {
                 ("Левая с пустого места", "рамка: выбрать всех внутри"),
                 ("W / E / R", "ручки: двигать / повернуть / размер"),
                 ("End", "поставить на пол"),
+                ("Ctrl+1…9, 1…9", "запомнить вид камеры, вернуться к нему"),
+                ("Правая + колесо", "скорость полёта"),
                 ("H", "скрыть в редакторе"),
                 ("Значки", "лампы, модели, герой: тянуть, с Shift — вверх"),
                 ("Из «Ассетов»", "перетащить модель в окно"),
@@ -1891,6 +1918,47 @@ impl EditorUi {
             self.actions.push(Action::ShapeText { text, commit: true });
         } else {
             tracing::info!("Под выбранным нет поверхности: ставить некуда");
+        }
+    }
+
+    /// Выровнять или расставить выбранные предметы уровня одной правкой (Ур.6).
+    fn align_many(&mut self, text: &str, how: Align3) {
+        let all: Vec<Vec<usize>> = std::iter::once(self.world.shape_selected.clone())
+            .chain(self.world.shape_more.iter().cloned())
+            .filter(|p| p.len() == 1 && !self.part_locked(p))
+            .collect();
+        let Ok(root) = shape_edit::parse(text) else {
+            return;
+        };
+        let items: Vec<_> = all
+            .iter()
+            .filter_map(|p| {
+                let (lo, hi) = crate::editor::shapes::part_bounds(text, p)?;
+                let part = root.at(p)?;
+                Some((
+                    p.clone(),
+                    lo,
+                    hi,
+                    shape_edit::read_vec3(text, part.moved, "at", [0.0; 3]),
+                ))
+            })
+            .collect();
+        let mut out = text.to_owned();
+        for (p, at) in arrange3(&items, how) {
+            let Ok(r) = shape_edit::parse(&out) else {
+                return;
+            };
+            let Some(part) = r.at(&p) else { continue };
+            match shape_edit::set_moved(&out, part, "at", &shape_edit::triple(at)) {
+                Ok(t) => out = t,
+                Err(e) => return tracing::warn!("Не выровнять: {e}"),
+            }
+        }
+        if out != text {
+            self.actions.push(Action::ShapeText {
+                text: out,
+                commit: true,
+            });
         }
     }
 
@@ -3058,6 +3126,50 @@ impl ShapeTree<'_> {
             .clicked()
         {
             pick = Some(PartCmd::Split);
+        }
+        // Несколько предметов уровня (Ур.6): выровнять и расставить.
+        if object && !self.more.is_empty() {
+            m.sub(
+                "align-center-vertical",
+                "Выровнять выбранные",
+                |m| {
+                    for (a, axis, lo, hi) in [
+                        (0, "X", "левый край", "правый край"),
+                        (1, "Y", "низ", "верх"),
+                        (2, "Z", "дальний край", "ближний край"),
+                    ] {
+                        if m.item("align-start-vertical", format!("{axis}: {lo}"))
+                            .clicked()
+                        {
+                            pick = Some(PartCmd::Align(Align3::Min(a)));
+                        }
+                        if m.item("align-center-vertical", format!("{axis}: середина"))
+                            .clicked()
+                        {
+                            pick = Some(PartCmd::Align(Align3::Mid(a)));
+                        }
+                        if m.item("align-end-vertical", format!("{axis}: {hi}"))
+                            .clicked()
+                        {
+                            pick = Some(PartCmd::Align(Align3::Max(a)));
+                        }
+                        if a != 1 {
+                            m.separator();
+                        }
+                    }
+                    m.separator();
+                    if m.item("align-horizontal-space-between", "Ровные промежутки по X")
+                        .clicked()
+                    {
+                        pick = Some(PartCmd::Align(Align3::Spread(0)));
+                    }
+                    if m.item("align-vertical-space-between", "Ровные промежутки по Z")
+                        .clicked()
+                    {
+                        pick = Some(PartCmd::Align(Align3::Spread(2)));
+                    }
+                },
+            );
         }
         m.separator();
         let hidden = self.hidden.iter().any(|h| h.as_slice() == path);

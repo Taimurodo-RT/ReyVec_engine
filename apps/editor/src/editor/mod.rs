@@ -2777,6 +2777,13 @@ fn shape_camera(shape: &mut shapes::ShapeView, c: ui::ShapeCam) {
         }
         ShapeCam::Free(on) => shape.set_free(on),
         ShapeCam::Spin(on) => shape.spin = on,
+        ShapeCam::Mark(k) => shape.mark(k),
+        ShapeCam::Ortho(on) => shape.set_ortho(on),
+        ShapeCam::Recall(k) => {
+            if !shape.recall(k) {
+                tracing::info!("Закладка {} пуста: запомните вид Ctrl+{}", k + 1, k + 1);
+            }
+        }
     }
 }
 

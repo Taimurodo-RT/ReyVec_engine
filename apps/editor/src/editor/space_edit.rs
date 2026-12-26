@@ -10,8 +10,8 @@ use std::path::Path;
 use reyvec_space::space_file::{Arena3Entry, Color3, LampEntry, MaterialEntry, MeshEntry};
 
 use super::ron_edit::{
-    EditError, fields, insert_item, items, num, remove_item, remove_span, set_field_at,
-    set_item_field, skip_ws, value_end,
+    EditError, fields, insert_item, insert_item_at, items, num, remove_item, remove_span,
+    set_field_at, set_item_field, skip_ws, value_end,
 };
 use super::shape_edit::{self, quoted, triple};
 
@@ -35,34 +35,138 @@ fn list<'a>(text: &'a str, field: &str) -> Vec<&'a str> {
         .collect()
 }
 
+/// Запись сцены, как её читает движок: поле-«может быть» пишут и без `Some(…)`
+/// (`solid: (matter: "pine")`).
+fn read<T: serde::de::DeserializeOwned>(t: &str) -> Option<T> {
+    ron::Options::default()
+        .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
+        .from_str(t)
+        .ok()
+}
+
 /// Материалы сцены по порядку (`None` — запись не читается).
 pub(crate) fn materials(text: &str) -> Vec<Option<MaterialEntry>> {
-    list(text, "materials")
-        .into_iter()
-        .map(|t| ron::from_str(t).ok())
-        .collect()
+    list(text, "materials").into_iter().map(read).collect()
 }
 
 /// Лампы сцены по порядку (`None` — запись не читается).
 pub(crate) fn lamps(text: &str) -> Vec<Option<LampEntry>> {
-    list(text, "lamps")
+    list(text, "lamps").into_iter().map(read).collect()
+}
+
+/// Сплошной материал (Matsynth, решение 0028) у материала `i`: `matter` — имя из
+/// `reyvec_sdf::solid_material::matter_names`, пусто — убрать (останется простой цвет).
+/// Остальные поля записи (кусок, огонь, вода) остаются, меняется только имя.
+pub(crate) fn set_solid_matter(text: &str, i: usize, matter: &str) -> Result<String, EditError> {
+    if matter.is_empty() {
+        return set_material(text, i, "solid", "None");
+    }
+    match solid_open(text, i) {
+        Some(open) => set_field_at(text, open, "matter", &quoted(matter)),
+        None => set_material(text, i, "solid", &format!("(matter: {})", quoted(matter))),
+    }
+}
+
+/// Поле `field` записи `solid` материала `i` (у материала уже есть сплошной материал).
+pub(crate) fn set_solid(
+    text: &str,
+    i: usize,
+    field: &str,
+    value: &str,
+) -> Result<String, EditError> {
+    let open = solid_open(text, i).ok_or_else(|| EditError("у материала нет сплошного".into()))?;
+    set_field_at(text, open, field, value)
+}
+
+/// Скобка записи `solid` материала `i` (`solid: (…)` или `solid: Some((…))`).
+fn solid_open(text: &str, i: usize) -> Option<usize> {
+    let s = text.as_bytes();
+    let root = skip_ws(s, 0);
+    let f = fields(s, root)?
         .into_iter()
-        .map(|t| ron::from_str(t).ok())
-        .collect()
+        .find(|f| f.name == "materials")?;
+    let it = *items(s, f.value.start)?.get(i)?;
+    let solid = fields(s, it)?.into_iter().find(|f| f.name == "solid")?;
+    let mut at = solid.value.start;
+    if text[at..].starts_with("Some") {
+        at = skip_ws(s, at + 4);
+        at = skip_ws(s, at + 1);
+    }
+    (s.get(at) == Some(&b'(')).then_some(at)
+}
+
+/// Путь к файлу `to` от папки `dir` через `/` (с `..`, если файл выше): так сцена
+/// называет модели и скрипты.
+pub(crate) fn relative(dir: &Path, to: &Path) -> Option<String> {
+    let dir = dir.canonicalize().ok()?;
+    let to = to.canonicalize().ok()?;
+    let a: Vec<_> = dir.components().collect();
+    let b: Vec<_> = to.components().collect();
+    let same = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    if same == 0 {
+        return None;
+    }
+    let mut parts: Vec<String> = vec!["..".into(); a.len() - same];
+    parts.extend(
+        b[same..]
+            .iter()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned()),
+    );
+    Some(parts.join("/"))
+}
+
+/// Скобка записи предмета `i` в списке `objects`.
+fn object_open(text: &str, i: usize) -> Option<usize> {
+    let s = text.as_bytes();
+    let root = skip_ws(s, 0);
+    let f = fields(s, root)?.into_iter().find(|f| f.name == "objects")?;
+    let mut at = *items(s, f.value.start)?.get(i)?;
+    // `Box(…)`-подобная запись: имя, а за ним скобки.
+    while at < s.len() && s[at] != b'(' {
+        at += 1;
+    }
+    Some(at)
+}
+
+/// Дать предмету `i` поведение-скрипт `file` (путь от папки сцены, Ур.7): в конец его
+/// `behaviours`. У предмета старая запись `script` — ошибка, чтобы не стало двух.
+pub(crate) fn add_behaviour(text: &str, i: usize, file: &str) -> Result<String, EditError> {
+    let open = object_open(text, i).ok_or_else(|| EditError(format!("нет предмета №{}", i + 1)))?;
+    let s = text.as_bytes();
+    let f = fields(s, open).ok_or_else(|| EditError("не разобрать предмет".into()))?;
+    if f.iter().any(|f| f.name == "script") {
+        return Err(EditError(
+            "у предмета уже есть скрипт старой записью script: замените её в файле".into(),
+        ));
+    }
+    let item = format!("(file: {})", quoted(file));
+    match f.iter().find(|f| f.name == "behaviours") {
+        Some(b) if s.get(b.value.start) == Some(&b'[') => {
+            insert_item_at(text, b.value.start, usize::MAX, &item)
+        }
+        Some(_) => Err(EditError("behaviours должен быть списком [ ]".into())),
+        None => set_field_at(text, open, "behaviours", &format!("[{item}]")),
+    }
+}
+
+/// Новая модель из файла glTF (`file` — путь от папки сцены) на месте `at` (Ур.7).
+pub(crate) fn add_mesh(text: &str, file: &str, at: [f64; 3]) -> Result<(String, usize), EditError> {
+    let stem = file.rsplit('/').next().unwrap_or(file);
+    let name = stem.rsplit_once('.').map_or(stem, |(n, _)| n);
+    let index = meshes(text).len();
+    let item = format!(
+        "(name: {}, mesh: Model(file: {}), at: {})",
+        quoted(name),
+        quoted(file),
+        triple(at)
+    );
+    insert_item(text, &[], "meshes", usize::MAX, &item).map(|t| (t, index))
 }
 
 /// Модели сцены по порядку (`meshes`, Ур.3; `None` — запись не читается). Поле-«может
 /// быть» в записи пишут и без `Some(…)`, как читает движок.
 pub(crate) fn meshes(text: &str) -> Vec<Option<MeshEntry>> {
-    list(text, "meshes")
-        .into_iter()
-        .map(|t| {
-            ron::Options::default()
-                .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
-                .from_str(t)
-                .ok()
-        })
-        .collect()
+    list(text, "meshes").into_iter().map(read).collect()
 }
 
 /// Поле `field` модели `i` (значение уже текстом RON).
@@ -586,6 +690,62 @@ pub(crate) fn names(text: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn solid_materials_are_read_and_set() {
+        let text = "(format: \"reyvec-space\", version: 1,\n    materials: [\n        (name: \"бетон\", color: \"#888888\", solid: (matter: \"concrete\", size: (8.0, 0.2, 6.0))),\n        (name: \"камень\", color: \"#777777\"),\n    ],\n)";
+        let m = materials(text);
+        assert!(m.iter().all(Option::is_some), "запись без Some читается");
+        let solid = m[0].as_ref().unwrap().solid.as_ref().unwrap();
+        assert_eq!(solid.matter, "concrete");
+        let t = set_solid_matter(text, 0, "brick").unwrap();
+        assert!(
+            t.contains("solid: (matter: \"brick\", size: (8.0, 0.2, 6.0))"),
+            "{t}"
+        );
+        let t = set_solid(&t, 0, "burn", "0.5").unwrap();
+        assert_eq!(
+            materials(&t)[0]
+                .as_ref()
+                .unwrap()
+                .solid
+                .as_ref()
+                .unwrap()
+                .burn,
+            0.5
+        );
+        let t = set_solid_matter(&t, 1, "pine").unwrap();
+        assert_eq!(
+            materials(&t)[1]
+                .as_ref()
+                .unwrap()
+                .solid
+                .as_ref()
+                .unwrap()
+                .matter,
+            "pine"
+        );
+        let t = set_solid_matter(&t, 1, "").unwrap();
+        assert!(materials(&t)[1].as_ref().unwrap().solid.is_none(), "{t}");
+    }
+
+    #[test]
+    fn dropped_script_and_model_are_written() {
+        let text = "(format: \"reyvec-space\", version: 1,\n    objects: [\n        (name: \"дверь\", material: \"м\", shape: Box(size: (1.0, 2.0, 0.1))),\n        (name: \"старая\", material: \"м\", script: \"a.luau\", shape: Box(size: (1.0, 1.0, 1.0))),\n    ],\n)";
+        let t = add_behaviour(text, 0, "scripts/door.luau").unwrap();
+        assert!(
+            t.contains("behaviours: [(file: \"scripts/door.luau\")]"),
+            "{t}"
+        );
+        let t = add_behaviour(&t, 0, "scripts/glow.luau").unwrap();
+        let f = crate::editor::shapes::read_space(&t).expect("читается");
+        assert_eq!(f.objects[0].behaviours.len(), 2);
+        assert!(add_behaviour(text, 1, "b.luau").is_err(), "старый script");
+        let (t, i) = add_mesh(text, "../models/страж.glb", [1.0, 0.0, 2.0]).unwrap();
+        assert_eq!(i, 0);
+        let m = meshes(&t);
+        assert_eq!(m[0].as_ref().map(|m| m.name.as_str()), Some("страж"), "{t}");
+    }
 
     #[test]
     fn meshes_and_hero_move_in_text() {
