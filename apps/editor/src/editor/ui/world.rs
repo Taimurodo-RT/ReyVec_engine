@@ -59,6 +59,11 @@ pub(crate) struct World {
     pub(in crate::editor::ui) shape_selected: Vec<usize>,
     /// Скопированная деталь модели или предмет сцены 3D (текст из файла).
     pub(in crate::editor::ui) shape_clipboard: Option<String>,
+    /// Ещё выбранные предметы 3D-уровня, кроме главного (Ур.2: Ctrl или Shift + щелчок,
+    /// рамка). Только предметы верхнего уровня.
+    pub(in crate::editor::ui) shape_more: Vec<Vec<usize>>,
+    /// Рамку выбора тянут в окне 3D-уровня: где нажали (Ур.2).
+    pub(in crate::editor::ui) shape_marquee: Option<Pos2>,
     /// Поиск в иерархии 3D-уровня или модели (Ур.3).
     pub(in crate::editor::ui) shape_search: String,
     /// Как новая деталь из палитры складывается с выбранной.
@@ -111,6 +116,8 @@ impl World {
             shape_selected: Vec::new(),
             shape_clipboard: None,
             shape_search: String::new(),
+            shape_more: Vec::new(),
+            shape_marquee: None,
             shape_combine: shape_edit::Combine::Add,
             shape_closed: HashSet::new(),
             shape_locked: HashSet::new(),

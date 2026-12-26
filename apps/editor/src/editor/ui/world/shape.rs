@@ -68,6 +68,7 @@ impl EditorUi {
             text: shape.text,
             root: &root,
             selected: &self.world.shape_selected,
+            more: &self.world.shape_more,
             closed: &self.world.shape_closed,
             hidden: shape.hidden,
             locked: &self.world.shape_locked,
@@ -91,7 +92,14 @@ impl EditorUi {
             self.actions.push(Action::ShapeHide(p, hide));
         }
         if let Some(p) = out.pick {
-            self.world.shape_selected = p;
+            // Ctrl или Shift + щелчок по предмету уровня — добавить к выбранным (Ур.2).
+            let add = ui.input(|i| i.modifiers.command || i.modifiers.shift);
+            if shape.scene && add {
+                self.toggle_more(p);
+            } else {
+                self.world.shape_more.clear();
+                self.world.shape_selected = p;
+            }
             self.world.space.mark = None;
         }
         if let Some(cmd) = out.cmd {
@@ -260,6 +268,21 @@ impl EditorUi {
         };
         let shift = glam::Vec3::from(shape.shift);
         let painter = ui.painter_at(self.viewport?);
+        // Рамки ещё выбранных предметов уровня (Ур.2) — бледнее.
+        self.world
+            .shape_more
+            .retain(|m| m.len() == 1 && *m != path && path.len() == 1);
+        for m in &self.world.shape_more {
+            if let Some((lo, hi)) = crate::editor::shapes::part_bounds(shape.text, m) {
+                frame_box(
+                    &painter,
+                    &to_screen,
+                    lo + shift,
+                    hi + shift,
+                    ACCENT.gamma_multiply(0.5),
+                );
+            }
+        }
         // Рамка детали.
         let (lo, hi) = crate::editor::shapes::part_bounds(shape.text, &path)?;
         let (lo, hi) = (lo + shift, hi + shift);
@@ -471,6 +494,7 @@ impl EditorUi {
                 pointer: response.interact_pointer_pos().unwrap_or(g.origin),
                 moved: Vec2::ZERO,
                 grid: if shape.scene { 0.25 } else { 0.01 },
+                others: self.more_starts(shape.text, h),
             });
         }
         if let Some(g) = self.world.gizmo_drag.as_mut() {
@@ -484,7 +508,7 @@ impl EditorUi {
                 let edit = shape_edit::parse(&g.text)
                     .ok()
                     .and_then(|r| r.at(&g.path).cloned())
-                    .map(|part| g.edit(&part, snap));
+                    .map(|part| g.edit(&part, snap).and_then(|t| g.carry(t)));
                 if let Some(Ok(text)) = edit {
                     self.actions.push(Action::ShapeText {
                         text,
@@ -501,16 +525,31 @@ impl EditorUi {
         if gizmo.is_some_and(|g| g.hot.is_some()) {
             ui.ctx().set_cursor_icon(CursorIcon::Grab);
         }
+        if shape.scene && self.marquee(ui, response, shape, gizmo) {
+            return;
+        }
         let deep = response.double_clicked_by(egui::PointerButton::Primary)
             || ui.input(|i| i.modifiers.alt);
+        // Ctrl или Shift + щелчок в уровне — добавить предмет к выбранным или убрать (Ур.2).
+        let add = shape.scene && ui.input(|i| i.modifiers.command || i.modifiers.shift);
         if response.clicked_by(egui::PointerButton::Primary) || deep {
             self.world.space.mark = None;
             match pick(response.interact_pointer_pos()) {
                 Some(p) if !self.part_locked(&p) => {
-                    self.world.shape_selected = level_pick(shape.scene, p, deep)
+                    let p = level_pick(shape.scene, p, deep);
+                    if add && !deep {
+                        self.toggle_more(p);
+                    } else {
+                        self.world.shape_more.clear();
+                        self.world.shape_selected = p;
+                    }
                 }
                 Some(_) => {}
-                None => self.world.shape_selected.clear(),
+                None if add => {}
+                None => {
+                    self.world.shape_more.clear();
+                    self.world.shape_selected.clear();
+                }
             }
         }
         if menu::right_clicked(response) {
@@ -536,6 +575,7 @@ impl EditorUi {
             text: shape.text,
             root: &root,
             selected: &self.world.shape_selected,
+            more: &[],
             closed: &self.world.shape_closed,
             hidden: shape.hidden,
             locked: &self.world.shape_locked,
@@ -1651,6 +1691,200 @@ impl EditorUi {
 /// (у невидимых граней — пунктир); название при наведении.
 /// Кнопка режима ручек значком: крест стрелок — двигать, дуга со стрелкой — повернуть,
 /// квадрат со стрелкой из угла — размер.
+/// Рёбра коробки `lo…hi` на экране (`to_screen` — точка сцены в точку окна).
+fn frame_box(
+    painter: &egui::Painter,
+    to_screen: &dyn Fn(glam::Vec3) -> Option<Pos2>,
+    lo: glam::Vec3,
+    hi: glam::Vec3,
+    color: Color32,
+) {
+    let corner = |k: usize| {
+        glam::Vec3::new(
+            if k & 1 == 0 { lo.x } else { hi.x },
+            if k & 2 == 0 { lo.y } else { hi.y },
+            if k & 4 == 0 { lo.z } else { hi.z },
+        )
+    };
+    for (a, b) in [
+        (0, 1),
+        (2, 3),
+        (4, 5),
+        (6, 7),
+        (0, 2),
+        (1, 3),
+        (4, 6),
+        (5, 7),
+        (0, 4),
+        (1, 5),
+        (2, 6),
+        (3, 7),
+    ] {
+        if let (Some(p), Some(q)) = (to_screen(corner(a)), to_screen(corner(b))) {
+            painter.line_segment([p, q], Stroke::new(1.0, color));
+        }
+    }
+}
+
+impl EditorUi {
+    /// Добавить предмет уровня к выбранным или убрать его оттуда (Ур.2). Выбранных нет —
+    /// он становится главным; убрали главного — главным становится следующий.
+    pub(in crate::editor::ui) fn toggle_more(&mut self, p: Vec<usize>) {
+        let p: Vec<usize> = p.into_iter().take(1).collect();
+        if p.is_empty() {
+            return;
+        }
+        let w = &mut self.world;
+        if w.shape_selected.len() != 1 {
+            w.shape_more.clear();
+            w.shape_selected = p;
+        } else if w.shape_selected == p {
+            w.shape_selected = if w.shape_more.is_empty() {
+                Vec::new()
+            } else {
+                w.shape_more.remove(0)
+            };
+        } else if let Some(i) = w.shape_more.iter().position(|m| *m == p) {
+            w.shape_more.remove(i);
+        } else {
+            w.shape_more.push(p);
+        }
+    }
+
+    /// Delete при нескольких выбранных предметах уровня: убрать все одной правкой (Ур.2).
+    /// `true` — клавиша ушла им.
+    pub(in crate::editor::ui) fn remove_many(&mut self, text: &str) -> bool {
+        if self.world.shape_more.is_empty() || self.world.shape_selected.len() != 1 {
+            return false;
+        }
+        let mut all: Vec<Vec<usize>> = std::iter::once(self.world.shape_selected.clone())
+            .chain(self.world.shape_more.iter().cloned())
+            .filter(|p| !self.part_locked(p))
+            .collect();
+        // С конца списка: номера ещё не убранных не сдвигаются.
+        all.sort_by(|a, b| b.cmp(a));
+        let mut text = text.to_owned();
+        for p in &all {
+            let Ok(root) = shape_edit::parse(&text) else {
+                return true;
+            };
+            let Some(part) = root.at(p).filter(|x| x.removable) else {
+                continue;
+            };
+            match shape_edit::remove(&text, part) {
+                Ok(t) => text = t,
+                Err(e) => {
+                    tracing::warn!("Не убрать: {e}");
+                    return true;
+                }
+            }
+        }
+        self.world.shape_selected.clear();
+        self.world.shape_more.clear();
+        self.actions.push(Action::ShapeText { text, commit: true });
+        true
+    }
+
+    /// Где стоят ещё выбранные предметы уровня: им ехать вместе со стрелкой (Ур.2).
+    fn more_starts(&self, text: &str, h: Handle) -> Vec<(Vec<usize>, [f64; 3])> {
+        if !matches!(h, Handle::Move(_)) {
+            return Vec::new();
+        }
+        let Ok(root) = shape_edit::parse(text) else {
+            return Vec::new();
+        };
+        self.world
+            .shape_more
+            .iter()
+            .filter(|m| !self.part_locked(m))
+            .filter_map(|m| {
+                let part = root.at(m)?;
+                Some((
+                    m.clone(),
+                    shape_edit::read_vec3(text, part.moved, "at", [0.0; 3]),
+                ))
+            })
+            .collect()
+    }
+
+    /// Рамка выбора в окне уровня (Ур.2): левую кнопку тянут с пустого места — выбраны
+    /// предметы, чьи середины внутри рамки (с Ctrl или Shift — добавить к выбранным).
+    /// `true` — мышь занята рамкой.
+    fn marquee(
+        &mut self,
+        ui: &Ui,
+        response: &Response,
+        shape: &ShapeInfo,
+        gizmo: Option<&Gizmo>,
+    ) -> bool {
+        let screen = self.shape_screen(ui, shape);
+        if response.drag_started_by(egui::PointerButton::Primary)
+            && !gizmo.is_some_and(|g| g.hot.is_some())
+            && let Some(from) = ui.input(|i| i.pointer.press_origin())
+        {
+            let aspect = screen.width() / screen.height().max(1.0);
+            let x = (from.x - screen.left()) / screen.width() * 2.0 - 1.0;
+            let y = 1.0 - (from.y - screen.top()) / screen.height() * 2.0;
+            let (o, d) = shape.camera.ray([x, y], aspect);
+            let o = o - glam::Vec3::from(shape.shift);
+            let empty =
+                crate::editor::shapes::pick(shape.text, shape.hidden, o, d, shape.camera.far)
+                    .is_none();
+            if empty {
+                self.world.shape_marquee = Some(from);
+            }
+        }
+        let Some(from) = self.world.shape_marquee else {
+            return false;
+        };
+        let to = response
+            .interact_pointer_pos()
+            .or(response.hover_pos())
+            .unwrap_or(from);
+        let rect = Rect::from_two_pos(from, to);
+        if response.dragged_by(egui::PointerButton::Primary) {
+            let painter = ui.painter_at(screen);
+            painter.rect_filled(rect, 0, ACCENT.gamma_multiply(0.12));
+            painter.rect_stroke(rect, 0, Stroke::new(1.0, ACCENT), egui::StrokeKind::Middle);
+            return true;
+        }
+        self.world.shape_marquee = None;
+        let aspect = screen.width() / screen.height().max(1.0);
+        let shift = glam::Vec3::from(shape.shift);
+        let count = shape_edit::parse(shape.text).map_or(0, |r| r.children.len());
+        let inside: Vec<Vec<usize>> = (0..count)
+            .map(|i| vec![i])
+            .filter(|p| !self.part_locked(p) && !shape.hidden.contains(p))
+            .filter(|p| {
+                let Some((lo, hi)) = crate::editor::shapes::part_bounds(shape.text, p) else {
+                    return false;
+                };
+                let Some(n) = shape.camera.project((lo + hi) * 0.5 + shift, aspect) else {
+                    return false;
+                };
+                let at = pos2(
+                    screen.left() + (n.x * 0.5 + 0.5) * screen.width(),
+                    screen.top() + (0.5 - n.y * 0.5) * screen.height(),
+                );
+                n.z > 0.0 && n.z <= 1.0 && rect.contains(at)
+            })
+            .collect();
+        let add = ui.input(|i| i.modifiers.command || i.modifiers.shift);
+        if !add {
+            self.world.shape_selected.clear();
+            self.world.shape_more.clear();
+        }
+        self.world.space.mark = None;
+        for p in inside {
+            let have = self.world.shape_selected == p || self.world.shape_more.contains(&p);
+            if !have {
+                self.toggle_more(p);
+            }
+        }
+        true
+    }
+}
+
 /// Что выбирает щелчок (Ур.2, как в Unreal): в уровне 3D — предмет целиком (башню, а не
 /// цилиндр внутри неё), двойной щелчок или Alt — саму деталь. В модели — всегда деталь.
 pub(in crate::editor::ui) fn level_pick(scene: bool, part: Vec<usize>, deep: bool) -> Vec<usize> {
@@ -2428,6 +2662,32 @@ impl GizmoMode {
 }
 
 impl GizmoDrag {
+    /// Ещё выбранные предметы уровня едут на столько же, на сколько уехал главный (Ур.2).
+    pub(in crate::editor::ui) fn carry(&self, text: String) -> Result<String, ron_edit::EditError> {
+        if self.others.is_empty() {
+            return Ok(text);
+        }
+        let read_at = |t: &str, p: &[usize]| {
+            let root = shape_edit::parse(t).ok()?;
+            let part = root.at(p)?;
+            Some(shape_edit::read_vec3(t, part.moved, "at", [0.0; 3]))
+        };
+        let Some(now) = read_at(&text, &self.path) else {
+            return Ok(text);
+        };
+        let delta = [0, 1, 2].map(|i| now[i] - self.start.at[i]);
+        let mut text = text;
+        for (p, at) in &self.others {
+            let Ok(root) = shape_edit::parse(&text) else {
+                break;
+            };
+            let Some(part) = root.at(p) else { continue };
+            let to = [0, 1, 2].map(|i| at[i] + delta[i]);
+            text = shape_edit::set_moved(&text, part, "at", &shape_edit::triple(to))?;
+        }
+        Ok(text)
+    }
+
     /// Текст модели после того, как ручку протянули на `moved` (`snap` — ровные шаги).
     pub(in crate::editor::ui) fn edit(
         &self,
@@ -2508,7 +2768,8 @@ impl ShapeTree<'_> {
                     self.out.toggle = Some(path.clone());
                 }
             }
-            let row = ui.selectable_label(path.as_slice() == self.selected, title);
+            let on = path.as_slice() == self.selected || self.more.iter().any(|m| m == path);
+            let row = ui.selectable_label(on, title);
             if row.clicked() {
                 self.out.pick = Some(path.clone());
             }

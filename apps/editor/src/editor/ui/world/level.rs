@@ -73,8 +73,11 @@ impl EditorUi {
                 let hidden = shape.hidden.contains(&path);
                 self.actions.push(Action::ShapeHide(path, !hidden));
             }
-            // Выбрана лампа сцены 3D — Delete убирает её.
-            let del = del && !(shape.scene && self.lamp_delete(shape.text));
+            // Выбрана лампа сцены 3D — Delete убирает её; выбрано несколько предметов
+            // уровня — убирает все (Ур.2).
+            let del = del
+                && !(shape.scene && self.lamp_delete(shape.text))
+                && !(shape.scene && self.remove_many(shape.text));
             for (on, cmd) in [
                 (f, PartCmd::Focus),
                 (copy && !cut, PartCmd::Copy),
