@@ -611,6 +611,8 @@ pub struct SpaceMotion {
     pub flow: Option<std::sync::Arc<reyvec_terrain::TerrainRays>>,
     /// Модели, которые ведёт мир (Жн.25: герой-модель со скелетом): место и поза.
     pub meshes: Vec<MeshPlace>,
+    /// Номера ламп файла, которых сейчас нет в игре (Ур.13б: их часть далеко от героя).
+    pub hidden_lamps: Vec<usize>,
 }
 
 /// Модель сцены, которую ведёт мир игры (Жн.25): где стоит (`at`), как повёрнута (`turn`,
@@ -680,6 +682,10 @@ pub struct SpaceFile {
     /// кусок (дом, мост, лагерь) правится один раз и меняется во всех уровнях.
     #[serde(default)]
     pub parts: Vec<PartEntry>,
+    /// Части с подгрузкой (Ур.13б): где лежат их предметы и лампы, заполняет
+    /// [`SpaceFile::expand_parts`].
+    #[serde(skip)]
+    pub streams: Vec<StreamPart>,
     /// Герой от третьего лица (Жн.23): сцена открывается сразу ходьбой, камера за плечом.
     #[serde(default)]
     pub hero: Option<Hero3Entry>,
@@ -786,6 +792,34 @@ pub struct PartEntry {
     pub at: [f32; 3],
     #[serde(default)]
     pub turn: f32,
+    /// Подгрузка по ходу игры (Ур.13б): часть есть в игре, только пока герой ближе этого
+    /// (м, по земле от `at`); 0 — всегда. Ушёл дальше — её предметы не рисуются и ни с
+    /// чем не сталкиваются, а тела остаются, где были.
+    #[serde(default)]
+    pub stream: f32,
+}
+
+/// Часть уровня с подгрузкой (Ур.13б): середина и радиус, номера её предметов и ламп.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StreamPart {
+    pub center: [f32; 3],
+    pub radius: f32,
+    pub objects: std::ops::Range<usize>,
+    pub lamps: std::ops::Range<usize>,
+}
+
+impl StreamPart {
+    /// Части пора быть в игре, если герой в `eye`: ближе радиуса; уже в игре — до
+    /// радиуса с запасом (10 % и 5 м), чтобы на краю она не мигала.
+    pub fn wanted(&self, eye: Vec3, now_in: bool) -> bool {
+        let d = Vec3::new(eye.x - self.center[0], 0.0, eye.z - self.center[2]).length();
+        let r = if now_in {
+            self.radius * 1.1 + 5.0
+        } else {
+            self.radius
+        };
+        d <= r
+    }
 }
 
 /// Глубже частей в частях не заходим: файл, вставленный сам в себя, иначе не кончится.
@@ -852,6 +886,7 @@ impl SpaceFile {
             part.expand_parts(path.parent(), chain)?;
             chain.pop();
             part.expand_copies(None)?;
+            let (objects_from, lamps_from) = (self.objects.len(), self.lamps.len());
             for m in part.materials {
                 if !self.materials.iter().any(|h| h.name == m.name) {
                     self.materials.push(m);
@@ -867,6 +902,14 @@ impl SpaceFile {
             for mut l in part.lamps {
                 l.at = place(l.at);
                 self.lamps.push(l);
+            }
+            if p.stream > 0.0 && p.stream.is_finite() {
+                self.streams.push(StreamPart {
+                    center: p.at,
+                    radius: p.stream,
+                    objects: objects_from..self.objects.len(),
+                    lamps: lamps_from..self.lamps.len(),
+                });
             }
         }
         Ok(())
@@ -1491,6 +1534,8 @@ pub struct SpaceScene {
     objects: Vec<ObjectEntry>,
     /// Запасы тел образцов (С.6г).
     pools: Vec<SpawnPool>,
+    /// Части уровня с подгрузкой (Ур.13б).
+    streams: Vec<StreamPart>,
     object_materials: Vec<u32>,
     meshes: Vec<SceneMesh>,
     /// Заметки о чтении файла для журнала (например, у каких кусков моделей нет тени).
@@ -1743,6 +1788,7 @@ impl SpaceScene {
         // предметов из файла не сдвигаются). Потом части уровня (Ур.13) — за ними.
         file.expand_copies(terrain.as_ref().map(|t| &t.map))?;
         file.expand_parts(dir, &mut Vec::new())?;
+        let streams = std::mem::take(&mut file.streams);
         // Модели (М.0): ссылки Use раскрываются в деревья, их материалы ложатся в конец
         // списка материалов сцены.
         let mut resolver = reyvec_sdf::shape_model::Resolver::new(dir, &mut file.materials);
@@ -2193,6 +2239,7 @@ impl SpaceScene {
             bulbs,
             objects: file.objects,
             pools,
+            streams,
             object_materials,
             meshes,
             notes,
@@ -2350,6 +2397,26 @@ impl SpaceScene {
     /// Запасы тел образцов (С.6г): копии образцов в конце списка предметов.
     pub fn spawn_pools(&self) -> &[SpawnPool] {
         &self.pools
+    }
+
+    /// Части уровня с подгрузкой по ходу игры (Ур.13б).
+    pub fn streams(&self) -> &[StreamPart] {
+        &self.streams
+    }
+
+    /// Номер формы шарика каждой лампы в кадре (шарики идут после предметов), `None` —
+    /// у лампы нет шарика.
+    pub fn bulb_shapes(&self) -> Vec<Option<usize>> {
+        let mut next = self.objects.len();
+        self.bulbs
+            .iter()
+            .map(|b| {
+                b.map(|_| {
+                    next += 1;
+                    next - 1
+                })
+            })
+            .collect()
     }
 
     /// Есть ли в сцене предметы с телом физики (9.15) или кнопки и двери (9.17б).
@@ -2693,6 +2760,18 @@ fn ray_triangle(origin: Vec3, dir: Vec3, t: &[Vec3; 3]) -> Option<f32> {
 }
 
 impl SpaceFrame {
+    /// Убирает из кадра свет ламп с номерами `lamps` (Ур.13б: их часть далеко).
+    pub fn remove_lamps(&mut self, lamps: &[usize]) {
+        if lamps.is_empty() {
+            return;
+        }
+        let mut i = 0;
+        self.lamps.retain(|_| {
+            i += 1;
+            !lamps.contains(&(i - 1))
+        });
+    }
+
     /// Убирает из кадра формы предметов с номерами `objects` (С.6: спрятанное
     /// скриптом): ни глаз, ни тени их не видят. Звать сразу после
     /// [`SpaceScene::frame_with`], пока формы идут в порядке предметов файла. Какие

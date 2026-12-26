@@ -556,6 +556,11 @@ impl EditorUi {
         for p in shape_edit::level_parts(shape.text) {
             let at = Vec3::new(p.at[0] as f32, p.at[1] as f32, p.at[2] as f32);
             let c = pane.to_screen(rect, plane.uv(at));
+            // Радиус подгрузки (Ур.13б) — кругом в виде сверху.
+            if plane == Plane::Top && p.stream > 0.0 {
+                let edge = pane.to_screen(rect, plane.uv(at + Vec3::X * p.stream as f32));
+                painter.circle_stroke(c, (edge.x - c.x).abs(), Stroke::new(1.0, WARN));
+            }
             if rect.contains(c) {
                 super::level_parts::diamond(&painter, c);
                 painter.text(

@@ -1879,3 +1879,75 @@ fn arena_waves_doors_and_one_reward() {
         "взял одну — обе пропали из мира"
     );
 }
+
+/// Ур.13б: часть уровня с подгрузкой есть в игре, только пока человечек рядом. Ушёл —
+/// её предметы и лампа не рисуются и не сталкиваются, ящик стоит, где был; вернулся —
+/// всё на месте.
+#[test]
+fn far_level_parts_leave_the_game_and_come_back() {
+    let dir = std::env::temp_dir().join(format!("reyvec-stream-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("lager.rspace"),
+        r#"(format: "reyvec-space", version: 1,
+            materials: [(name: "дерево", color: (0.5, 0.3, 0.2))],
+            lamps: [(at: (0.0, 2.0, 0.0), color: (1.0, 0.8, 0.6), power: 2.0, range: 6.0, bulb: 0.1)],
+            objects: [
+                (name: "стена", material: "дерево", at: (0.0, 1.0, -2.0), shape: Box(size: (4.0, 2.0, 0.2))),
+                (name: "ящик", material: "дерево", at: (1.0, 0.25, 0.0), shape: Box(size: (0.5, 0.5, 0.5)), body: ()),
+            ])"#,
+    )
+    .unwrap();
+    let text = r#"(format: "reyvec-space", version: 1,
+        materials: [(name: "м", color: (0.5, 0.5, 0.5))],
+        parts: [(file: "lager.rspace", at: (40.0, 0.0, 0.0), stream: 15.0)],
+        objects: [(name: "пол", material: "м", shape: Plane(normal: (0.0, 1.0, 0.0), offset: 0.0))])"#;
+    let s = SpaceScene::parse_in(text, Some(&dir)).unwrap();
+    assert_eq!(s.streams().len(), 1);
+    assert_eq!(s.streams()[0].objects, 1..3, "стена и ящик части");
+    let wall = 1;
+    let box_ = 2;
+    let bulb = s.bulb_shapes()[0].expect("у лампы шарик");
+    let mut p = SpacePhysics::build(&s).unwrap();
+    // Без человечка все части в игре.
+    assert!(!p.stream_parts());
+    assert!(p.hidden().is_empty() && p.hidden_lamps().is_empty());
+    // Человечек у начала уровня — часть в 40 м, дальше 15: уходит из игры.
+    p.start_walk([0.0, EYE_HEIGHT, 0.0]);
+    run(&mut p, 0.5);
+    let box_at = |p: &SpacePhysics| {
+        let k = p.bodies.iter().position(|&(o, _)| o == box_).unwrap();
+        p.places()[k].at
+    };
+    let before = box_at(&p);
+    assert!(p.stream_parts(), "часть ушла");
+    let hidden = p.hidden();
+    assert!(hidden.contains(&wall) && hidden.contains(&box_) && hidden.contains(&bulb));
+    assert_eq!(p.hidden_lamps(), vec![0]);
+    assert!(!p.is_near(wall));
+    // Луч сквозь место стены её не встречает: стены нет в мире столкновений.
+    run(&mut p, 0.1);
+    let through = p.world.cast_ray([40.0, 1.0, 5.0], [0.0, 0.0, -1.0], 20.0);
+    assert!(
+        through.is_none_or(|(_, d)| d > 7.5),
+        "стена убрана: {through:?}"
+    );
+    run(&mut p, 1.0);
+    assert_eq!(box_at(&p), before, "ящик ждёт на месте");
+    // Человечек подошёл к лагерю: часть снова в игре, стена держит луч.
+    p.start_walk([35.0, EYE_HEIGHT, 0.0]);
+    run(&mut p, 0.2);
+    assert!(p.stream_parts(), "часть вернулась");
+    assert!(p.hidden().is_empty() && p.hidden_lamps().is_empty());
+    run(&mut p, 0.1);
+    let (_, d) = p
+        .world
+        .cast_ray([40.0, 1.0, 5.0], [0.0, 0.0, -1.0], 20.0)
+        .expect("стена на месте");
+    assert!((d - 6.9).abs() < 0.05, "до стены: {d}");
+    // На краю радиуса часть не мигает: в 17 м (радиус 15 с запасом) ещё в игре.
+    p.start_walk([23.0, EYE_HEIGHT, 0.0]);
+    run(&mut p, 0.2);
+    assert!(!p.stream_parts());
+    let _ = std::fs::remove_dir_all(&dir);
+}
