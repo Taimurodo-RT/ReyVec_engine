@@ -263,6 +263,11 @@ impl EditorEngine {
         self.renderer.settings_mut().space_scale = scale
     }
 
+    /// Режим показа 3D (Ур.8) со следующего кадра.
+    pub(crate) fn set_space_view(&mut self, view: reyvec_gpu::SpaceView) {
+        self.renderer.settings_mut().space_view = view
+    }
+
     /// Включает и выключает режим «треугольники» со следующего кадра.
     pub(crate) fn set_space_triangles(&mut self, on: bool) {
         self.renderer.settings_mut().space_triangles = on

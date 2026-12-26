@@ -257,6 +257,8 @@ pub(crate) enum Action {
     ShapePreview(std::collections::BTreeMap<String, f32>),
     /// Разрешение 3D-кадра (во «Формах» — меню «Качество»).
     SpaceScale(reyvec_gpu::SpaceScale),
+    /// Режим показа 3D (Ур.8): меню «Вид» в полосе окна уровня и модели.
+    SpaceView(reyvec_gpu::SpaceView),
     /// Режим «треугольники»: формы рисуются сетками (быстрее на слабых видеокартах).
     SpaceTriangles(bool),
     /// Сглаживание 3D по картинке (`true`) или лучами по краям.

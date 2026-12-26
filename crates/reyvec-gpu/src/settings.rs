@@ -10,7 +10,7 @@
 //! (например `space_rt()`): желаемое здесь, действительное — там.
 
 use crate::adapter::AdapterKind;
-use crate::demo::{EDGE_FAR_METERS, EdgeProbe, SpaceScale, space_triangles_for_adapter};
+use crate::demo::{EDGE_FAR_METERS, EdgeProbe, SpaceScale, SpaceView, space_triangles_for_adapter};
 use crate::level3d::LevelRender;
 use crate::vector::FillMode;
 
@@ -46,6 +46,8 @@ pub struct RenderSettings {
     pub glossy: bool,
     /// Значки над моделями (И.9б).
     pub space_marks: bool,
+    /// Режим показа 3D (Ур.8): обычный, без света, только свет, нормали.
+    pub space_view: SpaceView,
 
     // --- 3D: поле расстояний и ускорения ---
     /// Запечённое поле расстояний сцены (7.10).
@@ -138,6 +140,7 @@ impl RenderSettings {
             reflections: true,
             glossy: true,
             space_marks: false,
+            space_view: SpaceView::Lit,
             space_field: false,
             space_ao_field: true,
             space_extrude_field: false,
@@ -234,6 +237,9 @@ impl crate::demo::Demo {
         }
         if changed!(space_marks) {
             self.set_space_marks(s.space_marks);
+        }
+        if changed!(space_view) {
+            self.set_space_view(s.space_view);
         }
         // 3D: поле и ускорения.
         if changed!(space_field) {
