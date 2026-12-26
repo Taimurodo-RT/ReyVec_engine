@@ -375,7 +375,7 @@ mod tests {
         let mut picked = Vec::new();
         // Щёлкаем сверху вниз по окну, пока не попадём в строку.
         for step in 0..140 {
-            let pos = egui::pos2(325.0, 90.0 + step as f32 * 4.0);
+            let pos = egui::pos2(325.0, 120.0 + step as f32 * 4.0);
             for pressed in [true, false] {
                 let input = egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
