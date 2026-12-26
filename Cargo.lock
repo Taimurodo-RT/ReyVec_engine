@@ -2617,6 +2617,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4cbf36668475a45a46bf8710e927e7458b7c387e7c46ddb5457ae0c71cf5e817"
 
 [[package]]
+name = "matsynth"
+version = "0.1.0"
+
+[[package]]
 name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4279,6 +4283,7 @@ dependencies = [
  "gltf",
  "image",
  "kurbo",
+ "matsynth",
  "ron",
  "serde",
  "thiserror 2.0.21",

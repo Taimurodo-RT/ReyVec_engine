@@ -1,0 +1,17 @@
+# Часть Matsynth (github.com/xirtus/Matsynth, коммит 43de6b6): только «сплошные»
+# материалы (solid.rs). Лицензия MPL-2.0: изменённые файлы этой папки остаются открытыми
+# под той же лицензией. Остальной движок — MIT OR Apache-2.0. Подробности —
+# third_party/README.md.
+[package]
+name = "matsynth"
+description = "Matsynth: photoreal PBR materials grown by simulating how they form (solids subset vendored by ReyVec)"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MPL-2.0"
+repository = "https://github.com/xirtus/Matsynth"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+doctest = false

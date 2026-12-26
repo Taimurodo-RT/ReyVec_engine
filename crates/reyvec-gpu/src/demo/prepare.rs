@@ -388,6 +388,7 @@ impl Demo {
         let space_buffer = self.space3d.space_buffers[slot];
         let mut space_vertices = 0;
         let mut space_textured = false;
+        let mut space_solid = false;
         let mut space_reflect = false;
         let mut space_rough = false;
         let mut space_path = None;
@@ -680,6 +681,7 @@ impl Demo {
                 &mut self.space3d.space_pack_cache,
             );
             self.space3d.space_grid = packed.grid;
+            space_solid = crate::space::has_solids(&packed.words);
             // Эталон 3D сверяет сцену по словам до адресов кадра (они у ячеек кадров разные).
             let mut restir_prev = None;
             if path_on {
@@ -1001,6 +1003,7 @@ impl Demo {
             space_address: res.buffer_address(space_buffer),
             space_vertices,
             space_textured,
+            space_solid,
             space_shapes: scene == DemoScene::Space && !self.space3d.shape_draws.is_empty(),
             space_shadow_maps,
             space_sun_maps: if scene == DemoScene::Space {

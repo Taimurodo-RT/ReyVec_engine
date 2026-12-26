@@ -52,10 +52,10 @@
 | J | слизь, капли и магия SDF | ПК | ✓ ПК 04.12 вечер |
 | H | «лаборатория мага» | эталон `lab-2s` | ✓ CI |
 | N | сцена из файла (`scenes/first-room.rscene`); N ещё раз — следующий файл папки | эталоны `file-first-room-hero-1s`, `scene-*` | ✓ CI |
-| I | сцена «3D» (`scenes/3d/space.rspace`), файл выбирается на панели | эталоны `space-*`, кадры CI `hills`, `valley` | ✓ CI |
+| I | сцена «3D» (`scenes/3d/space.rspace`), файл выбирается на панели | эталоны `space-*`, кадры CI `hills`, `valley`, `materials` | ✓ CI |
 | — | слои, маски, поток фигур (только `--scene` и панель) | эталоны `layers-*`, `masks-*`, `stream-25s` | ✓ CI |
 
-Файлы сцен 2D: `first-room`, `logic-room`, `puzzle-room`, `physics-polygon`, `physics-stress`, `scripts-stress`, `two-heroes`, `earth-hills`, `sluices`, `water-methods`. Файлы 3D: `space`, `conveyor`, `door-room`, `effects`, `factory`, `forge`, `hills`, `lamps`, `mirrors`, `mixed`, `models`, `physics-stress`, `screens`, `script-room`, `showroom`, `stress`, `valley`, `vector`, `warehouse`, `warehouse-physics`, `world`, `sheet-floor`, `corner`. Каждая открывается и ведёт себя как сейчас (что в ней происходит, проверяют тесты `reyvec-scene`; что видно — ПК).
+Файлы сцен 2D: `first-room`, `logic-room`, `puzzle-room`, `physics-polygon`, `physics-stress`, `scripts-stress`, `two-heroes`, `earth-hills`, `sluices`, `water-methods`. Файлы 3D: `space`, `conveyor`, `door-room`, `effects`, `factory`, `forge`, `hills`, `lamps`, `mirrors`, `mixed`, `models`, `physics-stress`, `screens`, `script-room`, `showroom`, `stress`, `valley`, `vector`, `warehouse`, `warehouse-physics`, `world`, `sheet-floor`, `corner`, `materials` (материалы Matsynth, галочка «Материалы Matsynth» на панели, Мт.1). Каждая открывается и ведёт себя как сейчас (что в ней происходит, проверяют тесты `reyvec-scene`; что видно — ПК).
 
 ## Клавиши в окне
 

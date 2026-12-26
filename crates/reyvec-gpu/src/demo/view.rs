@@ -236,6 +236,7 @@ impl Demo {
         self.particles2d.particle_draw = made[5];
         self.space3d.space_shade = made[6];
         self.space3d.space_upscale = made[7];
+        self.drop_solid_shade(ctx);
         self.msaa = msaa;
         self.scene_format = format;
         Ok(())
@@ -286,6 +287,7 @@ impl Demo {
         self.particles2d.particle_glow = made[1];
         self.space3d.space_present = made[2];
         self.space3d.space_shade_present = made[3];
+        self.drop_solid_shade(ctx);
         self.format = format;
         Ok(())
     }

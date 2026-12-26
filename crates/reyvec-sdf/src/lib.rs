@@ -31,6 +31,7 @@ pub mod shape3d;
 pub mod shape_mesh;
 pub mod shape_model;
 pub mod shape_param;
+pub mod solid_material;
 #[cfg(test)]
 mod stack_tests;
 pub use camera3d::{Camera3D, FlyInput, Projection};

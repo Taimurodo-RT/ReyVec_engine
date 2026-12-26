@@ -308,6 +308,20 @@ fn space(ui: &mut egui::Ui, info: &PanelInfo, actions: &mut Vec<PanelAction>) {
     {
         actions.push(PanelAction::SpaceTriangles(triangles));
     }
+    let mut solids = info.solid_materials;
+    if ui
+        .checkbox(&mut solids, "Материалы Matsynth")
+        .on_hover_text(
+            "Решение 0028: у материалов с полем `solid` цвет, мелкий рельеф и блеск \
+         считаются формулами Matsynth по точке внутри предмета — дерево, кирпич, \
+         бетон, металл, с обугливанием и намоканием. Выключите, чтобы увидеть \
+         простой цвет `color` и сравнить время «освещения 3D» и «краёв 3D». \
+         В режиме «треугольники» пока не работает",
+        )
+        .changed()
+    {
+        actions.push(PanelAction::SolidMaterials(solids));
+    }
     ui.label("Разрешение 3D").on_hover_text(
         "В какой доле кадра по каждой стороне идут лучи, тени, края и освещение. \
          Меньше — быстрее, картинка растягивается на весь экран (по одному кадру, \

@@ -1462,6 +1462,12 @@ impl SpaceScene {
                 shine: m.shine,
                 rough: m.rough,
                 bulb: false,
+                solid: m
+                    .solid
+                    .as_ref()
+                    .map(|s| s.resolve())
+                    .transpose()
+                    .map_err(|e| format!("материал «{}»: {e}", m.name))?,
             });
         }
         let mut object_materials = Vec::new();
@@ -1605,6 +1611,7 @@ impl SpaceScene {
                                     shine: 0.0,
                                     rough: 0.0,
                                     bulb: false,
+                                    solid: None,
                                 });
                                 materials.len() as u32 - 1
                             }
@@ -1689,6 +1696,7 @@ impl SpaceScene {
                         shine: 0.0,
                         rough: 0.0,
                         bulb: false,
+                        solid: None,
                     });
                     (
                         vec![MeshFrame {
@@ -1784,6 +1792,7 @@ impl SpaceScene {
                     shine: 0.0,
                     rough: 0.0,
                     bulb: true,
+                    solid: None,
                 });
                 materials.len() as u32 - 1
             }));
@@ -2607,6 +2616,22 @@ mod tests {
             .fold(Vec3::ZERO, |a, v| a + *v)
             / 36.0;
         assert!((body - face.center).dot(face.normal) < 0.0);
+    }
+
+    /// Сцена «материалы» (0028, `scenes/3d/materials.rspace`): у каждого предмета свой
+    /// сплошной материал, кусок совпадает с предметом; ошибка в имени — понятный текст.
+    #[test]
+    fn materials_example_reads_solids() {
+        let text = include_str!("../../../scenes/3d/materials.rspace");
+        let scene = SpaceScene::parse(text).unwrap();
+        let solids = scene.materials.iter().filter(|m| m.solid.is_some()).count();
+        assert_eq!(solids, scene.materials.len());
+        let board = scene.materials[1].solid.unwrap();
+        assert_eq!(board.center, [-1.65, 0.1, 0.4]);
+        assert_eq!(board.half, [0.45, 0.15, 0.1]);
+        let bad = text.replace("\"oak\"", "\"дубок\"");
+        let err = SpaceScene::parse(&bad).unwrap_err().to_string();
+        assert!(err.contains("дуб") && err.contains("дубок"), "{err}");
     }
 
     /// Пример экранов в мире (И.7а, `scenes/3d/screens.rspace`): телефон и табло.

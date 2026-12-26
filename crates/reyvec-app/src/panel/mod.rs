@@ -70,6 +70,8 @@ pub(crate) enum PanelAction {
     BrickShadows(bool),
     /// Границы частей внутри моделей (М.1).
     PartBounds(bool),
+    /// Сплошные материалы Matsynth (0028): вкл — по формулам, выкл — простой цвет.
+    SolidMaterials(bool),
     /// Детали тяжёлых моделей — отдельные предметы сетки отсева (склад).
     SplitParts(bool),
     /// Тяжёлые неподвижные модели — кирпичами со своими списками правок (С.0ж).
@@ -234,6 +236,8 @@ pub(crate) struct PanelInfo<'a> {
     pub brick_shadows: bool,
     /// Границы частей внутри моделей (М.1).
     pub part_bounds: bool,
+    /// Сплошные материалы Matsynth (0028).
+    pub solid_materials: bool,
     /// Детали тяжёлых моделей — отдельные предметы сетки отсева.
     pub split_parts: bool,
     /// Тяжёлые неподвижные модели — кирпичами со списками (С.0ж).
@@ -1099,6 +1103,7 @@ mod tests {
             edge_far: false,
             brick_shadows: true,
             part_bounds: true,
+            solid_materials: true,
             split_parts: true,
             brick_lists: false,
             object_boxes: true,
