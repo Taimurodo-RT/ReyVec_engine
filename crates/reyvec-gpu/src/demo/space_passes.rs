@@ -1318,7 +1318,7 @@ impl Demo {
                     bindless.bind_compute(d, cmd);
                     let pipeline = frame
                         .space_counters
-                        .map_or(self.space3d.space_edges, |c| c.0.edges);
+                        .map_or(self.space_shade_for(frame.space_solid, 3), |c| c.0.edges);
                     d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, pipeline);
                     d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
                     d.cmd_dispatch_indirect(cmd, list_buffer, 0);

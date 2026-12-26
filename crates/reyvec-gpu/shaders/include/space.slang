@@ -116,6 +116,8 @@ static const uint SPACE_FLAG_MESH_COLOR = 128;
 // Флаг материала (8.14б2, как shape3d::MATERIAL_TEXTURED): у полигонов цвет умножается на
 // цвет текстуры, её номер в общем списке — слово 5 записи материала.
 static const uint MATERIAL_TEXTURED = 2;
+// Сплошной материал из формул (0028, shape3d::MATERIAL_SOLID): слово 5 — адрес его записи.
+static const uint MATERIAL_SOLID = 8;
 // Флаг материала: шарик лампы (как shape3d::MATERIAL_BULB). Его свет — свет лампы.
 static const uint MATERIAL_BULB = 4;
 // Раздел полигонов (слово 7 заголовка сцены): число вершин, число карт теней, адрес

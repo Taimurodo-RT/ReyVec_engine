@@ -177,6 +177,19 @@ float4 march_pixel(int2 px, float2 screen, int sub, float2 center, float start)
     float3 n = normal_at(ray.origin + ray.dir * hit.x, hit.x, shape_point, mean);
     if (shape_point && (abs(mean) > SHAPE_MESH_NEAR || dot(n, oct_decode(mesh.zw)) < 0.5))
         return mesh;
+    // Луч останавливается, не дойдя до поверхности до полумиллиметра на метр, и этот
+    // недолёт от пикселя к пикселю разный. Узору из формул (0028: кольца дерева на
+    // пласти меняются от глубины на доли миллиметра) он рвёт границы «лесенкой».
+    // Доводим точку до поверхности: недолёт `mean` вдоль нормали — это mean / cos вдоль
+    // луча, не больше двух допусков попадания. Только у сплошных материалов: у остальных
+    // цвет от глубины не зависит, а у рёбер `mean` задевает соседнюю грань — края 3D
+    // и тени чуть сдвигались бы во всех сценах.
+    uint hit_material = min(uint(hit.y + 0.5), max(pc.scene[3], 1) - 1);
+    if (!shape_point && (pc.scene[pc.scene[2] + hit_material * 8 + 3] & MATERIAL_SOLID) != 0)
+    {
+        float most = 0.001 * max(hit.x, 1.0);
+        hit.x += clamp(mean / max(-dot(ray.dir, n), 0.25), -most, most);
+    }
     return float4(hit.x, hit.y, oct_encode(n));
 }
 
