@@ -150,6 +150,13 @@ pub(in crate::editor::ui) struct Snap {
     pub(in crate::editor::ui) angle_on: bool,
     /// Шаг поворота, градусы.
     pub(in crate::editor::ui) angle: f64,
+    pub(in crate::editor::ui) size_on: bool,
+    /// Шаг размера, доля (0.05 — 5 %).
+    pub(in crate::editor::ui) size: f64,
+    /// Стрелки сдвига по осям самой детали, а не родителя (Ур.4, «свои оси»).
+    pub(in crate::editor::ui) local: bool,
+    /// Предмет уровня при сдвиге по X и Z садится на то, что под ним (Ур.4).
+    pub(in crate::editor::ui) surface: bool,
 }
 
 impl Default for Snap {
@@ -159,6 +166,10 @@ impl Default for Snap {
             grid: 0.0,
             angle_on: false,
             angle: 15.0,
+            size_on: true,
+            size: 0.05,
+            local: false,
+            surface: false,
         }
     }
 }
@@ -167,3 +178,5 @@ impl Default for Snap {
 pub(in crate::editor::ui) const GRID_STEPS: [f64; 6] = [0.01, 0.05, 0.1, 0.25, 0.5, 1.0];
 /// Шаги поворота на выбор, градусы.
 pub(in crate::editor::ui) const ANGLE_STEPS: [f64; 4] = [5.0, 15.0, 45.0, 90.0];
+/// Шаги размера на выбор, доли.
+pub(in crate::editor::ui) const SIZE_STEPS: [f64; 4] = [0.01, 0.05, 0.1, 0.25];
