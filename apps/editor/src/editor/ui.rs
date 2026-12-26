@@ -3544,6 +3544,8 @@ struct ShapeTree<'a> {
     hidden: &'a [Vec<usize>],
     locked: &'a HashSet<Vec<usize>>,
     materials: &'a [String],
+    /// Есть ли скопированная деталь (Ctrl+V в меню).
+    can_paste: bool,
     out: &'a mut TreeOut,
 }
 
@@ -4590,6 +4592,76 @@ mod tests {
             vec![key(egui::Key::E, egui::Modifiers::NONE)],
         );
         assert_eq!(ui.world.gizmo_mode, GizmoMode::Turn);
+    }
+
+    /// Ур.2: в уровне 3D щелчок выбирает предмет целиком, двойной — деталь внутри.
+    #[test]
+    fn click_in_level_selects_the_whole_object() {
+        let text = "(format: \"reyvec-space\", version: 1, camera: (eye: (0.0, 0.0, 3.0), look_at: (0.0, 0.0, 0.0)), \
+                    materials: [(name: \"м\", color: (1.0, 1.0, 1.0))], objects: [\
+                    (name: \"башня\", material: \"м\", shape: Union(shapes: [Sphere(radius: 0.3), Move(at: (30.0, 0.0, 0.0), shape: Sphere(radius: 0.1))]))])";
+        let ctx = new_ctx();
+        let mut ui = EditorUi::new(None);
+        let mut level = info(None, PlayState::Edit);
+        let mut camera =
+            reyvec_sdf::Camera3D::looking_at(glam::Vec3::new(0.0, 0.0, 3.0), glam::Vec3::ZERO);
+        camera.far = 100.0;
+        level.shape = Some(ShapeInfo {
+            name: "уровень",
+            spin: false,
+            free: false,
+            hidden: &[],
+            scale: reyvec_gpu::SpaceScale::Full,
+            triangles: false,
+            post_aa: false,
+            in_view: true,
+            passes: &[],
+            camera,
+            shift: [0.0; 3],
+            error: None,
+            text,
+            preview: &NO_PREVIEW,
+            cost: None,
+            scene: true,
+            root: std::path::Path::new("."),
+            live: None,
+        });
+        frame(&ctx, &mut ui, &level, Vec::new());
+        let mid = ui.viewport().unwrap().center();
+        frame(&ctx, &mut ui, &level, pointer(mid, Some(true)));
+        frame(&ctx, &mut ui, &level, pointer(mid, Some(false)));
+        assert_eq!(ui.world.shape_selected, vec![0], "башня целиком");
+        // Второй щелчок сразу же — двойной: деталь внутри башни.
+        frame(&ctx, &mut ui, &level, pointer(mid, Some(true)));
+        frame(&ctx, &mut ui, &level, pointer(mid, Some(false)));
+        assert_eq!(ui.world.shape_selected, vec![0, 0], "двойной щелчок — шар");
+        // Ур.3: меню предмета 3D — те же действия, что у предмета 2D.
+        let right = |pressed| egui::Event::PointerButton {
+            pos: mid,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(
+            &ctx,
+            &mut ui,
+            &level,
+            vec![egui::Event::PointerMoved(mid), right(true)],
+        );
+        frame(&ctx, &mut ui, &level, vec![right(false)]);
+        let seen = labels(&ctx, &mut ui, &level);
+        for want in ["Копировать", "Вырезать", "Скрыть в редакторе", "Закрепить"]
+        {
+            assert!(
+                seen.iter().any(|l| l.starts_with(want)),
+                "нет «{want}»: {seen:?}"
+            );
+        }
+        assert_eq!(
+            ui.world.shape_selected,
+            vec![0],
+            "правая кнопка — предмет целиком"
+        );
     }
 
     #[test]

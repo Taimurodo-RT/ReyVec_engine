@@ -48,6 +48,7 @@ impl EditorUi {
             hidden: shape.hidden,
             locked: &self.world.shape_locked,
             materials: &materials,
+            can_paste: self.world.shape_clipboard.is_some(),
             out: &mut out,
         };
         tree.rows(ui, &root, &mut Vec::new());
@@ -475,17 +476,24 @@ impl EditorUi {
         if gizmo.is_some_and(|g| g.hot.is_some()) {
             ui.ctx().set_cursor_icon(CursorIcon::Grab);
         }
-        if response.clicked_by(egui::PointerButton::Primary) {
+        let deep = response.double_clicked_by(egui::PointerButton::Primary)
+            || ui.input(|i| i.modifiers.alt);
+        if response.clicked_by(egui::PointerButton::Primary) || deep {
             self.world.space.lamp = None;
             match pick(response.interact_pointer_pos()) {
-                Some(p) if !self.part_locked(&p) => self.world.shape_selected = p,
+                Some(p) if !self.part_locked(&p) => {
+                    self.world.shape_selected = level_pick(shape.scene, p, deep)
+                }
                 Some(_) => {}
                 None => self.world.shape_selected.clear(),
             }
         }
         if menu::right_clicked(response) {
-            self.world.shape_menu =
-                pick(response.interact_pointer_pos()).filter(|p| !self.part_locked(p));
+            // Правая кнопка, как левая: в уровне — предмет целиком, с Alt — деталь.
+            let alt = ui.input(|i| i.modifiers.alt);
+            self.world.shape_menu = pick(response.interact_pointer_pos())
+                .map(|p| level_pick(shape.scene, p, alt))
+                .filter(|p| !self.part_locked(p));
             if let Some(p) = &self.world.shape_menu {
                 self.world.shape_selected = p.clone();
             }
@@ -507,9 +515,18 @@ impl EditorUi {
             hidden: shape.hidden,
             locked: &self.world.shape_locked,
             materials: &materials,
+            can_paste: self.world.shape_clipboard.is_some(),
             out: &mut out,
         };
         menu::show(response, |m| tree.menu(m, part, &path));
+        if let Some(p) = out.lock
+            && !self.world.shape_locked.remove(&p)
+        {
+            self.world.shape_locked.insert(p);
+        }
+        if let Some((p, hide)) = out.hide {
+            self.actions.push(Action::ShapeHide(p, hide));
+        }
         if let Some(cmd) = out.cmd {
             self.shape_command(shape.text, cmd);
         }
@@ -1608,6 +1625,16 @@ impl EditorUi {
 /// (у невидимых граней — пунктир); название при наведении.
 /// Кнопка режима ручек значком: крест стрелок — двигать, дуга со стрелкой — повернуть,
 /// квадрат со стрелкой из угла — размер.
+/// Что выбирает щелчок (Ур.2, как в Unreal): в уровне 3D — предмет целиком (башню, а не
+/// цилиндр внутри неё), двойной щелчок или Alt — саму деталь. В модели — всегда деталь.
+pub(in crate::editor::ui) fn level_pick(scene: bool, part: Vec<usize>, deep: bool) -> Vec<usize> {
+    if scene && !deep {
+        part.into_iter().take(1).collect()
+    } else {
+        part
+    }
+}
+
 pub(in crate::editor::ui) fn gizmo_button(ui: &mut Ui, mode: GizmoMode, on: bool) -> Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(28.0, 24.0), Sense::click());
     let painter = ui.painter();
@@ -2547,6 +2574,27 @@ impl ShapeTree<'_> {
             pick = Some(PartCmd::Focus);
         }
         m.separator();
+        if m.item("copy", "Копировать")
+            .key("Ctrl+C")
+            .enabled(part.removable)
+            .clicked()
+        {
+            pick = Some(PartCmd::Copy);
+        }
+        if m.item("scissors", "Вырезать")
+            .key("Ctrl+X")
+            .enabled(part.removable)
+            .clicked()
+        {
+            pick = Some(PartCmd::Cut);
+        }
+        if m.item("clipboard-paste", "Вставить после")
+            .key("Ctrl+V")
+            .enabled(self.can_paste)
+            .clicked()
+        {
+            pick = Some(PartCmd::Paste);
+        }
         if m.item("copy-plus", "Повторить рядом")
             .key("Ctrl+D")
             .enabled(part.removable)
@@ -2596,6 +2644,35 @@ impl ShapeTree<'_> {
             .clicked()
         {
             pick = Some(PartCmd::Split);
+        }
+        m.separator();
+        let hidden = self.hidden.iter().any(|h| h.as_slice() == path);
+        if m.item(
+            if hidden { "eye" } else { "eye-off" },
+            if hidden {
+                "Показать в редакторе"
+            } else {
+                "Скрыть в редакторе"
+            },
+        )
+        .key("H")
+        .enabled(part.removable)
+        .clicked()
+        {
+            self.out.hide = Some((path.to_vec(), !hidden));
+        }
+        let locked = self.locked.contains(path);
+        if m.item(
+            if locked { "lock-open" } else { "lock" },
+            if locked {
+                "Открепить"
+            } else {
+                "Закрепить"
+            },
+        )
+        .clicked()
+        {
+            self.out.lock = Some(path.to_vec());
         }
         m.separator();
         if m.item("trash", "Удалить")
