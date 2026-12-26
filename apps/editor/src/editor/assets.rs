@@ -320,7 +320,9 @@ fn is_prefab(name: &str) -> bool {
 
 /// Такой файл можно бросить в сцену: рисунок SVG станет предметом.
 fn droppable(name: &str) -> bool {
-    name.to_lowercase().ends_with(".svg")
+    let lower = name.to_lowercase();
+    // Ур.13: сцена 3D тащится в открытый уровень и встаёт его частью.
+    lower.ends_with(".svg") || lower.ends_with(".rspace")
 }
 
 /// Вид файла для плитки: подпись и цвет, чтобы файлы разных видов различались с
@@ -427,6 +429,11 @@ fn tile(ui: &mut Ui, name: &str, folder: bool, drag: bool) -> egui::Response {
     );
     let hint = if folder {
         format!("{name}\nДвойной щелчок — открыть папку")
+    } else if drag && name.to_lowercase().ends_with(".rspace") {
+        format!(
+            "{name}\nСцена 3D: двойной щелчок — открыть; перетащите в открытый уровень — \
+             встанет его частью"
+        )
     } else if drag && droppable(name) {
         format!("{name}\nПеретащите в сцену — появится предмет с этим рисунком")
     } else if drag {
