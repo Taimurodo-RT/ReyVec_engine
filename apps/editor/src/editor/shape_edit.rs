@@ -945,6 +945,74 @@ pub(crate) fn terrain_add(text: &str, list: &str, new: &[String]) -> Result<Stri
     Ok(out)
 }
 
+/// Скобки частей уровня (Ур.13) по порядку.
+fn parts_open(s: &[u8]) -> Vec<usize> {
+    root_open(s)
+        .and_then(|r| field_start(s, r, "parts"))
+        .filter(|&l| s.get(l) == Some(&b'['))
+        .and_then(|l| items(s, l))
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|&it| s.get(it) == Some(&b'('))
+        .collect()
+}
+
+/// Часть уровня, как её видит редактор: файл, место, поворот.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct LevelPart {
+    pub file: String,
+    pub at: [f64; 3],
+    pub turn: f64,
+}
+
+/// Части уровня по порядку.
+pub(crate) fn level_parts(text: &str) -> Vec<LevelPart> {
+    parts_open(text.as_bytes())
+        .into_iter()
+        .map(|k| LevelPart {
+            file: read_string(text, Some(k), "file").unwrap_or_default(),
+            at: read_vec3(text, Some(k), "at", [0.0; 3]),
+            turn: field_text(text, k, "turn")
+                .and_then(|v| v.trim().parse().ok())
+                .unwrap_or(0.0),
+        })
+        .collect()
+}
+
+/// Новая часть уровня `file` в точке `at`; списка нет — заводит его.
+pub(crate) fn level_part_add(text: &str, file: &str, at: [f64; 3]) -> Result<String, EditError> {
+    let s = text.as_bytes();
+    let root = root_open(s).ok_or_else(|| EditError("файл не со скобки".into()))?;
+    let entry = format!("(file: {}, at: {})", quoted(file), triple(at));
+    match field_start(s, root, "parts").filter(|&l| s.get(l) == Some(&b'[')) {
+        Some(l) => insert_item_at(text, l, usize::MAX, &entry),
+        None => set_field_at(text, root, "parts", &format!("[\n    {entry},\n]")),
+    }
+}
+
+/// Поле `field` части `k` (`at`, `turn`).
+pub(crate) fn level_part_set(
+    text: &str,
+    k: usize,
+    field: &str,
+    value: &str,
+) -> Result<String, EditError> {
+    let open = *parts_open(text.as_bytes())
+        .get(k)
+        .ok_or_else(|| EditError("нет такой части".into()))?;
+    set_field_at(text, open, field, value)
+}
+
+/// Убирает часть `k` из списка.
+pub(crate) fn level_part_remove(text: &str, k: usize) -> Result<String, EditError> {
+    let s = text.as_bytes();
+    let open = *parts_open(s)
+        .get(k)
+        .ok_or_else(|| EditError("нет такой части".into()))?;
+    let end = value_end(s, open).ok_or_else(|| EditError("часть не закрыта".into()))?;
+    Ok(remove_span(text, open, end))
+}
+
 /// Скобки сплайнов сцены (Ур.12) по порядку.
 fn splines_open(s: &[u8]) -> Vec<usize> {
     root_open(s)
