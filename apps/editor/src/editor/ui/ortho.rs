@@ -541,6 +541,32 @@ impl EditorUi {
                 }
             }
         }
+        // Сплайны (Ур.12): кривая и точки.
+        for s in shape_edit::splines(shape.text) {
+            let line: Vec<Pos2> = super::spline::curve(&s, 0.5)
+                .into_iter()
+                .map(|p| pane.to_screen(rect, plane.uv(p)))
+                .collect();
+            painter.add(egui::Shape::line(line, Stroke::new(1.5, ACCENT)));
+            for p in &s.points {
+                painter.circle_filled(pane.to_screen(rect, plane.uv(Vec3::from(*p))), 2.5, ACCENT);
+            }
+        }
+        // Части уровня (Ур.13): ромбик и имя файла.
+        for p in shape_edit::level_parts(shape.text) {
+            let at = Vec3::new(p.at[0] as f32, p.at[1] as f32, p.at[2] as f32);
+            let c = pane.to_screen(rect, plane.uv(at));
+            if rect.contains(c) {
+                super::level_parts::diamond(&painter, c);
+                painter.text(
+                    c + egui::vec2(8.0, 0.0),
+                    egui::Align2::LEFT_CENTER,
+                    super::level_parts::part_label(&p),
+                    egui::FontId::proportional(FONT_SMALL),
+                    TEXT,
+                );
+            }
+        }
         // Предметы — коробки; выбранные — цветом выбора.
         let chosen = |i: usize| {
             self.world.shape_selected.first() == Some(&i) && self.world.shape_selected.len() == 1

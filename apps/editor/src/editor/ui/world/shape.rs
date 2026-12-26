@@ -715,6 +715,11 @@ impl EditorUi {
             self.foliage_card(ui, shape);
             return;
         }
+        // Сплайны (Ур.12): их карточка.
+        if scene && self.splining(shape) {
+            self.spline_card(ui, shape);
+            return;
+        }
         if scene && path.is_empty() {
             self.scene_inspector(ui, shape, &root);
             return;
@@ -1443,6 +1448,18 @@ impl EditorUi {
                         actions.push(cam(ShapeCam::View(a)));
                     }
                 }
+                // Четыре вида (Ур.9) — рядом с готовыми углами камеры.
+                if shape.scene
+                    && icon_toggle(ui, "layout-grid", four.on)
+                        .on_hover_text(
+                            "Четыре вида, как у Unreal: камера, сверху, спереди и сбоку. В \
+                             плоских видах щелчок выбирает предмет, левая по выбранному — \
+                             двигать, правая — сдвинуть вид, колесо — ближе",
+                        )
+                        .clicked()
+                {
+                    four.on = !four.on;
+                }
                 ui.add_space(GAP_L);
                 if ui
                     .button(RichText::new("Деталь крупно").size(FONT_CHIP))
@@ -1538,20 +1555,6 @@ impl EditorUi {
                             actions.push(cam(ShapeCam::Free(free)));
                         }
                     }
-                    if shape.scene {
-                        ui.separator();
-                        if ui
-                            .selectable_label(four.on, RichText::new("4 вида").size(FONT_CHIP))
-                            .on_hover_text(
-                                "Четыре вида, как у Unreal: камера, сверху, спереди и сбоку. \
-                                 В плоских видах щелчок выбирает предмет, левая по выбранному — \
-                                 двигать, правая — сдвинуть вид, колесо — ближе",
-                            )
-                            .clicked()
-                        {
-                            four.on = !four.on;
-                        }
-                    }
                 });
             },
         );
@@ -1569,6 +1572,8 @@ impl EditorUi {
         let terraining = !playing && self.terraining(shape);
         // Растительность кистью (Ур.11).
         let foliaging = !playing && !terraining && self.foliaging(shape);
+        // Сплайны (Ур.12).
+        let splining = !playing && !terraining && !foliaging && self.splining(shape);
         let has_ground = shape.scene && shape.terrain.is_some();
         // Режимы ручек детали — столбик значков у левого края окна.
         // Под ручками ещё «оси» и, в уровне, «на поверхность» (Ур.4).
@@ -1576,11 +1581,11 @@ impl EditorUi {
             0.0
         } else if terraining {
             3.0 * 28.0 + GAP_S
-        } else if foliaging {
+        } else if foliaging || splining {
             GAP_S
         } else {
             GAP_S
-                + if shape.scene { 2.0 } else { 1.0 } * 28.0
+                + if shape.scene { 3.0 } else { 1.0 } * 28.0
                 + if has_ground { 2.0 * 28.0 } else { 0.0 }
         };
         let tools = Rect::from_min_size(
@@ -1619,6 +1624,15 @@ impl EditorUi {
                             .clicked()
                         {
                             self.world.terrain.on = false;
+                        }
+                        return;
+                    }
+                    if splining {
+                        if icon_toggle(ui, "route", true)
+                            .on_hover_text("Сплайны включены. Щелчок — назад к ручкам")
+                            .clicked()
+                        {
+                            self.world.spline.on = false;
                         }
                         return;
                     }
@@ -1678,6 +1692,7 @@ impl EditorUi {
                     {
                         self.world.terrain.on = true;
                         self.world.foliage.on = false;
+                        self.world.spline.on = false;
                     }
                     if has_ground
                         && icon_toggle(ui, "trees", false)
@@ -1689,6 +1704,19 @@ impl EditorUi {
                     {
                         self.world.foliage.on = true;
                         self.world.terrain.on = false;
+                        self.world.spline.on = false;
+                    }
+                    if shape.scene
+                        && icon_toggle(ui, "route", false)
+                            .on_hover_text(
+                                "Сплайны (как у Unreal): забор, дорога, стена или путь вдоль \
+                                 кривой по точкам",
+                            )
+                            .clicked()
+                    {
+                        self.world.spline.on = true;
+                        self.world.terrain.on = false;
+                        self.world.foliage.on = false;
                     }
                 },
             );
@@ -1697,14 +1725,21 @@ impl EditorUi {
         // сдвинуть.
         // Ручки модели не как в файле (М.6, «Посмотреть»): на подставке не то, что в
         // тексте, поэтому стрелки деталей спрятаны.
-        let gizmo =
-            if shape.preview.is_empty() && !sculpting && !terraining && !foliaging && !playing {
-                self.shape_gizmo(ui, shape)
-            } else {
-                None
-            };
+        let gizmo = if shape.preview.is_empty()
+            && !sculpting
+            && !terraining
+            && !foliaging
+            && !splining
+            && !playing
+        {
+            self.shape_gizmo(ui, shape)
+        } else {
+            None
+        };
         // Лампы сцены 3D (М.8б) — кружки поверх; мышь сначала им.
         let dots = if shape.scene && !playing {
+            // Части уровня (Ур.13) — ромбики с именем файла.
+            self.part_marks(ui, shape);
             self.lamp_dots(ui, shape, rect)
         } else {
             Vec::new()
@@ -1716,7 +1751,8 @@ impl EditorUi {
         let clay_busy = !lamp_busy && !playing && self.clay_pointer(ui, &response, shape);
         let ground_busy = !lamp_busy && !playing && self.terrain_pointer(ui, &response, shape);
         let plant_busy = !lamp_busy && !playing && self.foliage_pointer(ui, &response, shape);
-        if !lamp_busy && !clay_busy && !ground_busy && !plant_busy && !playing {
+        let spline_busy = !lamp_busy && !playing && self.spline_pointer(ui, &response, shape);
+        if !lamp_busy && !clay_busy && !ground_busy && !plant_busy && !spline_busy && !playing {
             self.shape_pointer(ui, &response, shape, gizmo.as_ref());
         }
         if shape.scene && !playing {
@@ -1786,7 +1822,14 @@ impl EditorUi {
         }
         let painter = ui.painter_at(rect);
         // Подсказка по клавишам — значок «?»: при наведении сразу всплывает список.
-        let tools: &[(&str, &str)] = if foliaging {
+        let tools: &[(&str, &str)] = if splining {
+            &[
+                ("Щелчок по земле", "точка в конец сплайна"),
+                ("Тянуть точку", "сдвинуть её"),
+                ("Ctrl + щелчок по точке", "убрать её"),
+                ("Значок «путь»", "назад к ручкам"),
+            ]
+        } else if foliaging {
             &[
                 ("Левая по земле", "сажать копии вида"),
                 ("Ctrl", "убрать копии в круге"),
@@ -1870,6 +1913,8 @@ impl EditorUi {
                                     "Земля"
                                 } else if foliaging {
                                     "Растительность"
+                                } else if splining {
+                                    "Сплайны"
                                 } else {
                                     "Мышь"
                                 },
