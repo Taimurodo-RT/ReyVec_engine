@@ -1448,6 +1448,18 @@ impl EditorUi {
                         actions.push(cam(ShapeCam::View(a)));
                     }
                 }
+                // Четыре вида (Ур.9) — рядом с готовыми углами камеры.
+                if shape.scene
+                    && icon_toggle(ui, "layout-grid", four.on)
+                        .on_hover_text(
+                            "Четыре вида, как у Unreal: камера, сверху, спереди и сбоку. В \
+                             плоских видах щелчок выбирает предмет, левая по выбранному — \
+                             двигать, правая — сдвинуть вид, колесо — ближе",
+                        )
+                        .clicked()
+                {
+                    four.on = !four.on;
+                }
                 ui.add_space(GAP_L);
                 if ui
                     .button(RichText::new("Деталь крупно").size(FONT_CHIP))
@@ -1541,20 +1553,6 @@ impl EditorUi {
                             && shape.free != free
                         {
                             actions.push(cam(ShapeCam::Free(free)));
-                        }
-                    }
-                    if shape.scene {
-                        ui.separator();
-                        if ui
-                            .selectable_label(four.on, RichText::new("4 вида").size(FONT_CHIP))
-                            .on_hover_text(
-                                "Четыре вида, как у Unreal: камера, сверху, спереди и сбоку. \
-                                 В плоских видах щелчок выбирает предмет, левая по выбранному — \
-                                 двигать, правая — сдвинуть вид, колесо — ближе",
-                            )
-                            .clicked()
-                        {
-                            four.on = !four.on;
                         }
                     }
                 });
@@ -1740,6 +1738,8 @@ impl EditorUi {
         };
         // Лампы сцены 3D (М.8б) — кружки поверх; мышь сначала им.
         let dots = if shape.scene && !playing {
+            // Части уровня (Ур.13) — ромбики с именем файла.
+            self.part_marks(ui, shape);
             self.lamp_dots(ui, shape, rect)
         } else {
             Vec::new()

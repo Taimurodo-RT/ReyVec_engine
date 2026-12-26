@@ -199,9 +199,11 @@ impl EditorUi {
         // Ур.7: модель glTF встаёт в сцену, скрипт ложится на предмет под мышью.
         let is_gltf = |f: &AssetFile| matches!(ext(f).as_str(), "glb" | "gltf");
         let is_script = |f: &AssetFile| ext(f) == "luau";
+        // Ур.13: другой файл сцены 3D встаёт частью уровня.
+        let is_level = |f: &AssetFile| ext(f) == "rspace";
         if response
             .dnd_hover_payload::<AssetFile>()
-            .is_some_and(|f| is_model(&f) || is_gltf(&f) || is_script(&f))
+            .is_some_and(|f| is_model(&f) || is_gltf(&f) || is_script(&f) || is_level(&f))
         {
             ui.painter().rect_stroke(
                 rect.shrink(1.0),
@@ -216,6 +218,21 @@ impl EditorUi {
         let Some(pos) = response.hover_pos() else {
             return;
         };
+        if is_level(&f) {
+            let Some(file) = space_edit::relative(shape.root, &f.0) else {
+                self.scene_note("Файл не из этого проекта: уровень его не найдёт");
+                return;
+            };
+            let at = space_edit::rounded(self.scene_point(ui, shape, pos));
+            match shape_edit::level_part_add(shape.text, &file, at) {
+                Ok(text) => {
+                    self.scene_note(format!("Часть {file} — в уровне"));
+                    self.actions.push(Action::ShapeText { text, commit: true });
+                }
+                Err(e) => self.scene_note(format!("Часть не встала: {}", e.0)),
+            }
+            return;
+        }
         if is_gltf(&f) || is_script(&f) {
             let Some(file) = space_edit::relative(shape.root, &f.0) else {
                 self.scene_note("Файл не из этого проекта: сцена его не найдёт");
@@ -495,6 +512,8 @@ impl EditorUi {
             .size(FONT_SMALL),
         );
         ui.add_space(GAP_M);
+        // Части уровня (Ур.13): другие файлы сцены целиком.
+        self.parts_card(ui, shape);
         let mut new = None;
         card(ui, "Новый предмет", |ui| {
             ui.label(
