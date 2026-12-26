@@ -1999,6 +1999,11 @@ pub struct Material3 {
     /// рассеявшийся раньше, его свечение не считает. В файле сцены не пишется.
     #[serde(skip)]
     pub bulb: bool,
+    /// Сплошной материал (решение 0028): цвет, рельеф и шероховатость по точке внутри
+    /// куска. Пока стоит галочка [`crate::solid_material::SOLID_MATERIALS`], вместо
+    /// `color`; слово 5 записи — адрес его записи в буфере сцены.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub solid: Option<crate::solid_material::Solid3>,
 }
 
 /// Флаг материала: сетка на поверхности.
@@ -2008,6 +2013,9 @@ pub const MATERIAL_GRID: u32 = 1;
 pub const MATERIAL_TEXTURED: u32 = 2;
 /// Флаг материала: шарик лампы ([`Material3::bulb`]).
 pub const MATERIAL_BULB: u32 = 4;
+/// Флаг материала (0028): сплошной материал; слово 5 — адрес его записи
+/// ([`crate::solid_material::solid_words`]) в буфере сцены. Текстуру отменяет.
+pub const MATERIAL_SOLID: u32 = 8;
 
 /// Лампа: точечный источник света с мягкой тенью.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -2033,6 +2041,7 @@ const MATERIAL_WORDS: usize = 8;
 /// файл сцены с большим числом не загружается, сцена из уровня пишет предупреждение.
 pub const MAX_MATERIALS: usize = 4096;
 const LAMP_WORDS: usize = 8;
+use crate::solid_material::SOLID_WORDS;
 /// Слов в записи объекта.
 pub const OBJECT_WORDS: usize = 8;
 
@@ -2178,7 +2187,12 @@ pub fn pack_scene_cached(
     let objects_at = HEADER_WORDS;
     let materials_at = objects_at + objects.len() * OBJECT_WORDS;
     let lamps_at = materials_at + materials.len() * MATERIAL_WORDS;
-    let code_at = lamps_at + lamps.len() * LAMP_WORDS;
+    let solids_at = lamps_at + lamps.len() * LAMP_WORDS;
+    // Записи сплошных материалов есть и при выключенной галочке: раскладка буфера (и
+    // адреса программ в сетке отсева) от неё не зависит, меняются только флаги.
+    let solids = materials.iter().filter(|m| m.solid.is_some()).count();
+    let solids_on = crate::solid_material::solid_materials();
+    let code_at = solids_at + solids * SOLID_WORDS;
     // Память слов прошлого кадра, если её вернули ([`GridCache::recycle_words`]).
     let mut out = std::mem::take(&mut cache.spare_words);
     out.clear();
@@ -2236,16 +2250,26 @@ pub fn pack_scene_cached(
         }
         start += p.words.len();
     }
+    // Сплошные материалы (0028): их записи идут за лампами, слово 5 материала — адрес.
+    let mut solid_at = solids_at;
     for m in materials {
+        let solid = m.solid.is_some() && solids_on;
         out.extend(m.color.map(f32::to_bits));
         out.push(
             (u32::from(m.grid) * MATERIAL_GRID)
-                | (u32::from(m.texture != 0) * MATERIAL_TEXTURED)
-                | (u32::from(m.bulb) * MATERIAL_BULB),
+                | (u32::from(m.texture != 0 && m.solid.is_none()) * MATERIAL_TEXTURED)
+                | (u32::from(m.bulb) * MATERIAL_BULB)
+                | (u32::from(solid) * MATERIAL_SOLID),
         );
+        let fifth = if m.solid.is_some() {
+            solid_at += SOLID_WORDS;
+            (solid_at - SOLID_WORDS) as u32
+        } else {
+            m.texture
+        };
         out.extend([
             m.glow.to_bits(),
-            m.texture,
+            fifth,
             m.shine.clamp(0.0, 1.0).to_bits(),
             m.rough.clamp(0.0, 1.0).to_bits(),
         ]);
@@ -2255,6 +2279,9 @@ pub fn pack_scene_cached(
         out.push(l.range.to_bits());
         out.extend(l.color.map(f32::to_bits));
         out.push(l.power.to_bits());
+    }
+    for s in materials.iter().filter_map(|m| m.solid) {
+        out.extend(crate::solid_material::solid_words(&s));
     }
     for p in objects {
         out.extend(&p.words);
@@ -2821,6 +2848,7 @@ mod tests {
             shine: 0.0,
             rough: 0.0,
             bulb: false,
+            solid: None,
         }];
         let lamps = [Lamp3 {
             at: [1.0, 2.0, 3.0],

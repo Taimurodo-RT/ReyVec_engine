@@ -718,6 +718,9 @@ pub(crate) struct FrameData {
     /// В кадре есть полигоны с текстурой цвета (8.14б2): «полигоны 3D» пишут ещё
     /// картинку «цвет полигонов 3D», освещение умножает на неё цвет материала.
     space_textured: bool,
+    /// В кадре есть сплошной материал (0028, флаг MATERIAL_SOLID): освещение берёт
+    /// конвейер `space_shade_solid`, если он собран.
+    space_solid: bool,
     /// Есть ли в кадре сетки из форм (8.20б): проход «полигоны 3D» нужен и без моделей.
     space_shapes: bool,
     /// Карт теней ламп от треугольников (7.9б; 0 — тени ламп только по формам SDF).
@@ -768,6 +771,13 @@ pub(crate) struct FrameData {
     space_extent: vk::Extent2D,
     /// Камера объёма этого кадра: сцены «3D» или 2.5D-вида уровня (7.9).
     space_camera: reyvec_sdf::Camera3D,
+}
+
+impl FrameData {
+    /// В кадре есть сплошной материал (0028): нужен [`Demo::ensure_solid_shade`].
+    pub(crate) fn has_solid(&self) -> bool {
+        self.space_solid
+    }
 }
 
 /// Загрузка кусков поля уровня в кадре (7.18г): буфер-источник и области копий по
@@ -1082,6 +1092,14 @@ pub(crate) struct Space3dPass {
     /// Освещение «3D» прямо в окно при разрешении 3D 100 % (7.20а): тот же шейдер, что у
     /// `space_shade`, формат окна, без MSAA.
     space_shade_present: vk::Pipeline,
+    /// Те же три конвейера освещения (`space_shade`, `space_shade_small`,
+    /// `space_shade_present`), но со сплошными материалами (0028,
+    /// `raymarch_shade_solid.slang`). Собираются, когда в кадре впервые есть такой
+    /// материал: их шейдер большой, сцены без них его не ждут.
+    space_shade_solid: Option<[vk::Pipeline; 3]>,
+    /// Конвейеры со сплошными материалами не собрались: не пробовать каждый кадр (до
+    /// перезагрузки шейдеров).
+    space_shade_solid_failed: bool,
     /// Камера сцены «3D».
     space_camera: reyvec_sdf::Camera3D,
     /// Отсев по взгляду в последнем кадре сцены «3D» (7.6к).
@@ -1480,6 +1498,8 @@ impl Demo {
                 space_upscale: vk::Pipeline::null(),
                 space_present: vk::Pipeline::null(),
                 space_shade_present: vk::Pipeline::null(),
+                space_shade_solid: None,
+                space_shade_solid_failed: false,
                 space_camera: reyvec_sdf::Camera3D::default(),
                 space_view: Default::default(),
                 space_grid: None,
@@ -2079,7 +2099,7 @@ impl Demo {
                     d.cmd_bind_pipeline(
                         cmd,
                         vk::PipelineBindPoint::GRAPHICS,
-                        self.space3d.space_shade,
+                        self.space_shade_for(frame.space_solid, 0),
                     );
                     d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
                     d.cmd_draw(cmd, 3, 1, 0, 0);
