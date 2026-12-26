@@ -40,6 +40,7 @@ reyvec-water = { path = "crates/reyvec-water" }
 reyvec-terrain = { path = "crates/reyvec-terrain" }
 reyvec-video = { path = "crates/reyvec-video" }
 reyvec-dialog = { path = "crates/reyvec-dialog" }
+reyvec-mesh-import = { path = "crates/reyvec-mesh-import" }
 # Диалоговая система (Рч): отдельный модуль, движка не знает, говорит с игрой через WorldView.
 dlg-types = { path = "crates/dlg-types" }
 dlg-lang = { path = "crates/dlg-lang" }
@@ -55,6 +56,11 @@ matsynth = { path = "third_party/matsynth" }
 glam = "0.30"
 # Модели из файлов glTF (8.14): только разбор файла, без картинок и встроенных data:-данных.
 gltf = { version = "1.4", default-features = false, features = ["utils", "names"] }
+# Чужие форматы моделей (С.9в): FBX и OBJ читает ufbx (код на C внутри, MIT OR Unlicense),
+# пак Unity — архив tar.gz.
+ufbx = "0.11.8"
+tar = { version = "0.4", default-features = false }
+flate2 = "1"
 ash = "0.38"
 ash-window = "0.13"
 notify = "8"

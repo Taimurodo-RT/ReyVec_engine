@@ -222,7 +222,11 @@ pub fn list_models(roots: &[PathBuf]) -> Vec<(PathBuf, String)> {
                 let p = entry.path();
                 if p.is_dir() {
                     dirs.push(p);
-                } else if is_model(&p) || crate::mesh::is_mesh(&p) {
+                } else if is_model(&p)
+                    || crate::mesh::is_mesh(&p)
+                    || crate::import::is_import(&p)
+                    || crate::import::is_pack(&p)
+                {
                     let name = p
                         .strip_prefix(root)
                         .unwrap_or(&p)
