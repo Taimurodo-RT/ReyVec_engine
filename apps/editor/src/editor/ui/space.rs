@@ -616,6 +616,66 @@ impl EditorUi {
                         None => {}
                     });
                 });
+                // Сплошной материал Matsynth (решение 0028): дерево, кирпич, бетон…
+                let solid = m.solid.as_ref();
+                ui.horizontal(|ui| {
+                    ui.add_space(26.0);
+                    prop(ui, "Сплошной");
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let now = solid.map_or("нет", |s| s.matter.as_str());
+                        ui.menu_button(RichText::new(now).size(FONT_SMALL), |ui| {
+                            ui.set_max_height(320.0);
+                            egui::ScrollArea::vertical().show(ui, |ui| {
+                                if ui.selectable_label(solid.is_none(), "нет").clicked() {
+                                    out.push((space_edit::set_solid_matter(text, i, ""), true));
+                                    ui.close();
+                                }
+                                for name in reyvec_sdf::solid_material::matter_names() {
+                                    if ui.selectable_label(now == name, name).clicked() {
+                                        out.push((
+                                            space_edit::set_solid_matter(text, i, name),
+                                            true,
+                                        ));
+                                        ui.close();
+                                    }
+                                }
+                            });
+                        })
+                        .response
+                        .on_hover_text(
+                            "Материал из Matsynth: цвет считается внутри предмета (срез \
+                             доски, кирпич). Виден, когда на панели включены «Материалы \
+                             Matsynth»; иначе — простой цвет слева",
+                        );
+                    });
+                });
+                if let Some(sm) = solid {
+                    for (field, name, v) in [
+                        ("burn", "Огонь", sm.burn),
+                        ("wet", "Вода", sm.wet),
+                        ("wear", "Износ", sm.wear),
+                    ] {
+                        ui.horizontal(|ui| {
+                            ui.add_space(40.0);
+                            prop(ui, name);
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                match step_field(ui, f64::from(v), 0.01, 0.1, 0.0, None) {
+                                    Some(FieldEdit::Value(x, commit)) => out.push((
+                                        space_edit::set_solid(
+                                            text,
+                                            i,
+                                            field,
+                                            &ron_edit::num(x.clamp(0.0, 1.0)),
+                                        ),
+                                        commit,
+                                    )),
+                                    Some(FieldEdit::End) => end = true,
+                                    None => {}
+                                }
+                            });
+                        });
+                    }
+                }
             }
             if ui.button("+ Материал").clicked() {
                 add = true;

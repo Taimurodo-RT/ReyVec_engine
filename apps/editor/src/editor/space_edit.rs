@@ -35,34 +35,70 @@ fn list<'a>(text: &'a str, field: &str) -> Vec<&'a str> {
         .collect()
 }
 
+/// Запись сцены, как её читает движок: поле-«может быть» пишут и без `Some(…)`
+/// (`solid: (matter: "pine")`).
+fn read<T: serde::de::DeserializeOwned>(t: &str) -> Option<T> {
+    ron::Options::default()
+        .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
+        .from_str(t)
+        .ok()
+}
+
 /// Материалы сцены по порядку (`None` — запись не читается).
 pub(crate) fn materials(text: &str) -> Vec<Option<MaterialEntry>> {
-    list(text, "materials")
-        .into_iter()
-        .map(|t| ron::from_str(t).ok())
-        .collect()
+    list(text, "materials").into_iter().map(read).collect()
 }
 
 /// Лампы сцены по порядку (`None` — запись не читается).
 pub(crate) fn lamps(text: &str) -> Vec<Option<LampEntry>> {
-    list(text, "lamps")
+    list(text, "lamps").into_iter().map(read).collect()
+}
+
+/// Сплошной материал (Matsynth, решение 0028) у материала `i`: `matter` — имя из
+/// `reyvec_sdf::solid_material::matter_names`, пусто — убрать (останется простой цвет).
+/// Остальные поля записи (кусок, огонь, вода) остаются, меняется только имя.
+pub(crate) fn set_solid_matter(text: &str, i: usize, matter: &str) -> Result<String, EditError> {
+    if matter.is_empty() {
+        return set_material(text, i, "solid", "None");
+    }
+    match solid_open(text, i) {
+        Some(open) => set_field_at(text, open, "matter", &quoted(matter)),
+        None => set_material(text, i, "solid", &format!("(matter: {})", quoted(matter))),
+    }
+}
+
+/// Поле `field` записи `solid` материала `i` (у материала уже есть сплошной материал).
+pub(crate) fn set_solid(
+    text: &str,
+    i: usize,
+    field: &str,
+    value: &str,
+) -> Result<String, EditError> {
+    let open = solid_open(text, i).ok_or_else(|| EditError("у материала нет сплошного".into()))?;
+    set_field_at(text, open, field, value)
+}
+
+/// Скобка записи `solid` материала `i` (`solid: (…)` или `solid: Some((…))`).
+fn solid_open(text: &str, i: usize) -> Option<usize> {
+    let s = text.as_bytes();
+    let root = skip_ws(s, 0);
+    let f = fields(s, root)?
         .into_iter()
-        .map(|t| ron::from_str(t).ok())
-        .collect()
+        .find(|f| f.name == "materials")?;
+    let it = *items(s, f.value.start)?.get(i)?;
+    let solid = fields(s, it)?.into_iter().find(|f| f.name == "solid")?;
+    let mut at = solid.value.start;
+    if text[at..].starts_with("Some") {
+        at = skip_ws(s, at + 4);
+        at = skip_ws(s, at + 1);
+    }
+    (s.get(at) == Some(&b'(')).then_some(at)
 }
 
 /// Модели сцены по порядку (`meshes`, Ур.3; `None` — запись не читается). Поле-«может
 /// быть» в записи пишут и без `Some(…)`, как читает движок.
 pub(crate) fn meshes(text: &str) -> Vec<Option<MeshEntry>> {
-    list(text, "meshes")
-        .into_iter()
-        .map(|t| {
-            ron::Options::default()
-                .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
-                .from_str(t)
-                .ok()
-        })
-        .collect()
+    list(text, "meshes").into_iter().map(read).collect()
 }
 
 /// Поле `field` модели `i` (значение уже текстом RON).
@@ -586,6 +622,44 @@ pub(crate) fn names(text: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn solid_materials_are_read_and_set() {
+        let text = "(format: \"reyvec-space\", version: 1,\n    materials: [\n        (name: \"бетон\", color: \"#888888\", solid: (matter: \"concrete\", size: (8.0, 0.2, 6.0))),\n        (name: \"камень\", color: \"#777777\"),\n    ],\n)";
+        let m = materials(text);
+        assert!(m.iter().all(Option::is_some), "запись без Some читается");
+        let solid = m[0].as_ref().unwrap().solid.as_ref().unwrap();
+        assert_eq!(solid.matter, "concrete");
+        let t = set_solid_matter(text, 0, "brick").unwrap();
+        assert!(
+            t.contains("solid: (matter: \"brick\", size: (8.0, 0.2, 6.0))"),
+            "{t}"
+        );
+        let t = set_solid(&t, 0, "burn", "0.5").unwrap();
+        assert_eq!(
+            materials(&t)[0]
+                .as_ref()
+                .unwrap()
+                .solid
+                .as_ref()
+                .unwrap()
+                .burn,
+            0.5
+        );
+        let t = set_solid_matter(&t, 1, "pine").unwrap();
+        assert_eq!(
+            materials(&t)[1]
+                .as_ref()
+                .unwrap()
+                .solid
+                .as_ref()
+                .unwrap()
+                .matter,
+            "pine"
+        );
+        let t = set_solid_matter(&t, 1, "").unwrap();
+        assert!(materials(&t)[1].as_ref().unwrap().solid.is_none(), "{t}");
+    }
 
     #[test]
     fn meshes_and_hero_move_in_text() {
