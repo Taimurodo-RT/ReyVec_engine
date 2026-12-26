@@ -1551,6 +1551,10 @@ impl Editor {
                 r.set_space_scale(scale);
                 tracing::info!("Разрешение 3D: {}", scale.title());
             }
+            Action::SpaceView(view) => {
+                r.set_space_view(view);
+                tracing::info!("Показ 3D: {}", view.title());
+            }
             Action::PostAa(on) => {
                 r.set_post_aa(on);
                 tracing::info!(

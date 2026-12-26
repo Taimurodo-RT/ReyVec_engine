@@ -75,6 +75,9 @@ const SCENE_LAMP_MAPS_DOWN: u32 = 8;
 /// Слово 11, бит 4: затенение в углах только по полю, с ближней пробой (8.20г, режим
 /// «треугольники»). Как SCENE_AO_FIELD_ONLY в `space.slang`.
 const SCENE_AO_FIELD_ONLY: u32 = 16;
+/// Слово 11, биты 6–7: режим показа (Ур.8, [`set_view`]). Как SCENE_VIEW_SHIFT в
+/// `space.slang`.
+const SCENE_VIEW_SHIFT: u32 = 6;
 /// Слово 11, бит 5: карта солнца — кэш неподвижных предметов (опыт Р2, [`set_sun_static`]).
 /// Как SCENE_SUN_STATIC в `space.slang`.
 const SCENE_SUN_STATIC: u32 = 32;
@@ -1188,6 +1191,11 @@ pub(crate) fn set_haze(words: &mut [u32], meters: f32) {
     words[14] = meters.to_bits();
 }
 
+/// Режим показа (Ур.8): номер `SpaceView::word` в битах 6–7 слова 11.
+pub(crate) fn set_view(words: &mut [u32], view: u32) {
+    words[11] = (words[11] & !(3 << SCENE_VIEW_SHIFT)) | ((view & 3) << SCENE_VIEW_SHIFT);
+}
+
 /// Солнца нет (2.5D-вид: уровень в помещении).
 pub(crate) fn set_no_sun(words: &mut [u32]) {
     words[11] |= SCENE_NO_SUN;
@@ -1854,5 +1862,21 @@ mod tests {
         }
         // Номер материала больше 11 бит упирается в 2047, как у pack_mesh.
         assert_eq!((vertex_word(5000, Some(Vec3::Y)) >> 20) & 2047, 2047);
+    }
+
+    #[test]
+    fn view_mode_keeps_other_word_11_bits() {
+        let mut words = vec![0u32; 16];
+        words[11] = SCENE_NO_SUN | SCENE_SUN_STATIC;
+        set_view(&mut words, crate::demo::SpaceView::Normals.word());
+        assert_eq!(words[11] >> SCENE_VIEW_SHIFT & 3, 3);
+        set_view(&mut words, crate::demo::SpaceView::Unlit.word());
+        assert_eq!(words[11] >> SCENE_VIEW_SHIFT & 3, 1);
+        assert_eq!(
+            words[11] & (SCENE_NO_SUN | SCENE_SUN_STATIC),
+            SCENE_NO_SUN | SCENE_SUN_STATIC
+        );
+        set_view(&mut words, crate::demo::SpaceView::Lit.word());
+        assert_eq!(words[11], SCENE_NO_SUN | SCENE_SUN_STATIC);
     }
 }

@@ -305,6 +305,18 @@ float3 shade_surface(float3 p, float3 dir, float t, float mat, float3 n, float4 
     float glow = sm.glow;
     uint m = sm.at;
     n = sm.normal;
+    // Режимы показа (Ур.8): без света — цвет материала; нормали — цветом; только свет —
+    // серый материал без блика, отражений и воды.
+    uint view = scene_view();
+    if (view == SCENE_VIEW_UNLIT)
+        return lerp(albedo * (1.0 + glow), sky(dir), haze_at(t));
+    if (view == SCENE_VIEW_NORMALS)
+        return n * 0.5 + 0.5;
+    if (view == SCENE_VIEW_LIGHT)
+    {
+        albedo = float3(0.6, 0.6, 0.6);
+        glow = 0.0;
+    }
 
     // Солнце с мягкой тенью; свет неба сверху и отражённый от пола снизу, их затеняют углы.
     float sun_light = saturate(dot(n, SUN)) * shadows.x;
@@ -327,6 +339,8 @@ float3 shade_surface(float3 p, float3 dir, float t, float mat, float3 n, float4 
         specular += amount * pow(saturate(dot(n, normalize(ldir - dir))), 48.0);
     }
     float3 color = albedo * light;
+    if (view == SCENE_VIEW_LIGHT)
+        return lerp(color, sky(dir), haze_at(t));
     // Вода земли (10.21): дно сквозь воду, цвет по глубине, пена.
     uint water = primary ? terrain_water(min(uint(mat + 0.5), max(pc.scene[3], 1) - 1), p) : 0;
     if (water != 0)

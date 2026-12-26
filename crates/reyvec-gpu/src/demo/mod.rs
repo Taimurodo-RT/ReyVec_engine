@@ -549,6 +549,60 @@ pub enum SpaceScale {
     Half,
 }
 
+/// Режим показа сцены «3D» (Ур.8, как режимы вида Unreal): обычный свет или отладочный
+/// показ материалов, света и нормалей. Пишется в биты 6–7 слова 11 заголовка сцены
+/// (`set_view` в `space.rs`, SCENE_VIEW_* в `include/space.slang`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SpaceView {
+    /// Как в игре.
+    #[default]
+    Lit,
+    /// Цвет материалов без света и теней.
+    Unlit,
+    /// Только свет: все материалы серые, видны тени, лампы и затенение в углах.
+    Light,
+    /// Нормали поверхностей цветом: X — красный, Y — зелёный, Z — синий.
+    Normals,
+}
+
+impl SpaceView {
+    /// Все режимы для меню.
+    pub const ALL: [Self; 4] = [Self::Lit, Self::Unlit, Self::Light, Self::Normals];
+
+    /// Название для меню.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Lit => "Обычный",
+            Self::Unlit => "Без света",
+            Self::Light => "Только свет",
+            Self::Normals => "Нормали",
+        }
+    }
+
+    /// Подсказка для меню.
+    pub fn hint(self) -> &'static str {
+        match self {
+            Self::Lit => "Свет, тени, отражения и дымка — как в игре",
+            Self::Unlit => "Только цвет материалов: видно, какой где материал, без теней",
+            Self::Light => "Все предметы серые: видно, откуда свет и куда падают тени",
+            Self::Normals => {
+                "Куда смотрит поверхность: вбок — красный, вверх — зелёный, к Z — синий. \
+                 Видно швы и неровности формы"
+            }
+        }
+    }
+
+    /// Номер в битах 6–7 слова 11 (как SCENE_VIEW_* в `include/space.slang`).
+    pub(crate) fn word(self) -> u32 {
+        match self {
+            Self::Lit => 0,
+            Self::Unlit => 1,
+            Self::Light => 2,
+            Self::Normals => 3,
+        }
+    }
+}
+
 /// Замер «краёв 3D» по частям (8.1): что проход краёв пропускает, чтобы по разнице времени
 /// на ПК было видно, сколько стоит каждая часть. Картинка краёв при этом неверная — это
 /// только для замера.
@@ -1015,6 +1069,8 @@ pub(crate) struct Space3dPass {
     space_pack_cache: crate::space::PackCache,
     /// Замер «краёв 3D» по частям (8.1).
     edge_probe: EdgeProbe,
+    /// Режим показа (Ур.8).
+    view_mode: SpaceView,
     /// Складки без доп. лучей в «краях 3D» (8.2; `false` — как до 8.2, для сравнения).
     edge_creases: bool,
     /// Точные тени краёв только у границы тени (8.2б; `false` — как до 8.2б).
@@ -1460,6 +1516,7 @@ impl Demo {
                 space_object_boxes: true,
                 space_pack_cache: Default::default(),
                 edge_probe: EdgeProbe::Off,
+                view_mode: SpaceView::Lit,
                 edge_creases: true,
                 edge_shadow_reuse: true,
                 edge_far: 0.0,

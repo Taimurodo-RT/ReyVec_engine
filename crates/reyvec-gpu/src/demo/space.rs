@@ -960,6 +960,11 @@ impl Demo {
         self.space3d.world_screens = screens;
     }
 
+    /// Режим показа 3D (Ур.8) со следующего кадра.
+    pub fn set_space_view(&mut self, view: crate::demo::SpaceView) {
+        self.space3d.view_mode = view;
+    }
+
     /// Выбирает, что проход «края 3D» пропускает для замера (со следующего кадра).
     pub fn set_edge_probe(&mut self, probe: EdgeProbe) {
         self.space3d.edge_probe = probe;

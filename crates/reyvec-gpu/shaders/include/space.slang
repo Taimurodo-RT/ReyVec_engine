@@ -164,6 +164,16 @@ static const uint SCENE_AO_FIELD_ONLY = 16;
 // карта неподвижных предметов (кэш солнца, crates/reyvec-gpu/src/sun_cache.rs). Внутри
 // неё тень солнца — меньшее из карты и живого луча только по движущимся предметам.
 static const uint SCENE_SUN_STATIC = 32;
+// Биты 6–7 слова 11 (Ур.8, как SpaceView в demo/mod.rs и set_view в space.rs): режим
+// показа — 0 обычный, 1 без света, 2 только свет, 3 нормали.
+static const uint SCENE_VIEW_SHIFT = 6;
+static const uint SCENE_VIEW_UNLIT = 1;
+static const uint SCENE_VIEW_LIGHT = 2;
+static const uint SCENE_VIEW_NORMALS = 3;
+uint scene_view()
+{
+    return (pc.scene[11] >> SCENE_VIEW_SHIFT) & 3;
+}
 
 // Перебор пропускает неподвижные предметы (OBJECT_STILL): их тень от солнца уже в
 // запечённой карте (опыт Р2). Ставит и снимает shadow_part вокруг одного луча тени.

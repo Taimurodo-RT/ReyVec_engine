@@ -68,6 +68,8 @@ pub(crate) struct World {
     pub(in crate::editor::ui) snap: Snap,
     /// Скорость полёта камеры (Ур.5): колесо с зажатой правой кнопкой, как в Unreal.
     pub(in crate::editor::ui) fly_speed: f32,
+    /// Режим показа 3D (Ур.8): обычный, без света, только свет, нормали.
+    pub(in crate::editor::ui) view: reyvec_gpu::SpaceView,
     /// Поиск в иерархии 3D-уровня или модели (Ур.3).
     pub(in crate::editor::ui) shape_search: String,
     /// Как новая деталь из палитры складывается с выбранной.
@@ -121,6 +123,7 @@ impl World {
             shape_clipboard: None,
             shape_search: String::new(),
             fly_speed: 1.0,
+            view: reyvec_gpu::SpaceView::Lit,
             snap: Snap::default(),
             shape_more: Vec::new(),
             shape_marquee: None,

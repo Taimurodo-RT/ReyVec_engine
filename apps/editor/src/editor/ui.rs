@@ -257,6 +257,8 @@ pub(crate) enum Action {
     ShapePreview(std::collections::BTreeMap<String, f32>),
     /// Разрешение 3D-кадра (во «Формах» — меню «Качество»).
     SpaceScale(reyvec_gpu::SpaceScale),
+    /// Режим показа 3D (Ур.8): меню «Вид» в полосе окна уровня и модели.
+    SpaceView(reyvec_gpu::SpaceView),
     /// Режим «треугольники»: формы рисуются сетками (быстрее на слабых видеокартах).
     SpaceTriangles(bool),
     /// Сглаживание 3D по картинке (`true`) или лучами по краям.
@@ -5669,7 +5671,8 @@ mod tests {
         });
         frame(&ctx, &mut ui, &level, Vec::new());
         let seen = labels(&ctx, &mut ui, &level);
-        for want in ["Сетка", "Угол"] {
+        // Привязки — значками с числами шагов (Ур.8).
+        for want in ["25 см", "15°", "5%"] {
             assert!(seen.iter().any(|l| l == want), "нет «{want}»: {seen:?}");
         }
         ui.world.shape_selected = vec![1];

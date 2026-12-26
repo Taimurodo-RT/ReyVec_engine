@@ -77,7 +77,8 @@ pub use counters::{EdgeCounts, RAY_PASS_NAMES, RAY_PASSES, RayCounts};
 pub use cull::CullStats;
 pub use demo::{
     DemoScene, EdgeProbe, FrameCounts, MAX_EDGE_PIXELS, MAX_SCENE_OBJECTS, MAX_SCENE_WORDS, Msaa,
-    PlayerStats, SPACE_DEBUG_RADIUS, SpaceMark, SpaceScale, SpaceStats, UserFiles, VectorCpu,
+    PlayerStats, SPACE_DEBUG_RADIUS, SpaceMark, SpaceScale, SpaceStats, SpaceView, UserFiles,
+    VectorCpu,
 };
 pub use demo_load::{LastLoad, LoadStats, ShapeMemory};
 pub use demo_vector::LIGHT_VECTOR_TOP;

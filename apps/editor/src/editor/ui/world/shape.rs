@@ -1400,6 +1400,7 @@ impl EditorUi {
         let actions = &mut self.actions;
         let selected = &self.world.shape_selected;
         let snap = &mut self.world.snap;
+        let view = &mut self.world.view;
         let cam = |c| Action::ShapeCamera(c);
         ui.scope_builder(
             egui::UiBuilder::new()
@@ -1475,6 +1476,22 @@ impl EditorUi {
                     {
                         actions.push(cam(ShapeCam::Ortho(!ortho)));
                     }
+                    // Режимы показа (Ур.8), как список Lit / Unlit / Lighting Only в Unreal.
+                    ui.menu_button(RichText::new(view.title()).size(FONT_CHIP), |ui| {
+                        for v in reyvec_gpu::SpaceView::ALL {
+                            if ui
+                                .selectable_label(*view == v, v.title())
+                                .on_hover_text(v.hint())
+                                .clicked()
+                            {
+                                *view = v;
+                                actions.push(Action::SpaceView(v));
+                                ui.close();
+                            }
+                        }
+                    })
+                    .response
+                    .on_hover_text("Как показать сцену: обычный свет или отладочные виды");
                     for (free, name, hint) in [
                         (
                             true,
@@ -1796,9 +1813,9 @@ fn snap_bar(ui: &mut Ui, snap: &mut super::Snap, scene: bool) {
             format!("{} м", v)
         }
     };
-    if ui
-        .selectable_label(snap.grid_on, RichText::new("Сетка").size(FONT_CHIP))
-        .on_hover_text("Привязка сдвига к сетке. Ctrl на время протяжки — наоборот")
+    // Значок вместо слова «Сетка»: полоса окна узкая (Ур.8).
+    if icon_toggle(ui, "grid-3x3", snap.grid_on)
+        .on_hover_text("Сетка: привязка сдвига к шагу. Ctrl на время протяжки — наоборот")
         .clicked()
     {
         snap.grid_on = !snap.grid_on;
@@ -1814,9 +1831,9 @@ fn snap_bar(ui: &mut Ui, snap: &mut super::Snap, scene: bool) {
         snap.grid = super::GRID_STEPS[i.map_or(0, |i| (i + 1) % super::GRID_STEPS.len())];
         snap.grid_on = true;
     }
-    if ui
-        .selectable_label(snap.angle_on, RichText::new("Угол").size(FONT_CHIP))
-        .on_hover_text("Привязка поворота к шагу. Ctrl на время протяжки — наоборот")
+    // Значок вместо слова «Угол»: полоса окна узкая (Ур.8).
+    if icon_toggle(ui, "rotate-cw", snap.angle_on)
+        .on_hover_text("Угол: привязка поворота к шагу. Ctrl на время протяжки — наоборот")
         .clicked()
     {
         snap.angle_on = !snap.angle_on;
@@ -1832,9 +1849,9 @@ fn snap_bar(ui: &mut Ui, snap: &mut super::Snap, scene: bool) {
         snap.angle = super::ANGLE_STEPS[i.map_or(0, |i| (i + 1) % super::ANGLE_STEPS.len())];
         snap.angle_on = true;
     }
-    if ui
-        .selectable_label(snap.size_on, RichText::new("Размер").size(FONT_CHIP))
-        .on_hover_text("Привязка размера к шагу. Ctrl на время протяжки — наоборот")
+    // Значок вместо слова «Размер»: полоса окна узкая (Ур.8).
+    if icon_toggle(ui, "scaling", snap.size_on)
+        .on_hover_text("Размер: привязка размера к шагу. Ctrl на время протяжки — наоборот")
         .clicked()
     {
         snap.size_on = !snap.size_on;

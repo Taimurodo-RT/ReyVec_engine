@@ -718,6 +718,8 @@ impl Demo {
                 space_field.map(|f| (f.field, &self.space3d.space_field.window)),
                 self.space3d.space_field.ao_from_field,
             );
+            // Режим показа (Ур.8) — после set_field: она пишет слово 11 заново.
+            crate::space::set_view(&mut packed.words, self.space3d.view_mode.word());
             crate::space::set_terrain(
                 &mut packed.words,
                 frame.terrain.as_deref(),
