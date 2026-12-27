@@ -24,6 +24,9 @@ pub use crate::game_host::GameHost;
 pub use crate::panel::fonts;
 /// Семейство заголовков (Inter SemiBold) в шрифтах [`fonts`]: `FontFamily::Name(HEADING_FONT.into())`.
 pub use crate::panel::fonts::HEADING as HEADING_FONT;
+/// Звуки по рецепту (Зф.3, Зф.4): рецепт `.rsound`, его текст для файла и сборка в
+/// отсчёты (`Recipe::render`) — ручки и «Послушать» в «Ассетах».
+pub use reyvec_audio::recipe as sound_recipe;
 /// Какие файлы звука играет игра (Зв.1): стенд поведения в «Логике» (ЛК.8) кладёт их
 /// в вид сцены скриптов, как движок, чтобы `scene.sound("a.wav", …)` работал и там.
 pub use reyvec_frame::SOUND_EXTENSIONS;

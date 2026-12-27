@@ -26,6 +26,8 @@
 //! перегруз 0…1 (звук грязнее и громче). `seed` у рецепта — зерно шума: тот же рецепт
 //! звучит одинаково при каждой сборке.
 
+use std::fmt::Write as _;
+
 use serde::Deserialize;
 
 use fundsp::audiounit::AudioUnit;
@@ -96,6 +98,55 @@ fn a440() -> Sweep {
     Sweep::Fixed(440.0)
 }
 
+impl Layer {
+    /// Новый слой: ровный тон 440 Гц, короткий звук.
+    pub fn new(wave: Wave) -> Self {
+        Self {
+            wave,
+            pitch: a440(),
+            start: 0.0,
+            envelope: Envelope::default(),
+            volume: 1.0,
+            filter: None,
+            drive: 0.0,
+        }
+    }
+
+    /// Слой одной строкой, как в файле; значения по умолчанию не пишутся.
+    pub fn text(&self) -> String {
+        let mut out = format!("(wave: {:?}", self.wave);
+        if self.wave.tuned() {
+            let _ = write!(out, ", pitch: {}", self.pitch.text());
+        }
+        if self.start != 0.0 {
+            let _ = write!(out, ", start: {:?}", self.start);
+        }
+        let e = self.envelope;
+        let _ = write!(
+            out,
+            ", envelope: (attack: {:?}, hold: {:?}, release: {:?})",
+            e.attack, e.hold, e.release
+        );
+        if self.volume != 1.0 {
+            let _ = write!(out, ", volume: {:?}", self.volume);
+        }
+        if let Some(f) = self.filter {
+            let _ = write!(
+                out,
+                ", filter: (kind: {:?}, hz: {}, q: {:?})",
+                f.kind,
+                f.hz.text(),
+                f.q
+            );
+        }
+        if self.drive != 0.0 {
+            let _ = write!(out, ", drive: {:?}", self.drive);
+        }
+        out.push(')');
+        out
+    }
+}
+
 /// Волна слоя.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 pub enum Wave {
@@ -116,7 +167,60 @@ pub enum Sweep {
     Glide(f32, f32),
 }
 
+impl Wave {
+    pub const ALL: [Wave; 7] = [
+        Wave::Sine,
+        Wave::Triangle,
+        Wave::Saw,
+        Wave::Square,
+        Wave::Noise,
+        Wave::Pink,
+        Wave::Brown,
+    ];
+
+    /// Есть ли у волны высота (у шумов нет).
+    pub fn tuned(self) -> bool {
+        !matches!(self, Wave::Noise | Wave::Pink | Wave::Brown)
+    }
+
+    /// Название по-русски.
+    pub fn label(self) -> &'static str {
+        match self {
+            Wave::Sine => "ровный тон",
+            Wave::Triangle => "мягкий тон",
+            Wave::Saw => "пила",
+            Wave::Square => "квадрат",
+            Wave::Noise => "шум",
+            Wave::Pink => "мягкий шум",
+            Wave::Brown => "гул",
+        }
+    }
+}
+
 impl Sweep {
+    /// Как в файле: `440.0` или `(440.0, 880.0)`.
+    pub fn text(&self) -> String {
+        match *self {
+            Self::Fixed(v) => format!("{v:?}"),
+            Self::Glide(a, b) => format!("({a:?}, {b:?})"),
+        }
+    }
+
+    /// Начало и конец перехода (у числа — одно и то же).
+    pub fn ends(&self) -> (f32, f32) {
+        let [a, b] = self.values();
+        (a, b)
+    }
+
+    /// Из начала и конца: равные — одно число.
+    pub fn between(a: f32, b: f32) -> Self {
+        if a == b {
+            Self::Fixed(a)
+        } else {
+            Self::Glide(a, b)
+        }
+    }
+
     /// Значение в доле `t` (0…1) времени слоя: по степени (на слух ровно).
     fn at(&self, t: f32) -> f32 {
         match *self {
@@ -193,6 +297,25 @@ pub enum FilterKind {
     Band,
 }
 
+impl FilterKind {
+    pub const ALL: [FilterKind; 3] = [FilterKind::Low, FilterKind::High, FilterKind::Band];
+
+    /// Название по-русски.
+    pub fn label(self) -> &'static str {
+        match self {
+            FilterKind::Low => "убрать высокие",
+            FilterKind::High => "убрать низкие",
+            FilterKind::Band => "только полоса",
+        }
+    }
+}
+
+impl Default for Recipe {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Recipe {
     /// Читает рецепт и проверяет числа: ошибка — по-русски, с местом в файле.
     pub fn parse(text: &str) -> Result<Self, String> {
@@ -255,6 +378,54 @@ impl Recipe {
             ));
         }
         Ok(())
+    }
+
+    /// Новый рецепт: один слой ровного тона.
+    pub fn new() -> Self {
+        Self {
+            format: FORMAT.into(),
+            version: VERSION,
+            length: None,
+            volume: 1.0,
+            seed: 0,
+            layers: vec![Layer::new(Wave::Sine)],
+        }
+    }
+
+    /// Проверяет рецепт, собранный не из файла (в редакторе).
+    pub fn checked(&self) -> Result<(), String> {
+        self.check()
+    }
+
+    /// Текст файла: комментарии из начала старого текста (`old`) и рецепт в одном виде.
+    pub fn text(&self, old: &str) -> String {
+        let mut out = String::new();
+        for line in old.lines() {
+            let t = line.trim_start();
+            if !t.starts_with("//") && !t.is_empty() {
+                break;
+            }
+            out.push_str(line);
+            out.push('\n');
+        }
+        out.push_str("(\n");
+        let _ = writeln!(out, "    format: \"{FORMAT}\",");
+        let _ = writeln!(out, "    version: {VERSION},");
+        if let Some(l) = self.length {
+            let _ = writeln!(out, "    length: {l:?},");
+        }
+        if self.volume != 1.0 {
+            let _ = writeln!(out, "    volume: {:?},", self.volume);
+        }
+        if self.seed != 0 {
+            let _ = writeln!(out, "    seed: {},", self.seed);
+        }
+        out.push_str("    layers: [\n");
+        for l in &self.layers {
+            let _ = writeln!(out, "        {},", l.text());
+        }
+        out.push_str("    ],\n)\n");
+        out
     }
 
     /// Длина звука, с.
@@ -416,6 +587,29 @@ mod tests {
         )
         .unwrap();
         assert!((r.seconds() - 1.0).abs() < 1e-6);
+    }
+
+    /// Текст рецепта читается обратно тем же рецептом, комментарии в начале остаются.
+    #[test]
+    fn recipe_text_reads_back() {
+        let old = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../scenes/sounds/bell.rsound"),
+        )
+        .unwrap();
+        let mut r = Recipe::parse(&old).unwrap();
+        r.layers[0].pitch = Sweep::between(262.0, 200.0);
+        r.layers.push(Layer::new(Wave::Pink));
+        r.seed = 7;
+        r.length = Some(2.0);
+        let text = r.text(&old);
+        assert!(text.starts_with("// Колокол двора"), "{text}");
+        assert_eq!(Recipe::parse(&text).unwrap(), r, "{text}");
+        assert_eq!(Recipe::parse(&coin().text("")).unwrap(), coin());
+        assert_eq!(
+            Recipe::parse(&Recipe::new().text("")).unwrap(),
+            Recipe::new()
+        );
     }
 
     /// Все рецепты примеров читаются и звучат.
