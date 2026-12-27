@@ -113,7 +113,7 @@ float4 fs_main(ShadowOut input) : SV_Target
     // Вырез по прозрачности (Мк.1): прозрачные точки листа свет пропускают. Уровень
     // текстуры — по наклону точки текстуры в карте, как в проходе «полигоны 3D».
     float2 dx = ddx(input.uv), dy = ddy(input.uv);
-    uint m = pc.scene[2] + min(input.material, max(pc.scene[3], 1) - 1) * 8;
+    uint m = pc.scene[2] + min(input.material, max(pc.scene[3], 1) - 1) * MATERIAL_WORDS;
     uint flags = pc.scene[m + 3];
     uint cut = (flags >> MATERIAL_CUTOUT_SHIFT) & 0xffu;
     if (cut != 0 && (flags & MATERIAL_TEXTURED) != 0)

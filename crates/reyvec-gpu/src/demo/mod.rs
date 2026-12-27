@@ -2675,7 +2675,9 @@ const MESH_DEPTH_FORMAT: vk::Format = vk::Format::D32_SFLOAT;
 const MESH_FORMAT: vk::Format = vk::Format::R32G32_UINT;
 /// Картинка «цвет полигонов 3D» (8.14б2): цвет текстуры точки полигона. sRGB: 8 бит на
 /// канал без полос в тёмном, видеокарта сама переводит в линейный при чтении.
-const MESH_COLOR_FORMAT: vk::Format = vk::Format::R8G8B8A8_SRGB;
+/// Мк.2: упакованные целые (`pack_tint` в `space.slang`): цвет текстуры с шероховатостью и
+/// металлом и цвет картинки свечения — по 4 байта.
+const MESH_COLOR_FORMAT: vk::Format = vk::Format::R32G32_UINT;
 /// Флаг сцены «3D»: у картинки полигонов образцы MSAA (7.18е2); с [`SPACE_FLAG_MESH_X4`]
 /// их четыре, без — два. Какой образец берёт луч края — таблица с бита
 /// [`MESH_SAMPLE_SHIFT`] (как в space.slang).

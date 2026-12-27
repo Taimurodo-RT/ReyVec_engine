@@ -188,7 +188,7 @@ float4 march_pixel(int2 px, float2 screen, int sub, float2 center, float start)
     // цвет от глубины не зависит, а у рёбер `mean` задевает соседнюю грань — края 3D
     // и тени чуть сдвигались бы во всех сценах.
     uint hit_material = min(uint(hit.y + 0.5), max(pc.scene[3], 1) - 1);
-    if (!shape_point && (pc.scene[pc.scene[2] + hit_material * 8 + 3] & MATERIAL_SOLID) != 0)
+    if (!shape_point && (pc.scene[pc.scene[2] + hit_material * MATERIAL_WORDS + 3] & MATERIAL_SOLID) != 0)
     {
         float most = 0.001 * max(hit.x, 1.0);
         hit.x += clamp(mean / max(-dot(ray.dir, n), 0.25), -most, most);

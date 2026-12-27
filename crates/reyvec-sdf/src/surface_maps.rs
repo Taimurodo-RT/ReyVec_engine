@@ -54,8 +54,62 @@ pub fn bumped_normal(
     if out == Vec3::ZERO { n } else { out }
 }
 
+/// Цвет 0…1 в байт sRGB (Мк.2), как `srgb8` в `include/space.slang`.
+pub fn srgb8(c: f32) -> u32 {
+    let c = c.clamp(0.0, 1.0);
+    let s = if c <= 0.003_130_8 {
+        c * 12.92
+    } else {
+        1.055 * c.powf(1.0 / 2.4) - 0.055
+    };
+    (s * 255.0 + 0.5) as u32
+}
+
+/// Байт sRGB в линейный цвет (`unsrgb8`).
+pub fn unsrgb8(b: u32) -> f32 {
+    let s = (b & 0xff) as f32 / 255.0;
+    if s <= 0.04045 {
+        s / 12.92
+    } else {
+        ((s + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// Цвет полигона в слово картинки «цвет полигонов 3D» (Мк.2, `pack_tint`): цвет текстуры
+/// по 8 бит sRGB и байт «шероховатость 5 бит, металл 3 бита».
+pub fn pack_tint(tint: Vec3, rough: f32, metal: f32) -> u32 {
+    let mr = (((rough.clamp(0.0, 1.0) * 31.0 + 0.5) as u32) << 3)
+        | (metal.clamp(0.0, 1.0) * 7.0 + 0.5) as u32;
+    srgb8(tint.x) | (srgb8(tint.y) << 8) | (srgb8(tint.z) << 16) | (mr << 24)
+}
+
+/// Обратно: цвет, шероховатость, металл (`unpack_rgb8`, `unpack_mr`).
+pub fn unpack_tint(w: u32) -> (Vec3, f32, f32) {
+    let c = Vec3::new(unsrgb8(w), unsrgb8(w >> 8), unsrgb8(w >> 16));
+    (
+        c,
+        ((w >> 27) & 31) as f32 / 31.0,
+        ((w >> 24) & 7) as f32 / 7.0,
+    )
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn tint_round_trip() {
+        // Белый без картинки шероховатости — все единицы (как MESH_TINT_NONE).
+        assert_eq!(pack_tint(Vec3::ONE, 1.0, 1.0), 0xffff_ffff);
+        let (c, r, m) = unpack_tint(pack_tint(Vec3::new(0.2, 0.5, 0.04), 0.3, 1.0));
+        assert!(
+            (c - Vec3::new(0.2, 0.5, 0.04)).abs().max_element() < 0.01,
+            "{c}"
+        );
+        assert!((r - 0.3).abs() <= 0.5 / 31.0 + 1e-6, "{r}");
+        assert_eq!(m, 1.0);
+        let (_, r, m) = unpack_tint(pack_tint(Vec3::ZERO, 0.0, 0.0));
+        assert_eq!((r, m), (0.0, 0.0));
+    }
+
     use super::*;
 
     /// Плоскость z = 0, лицом к +Z; u растёт вправо (+x), v вниз (−y), как у картинки

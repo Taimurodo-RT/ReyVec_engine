@@ -36,7 +36,7 @@ void solid_quad_prepare(float2 screen, float4 g)
     if (g.x >= 0.0)
     {
         uint material = min(uint(g.y + 0.5), max(pc.scene[3], 1) - 1);
-        uint m = pc.scene[2] + material * 8;
+        uint m = pc.scene[2] + material * MATERIAL_WORDS;
         if ((pc.scene[m + 3] & MATERIAL_SOLID) != 0)
         {
             at = pc.scene[m + 5];

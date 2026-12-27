@@ -2864,12 +2864,20 @@ impl SpaceScene {
                         };
                         let texture = part.texture.map(&mut scene_texture);
                         let normal_map = part.normal_map.map(&mut scene_texture);
+                        let mr_map = part.mr_map.map(&mut scene_texture);
+                        let emissive_map = part.emissive_map.map(&mut scene_texture);
                         let seen = made.iter().find(|(n, _)| *n == part.material).map(|m| m.1);
                         let index = match (material, seen) {
                             (Some(index), _) => index,
                             (None, Some(index)) => index,
                             (None, None) => {
-                                materials.push(model_material(&part, texture, normal_map));
+                                materials.push(model_material(
+                                    &part,
+                                    texture,
+                                    normal_map,
+                                    mr_map,
+                                    emissive_map,
+                                ));
                                 materials.len() as u32 - 1
                             }
                         };
@@ -4020,37 +4028,35 @@ fn model_settings(file: &Path) -> Result<reyvec_files::import::MeshSettings, Str
     })
 }
 
-/// Материал части модели из файла (Мк.1): цвет, текстура цвета, вырез, карта нормалей,
-/// блеск и свечение. `texture` и `normal` — номера в `SpaceScene::textures` плюс 1.
+/// Материал части модели из файла (Мк.1, Мк.2): цвет, текстура цвета, вырез, карта
+/// нормалей, картинки шероховатости с металлом и свечения, блеск и свечение. `texture`,
+/// `normal`, `mr`, `emissive` — номера в `SpaceScene::textures` плюс 1.
 fn model_material(
     part: &reyvec_sdf::model3d::ModelPart,
     texture: Option<u32>,
     normal: Option<u32>,
+    mr: Option<u32>,
+    emissive: Option<u32>,
 ) -> Material3 {
-    let [r, g, b] = part.emissive;
-    let [cr, cg, cb] = part.color;
-    let luma = |r: f32, g: f32, b: f32| 0.2126 * r + 0.7152 * g + 0.0722 * b;
-    // Свечение у нас — доля своего цвета (цвет × glow): подбираем долю по яркости
-    // свечения из файла. Оттенок свечения берётся от цвета материала.
-    let glow = if luma(r, g, b) > 0.0 {
-        (luma(r, g, b) / luma(cr, cg, cb).max(0.02)).min(20.0)
-    } else {
-        0.0
-    };
     Material3 {
         color: part.color,
-        glow,
+        // Свечение моделей — своим цветом (maps.emissive), а не долей цвета.
+        glow: 0.0,
         grid: false,
         texture: texture.unwrap_or(0),
-        // Отражает только гладкий металл: у матового и неметалла отражение почти не
-        // видно, а проход отражений стоит времени кадра.
-        shine: part.metal * (1.0 - part.rough) * (1.0 - part.rough),
+        // Блеск — самый большой у точек части: проход отражений считает только там, где
+        // он не ноль, а доля отражения точки берётся по картинке.
+        shine: part.shine,
         rough: part.rough,
         bulb: false,
         solid: None,
         maps: reyvec_sdf::shape3d::MaterialMaps {
             cutout: part.cutout.unwrap_or(0.0),
             normal: normal.unwrap_or(0),
+            mr: mr.unwrap_or(0),
+            emissive_map: emissive.unwrap_or(0),
+            emissive: part.emissive,
+            metal: part.metal,
         },
     }
 }

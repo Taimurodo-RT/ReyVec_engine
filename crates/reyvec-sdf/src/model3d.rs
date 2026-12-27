@@ -58,9 +58,18 @@ pub struct ModelPart {
     /// Металличность (`metallicFactor`, 0 — не металл, 1 — металл).
     pub metal: f32,
     /// Свечение (`emissiveFactor`, умноженное на `KHR_materials_emissive_strength`),
-    /// линейный цвет. Нули — не светится. Свечение по картинке (`emissiveTexture`) пока
-    /// не читается: у такого материала здесь нули, а в [`Model::notes`] — запись.
+    /// линейный цвет. Нули — не светится. С картинкой свечения — множитель её цвета.
     pub emissive: [f32; 3],
+    /// Картинка шероховатости и металла (Мк.2, `metallicRoughnessTexture`, данные: зелёный
+    /// — шероховатость, синий — металл): номер в [`Model::textures`]. Числа `rough` и
+    /// `metal` умножаются на неё.
+    pub mr_map: Option<usize>,
+    /// Картинка свечения (Мк.2, `emissiveTexture`, цвет): номер в [`Model::textures`].
+    pub emissive_map: Option<usize>,
+    /// Наибольший блеск точки части (Мк.2): металл × (1 − шероховатость)², с картинкой
+    /// шероховатости и металла — самый блестящий её пиксель. Ноль — части не нужны
+    /// отражения.
+    pub shine: f32,
 }
 
 /// Модель из файла: части по материалам.
@@ -631,7 +640,10 @@ pub fn from_bytes_turned(
             let part = &mut parts[at].1;
             // Точки текстуры — из того набора, на который ссылается текстура цвета (или
             // карта нормалей, если текстуры цвета нет).
-            let maps = part.texture.is_some() || part.normal_map.is_some();
+            let maps = part.texture.is_some()
+                || part.normal_map.is_some()
+                || part.mr_map.is_some()
+                || part.emissive_map.is_some();
             let uvs: Option<Vec<Vec2>> = maps.then(|| uv_set(&material)).and_then(|set| {
                 reader
                     .read_tex_coords(set)
@@ -854,12 +866,16 @@ fn material_name(material: &gltf::Material) -> String {
     )
 }
 
-/// Номер набора точек текстуры материала: у текстуры цвета, иначе у карты нормалей.
+/// Номер набора точек текстуры материала: у текстуры цвета, иначе у карты нормалей, у
+/// картинки шероховатости и металла, у картинки свечения (набор у части один).
 fn uv_set(material: &gltf::Material) -> u32 {
-    match material.pbr_metallic_roughness().base_color_texture() {
-        Some(info) => info.tex_coord(),
-        None => material.normal_texture().map_or(0, |n| n.tex_coord()),
-    }
+    let pbr = material.pbr_metallic_roughness();
+    pbr.base_color_texture()
+        .map(|i| i.tex_coord())
+        .or_else(|| material.normal_texture().map(|n| n.tex_coord()))
+        .or_else(|| pbr.metallic_roughness_texture().map(|i| i.tex_coord()))
+        .or_else(|| material.emissive_texture().map(|i| i.tex_coord()))
+        .unwrap_or(0)
 }
 
 /// Номер картинки `image` в списке текстур модели: одна картинка читается один раз
@@ -942,24 +958,37 @@ fn read_material(
         )?),
         None => None,
     };
-    if pbr.metallic_roughness_texture().is_some() {
-        notes.push(format!(
-            "материал «{name}»: картинка шероховатости и металла пока не читается, взяты числа материала"
-        ));
-    }
+    let rough = pbr.roughness_factor().clamp(0.0, 1.0);
+    let metal = pbr.metallic_factor().clamp(0.0, 1.0);
+    let mr_map = match pbr.metallic_roughness_texture() {
+        Some(info) => Some(texture_index(
+            &info.texture().source(),
+            true,
+            textures,
+            buffers,
+            dir,
+        )?),
+        None => None,
+    };
+    let shine = match mr_map {
+        Some(t) => most_shine(&textures[t], rough, metal),
+        None => shine_of(rough, metal),
+    };
     let mut emissive = material.emissive_factor();
     // Сила свечения (KHR_materials_emissive_strength): свечение ярче 1.
     if let Some(k) = material.emissive_strength() {
         emissive = emissive.map(|e| e * k);
     }
-    if material.emissive_texture().is_some() {
-        if emissive.iter().any(|e| *e > 0.0) {
-            notes.push(format!(
-                "материал «{name}»: свечение по картинке пока не читается, часть не светится"
-            ));
-        }
-        emissive = [0.0; 3];
-    }
+    let emissive_map = match material.emissive_texture() {
+        Some(info) if emissive.iter().any(|e| *e > 0.0) => Some(texture_index(
+            &info.texture().source(),
+            false,
+            textures,
+            buffers,
+            dir,
+        )?),
+        _ => None,
+    };
     Ok(ModelPart {
         material: name,
         color: [c[0], c[1], c[2]],
@@ -970,10 +999,34 @@ fn read_material(
         uvs: Vec::new(),
         cutout,
         normal_map,
-        rough: pbr.roughness_factor().clamp(0.0, 1.0),
-        metal: pbr.metallic_factor().clamp(0.0, 1.0),
+        rough,
+        metal,
         emissive,
+        mr_map,
+        emissive_map,
+        shine,
     })
+}
+
+/// Блеск точки (Мк.2): доля отражения гладкого металла, металл × (1 − шероховатость)².
+/// Матовое и неметалл почти не отражают, а проход отражений стоит времени кадра.
+pub fn shine_of(rough: f32, metal: f32) -> f32 {
+    let smooth = 1.0 - rough.clamp(0.0, 1.0);
+    metal.clamp(0.0, 1.0) * smooth * smooth
+}
+
+/// Самый большой блеск точки картинки шероховатости и металла `t` (зелёный — шероховатость,
+/// синий — металл) с множителями `rough` и `metal` материала.
+fn most_shine(t: &ModelTexture, rough: f32, metal: f32) -> f32 {
+    t.levels[0]
+        .chunks_exact(4)
+        .map(|p| {
+            shine_of(
+                rough * f32::from(p[1]) / 255.0,
+                metal * f32::from(p[2]) / 255.0,
+            )
+        })
+        .fold(0.0, f32::max)
 }
 
 /// Порог выреза для прозрачности текстуры (Мк.1): точка видна, если прозрачность
@@ -1422,9 +1475,24 @@ mod tests {
         );
         // Лампа светится, сталь — гладкий металл.
         assert_eq!(part("лампа").emissive, [1.0, 0.8, 0.45]);
+        // Сталь (Мк.2): числа 1 и 1, шероховатость и металл — по картинке; самая гладкая
+        // полоса (шероховатость 25 из 255) даёт блеск около 0,81.
         let steel = part("сталь");
-        assert_eq!((steel.metal, steel.rough), (1.0, 0.15));
+        assert_eq!((steel.metal, steel.rough), (1.0, 1.0));
+        assert!(m.textures[steel.mr_map.unwrap()].linear);
+        assert!(
+            (steel.shine - (1.0 - 25.0 / 255.0f32).powi(2)).abs() < 1e-4,
+            "{}",
+            steel.shine
+        );
         assert_eq!(steel.emissive, [0.0; 3]);
+        // Табло: свечение по картинке (цвет) с множителем 2.
+        let panel = part("табло");
+        assert_eq!(panel.emissive, [2.0; 3]);
+        assert!(!m.textures[panel.emissive_map.unwrap()].linear);
+        assert_eq!(panel.shine, 0.0);
+        assert_eq!(panel.uvs.len(), panel.triangles.len());
+        assert_eq!(steel.uvs.len(), steel.triangles.len());
     }
 
     #[test]

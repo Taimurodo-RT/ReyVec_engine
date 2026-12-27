@@ -3238,7 +3238,8 @@ pub(crate) mod tests {
     }
 
     /// Мк.1: у куста из скрещённых листов сквозь дыры видно то, что за ним, у стенки —
-    /// рельеф по карте нормалей. Сцена рисуется с моделью как есть, без выреза и без карты
+    /// рельеф по карте нормалей. Мк.2: у стали блеск по картинке шероховатости и металла, у
+    /// табло свечение по картинке. Сцена рисуется с моделью как есть, без выреза и без карты
     /// нормалей (те же файлы, у которых в тексте glTF вырез или карта затёрты пробелами):
     /// кадры должны заметно отличаться, а ошибок валидации — не быть. В режиме
     /// «треугольники» листья ещё и бросают тень по карте теней с вырезом.
@@ -3303,6 +3304,8 @@ pub(crate) mod tests {
         };
         let no_cut = without("\"alphaMode\": \"MASK\", \"alphaCutoff\": 0.5, ");
         let no_relief = without("\"normalTexture\": {\"index\": 2}, ");
+        let no_mr = without(", \"metallicRoughnessTexture\": {\"index\": 3}");
+        let no_emit_map = without("\"emissiveTexture\": {\"index\": 4}, ");
         for triangles in [false, true] {
             TRIANGLES.set(triangles);
             let full = shot(scenes.into());
@@ -3316,6 +3319,18 @@ pub(crate) mod tests {
             eprintln!("«треугольники» {triangles}: дыры в листьях {holes}, рельеф {relief}");
             assert!(holes > 1500, "«треугольники» {triangles}: дыры {holes}");
             assert!(relief > 300, "«треугольники» {triangles}: рельеф {relief}");
+            if triangles {
+                continue;
+            }
+            // Мк.2: без картинки шероховатости сталь вся матовая (числа 1 и 1), без картинки
+            // свечения табло светится целиком.
+            let (matte, glowing) = (shot(no_mr.clone()), shot(no_emit_map.clone()));
+            dump("matte", &matte);
+            dump("glowing", &glowing);
+            let (mr, emit) = (differ(&full, &matte), differ(&full, &glowing));
+            eprintln!("шероховатость по картинке {mr}, свечение по картинке {emit}");
+            assert!(mr > 200, "шероховатость по картинке: {mr}");
+            assert!(emit > 300, "свечение по картинке: {emit}");
         }
         assert_eq!(validation_error_count(), errors, "ошибки валидации");
     }

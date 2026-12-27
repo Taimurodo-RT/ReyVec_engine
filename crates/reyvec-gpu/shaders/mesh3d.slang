@@ -197,7 +197,9 @@ uint4 mesh_point(MeshOut input)
 struct MeshTargets
 {
     uint4 mesh : SV_Target0;
-    float4 color : SV_Target1;
+    // Мк.2: цвет полигонов упакован (pack_tint в space.slang): x — цвет текстуры (sRGB по
+    // 8 бит) и байт шероховатости с металлом, y — цвет картинки свечения (sRGB по 8 бит).
+    uint4 color : SV_Target1;
 };
 
 // Нормаль точки с картой нормалей (Мк.1): рамка по производным места и точки текстуры,
@@ -228,15 +230,16 @@ float3 bumped_normal(float3 front, float3 n, float3 dp1, float3 dp2, float2 duv1
 MeshTargets fs_main(MeshOut input)
 {
     MeshTargets o;
+    o.color = uint4(0, 0, 0, 0);
     uint material = min(input.material, max(pc.scene[3], 1) - 1);
-    uint m = pc.scene[2] + material * 8;
+    uint m = pc.scene[2] + material * MATERIAL_WORDS;
     // Наклон точки текстуры и места к соседним пикселям — до ветвления: внутри него
     // соседние пиксели могут не считаться, и уровень текстуры вышел бы любым.
     float2 dx = ddx(input.uv), dy = ddy(input.uv);
     float3 px = ddx(input.world), py = ddy(input.world);
     MeshSurface s = mesh_surface(input);
     uint flags = pc.scene[m + 3];
-    o.color = float4(1.0, 1.0, 1.0, 1.0);
+    float3 tint = float3(1.0, 1.0, 1.0);
     if ((flags & MATERIAL_TEXTURED) != 0)
     {
         // У соседних треугольников бывают разные текстуры: номер не общий для группы.
@@ -244,7 +247,7 @@ MeshTargets fs_main(MeshOut input)
         float4 c = textures[slot].SampleGrad(field_sampler, input.uv, dx, dy);
         if (!cutout_keeps(c.a, (flags >> MATERIAL_CUTOUT_SHIFT) & 0xffu))
             discard;
-        o.color = float4(c.rgb, 1.0);
+        tint = c.rgb;
     }
     uint normal_slot = flags >> MATERIAL_NORMAL_SHIFT;
     if (normal_slot != 0)
@@ -252,6 +255,20 @@ MeshTargets fs_main(MeshOut input)
         float3 texel = textures[NonUniformResourceIndex(normal_slot)].SampleGrad(field_sampler, input.uv, dx, dy).rgb;
         s.n = bumped_normal(s.front, s.n, px, py, dx, dy, texel);
     }
+    // Мк.2: шероховатость (зелёный) и металл (синий) картинки, свечение — её цвет.
+    float rough = 1.0, metal = 1.0;
+    uint mr_slot = pc.scene[m + 8];
+    if (mr_slot != 0)
+    {
+        float4 mr = textures[NonUniformResourceIndex(mr_slot)].SampleGrad(field_sampler, input.uv, dx, dy);
+        rough = mr.g;
+        metal = mr.b;
+    }
+    float3 glow = float3(0.0, 0.0, 0.0);
+    uint emit_slot = pc.scene[m + 9];
+    if (emit_slot != 0)
+        glow = textures[NonUniformResourceIndex(emit_slot)].SampleGrad(field_sampler, input.uv, dx, dy).rgb;
+    o.color = uint4(pack_tint(tint, rough, metal), pack_rgb8(glow), 0, 0);
     o.mesh = uint4(pack_mesh(s.t, input.material, s.n), 0, 0);
     return o;
 }
