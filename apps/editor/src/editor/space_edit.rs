@@ -170,6 +170,135 @@ pub(crate) fn add_mesh(text: &str, file: &str, at: [f64; 3]) -> Result<(String, 
     insert_item(text, &[], "meshes", usize::MAX, &item).map(|t| (t, index))
 }
 
+/// Новый монитор (заготовка уровня, `Monitor`) с экраном `ui` (пусто — выключен) на
+/// месте `at`: стоит подставкой на том, что под ним. Ответ — текст и номер модели.
+pub(crate) fn add_monitor(
+    text: &str,
+    ui: &str,
+    at: [f64; 3],
+) -> Result<(String, usize), EditError> {
+    let taken: Vec<String> = meshes(text).into_iter().flatten().map(|m| m.name).collect();
+    let index = meshes(text).len();
+    let item = format!(
+        "(name: {}, at: {}, mesh: {})",
+        quoted(&unique("Монитор", &taken)),
+        triple(at),
+        monitor_text(&Monitor::new(ui))
+    );
+    insert_item(text, &[], "meshes", usize::MAX, &item).map(|t| (t, index))
+}
+
+/// Монитор уровня, как его видит инспектор: экран, размер стекла и подставка
+/// (остальное — как в файле).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Monitor {
+    pub ui: String,
+    pub size: [f32; 2],
+    pub pixels: [u32; 2],
+    pub glow: f32,
+    pub stand: bool,
+}
+
+impl Monitor {
+    fn new(ui: &str) -> Self {
+        Self {
+            ui: ui.to_owned(),
+            size: [0.6, 0.34],
+            pixels: [0, 0],
+            glow: 1.0,
+            stand: true,
+        }
+    }
+
+    /// Монитор из формы модели (`None` — модель не монитор).
+    pub(crate) fn of(mesh: &reyvec_sdf::mesh3d::Mesh3) -> Option<Self> {
+        match mesh {
+            reyvec_sdf::mesh3d::Mesh3::Monitor {
+                ui,
+                size,
+                pixels,
+                glow,
+                stand,
+            } => Some(Self {
+                ui: ui.clone(),
+                size: *size,
+                pixels: *pixels,
+                glow: *glow,
+                stand: *stand,
+            }),
+            _ => None,
+        }
+    }
+}
+
+/// Форма монитора текстом RON: пишется только то, что не как обычно.
+pub(crate) fn monitor_text(m: &Monitor) -> String {
+    let mut parts = vec![format!("ui: {}", quoted(&m.ui))];
+    if m.size != [0.6, 0.34] {
+        parts.push(format!(
+            "size: ({}, {})",
+            num(f64::from(m.size[0])),
+            num(f64::from(m.size[1]))
+        ));
+    }
+    if m.pixels != [0, 0] {
+        parts.push(format!("pixels: ({}, {})", m.pixels[0], m.pixels[1]));
+    }
+    if m.glow != 1.0 {
+        parts.push(format!("glow: {}", num(f64::from(m.glow))));
+    }
+    if !m.stand {
+        parts.push("stand: false".into());
+    }
+    format!("Monitor({})", parts.join(", "))
+}
+
+/// Экраны, которые видит сцена из папки `scene_dir`: папка `ui` проекта (ближайшая
+/// сверху папка с `project.ron`), а вне проекта — ближайшая сверху папка `ui` (так
+/// экран ищет песочница).
+pub(crate) fn screens_for_scene(scene_dir: &Path) -> Vec<String> {
+    match super::world_screens::ui_dir_for(scene_dir) {
+        Some(ui) => project_screens(ui.parent().unwrap_or(&ui)),
+        None => Vec::new(),
+    }
+}
+
+/// Экраны проекта для монитора: файлы `ui/**/*.rui` в папке проекта `root` — путь от
+/// папки `ui` без `.rui` (так их называет `Monitor(ui: …)`), по алфавиту.
+pub(crate) fn project_screens(root: &Path) -> Vec<String> {
+    fn walk(dir: &Path, base: &Path, out: &mut Vec<String>) {
+        let Ok(list) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for e in list.flatten() {
+            let p = e.path();
+            let hidden = p
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with('.'));
+            if hidden {
+                continue;
+            }
+            if p.is_dir() {
+                walk(&p, base, out);
+            } else if p.extension().is_some_and(|x| x == "rui")
+                && let Ok(rel) = p.with_extension("").strip_prefix(base)
+            {
+                let name: Vec<String> = rel
+                    .components()
+                    .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                    .collect();
+                out.push(name.join("/"));
+            }
+        }
+    }
+    let base = root.join("ui");
+    let mut out = Vec::new();
+    walk(&base, &base, &mut out);
+    out.sort();
+    out
+}
+
 /// Модели сцены по порядку (`meshes`, Ур.3; `None` — запись не читается). Поле-«может
 /// быть» в записи пишут и без `Some(…)`, как читает движок.
 pub(crate) fn meshes(text: &str) -> Vec<Option<MeshEntry>> {
@@ -866,6 +995,56 @@ mod tests {
         assert_eq!(i, 0);
         let m = meshes(&t);
         assert_eq!(m[0].as_ref().map(|m| m.name.as_str()), Some("страж"), "{t}");
+    }
+
+    /// «+ Монитор» пишет заготовку уровня, её читает и движок; смена экрана, размера и
+    /// подставки переписывает только форму; экраны берутся из папки ui проекта.
+    #[test]
+    fn monitor_is_added_and_its_screen_is_changed() {
+        let text = "(format: \"reyvec-space\", version: 1,\n    meshes: [\n        (name: \"Монитор\", at: (0.0, 0.0, 0.0), mesh: Monitor(ui: \"menu\")),\n    ],\n)";
+        let (t, i) = add_monitor(text, "hud", [1.0, 0.72, 2.0]).unwrap();
+        assert_eq!(i, 1);
+        let m = meshes(&t)[1].clone().expect("читается");
+        assert_eq!(m.name, "Монитор 2", "{t}");
+        assert_eq!(m.at, [1.0, 0.72, 2.0]);
+        let mon = Monitor::of(&m.mesh).expect("монитор");
+        assert_eq!(mon.ui, "hud");
+        assert!(t.contains("mesh: Monitor(ui: \"hud\")"), "{t}");
+        reyvec_space::SpaceScene::parse(&t).expect("движок читает");
+        let other = Monitor {
+            ui: "menu/main".into(),
+            size: [1.2, 0.7],
+            stand: false,
+            ..mon.clone()
+        };
+        let t = set_mesh(&t, 1, "mesh", &monitor_text(&other)).unwrap();
+        assert!(
+            t.contains("mesh: Monitor(ui: \"menu/main\", size: (1.2, 0.7), stand: false)"),
+            "{t}"
+        );
+        assert_eq!(
+            Monitor::of(&meshes(&t)[1].clone().unwrap().mesh),
+            Some(other)
+        );
+        let off = Monitor {
+            ui: String::new(),
+            ..mon
+        };
+        assert_eq!(monitor_text(&off), "Monitor(ui: \"\")");
+        // Экраны: папка ui проекта (с project.ron), вложенные — через «/».
+        let dir = std::env::temp_dir().join(format!("reyvec-monitor-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui/menu")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes/3d")).unwrap();
+        std::fs::write(dir.join("project.ron"), "()").unwrap();
+        for f in ["ui/hud.rui", "ui/menu/main.rui", "ui/styles.ruis"] {
+            std::fs::write(dir.join(f), "").unwrap();
+        }
+        assert_eq!(
+            screens_for_scene(&dir.join("scenes/3d")),
+            ["hud", "menu/main"]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
