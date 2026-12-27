@@ -28,6 +28,7 @@
 //! Генератор строит обычное дерево [`Shape3`], поэтому шейдер, сборка программы, сетки
 //! для слабых видеокарт и кукер про рецепты не знают.
 
+pub mod cliff;
 pub mod fence;
 pub mod rng;
 pub mod stone;
@@ -166,7 +167,7 @@ pub trait Generator: Sync {
 
 /// Все генераторы движка.
 pub fn generators() -> &'static [&'static dyn Generator] {
-    &[&fence::Fence, &tree::Tree, &stone::Stone]
+    &[&fence::Fence, &tree::Tree, &stone::Stone, &cliff::Cliff]
 }
 
 /// Генератор по имени.
