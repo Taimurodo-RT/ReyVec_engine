@@ -1,0 +1,27 @@
+// Участники рынка демо (Иг.5): кто сколько делает и ест. Строка — группа одинаковых
+// участников (kolvo штук), числа — на каждого в день. Цепочка: фермер растит зерно,
+// мельник мелет из него муку, пекарь печёт хлеб, жители покупают хлеб на жалованье.
+(
+    format: "reyvec-table",
+    version: 1,
+    title: "Участники рынка",
+    note: "Кто делает и ест товары из таблицы «Товары». Числа — на одного участника в день.",
+    columns: [
+        (id: "name", title: "Название", kind: Text, required: true),
+        (id: "kolvo", title: "Сколько их", kind: Float(min: 0)),
+        (id: "dengi", title: "Деньги в начале", kind: Float(min: 0)),
+        (id: "dohod", title: "Жалованье в день", kind: Float(min: 0)),
+        (id: "delaet", title: "Делает", kind: Text, note: "имя строки таблицы «Товары»"),
+        (id: "skolko", title: "Делает в день", kind: Float(min: 0)),
+        (id: "iz", title: "Из чего", kind: Text),
+        (id: "na_shtuku", title: "Сырья на штуку", kind: Float(min: 0)),
+        (id: "est", title: "Ест или тратит", kind: Text),
+        (id: "v_den", title: "Тратит в день", kind: Float(min: 0)),
+    ],
+    rows: [
+        (id: "fermer", values: {"name": "Фермер", "kolvo": 3.0, "dengi": 20.0, "delaet": "zerno", "skolko": 10.0, "est": "hleb", "v_den": 1.0}),
+        (id: "melnik", values: {"name": "Мельник", "kolvo": 1.0, "dengi": 40.0, "delaet": "muka", "skolko": 15.0, "iz": "zerno", "na_shtuku": 2.0, "est": "hleb", "v_den": 1.0}),
+        (id: "pekar", values: {"name": "Пекарь", "kolvo": 1.0, "dengi": 40.0, "delaet": "hleb", "skolko": 30.0, "iz": "muka", "na_shtuku": 0.5, "est": "hleb", "v_den": 1.0}),
+        (id: "zhiteli", values: {"name": "Жители", "kolvo": 25.0, "dengi": 10.0, "dohod": 4.0, "est": "hleb", "v_den": 1.0}),
+    ],
+)

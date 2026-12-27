@@ -4078,6 +4078,8 @@ pub use physics_desc::{
 use reyvec_motif::MorphFile;
 use reyvec_svg::SvgDrawing;
 pub mod bots;
+/// Прогон экономики (Иг.5): рынок по таблицам «Данных» без графики.
+pub use reyvec_data::economy;
 pub mod floor;
 pub mod nav3d;
 pub mod passage;
