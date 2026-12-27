@@ -44,16 +44,9 @@ fn texture(ctx: &egui::Context, name: &str, px: u32, weight: f32) -> Option<Text
     if map.len() >= MAX_TEXTURES {
         forget_oldest(&mut map, pass);
     }
-    // `ph:имя` — Phosphor с полки движка (И.14в2б): для поиска значков игры.
-    let svg = match reyvec_icons::phosphor::bare(name) {
-        Some(bare) => reyvec_icons::phosphor::svg(
-            reyvec_files::engine_root(),
-            bare,
-            reyvec_icons::phosphor::weight_name(weight),
-            "#FFFFFF",
-        )?,
-        None => reyvec_icons::svg(name, weight, "#FFFFFF")?,
-    };
+    // `ph:имя` — Phosphor (И.14в2б), `gi:имя` — game-icons.net: с полки движка, для
+    // поиска значков игры.
+    let svg = reyvec_icons::svg_any(reyvec_files::engine_root(), name, weight, "#FFFFFF")?;
     let vector = reyvec_ui::image::UiVector::parse(svg.as_bytes()).ok()?;
     let img = vector.raster(px, px);
     let color = egui::ColorImage::from_rgba_unmultiplied(
@@ -110,7 +103,7 @@ pub fn image_sized(
 /// Значок `name` стороной `size` с серединой в `c`, цветом `color`.
 pub fn paint_sized(p: &egui::Painter, c: Pos2, size: f32, name: &str, color: Color32) {
     debug_assert!(
-        reyvec_icons::has(name) || name.starts_with(reyvec_icons::phosphor::PREFIX),
+        reyvec_icons::has(name) || reyvec_icons::Set::of(name) != reyvec_icons::Set::Lucide,
         "нет значка «{name}» в Lucide"
     );
     let ctx = p.ctx();
@@ -135,7 +128,7 @@ pub fn paint_sized(p: &egui::Painter, c: Pos2, size: f32, name: &str, color: Col
 /// надписью (`egui::Button::image_and_text`), например пунктов меню (меню редактора).
 pub fn image(ctx: &egui::Context, name: &str, color: Color32) -> Option<egui::Image<'static>> {
     debug_assert!(
-        reyvec_icons::has(name) || name.starts_with(reyvec_icons::phosphor::PREFIX),
+        reyvec_icons::has(name) || reyvec_icons::Set::of(name) != reyvec_icons::Set::Lucide,
         "нет значка «{name}» в Lucide"
     );
     let px = (SIZE * ctx.pixels_per_point()).round().max(1.0) as u32;

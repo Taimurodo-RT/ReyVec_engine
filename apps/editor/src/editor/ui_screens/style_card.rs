@@ -8,6 +8,7 @@
 use reyvec_ui::model::{Edge, Enter, Len, TextAlign};
 use reyvec_vector::Color;
 
+use super::ease_pick::{ease_pick, ease_tail};
 use super::*;
 
 /// Сетка места у родителя (СП.2): клетки 3×3 по строкам — слово `.align(…)` и подпись.
@@ -1168,6 +1169,14 @@ impl UiScreens {
                                 ));
                             }
                         }
+                        ui.separator();
+                        if ui
+                            .button("Найти в Google Fonts…")
+                            .on_hover_text("Открытые шрифты: образец на своём тексте, добавить в проект")
+                            .clicked()
+                        {
+                            crate::editor::font_library::ask_open(ui.ctx());
+                        }
                     })
                     .response
                     .on_hover_text(
@@ -1901,6 +1910,7 @@ impl UiScreens {
             ui.horizontal(|ui| {
                 Card::label(ui, "Появление");
                 let (now, secs) = look.enter.map_or((None, 0.25), |(e, s)| (Some(e), s));
+                let enter_tail = ease_tail(look.enter_ease);
                 let shown = ENTERS.iter().find(|e| e.0 == now).map_or("Нет", |e| e.2);
                 crate::editor::widgets::combo("ui-style-enter")
                     .selected_text(shown)
@@ -1912,7 +1922,10 @@ impl UiScreens {
                                     if kind.is_none() {
                                         Edit::Remove("enter")
                                     } else {
-                                        Edit::Set("enter", format!("{word}, {}", num(secs)))
+                                        Edit::Set(
+                                            "enter",
+                                            format!("{word}, {}{enter_tail}", num(secs)),
+                                        )
                                     },
                                     true,
                                 ));
@@ -1928,11 +1941,29 @@ impl UiScreens {
                         .iter()
                         .find(|x| x.0 == Some(e))
                         .map_or("fade", |x| x.1);
-                    card.edits
-                        .push((Edit::Set("enter", format!("{word}, {}", num(v))), done));
+                    card.edits.push((
+                        Edit::Set("enter", format!("{word}, {}{enter_tail}", num(v))),
+                        done,
+                    ));
                 }
                 card.chip(ui, "enter");
             });
+            // Плавность появления (общие кривые движка).
+            if let Some((e, secs)) = look.enter {
+                ui.horizontal(|ui| {
+                    Card::label_tip(ui, "", "Как блок разгоняется и тормозит, появляясь (ease:)");
+                    if let Some(new) = ease_pick(ui, "ui-style-enter-ease", look.enter_ease) {
+                        let word = ENTERS
+                            .iter()
+                            .find(|x| x.0 == Some(e))
+                            .map_or("fade", |x| x.1);
+                        card.edits.push((
+                            Edit::Set("enter", format!("{word}, {}{}", num(secs), ease_tail(new))),
+                            true,
+                        ));
+                    }
+                });
+            }
             // Отклик: подпрыгнуть при наведении, сжаться при нажатии.
             if !table {
                 for (state, label, args, hint) in [
@@ -2003,6 +2034,15 @@ impl UiScreens {
                     let name = el.motions.get(usize::from(m.index))?.name.clone();
                     Some((name, m.secs, m.repeat))
                 });
+                // Задержка и плавность анимации переживают правку секунд и вида.
+                let motion_tail = look.motion.map_or_else(String::new, |m| {
+                    let delay = if m.delay > 0.0 {
+                        format!(", delay: {}", num(m.delay))
+                    } else {
+                        String::new()
+                    };
+                    format!("{delay}{}", ease_tail(m.ease))
+                });
                 let now = using.as_ref().map(|u| u.0.as_str());
                 let shown = match now {
                     None => "Нет".to_owned(),
@@ -2026,7 +2066,7 @@ impl UiScreens {
                                 card.edits.push((
                                     Edit::Set(
                                         "animation",
-                                        format!("{name}, {}, repeat", num(secs)),
+                                        format!("{name}, {}, repeat{motion_tail}", num(secs)),
                                     ),
                                     true,
                                 ));
@@ -2040,12 +2080,38 @@ impl UiScreens {
                 {
                     let tail = if *repeat { ", repeat" } else { "" };
                     card.edits.push((
-                        Edit::Set("animation", format!("{name}, {}{tail}", num(v))),
+                        Edit::Set(
+                            "animation",
+                            format!("{name}, {}{tail}{motion_tail}", num(v)),
+                        ),
                         done,
                     ));
                 }
                 card.chip(ui, "animation");
             });
+            if let Some(m) = look.motion
+                && let Some(motion) = el.motions.get(usize::from(m.index))
+            {
+                let (name, secs, repeat) = (&motion.name, &m.secs, &m.repeat);
+                ui.horizontal(|ui| {
+                    Card::label_tip(ui, "", "Как анимация идёт между кадрами (ease:)");
+                    if let Some(new) = ease_pick(ui, "ui-style-motion-ease", m.ease) {
+                        let rep = if *repeat { ", repeat" } else { "" };
+                        let delay = if m.delay > 0.0 {
+                            format!(", delay: {}", num(m.delay))
+                        } else {
+                            String::new()
+                        };
+                        card.edits.push((
+                            Edit::Set(
+                                "animation",
+                                format!("{name}, {}{rep}{delay}{}", num(*secs), ease_tail(new)),
+                            ),
+                            true,
+                        ));
+                    }
+                });
+            }
             if look.enter.is_some() || look.motion.is_some() {
                 ui.horizontal(|ui| {
                     Card::label(ui, "");
@@ -2065,12 +2131,27 @@ impl UiScreens {
                         if v <= 0.0 {
                             Edit::Remove("transition")
                         } else {
-                            Edit::Set("transition", num(v))
+                            Edit::Set(
+                                "transition",
+                                transition_args(look.transition_mask, v, look.transition_ease),
+                            )
                         },
                         done,
                     ));
                 }
                 card.chip(ui, "transition");
+                if look.transition > 0.0
+                    && let Some(new) =
+                        ease_pick(ui, "ui-style-transition-ease", look.transition_ease)
+                {
+                    card.edits.push((
+                        Edit::Set(
+                            "transition",
+                            transition_args(look.transition_mask, look.transition, new),
+                        ),
+                        true,
+                    ));
+                }
             })
             .response
             .on_hover_text("За сколько секунд вид блока перетекает в новый: наведение, нажатие");
@@ -2595,9 +2676,35 @@ fn text_fx_rows(ui: &mut Ui, fx: &reyvec_ui::model::TextFx, card: &mut Card<'_>)
     .on_hover_text("Цвет ссылок {a=…} в тексте и черта под ними");
 }
 
+/// Аргументы `.transition(…)`: названные свойства (если не все), секунды и плавность —
+/// правка секунд или кривой не теряет остального.
+fn transition_args(mask: u16, secs: f32, ease: reyvec_ease::Ease) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if mask != u16::MAX {
+        for (bit, name) in reyvec_ui::model::ANIMATED.iter().enumerate() {
+            if mask & (1 << bit) != 0 {
+                parts.push((*name).to_owned());
+            }
+        }
+    }
+    parts.push(num(secs));
+    format!("{}{}", parts.join(", "), ease_tail(ease))
+}
+
 #[cfg(test)]
 mod tests {
     use crate::editor::mouse_build::Bot;
+
+    /// Правка секунд или кривой у `.transition` не теряет названных свойств и плавности.
+    #[test]
+    fn transition_args_keep_names_and_ease() {
+        use reyvec_ease::Ease;
+        assert_eq!(super::transition_args(u16::MAX, 0.2, Ease::OutCubic), "0.2");
+        assert_eq!(
+            super::transition_args(0b101, 0.3, Ease::OutBack),
+            "background, opacity, 0.3, ease: out_back"
+        );
+    }
 
     /// И.13г: разделы «Стиль» — обводка, тень, свечение, градиент и место у родителя
     /// ставятся мышью, в файл пишется по модификатору, экран читает их без ошибок.

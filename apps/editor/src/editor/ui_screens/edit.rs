@@ -550,6 +550,6 @@ impl UiScreens {
 
 /// Свой значок экрана — картинка `ui/icons/<имя>.svg`: толщина у него не меняется.
 fn screen_icon_file(ui_dir: Option<&std::path::Path>, name: &str) -> bool {
-    reyvec_icons::phosphor::bare(name).is_none()
+    reyvec_icons::Set::of(name) == reyvec_icons::Set::Lucide
         && ui_dir.is_some_and(|d| d.join(format!("icons/{name}.svg")).is_file())
 }

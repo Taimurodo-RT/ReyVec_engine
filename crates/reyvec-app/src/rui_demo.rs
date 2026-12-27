@@ -1101,6 +1101,8 @@ const PAUSE_ACTIONS: &str = "bind(jump), add_key(jump), next_option(aim), reset_
                              hold(вещь), travel_to(станция), mark_room(комната), close(), quit()";
 
 pub(crate) struct RuiDemo {
+    /// Окно «Эффекты экрана» (Эф.1): его экран — верхний слой.
+    pub(crate) fx_lab: crate::fx_lab::FxLab,
     dir: PathBuf,
     /// Папка `ui` проекта игры (Дм.1): её файлы экранов заменяют одноимённые общие.
     project_ui: Option<PathBuf>,
@@ -1203,6 +1205,7 @@ impl RuiDemo {
     pub(crate) fn new() -> Self {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ui");
         let mut demo = Self {
+            fx_lab: crate::fx_lab::FxLab::new(&dir),
             dir,
             project_ui: None,
             extras: None,
@@ -2908,6 +2911,7 @@ impl RuiDemo {
                 layers.extend(page.frame(&self.dir, viewport, &self.choice));
             }
         }
+        layers.extend(self.fx_lab.frame(viewport));
         layers
     }
 }

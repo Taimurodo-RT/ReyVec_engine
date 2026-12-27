@@ -26,8 +26,9 @@ pub(crate) struct IconPick {
     pub(crate) ui_dir: Option<PathBuf>,
     /// Что выбрано слева.
     pub(crate) shelf: Shelf,
-    /// Показывать Phosphor и без `ph:` в поиске (переключатель библиотеки).
-    pub(crate) prefer_ph: bool,
+    /// Какой набор показывать без приставки в поиске (переключатель библиотеки):
+    /// Lucide, Phosphor (`ph:`) или игровые game-icons.net (`gi:`).
+    pub(crate) prefer: reyvec_icons::Set,
     /// Своя коллекция (Зн.4): папки `settings/icons` рядом с редактором.
     pub(crate) kol: Vec<Collection>,
 }
@@ -143,7 +144,7 @@ impl IconPick {
             own,
             ui_dir,
             shelf: Shelf::All,
-            prefer_ph: false,
+            prefer: reyvec_icons::Set::Lucide,
             kol: icon_collection::list(),
         }
     }
@@ -153,11 +154,18 @@ impl IconPick {
         &self.name
     }
 
-    /// Набор сейчас Phosphor: `ph:` в поиске или у выбранного значка.
-    pub(crate) fn phosphor(&self) -> bool {
-        let ph = reyvec_icons::phosphor::PREFIX;
+    /// Набор сейчас: по приставке в поиске (`ph:`, `gi:`), у выбранного значка или по
+    /// переключателю библиотеки.
+    pub(crate) fn set(&self) -> reyvec_icons::Set {
+        use reyvec_icons::Set;
         let q = self.query.trim();
-        q.starts_with(ph) || (q.is_empty() && self.name.starts_with(ph)) || self.prefer_ph
+        match Set::of(q) {
+            Set::Lucide if q.is_empty() && Set::of(&self.name) != Set::Lucide => {
+                Set::of(&self.name)
+            }
+            Set::Lucide => self.prefer,
+            s => s,
+        }
     }
 
     /// Свои значки берутся из `ui_dir/icons`.
@@ -183,13 +191,13 @@ impl IconPick {
         if name.starts_with(icon_collection::PREFIX) {
             return icon_collection::file_of(name);
         }
-        (reyvec_icons::phosphor::bare(name).is_none() && self.own.iter().any(|o| o == name)).then(
-            || {
-                self.ui_dir
-                    .as_ref()
-                    .map(|d| d.join(format!("icons/{name}.svg")))
-            },
-        )?
+        (reyvec_icons::Set::of(name) == reyvec_icons::Set::Lucide
+            && self.own.iter().any(|o| o == name))
+        .then(|| {
+            self.ui_dir
+                .as_ref()
+                .map(|d| d.join(format!("icons/{name}.svg")))
+        })?
     }
 
     /// Выбрали `name`: значок из коллекции сначала копируется в проект. Ответ — имя,
@@ -205,13 +213,13 @@ impl IconPick {
 
     /// Значок можно показать: свой из этого проекта или есть в наборе.
     pub(crate) fn exists(&self, name: &str) -> bool {
-        match reyvec_icons::phosphor::bare(name) {
-            Some(b) => reyvec_icons::phosphor::has(reyvec_files::engine_root(), b),
-            None if name.starts_with(icon_collection::PREFIX) => {
-                icon_collection::file_of(name).is_some_and(|f| f.exists())
-            }
-            None => self.own.iter().any(|o| o == name) || reyvec_icons::has(name),
+        if reyvec_icons::Set::of(name) != reyvec_icons::Set::Lucide {
+            return reyvec_icons::has_any(reyvec_files::engine_root(), name);
         }
+        if name.starts_with(icon_collection::PREFIX) {
+            return icon_collection::file_of(name).is_some_and(|f| f.exists());
+        }
+        self.own.iter().any(|o| o == name) || reyvec_icons::has(name)
     }
 }
 
@@ -309,8 +317,10 @@ fn habits_now() -> Habits {
 
 /// Значки по поиску и полке: свои (имя содержит набранное), потом набор.
 pub(crate) fn icon_results(i: &IconPick) -> Vec<(String, bool)> {
+    use reyvec_icons::{Set, game_icons, phosphor};
     let q = i.query.trim().to_lowercase();
-    let ph = reyvec_icons::phosphor::PREFIX;
+    let ph = phosphor::PREFIX;
+    let gi = game_icons::PREFIX;
     let shelf_dir = reyvec_files::engine_root();
     let category = match i.shelf {
         Shelf::Category(c) => reyvec_icons::CATEGORY_LIST.get(c),
@@ -323,16 +333,22 @@ pub(crate) fn icon_results(i: &IconPick) -> Vec<(String, bool)> {
         let found: std::collections::HashSet<String> = if q.is_empty() {
             Default::default()
         } else {
-            let word = q.strip_prefix(ph).unwrap_or(&q);
+            let asked = Set::of(&q);
+            let word = &q[asked.prefix().len()..];
             reyvec_icons::search(word, usize::MAX)
                 .into_iter()
                 .map(str::to_owned)
                 .chain(
-                    reyvec_icons::phosphor::search(shelf_dir, word, usize::MAX)
+                    phosphor::search(shelf_dir, word, usize::MAX)
                         .into_iter()
                         .map(|n| format!("{ph}{n}")),
                 )
-                .filter(|n| !q.starts_with(ph) || n.starts_with(ph))
+                .chain(
+                    game_icons::search(shelf_dir, word, usize::MAX)
+                        .into_iter()
+                        .map(|n| format!("{gi}{n}")),
+                )
+                .filter(|n| asked == Set::Lucide || Set::of(n) == asked)
                 .collect()
         };
         let list = if i.shelf == Shelf::Favourites {
@@ -372,22 +388,29 @@ pub(crate) fn icon_results(i: &IconPick) -> Vec<(String, bool)> {
     if matches!(i.shelf, Shelf::Own | Shelf::Kol(_)) {
         return out;
     }
-    let set: Vec<String> = if i.phosphor() {
-        let q = q.strip_prefix(ph).unwrap_or(&q);
-        reyvec_icons::phosphor::search(shelf_dir, q, usize::MAX)
-            .into_iter()
-            .filter(|n| {
-                category.is_none_or(|c| reyvec_icons::phosphor::in_category(shelf_dir, n, c))
-            })
-            .map(|n| format!("{ph}{n}"))
-            .collect()
-    } else {
-        reyvec_icons::search(&q, usize::MAX)
+    let set: Vec<String> = match i.set() {
+        Set::Phosphor => {
+            let q = q.strip_prefix(ph).unwrap_or(&q);
+            phosphor::search(shelf_dir, q, usize::MAX)
+                .into_iter()
+                .filter(|n| category.is_none_or(|c| phosphor::in_category(shelf_dir, n, c)))
+                .map(|n| format!("{ph}{n}"))
+                .collect()
+        }
+        Set::Game => {
+            let q = q.strip_prefix(gi).unwrap_or(&q);
+            game_icons::search(shelf_dir, q, usize::MAX)
+                .into_iter()
+                .filter(|n| category.is_none_or(|c| game_icons::in_category(n, c)))
+                .map(|n| format!("{gi}{n}"))
+                .collect()
+        }
+        Set::Lucide => reyvec_icons::search(&q, usize::MAX)
             .into_iter()
             .filter(|n| !i.own.iter().any(|o| o == n))
             .filter(|n| category.is_none_or(|c| reyvec_icons::in_category(n, c)))
             .map(str::to_owned)
-            .collect()
+            .collect(),
     };
     out.extend(set.into_iter().map(|n| (n, false)));
     out
@@ -395,16 +418,14 @@ pub(crate) fn icon_results(i: &IconPick) -> Vec<(String, bool)> {
 
 /// Категории, где у набора сейчас есть значки.
 fn shelves(i: &IconPick) -> Vec<usize> {
-    let ph = i.phosphor();
+    let set = i.set();
     reyvec_icons::CATEGORY_LIST
         .iter()
         .enumerate()
-        .filter(|(_, c)| {
-            if ph {
-                !c.phosphor.is_empty()
-            } else {
-                !c.lucide.is_empty()
-            }
+        .filter(|(_, c)| match set {
+            reyvec_icons::Set::Lucide => !c.lucide.is_empty(),
+            reyvec_icons::Set::Phosphor => !c.phosphor.is_empty(),
+            reyvec_icons::Set::Game => !c.game.is_empty(),
         })
         .map(|(n, _)| n)
         .collect()
@@ -421,7 +442,7 @@ pub(crate) fn search_field(ui: &mut Ui, i: &mut IconPick, focus: bool) {
 pub(crate) fn search_field_wide(ui: &mut Ui, i: &mut IconPick, focus: bool, width: f32) {
     let r = ui.add(
         crate::editor::widgets::line(&mut i.query)
-            .hint_text("Поиск: меч, сердце, sword; ph:меч — Phosphor")
+            .hint_text("Поиск: меч, сердце, sword; ph:меч — Phosphor, gi:меч — игровые")
             .desired_width(width),
     );
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Поиск значка"));
@@ -717,18 +738,25 @@ mod tests {
     #[test]
     fn favourites_are_searched_in_russian() {
         change_habits(|h| {
-            h.favourites = vec!["sword".into(), "heart".into(), "ph:sword".into()];
+            h.favourites = vec![
+                "sword".into(),
+                "heart".into(),
+                "ph:sword".into(),
+                "gi:broadsword".into(),
+            ];
         });
         let mut i = IconPick::new("star", None);
         i.shelf = Shelf::Favourites;
         let names =
             |i: &IconPick| -> Vec<String> { icon_results(i).into_iter().map(|(n, _)| n).collect() };
         i.query = "меч".into();
-        assert_eq!(names(&i), ["sword", "ph:sword"]);
+        assert_eq!(names(&i), ["sword", "ph:sword", "gi:broadsword"]);
         i.query = "ph:меч".into();
         assert_eq!(names(&i), ["ph:sword"]);
+        i.query = "gi:меч".into();
+        assert_eq!(names(&i), ["gi:broadsword"]);
         i.query.clear();
-        assert_eq!(names(&i).len(), 3);
+        assert_eq!(names(&i).len(), 4);
     }
 
     /// Базовые значки окна выбора все есть в Lucide (имена не устарели).
@@ -776,5 +804,23 @@ mod tests {
         assert!(shelves(&i).contains(&office));
         i.query.clear();
         assert!(!shelves(&i).contains(&office));
+        // Игровые значки game-icons.net: `gi:` в поиске, свои категории («Оружие»).
+        i.query = "gi:меч".into();
+        assert!(icon_results(&i).iter().any(|(n, _)| n == "gi:broadsword"));
+        let weapons = reyvec_icons::CATEGORY_LIST
+            .iter()
+            .position(|c| c.name == "Оружие")
+            .unwrap();
+        assert!(shelves(&i).contains(&weapons) && !shelves(&i).contains(&office));
+        i.shelf = Shelf::Category(weapons);
+        i.query = "gi:".into();
+        let found = icon_results(&i);
+        assert!(found.len() > 100 && found.iter().all(|(n, _)| n.starts_with("gi:")));
+        assert!(found.iter().any(|(n, _)| n == "gi:crossed-swords"));
+        // Переключатель библиотеки: без приставки — тот же набор.
+        i.query.clear();
+        i.prefer = reyvec_icons::Set::Game;
+        assert!(icon_results(&i).iter().all(|(n, _)| n.starts_with("gi:")));
+        assert!(i.exists("gi:broadsword") && !i.exists("gi:no-such"));
     }
 }

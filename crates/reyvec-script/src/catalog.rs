@@ -942,6 +942,14 @@ pub const NPC: &[Cap] = &[
 /// Общие функции скрипта (без таблицы).
 pub const GLOBAL: &[Cap] = &[
     func(
+        "ease",
+        "Плавность",
+        "(имя, доля времени)",
+        &[arg("имя", Ty::Text), arg("доля времени", Ty::Number)],
+        Ty::Number,
+        "ease(\"out_back\", t) — доля пути 0…1 на доле времени t по кривой движка (как на easings.net: in_sine, out_cubic, in_out_bounce…)",
+    ),
+    func(
         "wait",
         "Ждать",
         "(секунды)",

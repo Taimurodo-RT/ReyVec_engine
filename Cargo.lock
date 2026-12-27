@@ -4900,6 +4900,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "reyvec-ease"
+version = "0.1.0"
+
+[[package]]
 name = "reyvec-editor"
 version = "0.1.0"
 dependencies = [
@@ -4922,6 +4926,7 @@ dependencies = [
  "reyvec-app",
  "reyvec-blocks",
  "reyvec-data",
+ "reyvec-ease",
  "reyvec-files",
  "reyvec-gpu",
  "reyvec-icons",
@@ -5046,6 +5051,7 @@ dependencies = [
  "rapier2d",
  "rapier3d",
  "reyvec-frame",
+ "rustc-hash 2.1.3",
 ]
 
 [[package]]
@@ -5098,6 +5104,7 @@ version = "0.1.0"
 dependencies = [
  "mlua",
  "reyvec-data",
+ "reyvec-ease",
  "reyvec-story",
  "ron",
  "serde",
@@ -5148,6 +5155,7 @@ version = "0.1.0"
 dependencies = [
  "mlua",
  "reyvec-data",
+ "reyvec-ease",
  "ron",
  "serde",
  "tracing",
@@ -5201,6 +5209,7 @@ dependencies = [
  "material-colors",
  "png",
  "resvg",
+ "reyvec-ease",
  "reyvec-files",
  "reyvec-icons",
  "reyvec-text",

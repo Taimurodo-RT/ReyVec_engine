@@ -199,6 +199,20 @@ impl EditorEngine {
         self.renderer.set_game_ui(ui)
     }
 
+    /// Экраны интерфейса в мире, которые просит сцена «3D» (монитор, табло): имя и
+    /// размер картинки.
+    pub(crate) fn space_screens(&self) -> Vec<(String, [u32; 2])> {
+        self.renderer.space_screens()
+    }
+
+    /// Картинки экранов в мире для следующих кадров (как у игры, И.7).
+    pub(crate) fn set_world_ui(
+        &mut self,
+        screens: &[reyvec_gpu::WorldUi<'_>],
+    ) -> Result<(), GpuError> {
+        self.renderer.set_world_ui(screens)
+    }
+
     /// Включает и выключает сглаживание 3D по картинке со следующего кадра.
     pub(crate) fn set_post_aa(&mut self, on: bool) {
         self.renderer.settings_mut().post_aa = on

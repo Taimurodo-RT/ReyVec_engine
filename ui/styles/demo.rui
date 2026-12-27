@@ -57,7 +57,7 @@ style Toggle {
     .background(var(button))
     .fill(var(accent))
     .radius(14)
-    .transition(value, 0.15)      // кружок переключателя едет, а не прыгает
+    .transition(value, 0.3, ease: out_elastic)   // кружок переключателя едет и пружинит
     .focus { .border(var(accent), 2) }
 }
 // Поле ввода (И.10в): рамка, подсказка в пустом поле бледнее текста сама.
@@ -88,12 +88,14 @@ animation Swing   { 25% { .offset(y: -4) .rotate(-6) } 75% { .offset(y: -2) .rot
 // Внутри экранов Demo и Settings столбцы шире и просторнее.
 // .enter — как окно появляется, когда экран открыли: меню поднимается снизу,
 // «Настройки» въезжают справа. Уходит экран тем же путём обратно (И.6д), потом
-// появляется следующий.
+// появляется следующий. ease: — плавность из общего набора движка (как на easings.net):
+// меню чуть проскакивает вверх и садится на место (out_back), «Настройки» отскакивают
+// у края, как мячик (out_bounce).
 style Demo {
-    Column.menu { .width(420).enter(bottom, 0.3) }
+    Column.menu { .width(420).enter(bottom, 0.45, ease: out_back) }
 }
 style Settings {
-    Column.menu { .width(620).enter(right, 0.3) }   // строкам с ползунком нужно место
+    Column.menu { .width(620).enter(right, 0.6, ease: out_bounce) }   // строкам с ползунком нужно место
 }
 style Load {
     Column.menu { .width(760).enter(right, 0.3) }

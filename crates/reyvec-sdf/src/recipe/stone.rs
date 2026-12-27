@@ -387,6 +387,7 @@ impl Generator for Stone {
             materials,
             meshes: Vec::new(),
             shadows: Vec::new(),
+            sockets: Default::default(),
         })
     }
 }

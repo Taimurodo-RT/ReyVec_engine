@@ -60,6 +60,10 @@ pub struct Model {
     /// Простые формы столкновений (С.9п): точки каждой сетки узла с именем на `UCX_`
     /// (как у Unreal) — у каждой своя выпуклая оболочка. В [`Model::parts`] их нет.
     pub hulls: Vec<Vec<Vec3>>,
+    /// Точки крепления (Фб.4): узлы с именем `SOCKET_<имя>` (как у Unreal) — место и
+    /// поворот узла в осях модели, без масштаба. Деталь сцены с `on: (object: "<модель>",
+    /// socket: "<имя>")` встаёт на такую точку так же, как на точку файла `.rshape`.
+    pub sockets: std::collections::BTreeMap<String, crate::shape_model::Socket>,
 }
 
 /// Что делает узел файла (С.9п): видимая модель, её упрощённая версия номер `k` (1…3)
@@ -71,6 +75,66 @@ pub enum NodeRole {
     Hull,
 }
 
+/// Имя точки крепления по имени узла: `SOCKET_дверь` → `дверь` (приставка — любыми
+/// буквами). `None` — узел не точка.
+pub fn socket_name(name: &str) -> Option<&str> {
+    let head = name.get(..7)?;
+    (head.eq_ignore_ascii_case("SOCKET_") && name.len() > 7).then(|| &name[7..])
+}
+
+/// Точка крепления из мировой матрицы узла: место — сдвиг, поворот — без масштаба
+/// (градусы вокруг X, Y, Z, порядок как у [`crate::shape3d::rotation`]).
+fn socket_of(world: Mat4) -> crate::shape_model::Socket {
+    let (_, rotation, at) = world.to_scale_rotation_translation();
+    let (z, y, x) = rotation.normalize().to_euler(glam::EulerRot::ZYX);
+    let deg = |a: f32| {
+        let d = a.to_degrees();
+        if d.abs() < 1e-3 { 0.0 } else { d }
+    };
+    crate::shape_model::Socket {
+        at: at.to_array(),
+        turn: [deg(x), deg(y), deg(z)],
+    }
+}
+
+/// Только точки крепления файла glTF (без треугольников и буферов): так сцена узнаёт,
+/// куда ставить детали, не читая модель целиком. `scale` и `z_up` — как у
+/// [`from_bytes_turned`].
+pub fn sockets_from_bytes(
+    data: &[u8],
+    scale: f32,
+    z_up: bool,
+) -> Result<std::collections::BTreeMap<String, crate::shape_model::Socket>, String> {
+    let gltf = gltf::Gltf::from_slice(data).map_err(|e| format!("не glTF: {e}"))?;
+    let scene = gltf
+        .document
+        .default_scene()
+        .or_else(|| gltf.document.scenes().next())
+        .ok_or("в файле нет сцены")?;
+    let mut out = std::collections::BTreeMap::new();
+    let mut stack: Vec<(gltf::Node, Mat4)> = scene
+        .nodes()
+        .map(|n| (n, root_matrix(scale, z_up)))
+        .collect();
+    while let Some((node, parent)) = stack.pop() {
+        let world = parent * Mat4::from_cols_array_2d(&node.transform().matrix());
+        stack.extend(node.children().map(|c| (c, world)));
+        if let Some(name) = node.name().and_then(socket_name) {
+            out.insert(name.to_owned(), socket_of(world));
+        }
+    }
+    Ok(out)
+}
+
+/// Размер и поворот всей модели: Z файла — наш Y (поворот на четверть круга вокруг X).
+fn root_matrix(scale: f32, z_up: bool) -> Mat4 {
+    if z_up {
+        Mat4::from_scale(Vec3::splat(scale)) * Mat4::from_rotation_x(-std::f32::consts::FRAC_PI_2)
+    } else {
+        Mat4::from_scale(Vec3::splat(scale))
+    }
+}
+
 /// Сколько упрощённых версий модели читается.
 pub const MAX_LODS: usize = 3;
 
@@ -78,6 +142,10 @@ impl NodeRole {
     /// Роль по имени узла; `None` — имя ничего не говорит (роль как у родителя).
     pub fn of(name: &str) -> Option<Self> {
         let upper = name.to_uppercase();
+        // Точка крепления — не роль поддерева (её читает `socket_name`).
+        if upper.starts_with("SOCKET_") {
+            return None;
+        }
         if upper.starts_with("UCX_") {
             return Some(Self::Hull);
         }
@@ -372,11 +440,7 @@ pub fn from_bytes_turned(
     z_up: bool,
 ) -> Result<Model, String> {
     // Z файла — наш Y: поворот на четверть круга вокруг X (точка (x, y, z) → (x, z, −y)).
-    let root = if z_up {
-        Mat4::from_scale(Vec3::splat(scale)) * Mat4::from_rotation_x(-std::f32::consts::FRAC_PI_2)
-    } else {
-        Mat4::from_scale(Vec3::splat(scale))
-    };
+    let root = root_matrix(scale, z_up);
     let gltf = gltf::Gltf::from_slice(data).map_err(|e| format!("не glTF: {e}"))?;
     let mut buffers = Vec::new();
     for buffer in gltf.document.buffers() {
@@ -422,6 +486,7 @@ pub fn from_bytes_turned(
     let mut main_parts: Vec<(Option<usize>, ModelPart)> = Vec::new();
     let mut lod_parts: [Vec<(Option<usize>, ModelPart)>; MAX_LODS] = Default::default();
     let mut hulls: Vec<Vec<Vec3>> = Vec::new();
+    let mut sockets = std::collections::BTreeMap::new();
     let role_of =
         |n: &gltf::Node, parent: NodeRole| n.name().and_then(NodeRole::of).unwrap_or(parent);
     let mut stack: Vec<(gltf::Node, Mat4, NodeRole)> = scene
@@ -437,6 +502,9 @@ pub fn from_bytes_turned(
             let r = role_of(&c, role);
             (c, world, r)
         }));
+        if let Some(name) = node.name().and_then(socket_name) {
+            sockets.insert(name.to_owned(), socket_of(world));
+        }
         let Some(mesh) = node.mesh() else { continue };
         if role == NodeRole::Hull {
             // Форма столкновения: только точки (оболочку строит физика).
@@ -686,6 +754,7 @@ pub fn from_bytes_turned(
             .filter(|l| !l.is_empty())
             .collect(),
         hulls,
+        sockets,
     })
 }
 
@@ -984,6 +1053,35 @@ mod tests {
             "/../../scenes/3d/models/machine.glb"
         ));
         load(path, 1.0).unwrap()
+    }
+
+    /// Фб.4: пустые узлы `SOCKET_<имя>` — точки крепления модели (место и поворот без
+    /// масштаба, вместе с родителем); роль поддерева они не меняют.
+    #[test]
+    fn socket_nodes_become_sockets() {
+        assert_eq!(socket_name("SOCKET_верх"), Some("верх"));
+        assert_eq!(socket_name("socket_бок"), Some("бок"));
+        assert_eq!(socket_name("SOCKET_"), None);
+        assert_eq!(socket_name("ящик"), None);
+        assert_eq!(NodeRole::of("SOCKET_x_LOD1"), None);
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/3d/models/ящик-с-точками.glb");
+        let data = std::fs::read(&path).unwrap();
+        let model = from_bytes(&data, path.parent(), 2.0).unwrap();
+        let only = sockets_from_bytes(&data, 2.0, false).unwrap();
+        assert_eq!(model.sockets, only);
+        // Узел ящика стоит на 0,35 м, точка «верх» — ещё на 0,35 выше; размер ×2.
+        let top = model.sockets["верх"];
+        assert!(
+            (Vec3::from(top.at) - Vec3::new(0.0, 1.4, 0.0)).length() < 1e-4,
+            "{top:?}"
+        );
+        assert_eq!(top.turn, [0.0; 3]);
+        let side = model.sockets["бок"];
+        assert!((side.turn[1] - 90.0).abs() < 1e-3, "{side:?}");
+        // Поставленный модели «на ноги» (Z вверх) — точки поворачиваются вместе с ней.
+        let up = sockets_from_bytes(&data, 1.0, true).unwrap();
+        assert!((Vec3::from(up["верх"].at) - Vec3::new(0.0, 0.0, -0.7)).length() < 1e-4);
     }
 
     #[test]

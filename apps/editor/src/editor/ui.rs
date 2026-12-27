@@ -576,6 +576,8 @@ pub(crate) struct EditorUi {
     node_step: Option<u64>,
     /// Библиотека значков (Зн.3): окно поверх любой вкладки.
     icon_library: super::icon_library::IconLibrary,
+    /// Окно «Шрифты Google Fonts»: поверх любой вкладки.
+    font_library: super::font_library::FontLibrary,
     /// «Мир»: выбор, ручки, камера окна сцены, дерево, модель (К.2д2, `world.rs`).
     world: world::World,
 }
@@ -650,6 +652,7 @@ impl EditorUi {
             node_pending: Vec::new(),
             node_step: None,
             icon_library: Default::default(),
+            font_library: Default::default(),
             failed: None,
             last_crash: None,
             world: world::World::new(),
@@ -861,6 +864,22 @@ impl EditorUi {
         self.projects_dialog(ctx, info);
         self.backups_dialog(ctx, info);
         self.open_dialog(ctx, info);
+        self.font_window(ctx);
+    }
+
+    /// Окно «Шрифты Google Fonts»: открыть по просьбе, нарисовать, строки — в журнал.
+    fn font_window(&mut self, ctx: &egui::Context) {
+        if super::font_library::take_ask(ctx) {
+            let project = self.explorer.project().map(Path::to_path_buf);
+            self.font_library.open_for(project.as_deref());
+        }
+        for act in self.font_library.show(ctx) {
+            match act {
+                super::font_library::FontAct::Log(color, text) => {
+                    self.push_log(vec![(color, text)]);
+                }
+            }
+        }
     }
 
     /// Библиотека значков (Зн.3, Зн.5): открыть по просьбе, нарисовать панелью внизу
@@ -2265,6 +2284,10 @@ impl EditorUi {
                 });
                 if ui.button("Библиотека значков").clicked() {
                     super::icon_library::ask_open(ui.ctx());
+                    ui.close();
+                }
+                if ui.button("Шрифты Google Fonts").clicked() {
+                    super::font_library::ask_open(ui.ctx());
                     ui.close();
                 }
                 if ui.button("Камера в начало сцены").clicked() {
@@ -4733,6 +4756,53 @@ mod tests {
             .filter(|c| *c == '.')
             .count();
         assert!(walls >= 8 && floor >= 1, "{:?}", top.rows);
+        // Линия (Кб.7в): тот же мазок по диагонали — метка кисти по прямой, одна
+        // клетка на шаг.
+        ui.world.build.tool = build::BuildTool::Line;
+        let label = ui.world.build.label;
+        step(&mut ui, vec![egui::Event::PointerMoved(at)]);
+        step(&mut ui, vec![press(true)]);
+        for k in 1..=6 {
+            step(
+                &mut ui,
+                vec![egui::Event::PointerMoved(
+                    at + (far - at) * (k as f32 / 6.0),
+                )],
+            );
+        }
+        step(
+            &mut ui,
+            vec![egui::Event::PointerButton {
+                pos: far,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        step(&mut ui, Vec::new());
+        let actions = ui.take_actions();
+        let (line, stroke) = actions
+            .iter()
+            .find_map(|a| match a {
+                Action::TerrainStroke { text, label } => Some((text.clone(), label.clone())),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("линия: {actions:?}"));
+        assert!(stroke.contains("линия"), "{stroke}");
+        let e = crate::editor::blocks_edit::entries(&line);
+        let top = e[0].floors.iter().find(|f| f.level == 2).unwrap();
+        let mut cells: Vec<(usize, usize)> = Vec::new();
+        for (z, r) in top.rows.iter().enumerate() {
+            for (x, c) in r.chars().enumerate() {
+                if c == label {
+                    cells.push((x, z));
+                }
+            }
+        }
+        assert!(cells.len() >= 3, "{:?}", top.rows);
+        // Ни одной строки с двумя клетками рядом не по прямой: в каждой строке клеток
+        // линии немного (наклонная линия, не прямоугольник).
+        assert!(cells.len() < walls, "{:?}", top.rows);
         // Кб.5: Alt-щелчок — «Почему тут это?» о клетке под мышью, окно набора открылось.
         let alt = egui::Modifiers::ALT;
         for (k, pressed) in [(0, None), (1, Some(true)), (2, Some(false)), (3, None)] {

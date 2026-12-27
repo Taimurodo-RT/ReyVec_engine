@@ -133,6 +133,15 @@ pub struct ObjectEntry {
     /// `spin` и тела): деталь за ним не едет.
     #[serde(default)]
     pub on: Option<OnSocket>,
+    /// Пятна (Мт.8): кровь, грязь, сажа, вода на сплошном материале предмета,
+    /// `stains: [(at: (0.2, 0.1, 0.0), size: 0.15, kind: Blood)]`. Пятно лежит в осях
+    /// детали, на которую легло, и едет вместе с предметом.
+    #[serde(default)]
+    pub stains: Vec<reyvec_sdf::solid_material::StainEntry>,
+    /// Дырки от пуль (Мт.9): `holes: [(at: (0.1, 0.1, 0.0), size: 0.02)]` — выемка с
+    /// рваными краями и подпалиной; `cheap: true` — только тёмный след.
+    #[serde(default)]
+    pub holes: Vec<reyvec_sdf::stains::HoleEntry>,
     /// Деталь уровня из блоков (Кб.2): видна, но в мире столкновений её нет — там
     /// слитые коробки [`SpaceScene::solids`]. В файле не пишется.
     #[serde(skip)]
@@ -1865,6 +1874,8 @@ pub struct WorldScreen {
     mesh: usize,
     /// Ширина и высота экрана, м.
     size: [f32; 2],
+    /// Середина стекла в координатах модели (у монитора — перед корпусом).
+    center: Vec3,
 }
 
 /// Куда в экран интерфейса в мире смотрит луч (И.7б).
@@ -1896,6 +1907,68 @@ const SCREEN_REACH: f32 = 200.0;
 
 /// Больше точек по стороне у картинки экрана в мире не бывает.
 pub const MAX_SCREEN_PIXELS: u32 = 2048;
+
+/// Корпус монитора без своего материала: тёмный пластик (линейный цвет, как #1B1D22).
+const MONITOR_BODY: [f32; 3] = [0.0109, 0.0123, 0.0159];
+/// Стекло выключенного монитора (без экрана).
+const MONITOR_OFF: [f32; 3] = [0.004, 0.0045, 0.006];
+
+/// Экран интерфейса в мире (И.7а, монитор — тоже): тёмная заглушка-картинка, запись в
+/// [`SpaceScene::screens`] и материал «картинка экрана». Возвращает номер материала.
+fn world_screen(
+    textures: &mut Vec<std::sync::Arc<reyvec_sdf::model3d::ModelTexture>>,
+    screens: &mut Vec<WorldScreen>,
+    materials: &mut Vec<Material3>,
+    (ui, size, pixels, glow): (&str, [f32; 2], [u32; 2], f32),
+    mesh: usize,
+    center: Vec3,
+) -> u32 {
+    let pixels = if pixels == [0, 0] {
+        let k = 1024.0 / size[0].max(size[1]);
+        [
+            (size[0] * k).round().max(1.0) as u32,
+            (size[1] * k).round().max(1.0) as u32,
+        ]
+    } else {
+        pixels.map(|p| p.clamp(1, MAX_SCREEN_PIXELS))
+    };
+    // Заглушка: тёмный экран, пока картинки нет.
+    textures.push(std::sync::Arc::new(reyvec_sdf::model3d::ModelTexture {
+        image: usize::MAX - screens.len(),
+        width: 1,
+        height: 1,
+        levels: vec![vec![6, 7, 9, 255]],
+    }));
+    let texture = textures.len() as u32;
+    screens.push(WorldScreen {
+        ui: ui.to_owned(),
+        pixels,
+        texture,
+        mesh,
+        size,
+        center,
+    });
+    materials.push(Material3 {
+        texture,
+        ..plain_material([1.0; 3], glow.max(0.0), 0.0, 0.0)
+    });
+    materials.len() as u32 - 1
+}
+
+/// Материал без сетки, текстуры и твёрдости: цвет (линейный), свечение, блеск,
+/// шероховатость.
+fn plain_material(color: [f32; 3], glow: f32, shine: f32, rough: f32) -> Material3 {
+    Material3 {
+        color,
+        glow,
+        grid: false,
+        texture: 0,
+        shine,
+        rough,
+        bulb: false,
+        solid: None,
+    }
+}
 
 /// Сцена, готовая к кадрам: материалы по номерам, лампы и предметы с номерами материалов.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -2287,6 +2360,8 @@ fn place_on_sockets(
     objects: &mut [ObjectEntry],
     uses: &[Option<(String, std::collections::BTreeMap<String, f32>)>],
     resolver: &reyvec_sdf::shape_model::Resolver,
+    meshes: &[MeshEntry],
+    dir: Option<&Path>,
 ) -> Result<(), String> {
     let mut placed: Vec<bool> = objects.iter().map(|o| o.on.is_none()).collect();
     loop {
@@ -2301,35 +2376,59 @@ fn place_on_sockets(
                 .on
                 .clone()
                 .expect("не поставлен — значит, есть on");
-            let Some(p) = objects.iter().position(|o| o.name == on.object) else {
-                return Err(format!("{label}: on: предмета «{}» нет в сцене", on.object));
+            // Предмет с точками: другой предмет сцены (модель `Use`) или модель glTF из
+            // `meshes` с узлами `SOCKET_<имя>`.
+            let (parent_at, parent_turn, model, sockets) = match objects
+                .iter()
+                .position(|o| o.name == on.object)
+            {
+                Some(p) => {
+                    if p == i {
+                        return Err(format!("{label}: on: предмет не встанет сам на себя"));
+                    }
+                    if !placed[p] {
+                        waiting = Some(label);
+                        continue;
+                    }
+                    let parent = &objects[p];
+                    if moves(&parent.bob, &parent.circle, &parent.spin) || parent.body.is_some() {
+                        return Err(still_only(&label, &on.object));
+                    }
+                    let (model, params) = uses[p].as_ref().ok_or_else(|| {
+                        format!(
+                            "{label}: on: у «{}» форма не Use(model: ...) — точек \
+                                 крепления нет",
+                            on.object
+                        )
+                    })?;
+                    let sockets = resolver
+                        .sockets_with(model, params)
+                        .cloned()
+                        .unwrap_or_default();
+                    let model = model.clone();
+                    (parent.at, parent.turn, model, sockets)
+                }
+                None => {
+                    let Some(m) = meshes.iter().find(|m| m.name == on.object) else {
+                        return Err(format!("{label}: on: предмета «{}» нет в сцене", on.object));
+                    };
+                    let Mesh3::Model { file, scale } = &m.mesh else {
+                        return Err(format!(
+                            "{label}: on: «{}» — не модель из файла glTF, точек \
+                                 крепления нет",
+                            on.object
+                        ));
+                    };
+                    if moves(&m.bob, &m.circle, &m.spin) || m.held {
+                        return Err(still_only(&label, &on.object));
+                    }
+                    let sockets = gltf_sockets(dir, file, *scale)
+                        .map_err(|e| format!("{label}: on: «{}»: {e}", on.object))?;
+                    (m.at, m.turn, file.clone(), sockets)
+                }
             };
-            if p == i {
-                return Err(format!("{label}: on: предмет не встанет сам на себя"));
-            }
-            if !placed[p] {
-                waiting = Some(label);
-                continue;
-            }
-            let parent = &objects[p];
-            if moves(&parent.bob, &parent.circle, &parent.spin) || parent.body.is_some() {
-                return Err(format!(
-                    "{label}: on: «{}» движется или падает, а детали на точках пока \
-                     ставятся только на неподвижные предметы",
-                    on.object
-                ));
-            }
-            let model = uses[p].as_ref().map(|(m, _)| m.as_str()).ok_or_else(|| {
-                format!(
-                    "{label}: on: у «{}» форма не Use(model: ...) — точек крепления нет",
-                    on.object
-                )
-            })?;
-            let sockets = resolver.sockets(model);
-            let Some(socket) = sockets.and_then(|s| s.get(&on.socket)) else {
-                let names: Vec<&str> = sockets
-                    .map(|s| s.keys().map(String::as_str).collect())
-                    .unwrap_or_default();
+            let Some(socket) = sockets.get(&on.socket) else {
+                let names: Vec<&str> = sockets.keys().map(String::as_str).collect();
                 return Err(format!(
                     "{label}: on: у модели «{model}» нет точки «{}» (есть: {})",
                     on.socket,
@@ -2340,7 +2439,7 @@ fn place_on_sockets(
                     }
                 ));
             };
-            let (at, turn) = socket.place(parent.at, parent.turn, objects[i].at, objects[i].turn);
+            let (at, turn) = socket.place(parent_at, parent_turn, objects[i].at, objects[i].turn);
             objects[i].at = at;
             objects[i].turn = turn;
             placed[i] = true;
@@ -2354,6 +2453,28 @@ fn place_on_sockets(
             }
         }
     }
+}
+
+/// Деталь на точке движущегося предмета: пока нельзя.
+fn still_only(label: &str, object: &str) -> String {
+    format!(
+        "{label}: on: «{object}» движется или падает, а детали на точках пока \
+         ставятся только на неподвижные предметы"
+    )
+}
+
+/// Точки крепления модели glTF `file` (узлы `SOCKET_<имя>`) с размером из сцены и из
+/// записки импорта, как у самой модели.
+fn gltf_sockets(
+    dir: Option<&Path>,
+    file: &str,
+    scale: f32,
+) -> Result<std::collections::BTreeMap<String, reyvec_sdf::shape_model::Socket>, String> {
+    let full = reyvec_files::path_of(dir, file);
+    let note = model_settings(&full)?;
+    let z_up = note.up == reyvec_files::import::Up::Z;
+    let data = std::fs::read(&full).map_err(|e| format!("файл {}: {e}", full.display()))?;
+    reyvec_sdf::model3d::sockets_from_bytes(&data, scale * note.scale, z_up)
 }
 
 fn moves(bob: &Bob, circle: &Circle, spin: &[f32; 3]) -> bool {
@@ -2421,7 +2542,7 @@ impl SpaceScene {
                 .resolve(&mut o.shape)
                 .map_err(|e| format!("{label}: {e}"))?;
         }
-        place_on_sockets(&mut file.objects, &uses, &resolver)?;
+        place_on_sockets(&mut file.objects, &uses, &resolver, &file.meshes, dir)?;
         let extras: Vec<(usize, reyvec_sdf::shape_model::RecipeExtras)> = uses
             .iter()
             .enumerate()
@@ -2614,6 +2735,23 @@ impl SpaceScene {
             }
             check_logic(o, &label, &file.objects)?;
         }
+        // Пятна (Мт.8) и дырки (Мт.9): детали с ними получают свои копии материалов.
+        for (i, o) in file.objects.iter_mut().enumerate() {
+            if o.stains.is_empty() && o.holes.is_empty() {
+                continue;
+            }
+            let label = object_label(o, i);
+            o.shape = reyvec_sdf::stains::place_stains(
+                &o.shape,
+                object_materials[i],
+                &mut materials,
+                &o.stains,
+            )
+            .and_then(|s| {
+                reyvec_sdf::stains::place_holes(&s, object_materials[i], &mut materials, &o.holes)
+            })
+            .map_err(|e| format!("{label}: {e}"))?;
+        }
         let mut meshes = Vec::new();
         let mut notes = Vec::new();
         let mut textures = Vec::new();
@@ -2789,48 +2927,76 @@ impl SpaceScene {
                             "{label}: экран — Screen(ui: \"phone\", size: (ширина, высота))"
                         ));
                     }
-                    let pixels = if *pixels == [0, 0] {
-                        let k = 1024.0 / size[0].max(size[1]);
-                        [
-                            (size[0] * k).round().max(1.0) as u32,
-                            (size[1] * k).round().max(1.0) as u32,
-                        ]
-                    } else {
-                        pixels.map(|p| p.clamp(1, MAX_SCREEN_PIXELS))
-                    };
-                    // Заглушка: тёмный экран, пока картинки нет.
-                    textures.push(std::sync::Arc::new(reyvec_sdf::model3d::ModelTexture {
-                        image: usize::MAX - screens.len(),
-                        width: 1,
-                        height: 1,
-                        levels: vec![vec![6, 7, 9, 255]],
-                    }));
-                    let texture = textures.len() as u32;
-                    screens.push(WorldScreen {
-                        ui: ui.clone(),
-                        pixels,
-                        texture,
-                        mesh: meshes.len(),
-                        size: *size,
-                    });
-                    materials.push(Material3 {
-                        color: [1.0; 3],
-                        glow: glow.max(0.0),
-                        grid: false,
-                        texture,
-                        shine: 0.0,
-                        rough: 0.0,
-                        bulb: false,
-                        solid: None,
-                    });
+                    let glass = world_screen(
+                        &mut textures,
+                        &mut screens,
+                        &mut materials,
+                        (ui, *size, *pixels, *glow),
+                        meshes.len(),
+                        Vec3::ZERO,
+                    );
                     (
                         vec![MeshFrame {
                             triangles: m.mesh.triangles(),
-                            material: materials.len() as u32 - 1,
+                            material: glass,
                             normals: Vec::new(),
                             uvs: m.mesh.screen_uvs(),
                         }],
                         Vec::new(),
+                    )
+                }
+                Mesh3::Monitor {
+                    ui,
+                    size,
+                    pixels,
+                    glow,
+                    ..
+                } => {
+                    if !(size[0] > 0.0 && size[1] > 0.0) {
+                        return Err(format!(
+                            "{label}: монитор — Monitor(ui: \"main\", size: (ширина, высота))"
+                        ));
+                    }
+                    // Корпус — материал модели, без него тёмный пластик.
+                    let body = material.unwrap_or_else(|| {
+                        materials.push(plain_material(MONITOR_BODY, 0.0, 0.3, 0.4));
+                        materials.len() as u32 - 1
+                    });
+                    let center = m.mesh.screen_glass().map_or(Vec3::ZERO, |g| g.0);
+                    let glass = if ui.is_empty() {
+                        // Выключенный монитор: тёмное стекло с бликом.
+                        materials.push(plain_material(MONITOR_OFF, 0.0, 0.5, 0.1));
+                        materials.len() as u32 - 1
+                    } else {
+                        world_screen(
+                            &mut textures,
+                            &mut screens,
+                            &mut materials,
+                            (ui, *size, *pixels, *glow),
+                            meshes.len(),
+                            center,
+                        )
+                    };
+                    let proxies = if m.shadow {
+                        vec![m.mesh.shadow_proxy()]
+                    } else {
+                        Vec::new()
+                    };
+                    (
+                        vec![
+                            MeshFrame {
+                                triangles: m.mesh.triangles(),
+                                material: body,
+                                ..MeshFrame::default()
+                            },
+                            MeshFrame {
+                                triangles: m.mesh.glass_triangles(),
+                                material: glass,
+                                normals: Vec::new(),
+                                uvs: m.mesh.screen_uvs(),
+                            },
+                        ],
+                        proxies,
                     )
                 }
                 Mesh3::Clumps { detail, .. } => {
@@ -2892,7 +3058,12 @@ impl SpaceScene {
                 let made = match brick_keys.iter().position(|k| *k == brick_key) {
                     Some(at) => Some(bricks[clay_bricks + at].clone()),
                     None => {
-                        let all: Vec<[Vec3; 3]> = parts
+                        // У монитора кирпич — по корпусу: стекло плоское, «внутри» у него нет.
+                        let closed = match m.mesh {
+                            Mesh3::Monitor { .. } => &parts[..1],
+                            _ => &parts[..],
+                        };
+                        let all: Vec<[Vec3; 3]> = closed
                             .iter()
                             .flat_map(|p| p.triangles.iter().copied())
                             .collect();
@@ -3518,12 +3689,14 @@ impl SpaceScene {
 
     /// Середина экрана `screen` и его поворот в момент `time`.
     fn screen_place(&self, screen: usize, time: f32) -> Option<(Vec3, glam::Mat3)> {
-        let e = &self.meshes.get(self.screens.get(screen)?.mesh)?.entry;
+        let s = self.screens.get(screen)?;
+        let e = &self.meshes.get(s.mesh)?.entry;
         // Убранное в карман мышь не находит.
         if e.held && self.hand.lift <= 0.0 {
             return None;
         }
-        Some(self.mesh_place(e, time))
+        let (at, r) = self.mesh_place(e, time);
+        Some((at + r * s.center, r))
     }
 
     /// Где модель в момент `time` и как повёрнута (в мире).
@@ -3562,7 +3735,7 @@ impl SpaceScene {
             e.held.then(|| {
                 let at = Vec3::from(e.at) + motion_offset(&e.bob, &e.circle, time);
                 let r = rotation([0, 1, 2].map(|k| e.turn[k] + e.spin[k] * time));
-                (at, r, s.size)
+                (at + r * s.center, r, s.size)
             })
         })
     }
@@ -4131,6 +4304,61 @@ mod tests {
         );
     }
 
+    /// Монитор — заготовка уровня: корпус тёмным пластиком (с тенью), стекло с экраном
+    /// перед ним; мышь попадает в середину экрана, корпус ей не мешает. Повёрнутый
+    /// монитор поворачивает и стекло. Без `ui` — выключенный, экрана нет.
+    #[test]
+    fn monitor_shows_its_screen_on_glass() {
+        let text = r#"(
+            format: "reyvec-space",
+            version: 1,
+            materials: [],
+            lamps: [],
+            objects: [],
+            meshes: [
+                (name: "монитор", at: (0.0, 0.8, 0.0), mesh: Monitor(ui: "main")),
+            ],
+        )"#;
+        let scene = SpaceScene::parse(text).unwrap();
+        assert_eq!(scene.screens.len(), 1);
+        assert_eq!(scene.screens[0].ui, "main");
+        assert_eq!(scene.screens[0].pixels, [1024, 580]);
+        let frame = scene.frame(0.0);
+        assert_eq!(frame.meshes.len(), 2, "корпус и стекло");
+        assert_eq!(frame.meshes[1].uvs.len(), 2);
+        assert_eq!(scene.bricks.len(), 1, "тень — от корпуса");
+        let (glass, _) = Mesh3::Monitor {
+            ui: "main".into(),
+            size: [0.6, 0.34],
+            pixels: [0, 0],
+            glow: 1.0,
+            stand: true,
+        }
+        .screen_glass()
+        .unwrap();
+        let mid = Vec3::new(0.0, 0.8, 0.0) + glass;
+        let eye = mid + Vec3::Z * 2.0;
+        let hit = scene.screen_at(0.0, eye, Vec3::NEG_Z).unwrap();
+        assert!((hit.uv[0] - 0.5).abs() < 1e-3 && (hit.uv[1] - 0.5).abs() < 1e-3);
+        let face = scene.screen_face(0, 0.0).unwrap();
+        assert!(face.center.distance(mid) < 1e-4);
+        // Повёрнут на 90° вокруг y: лицом к +x.
+        let turned = SpaceScene::parse(
+            &text.replace("mesh: Monitor", "turn: (0.0, 90.0, 0.0), mesh: Monitor"),
+        )
+        .unwrap();
+        let face = turned.screen_face(0, 0.0).unwrap();
+        assert!(face.normal.distance(Vec3::X) < 1e-4, "{face:?}");
+        let hit = turned
+            .screen_at(0.0, face.center + Vec3::X * 2.0, Vec3::NEG_X)
+            .unwrap();
+        assert!((hit.uv[0] - 0.5).abs() < 1e-3);
+        // Выключенный монитор.
+        let off = SpaceScene::parse(&text.replace("Monitor(ui: \"main\")", "Monitor()")).unwrap();
+        assert!(off.screens.is_empty());
+        assert_eq!(off.frame(0.0).meshes.len(), 2);
+    }
+
     /// Луч мыши находит точку на экране в мире (И.7б), а сквозь стену — нет.
     #[test]
     fn ray_finds_the_point_on_a_screen() {
@@ -4267,7 +4495,7 @@ mod tests {
         let text = include_str!("../../../scenes/3d/screens.rspace");
         let mut scene = SpaceScene::parse(text).unwrap();
         let names: Vec<&str> = scene.screens.iter().map(|s| s.ui.as_str()).collect();
-        assert_eq!(names, ["phone", "demo", "phone"]);
+        assert_eq!(names, ["phone", "demo", "menu", "phone"]);
         assert_eq!(scene.screens[0].pixels, [540, 1170]);
         // Телефон в руке (И.7г) от камеры сцены: виден и не заслонён своим корпусом.
         assert!(scene.has_held_screen());
@@ -4280,13 +4508,24 @@ mod tests {
                 face,
                 aspect: 16.0 / 9.0,
             });
-            let held = scene.screen_face(2, 0.0).unwrap();
+            let held = scene.screen_face(3, 0.0).unwrap();
             let p = camera.project(held.center, 16.0 / 9.0).unwrap();
             assert!(p.x.abs() < 1.0 && p.y.abs() < 1.0, "в кадре: {p}");
             let dir = (held.center - camera.eye).normalize();
             let hit = scene.screen_at(0.0, camera.eye, dir).unwrap();
-            assert_eq!(hit.screen, 2);
+            assert_eq!(hit.screen, 3);
         }
+        // Монитор на столе (заготовка уровня): виден с камеры сцены, мышь в его середину
+        // попадает в экран, а не в корпус и не в стол.
+        let camera = scene.home_camera();
+        scene.set_hand(Hand::default());
+        let mid = scene.screen_face(2, 0.0).unwrap().center;
+        let p = camera.project(mid, 16.0 / 9.0).unwrap();
+        assert!(p.x.abs() < 1.0 && p.y.abs() < 1.0, "монитор в кадре: {p}");
+        let hit = scene
+            .screen_at(0.0, camera.eye, (mid - camera.eye).normalize())
+            .unwrap();
+        assert_eq!(hit.screen, 2);
     }
 
     /// Опечатка в имени настройки — ошибка с её именем, а не тихий пропуск (так
@@ -4443,6 +4682,73 @@ mod tests {
                 assert_ne!(a, b);
             }
         }
+    }
+
+    /// Фб.4: деталь встаёт и на точку модели glTF (узел `SOCKET_<имя>`), с поворотом
+    /// модели; незнакомая точка — ошибка со списком.
+    #[test]
+    fn details_stand_on_sockets_of_gltf_models() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/3d");
+        let text = std::fs::read_to_string(dir.join("sockets.rspace")).unwrap();
+        let scene = SpaceScene::parse_in(&text, Some(&dir)).unwrap();
+        let find = |n: &str| {
+            scene
+                .objects()
+                .iter()
+                .find(|o| o.name == n)
+                .unwrap_or_else(|| panic!("нет «{n}»"))
+        };
+        // Ящик в (0.3, 0, 3.0), повёрнут на 20°; узел ящика на 0,35, верх — ещё на 0,35.
+        let pipe = find("труба 3");
+        assert!(
+            (Vec3::from(pipe.at) - Vec3::new(0.3, 0.7, 3.0)).length() < 1e-4,
+            "{:?}",
+            pipe.at
+        );
+        assert!((pipe.turn[1] - 20.0).abs() < 1e-3, "{:?}", pipe.turn);
+        let lamp = find("фонарь 3");
+        // Ящик на 20° и точка на 90°: фонарь смотрит туда же, куда поворот на 110° по Y
+        // (углы могут записаться и иначе, например (180, 70, 180)).
+        let r = reyvec_sdf::shape3d::rotation(lamp.turn);
+        let want = glam::Mat3::from_rotation_y(110f32.to_radians());
+        assert!(
+            (r * Vec3::Z - want * Vec3::Z).length() < 1e-4,
+            "{:?}",
+            lamp.turn
+        );
+        assert!((r * Vec3::Y - Vec3::Y).length() < 1e-4, "{:?}", lamp.turn);
+        let wrong = text.replace("socket: \"бок\"", "socket: \"низ\"");
+        let e = SpaceScene::parse_in(&wrong, Some(&dir)).unwrap_err();
+        assert!(
+            e.contains("нет точки «низ»") && e.contains("бок, верх"),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn details_stand_on_sockets_of_recipes() {
+        // Фб.5: генератор «дом» отдаёт точки вместе с формой, они зависят от ручок.
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/3d");
+        let text = std::fs::read_to_string(dir.join("houses.rspace")).unwrap();
+        let scene = SpaceScene::parse_in(&text, Some(&dir)).unwrap();
+        let door = scene
+            .objects()
+            .iter()
+            .find(|o| o.name == "дом 2: дверь")
+            .unwrap();
+        // Дом в (0, 0, −1), глубина 5: фасад на z = 1,5, ниша двери на 8 см глубже.
+        assert!(
+            (Vec3::from(door.at) - Vec3::new(0.0, 0.0, 1.42)).length() < 1e-4,
+            "{:?}",
+            door.at
+        );
+        // Без окон у дома нет и точек окон.
+        let no_windows = text.replace(
+            "Use(model: \"фабрика/дом-вальма\")",
+            "Use(model: \"фабрика/дом-вальма\", params: {\"окна\": 0.0})",
+        );
+        let e = SpaceScene::parse_in(&no_windows, Some(&dir)).unwrap_err();
+        assert!(e.contains("нет точки «окно 1.1»"), "{e}");
     }
 
     #[test]

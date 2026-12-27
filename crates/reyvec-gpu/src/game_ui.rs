@@ -396,7 +396,8 @@ impl GameUiRenderer {
         let mut programs = Vec::with_capacity(draw.effects.len());
         for fx in &draw.effects {
             if !self.effects.contains_key(&fx.key) {
-                let shaders = match crate::game_ui_fx::compile(&fx.path, &fx.source) {
+                let shaders = match crate::game_ui_fx::compile(&fx.path, &fx.prelude(), &fx.source)
+                {
                     Ok(s) => Some(s),
                     Err(e) => {
                         tracing::warn!("интерфейс: живой фон {} не собран: {e}", fx.path);
@@ -1068,10 +1069,16 @@ pub(crate) fn quad_bytes(draw: &UiDraw, atlas: [f32; 2], textures: &[u32]) -> Ve
                 (border_color, [radius, border, 0.0, angle], end)
             }
             QuadKind::Shadow { radius, blur } => ([0.0; 4], [radius, blur, 2.0, 0.0], [0.0; 4]),
-            // Живой фон: место в блоке 0…1 — в `extra`, как у картинки.
-            QuadKind::Effect { radius, .. } => {
-                ([0.0, 0.0, 1.0, 1.0], [radius, 0.0, 4.0, 0.0], [0.0; 4])
-            }
+            // Живой фон: место в блоке 0…1 — в `extra`, как у картинки. Настройки (Эф.1):
+            // первые четыре — в `grad`, пятая и шестая — в `params.y` и `params.w`
+            // (`fx_numbers` в `include/game_ui_fx.slang`).
+            QuadKind::Effect {
+                radius, numbers, ..
+            } => (
+                [0.0, 0.0, 1.0, 1.0],
+                [radius, numbers[4], 4.0, numbers[5]],
+                [numbers[0], numbers[1], numbers[2], numbers[3]],
+            ),
             QuadKind::Image { image, uv, radius } => {
                 // Номер текстуры — целым числом в битах `w` (шейдер читает `asuint`).
                 let Some(&tex) = textures.get(image as usize) else {
@@ -1106,10 +1113,15 @@ pub(crate) fn quad_bytes(draw: &UiDraw, atlas: [f32; 2], textures: &[u32]) -> Ve
                 [skew[0], skew[1], 0.0, 0.0],
             ),
         };
+        // Цвет живого фона (Эф.1) — его `@color`, прозрачность — блока.
+        let color = match q.kind {
+            QuadKind::Effect { tint, .. } => [tint[0], tint[1], tint[2], q.color[3]],
+            _ => q.color,
+        };
         for f in q
             .rect
             .iter()
-            .chain(&q.color)
+            .chain(&color)
             .chain(&extra)
             .chain(&params)
             .chain(&end)
@@ -1352,6 +1364,8 @@ mod tests {
         let fx = |effect| QuadKind::Effect {
             effect,
             radius: 0.0,
+            numbers: [1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+            tint: [0.5, 0.25, 0.125],
         };
         let draw = UiDraw {
             covers: Vec::new(),
@@ -1377,6 +1391,12 @@ mod tests {
         let bytes = quad_bytes(&draw, [1.0, 1.0], &[]);
         let f = |i: usize| f32::from_ne_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
         assert_eq!((f(28 + 10), f(28 + 11), f(28 + 14)), (1.0, 1.0, 4.0));
+        // Настройки (Эф.1): четыре в `grad`, пятая и шестая — в `params.y`, `params.w`;
+        // цвет эффекта — в `color` с прозрачностью блока.
+        let numbers = [f(28 + 16), f(28 + 17), f(28 + 18), f(28 + 19)];
+        assert_eq!(numbers, [1.0, 2.0, 3.0, 4.0]);
+        assert_eq!((f(28 + 13), f(28 + 15)), (5.0, 6.0));
+        assert_eq!((f(28 + 4), f(28 + 6), f(28 + 7)), (0.5, 0.125, 1.0));
     }
 
     /// Буква со своим эффектом (ТК.7б) идёт программой эффекта, номер буквы — в `w`;

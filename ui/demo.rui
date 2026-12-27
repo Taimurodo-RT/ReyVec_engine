@@ -31,9 +31,9 @@ screen Demo {
         // Значок — картинка из ui/images (И.6б).
         Row(spacing: 16, align: center) {
             // Наковальня тихо покачивается с наклоном: анимация Swing из стилей (И.6д,
-            // поворот — И.11ж).
+            // поворот — И.11ж); in_out_sine — мягко, как маятник.
             Rect().size(64, 64).background(image("images/anvil.png"))
-                .animation(Swing, 2.4, repeat)
+                .animation(Swing, 2.4, repeat, ease: in_out_sine)
             Text("ReyVec").class(title)
         }
         // Разделитель с завитками — векторный рисунок SVG (И.6в): чёткий в любом окне.

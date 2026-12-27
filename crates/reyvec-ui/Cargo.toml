@@ -10,6 +10,8 @@ publish.workspace = true
 
 [dependencies]
 reyvec-files.workspace = true
+# Плавности `ease: out_back` — общий набор движка.
+reyvec-ease.workspace = true
 reyvec-icons.workspace = true
 reyvec-text.workspace = true
 reyvec-vector.workspace = true
