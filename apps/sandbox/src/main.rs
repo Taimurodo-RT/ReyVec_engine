@@ -48,6 +48,13 @@
 //! - `--scenario <файл>`: игра играет сама по шагам из файла (меню, клавиши, снимки,
 //!   проверки героя, замеры), итоги — в папку `--out <папка>`; шаги описаны в
 //!   `crates/reyvec-app/src/scenario.rs`;
+//! - `--fixed-fps <N>`: ровный шаг (Бп.1): каждый кадр — ровно 1/N секунды игры, логика
+//!   идёт с кадрами шаг в шаг;
+//! - `--fast`: быстрый прогон (Бп.1): ровный шаг 60, без vsync и без звука — игра идёт
+//!   так быстро, как рисует видеокарта;
+//! - `--hidden`: окно не показывается (Бп.2), игра рисуется и проходит сценарий как обычно;
+//! - `--movie <файл.avi>`: записать каждый кадр в ролик (Рл.1); включает ровный шаг 60
+//!   (или `--fixed-fps`), выключает vsync; звук игры идёт в ролик, а не в колонки;
 //! - `--snapshot <файл.png>`: нарисовать кадр без окна и сохранить его в файл
 //!   (`--time <S>`: момент сцены, `--size <ШxВ>`: размер, по умолчанию 1280x720;
 //!   `--level-view sdf|field|triangles`: сцена из файла в 2.5D-виде, рисуется так);
@@ -144,6 +151,15 @@ const HELP: &str = "\
                          клавиши, снимает кадры, проверяет героя, меряет скорость
   --out <папка>          для --scenario: куда сложить снимки и result.json
                          (по умолчанию snapshots\\scenario)
+  --fixed-fps <N>        ровный шаг: каждый кадр — ровно 1/N секунды игры, сколько бы он
+                         ни рисовался (логика идёт с кадрами шаг в шаг)
+  --fast                 быстрый прогон: ровный шаг 60, без vsync и без звука — игра идёт
+                         так быстро, как рисует видеокарта (пример: --scenario
+                         scenarios\\demo.txt --fast); в result.json — во сколько раз быстрее
+  --hidden               окно не показывается: игра рисуется и проходит сценарий как обычно,
+                         но не мешает за компьютером
+  --movie <файл.avi>     записать каждый кадр в ролик (кадр — картинка JPEG, открывается
+                         VLC и «Кино и ТВ», со звуком игры); ровный шаг 60 (или --fixed-fps), без vsync
   --snapshot <файл.png>  без окна: нарисовать кадр и сохранить в PNG
   --time <S>             для --snapshot: момент сцены в секундах (по умолчанию 0)
   --size <ШxВ>           для --snapshot: размер картинки (по умолчанию 1280x720)
@@ -184,6 +200,10 @@ struct Args {
     seconds: Option<f64>,
     scenario: Option<String>,
     out: Option<String>,
+    fixed_fps: Option<u32>,
+    fast: bool,
+    hidden: bool,
+    movie: Option<String>,
     snapshot: Option<String>,
     time: Option<f32>,
     size: Option<(u32, u32)>,
@@ -266,6 +286,26 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                 out.scenario = Some(it.next().ok_or("после --scenario нужен файл с шагами")?);
             }
             "--out" => out.out = Some(it.next().ok_or("после --out нужна папка")?),
+            "--fast" => out.fast = true,
+            "--hidden" => out.hidden = true,
+            "--movie" => {
+                let file = it.next().ok_or("после --movie нужен файл ролика .avi")?;
+                if !file.to_lowercase().ends_with(".avi") {
+                    return Err(format!(
+                        "--movie: «{file}» — пока пишется только .avi (сжатые .webm и .mp4 — позже)"
+                    ));
+                }
+                out.movie = Some(file);
+            }
+            "--fixed-fps" => {
+                let n = it.next().ok_or("после --fixed-fps нужно число кадров")?;
+                out.fixed_fps = Some(
+                    n.parse()
+                        .ok()
+                        .filter(|n: &u32| (1..=1000).contains(n))
+                        .ok_or_else(|| format!("--fixed-fps: «{n}» не число от 1 до 1000"))?,
+                );
+            }
             "--seconds" => {
                 let n = it.next().ok_or("после --seconds нужно число")?;
                 out.seconds = Some(
@@ -1086,7 +1126,7 @@ pub(crate) fn run(player: bool) -> ExitCode {
             validation,
             gpu: args.gpu,
         },
-        vsync: !args.no_vsync,
+        vsync: !args.no_vsync && !args.fast && args.movie.is_none(),
         hot_reload: !args.no_hot_reload,
         tracy: !args.no_tracy,
         scene: args.scene.unwrap_or_default(),
@@ -1123,6 +1163,10 @@ pub(crate) fn run(player: bool) -> ExitCode {
             let out = args.out.as_deref().unwrap_or("snapshots/scenario");
             (file.into(), out.into())
         }),
+        fixed_fps: args.fixed_fps.or(args.fast.then_some(60)),
+        mute: args.fast,
+        hidden: args.hidden,
+        movie: args.movie.as_ref().map(Into::into),
     };
 
     if args.isoclay_bench.is_some() && args.space_file.is_none() {
@@ -1264,6 +1308,21 @@ mod tests {
         assert_eq!(a.gpu.as_deref(), Some("radeon"));
         assert!(a.no_vsync && a.no_hot_reload && a.validation);
         assert_eq!(a.frames, Some(120));
+    }
+
+    #[test]
+    fn fast_run_flags() {
+        let a = parse("--scenario s.txt --fast").unwrap();
+        assert!(a.fast);
+        assert_eq!(a.fixed_fps, None);
+        let a = parse("--fixed-fps 30").unwrap();
+        assert_eq!(a.fixed_fps, Some(30));
+        assert!(parse("--fixed-fps 0").is_err());
+        let a = parse("--movie прогон.avi --hidden").unwrap();
+        assert_eq!(a.movie.as_deref(), Some("прогон.avi"));
+        assert!(a.hidden);
+        assert!(parse("--movie прогон.mp4").is_err());
+        assert!(parse("--fixed-fps").is_err());
     }
 
     #[test]

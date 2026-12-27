@@ -44,6 +44,7 @@
 | Звук из файлов (Зв) и проект игры (Пр) | [roadmap/zvuk-i-proekt.md](roadmap/zvuk-i-proekt.md) |
 | Повтор, сохранения, мир вдали, прогон без графики (Дт, Сб, Мв, Пг) | [roadmap/povtor-i-sohraneniya.md](roadmap/povtor-i-sohraneniya.md) |
 | Видео: ролики AV1 (Вд) | [roadmap/video.md](roadmap/video.md) |
+| Быстрые прогоны сценариев и ролики прохождения (Бп, Рл) | [roadmap/progony.md](roadmap/progony.md) |
 | Демо-платформер (Дм) — главная цель | [roadmap/demo.md](roadmap/demo.md) |
 | Текст: разметка, шрифты, печать, эффекты (ТК) | [roadmap/tekst.md](roadmap/tekst.md) |
 | После демо: идеи «режима бога» (тесты из записей, заметки на карте, инспектор «почему»…) | [roadmap/posle-demo.md](roadmap/posle-demo.md) |
