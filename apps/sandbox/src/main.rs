@@ -183,6 +183,8 @@ const HELP: &str = "\
                          scenarios\\demo.txt --fast); в result.json — во сколько раз быстрее
   --hidden               окно не показывается: игра рисуется и проходит сценарий как обычно,
                          но не мешает за компьютером
+  --fx-lab [имя]         сразу открыть окно «Эффекты экрана»: без имени — все эффекты
+                         плитками, с именем файла (ogon, gradient…) — он на всё окно
   --movie <файл>         записать каждый кадр в ролик со звуком игры; ровный шаг 60 (или
                          --fixed-fps), без vsync. .avi — большой, кадр — картинка JPEG;
                          .mp4 (H.264) и .webm (AV1) — сжатые, их после прогона делает
@@ -246,6 +248,7 @@ struct Args {
     fixed_fps: Option<u32>,
     fast: bool,
     hidden: bool,
+    fx_lab: Option<String>,
     movie: Option<String>,
     snapshot: Option<String>,
     model_views: Option<String>,
@@ -374,6 +377,12 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             "--out" => out.out = Some(it.next().ok_or("после --out нужна папка")?),
             "--fast" => out.fast = true,
             "--hidden" => out.hidden = true,
+            "--fx-lab" => {
+                out.fx_lab = Some(
+                    it.next_if(|x| !x.starts_with("--"))
+                        .unwrap_or_else(|| "all".into()),
+                );
+            }
             "--movie" => {
                 let file = it.next().ok_or("после --movie нужен файл ролика")?;
                 let lower = file.to_lowercase();
@@ -1583,6 +1592,7 @@ pub(crate) fn run(player: bool) -> ExitCode {
         fixed_fps: args.fixed_fps.or(args.fast.then_some(60)),
         mute: args.fast,
         hidden: args.hidden,
+        fx_lab: args.fx_lab.clone(),
         movie: args.movie.as_ref().map(Into::into),
     };
 

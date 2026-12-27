@@ -12,6 +12,7 @@ use std::path::Path;
 use crate::slangc;
 
 const COMMON: &str = include_str!("../shaders/include/game_ui_common.slang");
+const FX_LIB: &str = include_str!("../shaders/include/game_ui_fx_lib.slang");
 const FX_MAIN: &str = include_str!("../shaders/include/game_ui_fx.slang");
 const LETTER_MAIN: &str = include_str!("../shaders/include/game_ui_letter.slang");
 
@@ -29,8 +30,9 @@ pub(crate) fn is_letter(user: &str) -> bool {
 }
 
 /// Полный текст программы живого фона или эффекта букв ([`is_letter`]): общая часть,
-/// файл игры, пиксельный шейдер.
-pub(crate) fn source(path: &str, user: &str) -> String {
+/// библиотека эффектов (`include/game_ui_fx_lib.slang`), строки `#define` настроек из
+/// шапки файла (`prelude`, Эф.1), файл игры, пиксельный шейдер.
+pub(crate) fn source(path: &str, prelude: &str, user: &str) -> String {
     // В `#line` имя файла в кавычках: без кавычек и обратных косых черт внутри.
     let name: String = path
         .chars()
@@ -42,18 +44,25 @@ pub(crate) fn source(path: &str, user: &str) -> String {
     } else {
         (FX_MAIN, "game_ui_fx.slang")
     };
-    format!("{COMMON}\n#line 1 \"{name}\"\n{user}\n#line 1 \"{main_name}\"\n{main}")
+    format!(
+        "{COMMON}\n#line 1 \"game_ui_fx_lib.slang\"\n{FX_LIB}\n{prelude}#line 1 \"{name}\"\n{user}\n#line 1 \"{main_name}\"\n{main}"
+    )
 }
 
 /// SPIR-V вершинного и пиксельного шейдера живого фона или текст ошибки.
-pub(crate) fn compile(path: &str, user: &str) -> Result<(Vec<u8>, Vec<u8>), String> {
+pub(crate) fn compile(path: &str, prelude: &str, user: &str) -> Result<(Vec<u8>, Vec<u8>), String> {
     let compiler = slangc::find_slangc().ok_or_else(|| {
         "не найден компилятор шейдеров slangc (Vulkan SDK или REYVEC_SLANGC)".to_owned()
     })?;
-    compile_with(&compiler, path, user)
+    compile_with(&compiler, path, prelude, user)
 }
 
-fn compile_with(compiler: &Path, path: &str, user: &str) -> Result<(Vec<u8>, Vec<u8>), String> {
+fn compile_with(
+    compiler: &Path,
+    path: &str,
+    prelude: &str,
+    user: &str,
+) -> Result<(Vec<u8>, Vec<u8>), String> {
     use std::sync::atomic::{AtomicU32, Ordering};
     static COUNTER: AtomicU32 = AtomicU32::new(0);
     let file = std::env::temp_dir().join(format!(
@@ -61,7 +70,8 @@ fn compile_with(compiler: &Path, path: &str, user: &str) -> Result<(Vec<u8>, Vec
         std::process::id(),
         COUNTER.fetch_add(1, Ordering::Relaxed)
     ));
-    std::fs::write(&file, source(path, user)).map_err(|e| format!("временный файл: {e}"))?;
+    std::fs::write(&file, source(path, prelude, user))
+        .map_err(|e| format!("временный файл: {e}"))?;
     let result = slangc::compile(compiler, &file, "vs_main", "vertex")
         .and_then(|vs| slangc::compile(compiler, &file, "fs_main", "fragment").map(|fs| (vs, fs)));
     let _ = std::fs::remove_file(&file);
@@ -77,6 +87,7 @@ mod tests {
     fn user_code_keeps_its_line_numbers() {
         let text = source(
             "fx\\a\"b.slang",
+            "#define speed (fx_numbers[0])\n",
             "float4 effect(float2 uv, float2 s, float t) { }",
         );
         let at = text
@@ -84,6 +95,9 @@ mod tests {
             .expect("метка строк");
         assert!(text[..at].contains("struct Quad"), "общая часть раньше");
         assert!(text[at..].contains("fs_main"), "пиксельный шейдер после");
+        // Библиотека эффектов и имена настроек (Эф.1) — перед файлом игры.
+        assert!(text[..at].contains("float fx_noise(float2 p)"));
+        assert!(text[..at + 8].contains("#define speed (fx_numbers[0])\n#line 1"));
     }
 
     /// Эффект букв (`letter`) получает свой пиксельный шейдер, живой фон — свой.
@@ -91,16 +105,52 @@ mod tests {
     fn letter_effects_get_their_own_pixel_shader() {
         let letter = "float4 letter(float4 c, float2 p, float i, float t) { return c; }";
         assert!(is_letter(letter));
-        assert!(source("fx/blesk.slang", letter).contains("glyph_cover(input.local"));
+        assert!(source("fx/blesk.slang", "", letter).contains("glyph_cover(input.local"));
         let fx = "float4 effect(float2 uv, float2 s, float t) { return 1; }";
         assert!(!is_letter(fx));
-        assert!(!source("fx/a.slang", fx).contains("#line 1 \"game_ui_letter.slang\""));
-        assert!(source("fx/a.slang", fx).contains("#line 1 \"game_ui_fx.slang\""));
+        assert!(!source("fx/a.slang", "", fx).contains("#line 1 \"game_ui_letter.slang\""));
+        assert!(source("fx/a.slang", "", fx).contains("#line 1 \"game_ui_fx.slang\""));
         // Слово внутри другого имени — не функция.
         assert!(!is_letter(
             "float4 effect(float2 uv) { float my_letter (1); }"
         ));
         assert!(!is_letter("float newsletter(float x) { return x; }"));
+    }
+
+    /// Эффекты полки движка (`engine-content/fx`, Эф.1) собираются вместе со своей шапкой.
+    /// Компилятор — тот же, что у шейдеров движка (в CI — настоящий slangc).
+    #[test]
+    fn engine_effects_compile() {
+        let Some(compiler) = slangc::find_slangc() else {
+            eprintln!("slangc не найден: эффекты полки не проверены");
+            return;
+        };
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine-content/fx");
+        let mut files: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|e| e == "slang"))
+            .collect();
+        files.sort();
+        assert!(files.len() >= 10, "на полке эффектов: {}", files.len());
+        let mut errors = Vec::new();
+        for f in &files {
+            let text = std::fs::read_to_string(f).unwrap();
+            let spec = match reyvec_ui::effect::EffectSpec::parse(&text) {
+                Ok(s) => s,
+                Err(e) => {
+                    errors.push(format!("{}: шапка: {e}", f.display()));
+                    continue;
+                }
+            };
+            assert!(!spec.title.is_empty(), "{}: нет @name", f.display());
+            let name = f.file_name().unwrap().to_string_lossy();
+            let prelude = reyvec_ui::effect::prelude(&spec);
+            if let Err(e) = compile_with(&compiler, &name, &prelude, &text) {
+                errors.push(format!("{name}: {e}"));
+            }
+        }
+        assert!(errors.is_empty(), "{}", errors.join("\n"));
     }
 
     /// `Quad` и `Push` одни на оба шейдера интерфейса: общая часть подключена и в

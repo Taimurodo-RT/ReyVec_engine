@@ -348,6 +348,7 @@ impl Generator for LandGen {
             }],
             meshes: Vec::new(),
             shadows: Vec::new(),
+            sockets: Default::default(),
         })
     }
 }

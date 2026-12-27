@@ -4756,6 +4756,53 @@ mod tests {
             .filter(|c| *c == '.')
             .count();
         assert!(walls >= 8 && floor >= 1, "{:?}", top.rows);
+        // Линия (Кб.7в): тот же мазок по диагонали — метка кисти по прямой, одна
+        // клетка на шаг.
+        ui.world.build.tool = build::BuildTool::Line;
+        let label = ui.world.build.label;
+        step(&mut ui, vec![egui::Event::PointerMoved(at)]);
+        step(&mut ui, vec![press(true)]);
+        for k in 1..=6 {
+            step(
+                &mut ui,
+                vec![egui::Event::PointerMoved(
+                    at + (far - at) * (k as f32 / 6.0),
+                )],
+            );
+        }
+        step(
+            &mut ui,
+            vec![egui::Event::PointerButton {
+                pos: far,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        step(&mut ui, Vec::new());
+        let actions = ui.take_actions();
+        let (line, stroke) = actions
+            .iter()
+            .find_map(|a| match a {
+                Action::TerrainStroke { text, label } => Some((text.clone(), label.clone())),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("линия: {actions:?}"));
+        assert!(stroke.contains("линия"), "{stroke}");
+        let e = crate::editor::blocks_edit::entries(&line);
+        let top = e[0].floors.iter().find(|f| f.level == 2).unwrap();
+        let mut cells: Vec<(usize, usize)> = Vec::new();
+        for (z, r) in top.rows.iter().enumerate() {
+            for (x, c) in r.chars().enumerate() {
+                if c == label {
+                    cells.push((x, z));
+                }
+            }
+        }
+        assert!(cells.len() >= 3, "{:?}", top.rows);
+        // Ни одной строки с двумя клетками рядом не по прямой: в каждой строке клеток
+        // линии немного (наклонная линия, не прямоугольник).
+        assert!(cells.len() < walls, "{:?}", top.rows);
         // Кб.5: Alt-щелчок — «Почему тут это?» о клетке под мышью, окно набора открылось.
         let alt = egui::Modifiers::ALT;
         for (k, pressed) in [(0, None), (1, Some(true)), (2, Some(false)), (3, None)] {

@@ -64,10 +64,88 @@ pub enum Mesh3 {
         #[serde(default = "one")]
         glow: f32,
     },
+    /// Монитор — готовая заготовка для уровня: корпус с рамкой, на нём экран
+    /// `ui/<ui>.rui` (стекло `size`, ширина и высота в метрах) и, если `stand`, ножка с
+    /// подставкой. `pixels` и `glow` — как у [`Mesh3::Screen`]. Пустой `ui` — монитор
+    /// выключен (тёмное стекло). Начало координат — под подставкой, на том, на чём он
+    /// стоит (без подставки — середина экрана: так его вешают на стену); лицом к +Z.
+    /// Корпус — материал модели, без него тёмный пластик.
+    Monitor {
+        #[serde(default)]
+        ui: String,
+        #[serde(default = "monitor_size")]
+        size: [f32; 2],
+        #[serde(default)]
+        pixels: [u32; 2],
+        #[serde(default = "one")]
+        glow: f32,
+        #[serde(default = "yes")]
+        stand: bool,
+    },
 }
 
 fn one() -> f32 {
     1.0
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// Стекло монитора по умолчанию: 0,6 × 0,34 м — 27 дюймов, 16:9.
+fn monitor_size() -> [f32; 2] {
+    [0.6, 0.34]
+}
+
+/// Как стекло отстоит от лица корпуса монитора, м: чуть впереди, чтобы не мерцало.
+const MONITOR_GLASS_GAP: f32 = 0.002;
+
+/// Корпус монитора (замкнутые коробки, не заходящие друг в друга) и середина стекла.
+fn monitor(size: [f32; 2], stand: bool) -> (Vec<[Vec3; 3]>, Vec3) {
+    let (w, h) = (size[0].max(0.01), size[1].max(0.01));
+    let rim = (w.min(h) * 0.05).clamp(0.008, 0.04);
+    let depth = (w.max(h) * 0.06).clamp(0.02, 0.08);
+    let case = Vec3::new(w + 2.0 * rim, h + 2.0 * rim, depth);
+    let boxed = |center: Vec3, size: Vec3| -> Vec<[Vec3; 3]> {
+        block(size * 0.5)
+            .into_iter()
+            .map(|t| t.map(|p| p + center))
+            .collect()
+    };
+    if !stand {
+        return (
+            boxed(Vec3::ZERO, case),
+            Vec3::new(0.0, 0.0, depth * 0.5 + MONITOR_GLASS_GAP),
+        );
+    }
+    // Подставка: плоская плита на полу, над ней ножка за корпусом до его середины.
+    let foot = Vec3::new(
+        (case.x * 0.4).clamp(0.12, 0.5),
+        (h * 0.04).clamp(0.01, 0.03),
+        (depth * 4.0).clamp(0.12, 0.3),
+    );
+    let lift = foot.y + (h * 0.3).clamp(0.04, 0.3);
+    let mid = lift + case.y * 0.5;
+    let neck = Vec3::new(
+        (case.x * 0.08).clamp(0.03, 0.12),
+        mid - foot.y,
+        (depth * 0.6).max(0.015),
+    );
+    let neck_z = -depth * 0.5 - neck.z * 0.5;
+    let mut out = boxed(Vec3::new(0.0, mid, 0.0), case);
+    out.extend(boxed(Vec3::new(0.0, foot.y + neck.y * 0.5, neck_z), neck));
+    out.extend(boxed(Vec3::new(0.0, foot.y * 0.5, neck_z), foot));
+    (out, Vec3::new(0.0, mid, depth * 0.5 + MONITOR_GLASS_GAP))
+}
+
+/// Прямоугольник `size` в плоскости z = 0 с серединой в `center`, лицом к +Z.
+fn glass(size: [f32; 2], center: Vec3) -> Vec<[Vec3; 3]> {
+    let (w, h) = (size[0] * 0.5, size[1] * 0.5);
+    let p = |x: f32, y: f32| center + Vec3::new(x, y, 0.0);
+    vec![
+        [p(-w, -h), p(w, -h), p(w, h)],
+        [p(-w, -h), p(w, h), p(-w, h)],
+    ]
 }
 
 fn two() -> u32 {
@@ -106,7 +184,7 @@ impl Mesh3 {
     /// Точки картинки у вершин [`Self::triangles`] экрана (И.7): (0, 0) — левый верхний
     /// угол, как у картинки интерфейса. У других видов пусто.
     pub fn screen_uvs(&self) -> Vec<[glam::Vec2; 3]> {
-        if !matches!(self, Self::Screen { .. }) {
+        if self.screen_glass().is_none() {
             return Vec::new();
         }
         let uv = glam::Vec2::new;
@@ -116,7 +194,25 @@ impl Mesh3 {
         ]
     }
 
-    /// Треугольники модели в её координатах (обход против часовой стрелки снаружи).
+    /// Стекло экрана в координатах модели: середина и размер (ширина, высота, м). Есть у
+    /// [`Self::Screen`] (середина в начале координат) и [`Self::Monitor`].
+    pub fn screen_glass(&self) -> Option<(Vec3, [f32; 2])> {
+        match *self {
+            Self::Screen { size, .. } => Some((Vec3::ZERO, size)),
+            Self::Monitor { size, stand, .. } => Some((monitor(size, stand).1, size)),
+            _ => None,
+        }
+    }
+
+    /// Треугольники стекла экрана (под [`Self::screen_uvs`]); у моделей без экрана пусто.
+    pub fn glass_triangles(&self) -> Vec<[Vec3; 3]> {
+        self.screen_glass()
+            .map(|(center, size)| glass(size, center))
+            .unwrap_or_default()
+    }
+
+    /// Треугольники модели в её координатах (обход против часовой стрелки снаружи). У
+    /// монитора — только корпус (замкнутый), стекло — [`Self::glass_triangles`].
     pub fn triangles(&self) -> Vec<[Vec3; 3]> {
         match *self {
             Self::Icosphere { radius, detail } => icosphere(radius, detail.min(3)),
@@ -131,14 +227,8 @@ impl Mesh3 {
                 sides,
             } => crystal(radius, height * 0.5, sides.clamp(3, 24)),
             Self::Model { .. } => Vec::new(),
-            Self::Screen { size, .. } => {
-                let (w, h) = (size[0] * 0.5, size[1] * 0.5);
-                let p = |x: f32, y: f32| Vec3::new(x, y, 0.0);
-                vec![
-                    [p(-w, -h), p(w, -h), p(w, h)],
-                    [p(-w, -h), p(w, h), p(-w, h)],
-                ]
-            }
+            Self::Screen { size, .. } => glass(size, Vec3::ZERO),
+            Self::Monitor { size, stand, .. } => monitor(size, stand).0,
         }
     }
 
@@ -339,6 +429,55 @@ fn crystal(radius: f32, half: f32, sides: u32) -> Vec<[Vec3; 3]> {
 mod tests {
     use super::*;
     use crate::shape3d::compile;
+
+    /// Монитор (заготовка уровня): стоит подставкой на полу, стекло — перед корпусом
+    /// и внутри его рамки, без подставки середина стекла — в начале координат.
+    #[test]
+    fn monitor_stands_on_floor_with_glass_in_front() {
+        let m: Mesh3 = ron::from_str(r#"Monitor(ui: "main")"#).unwrap();
+        let (center, size) = m.screen_glass().unwrap();
+        assert_eq!(size, [0.6, 0.34]);
+        let body = m.triangles();
+        let lo = body
+            .iter()
+            .flatten()
+            .fold(Vec3::splat(f32::MAX), |a, p| a.min(*p));
+        let hi = body
+            .iter()
+            .flatten()
+            .fold(Vec3::splat(f32::MIN), |a, p| a.max(*p));
+        assert!(lo.y.abs() < 1e-6, "подставка на полу: {lo}");
+        // Плита подставки выходит вперёд под экраном; корпус (выше неё) — за стеклом.
+        let case_front = body
+            .iter()
+            .flatten()
+            .filter(|p| p.y > 0.05)
+            .fold(f32::MIN, |a, p| a.max(p.z));
+        assert!(
+            center.z > case_front,
+            "стекло впереди корпуса: {center} {case_front}"
+        );
+        assert!(
+            center.y - size[1] * 0.5 > 0.04,
+            "экран над подставкой: {center}"
+        );
+        assert!(hi.x >= size[0] * 0.5 && hi.y >= center.y + size[1] * 0.5);
+        let glass = m.glass_triangles();
+        assert_eq!(glass.len(), 2);
+        assert_eq!(m.screen_uvs().len(), 2);
+        assert!(
+            glass
+                .iter()
+                .flatten()
+                .all(|p| (p.z - center.z).abs() < 1e-6)
+        );
+        // Без подставки — на стену: середина стекла посередине корпуса.
+        let wall: Mesh3 =
+            ron::from_str(r#"Monitor(ui: "main", size: (1.0, 0.5), stand: false)"#).unwrap();
+        let (c, _) = wall.screen_glass().unwrap();
+        assert!(c.x.abs() < 1e-6 && c.y.abs() < 1e-6 && c.z > 0.0);
+        assert_eq!(wall.triangles().len(), 12);
+    }
 
     fn kinds() -> Vec<Mesh3> {
         vec![

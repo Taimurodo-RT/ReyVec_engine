@@ -108,6 +108,92 @@ pub(crate) fn camera_frustum(c: &reyvec_space::Camera3Entry, depth: f32) -> (Vec
     )
 }
 
+/// Свойства монитора (заготовки уровня): какой экран он показывает, размер стекла и
+/// подставка. Ответ — новый монитор и «окончательная ли правка» (`false` — число ещё
+/// тянут мышью).
+fn monitor_fields(
+    ui: &mut Ui,
+    scene_dir: &std::path::Path,
+    m: &space_edit::Monitor,
+) -> Option<(space_edit::Monitor, bool)> {
+    let mut out = None;
+    prop(ui, "Показывает экран");
+    let now = if m.ui.is_empty() {
+        "— выключен —".to_owned()
+    } else {
+        m.ui.clone()
+    };
+    crate::editor::widgets::combo("monitor-screen")
+        .selected_text(now)
+        .width(ui.available_width().min(220.0))
+        .show_ui(ui, |ui| {
+            // Список читается, только пока он открыт.
+            let screens = space_edit::screens_for_scene(scene_dir);
+            if ui
+                .selectable_label(m.ui.is_empty(), "— выключен —")
+                .clicked()
+            {
+                out = Some((
+                    space_edit::Monitor {
+                        ui: String::new(),
+                        ..m.clone()
+                    },
+                    true,
+                ));
+            }
+            for name in &screens {
+                if ui.selectable_label(*name == m.ui, name.as_str()).clicked() {
+                    out = Some((
+                        space_edit::Monitor {
+                            ui: name.clone(),
+                            ..m.clone()
+                        },
+                        true,
+                    ));
+                }
+            }
+            if screens.is_empty() {
+                ui.label(
+                    RichText::new("В папке ui проекта нет экранов (.rui)")
+                        .color(MUTED)
+                        .size(FONT_SMALL),
+                );
+            }
+        });
+    if !m.ui.is_empty() && !space_edit::screens_for_scene(scene_dir).contains(&m.ui) {
+        ui.label(
+            RichText::new(format!(
+                "Экрана ui/{}.rui нет: монитор покажет тёмное стекло",
+                m.ui
+            ))
+            .color(BAD)
+            .size(FONT_SMALL),
+        );
+    }
+    prop(ui, "Размер экрана, м");
+    ui.horizontal(|ui| {
+        for k in 0..2 {
+            let v = f64::from(m.size[k]);
+            if let Some(FieldEdit::Value(x, commit)) =
+                super::num_field(ui, v, 0.005, None, if k == 0 { " ш" } else { " в" }, true)
+            {
+                let mut size = m.size;
+                size[k] = (x as f32).clamp(0.05, 10.0);
+                out = Some((space_edit::Monitor { size, ..m.clone() }, commit));
+            }
+        }
+    });
+    let mut stand = m.stand;
+    if ui
+        .checkbox(&mut stand, "На подставке")
+        .on_hover_text("Без подставки монитор вешают на стену: его место — середина экрана")
+        .changed()
+    {
+        out = Some((space_edit::Monitor { stand, ..m.clone() }, true));
+    }
+    out
+}
+
 /// Двенадцать рёбер коробки с серединой `at` и размерами `size`.
 fn box_edges(at: [f32; 3], size: [f32; 3]) -> Vec<(Vec3, Vec3)> {
     let c = Vec3::from(at);
@@ -440,7 +526,18 @@ impl EditorUi {
                 LAMP_DOT + 3.0,
                 Stroke::new(if selected { 2.5 } else { 1.5 }, ring),
             );
-            let icon = if m == Mark::Hero { "person" } else { "box" };
+            let monitor = match m {
+                Mark::Mesh(i) => space_edit::meshes(shape.text)
+                    .get(i)
+                    .and_then(|e| e.as_ref())
+                    .is_some_and(|e| space_edit::Monitor::of(&e.mesh).is_some()),
+                _ => false,
+            };
+            let icon = match m {
+                Mark::Hero => "person",
+                _ if monitor => "monitor",
+                _ => "box",
+            };
             crate::editor::icons::paint_sized(&painter, p, 12.0, icon, ring);
             out.push((m, p));
         }
@@ -629,6 +726,7 @@ impl EditorUi {
         // Части уровня (Ур.13): другие файлы сцены целиком.
         self.parts_card(ui, shape);
         let mut new = None;
+        let mut monitor = false;
         card(ui, "Новый предмет", |ui| {
             ui.label(
                 RichText::new(
@@ -647,8 +745,37 @@ impl EditorUi {
                         new = Some(kind);
                     }
                 }
+                if ui
+                    .button("+ Монитор")
+                    .on_hover_text(
+                        "Монитор с экраном интерфейса: встанет на пол посреди окна. Какой экран \
+                         он показывает — в его свойствах.",
+                    )
+                    .clicked()
+                {
+                    monitor = true;
+                }
             });
         });
+        if monitor && let Some(rect) = self.viewport {
+            let at = space_edit::rounded(self.scene_point(ui, shape, rect.center()));
+            let screens = space_edit::screens_for_scene(shape.root);
+            // Первый экран — главное меню, если оно есть: сразу видно, что монитор живой.
+            let first = ["main", "menu", "demo"]
+                .iter()
+                .find(|n| screens.iter().any(|s| s == *n))
+                .map(|n| (*n).to_owned())
+                .or_else(|| screens.first().cloned())
+                .unwrap_or_default();
+            match space_edit::add_monitor(shape.text, &first, at) {
+                Ok((text, i)) => {
+                    self.world.shape_selected.clear();
+                    self.world.space.mark = Some(Mark::Mesh(i));
+                    self.actions.push(Action::ShapeText { text, commit: true });
+                }
+                Err(e) => self.scene_note(format!("Монитор не встал: {}", e.0)),
+            }
+        }
         if let Some(kind) = new
             && let Some(rect) = self.viewport
         {
@@ -1259,9 +1386,14 @@ impl EditorUi {
             _ => String::new(),
         };
         ui.label(RichText::new(title).size(FONT_TITLE).color(TEXT));
+        let monitor = mesh.as_ref().and_then(|e| space_edit::Monitor::of(&e.mesh));
         ui.label(
             RichText::new(match m {
                 Mark::Hero => "Где герой стоит в начале игры. Значок в окне тянут мышью.",
+                _ if monitor.is_some() => {
+                    "Монитор с экраном интерфейса. Значок у подставки тянут мышью по полу, \
+                     с Shift — вверх."
+                }
                 _ => "Модель из файла. Значок у её ног тянут мышью по полу, с Shift — вверх.",
             })
             .color(MUTED)
@@ -1290,6 +1422,14 @@ impl EditorUi {
                 }
             }
         });
+        if let (Mark::Mesh(i), Some(mon)) = (m, &monitor) {
+            card(ui, "Экран", |ui| {
+                if let Some((x, commit)) = monitor_fields(ui, shape.root, mon) {
+                    let r = space_edit::set_mesh(text, i, "mesh", &space_edit::monitor_text(&x));
+                    out.push((r, commit));
+                }
+            });
+        }
         if ui.input(|i| i.pointer.any_released()) && !out.iter().any(|(_, c)| *c) {
             end = true;
         }

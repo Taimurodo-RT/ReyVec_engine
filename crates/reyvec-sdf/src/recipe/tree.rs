@@ -744,6 +744,7 @@ impl Generator for Tree {
             materials,
             meshes,
             shadows,
+            sockets: Default::default(),
         })
     }
 }

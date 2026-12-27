@@ -274,6 +274,7 @@ impl Generator for Fence {
             materials,
             meshes: Vec::new(),
             shadows: Vec::new(),
+            sockets: Default::default(),
         })
     }
 }

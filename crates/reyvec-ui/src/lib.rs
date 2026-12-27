@@ -33,6 +33,7 @@ pub mod colors;
 pub mod cost;
 pub mod data;
 pub mod edit;
+pub mod effect;
 pub mod facts;
 pub mod fonts;
 pub mod image;
@@ -124,7 +125,15 @@ pub enum QuadKind {
     Shadow { radius: f32, blur: f32 },
     /// Живой фон (И.6г): `effect` — номер в [`UiDraw::effects`]; рисует его своя
     /// программа видеокарты. `color` — белый с прозрачностью блока.
-    Effect { effect: u32, radius: f32 },
+    ///
+    /// `numbers` и `tint` (Эф.1) — настройки из шапки файла эффекта: по умолчанию, поверх
+    /// названные в экране; в шейдере — `fx_numbers`, `fx_tint`.
+    Effect {
+        effect: u32,
+        radius: f32,
+        numbers: [f32; effect::MAX_NUMBERS],
+        tint: [f32; 3],
+    },
     /// Картинка (И.6б): `image` — номер в [`UiDraw::images`], `uv` — её часть в долях
     /// (у рамки из девяти частей — своя часть на каждый прямоугольник), `radius` —
     /// скругление углов (у частей рамки 0). `color` — множитель (белый с прозрачностью).
@@ -846,6 +855,8 @@ pub struct UiScreen {
     fx_live: std::cell::Cell<bool>,
     /// Видны буквы со своим шейдером (ТК.7б): раскладка та же, но кадр нужен каждый раз.
     gpu_live: std::cell::Cell<bool>,
+    /// Замечания к живым фонам (Эф.1): незнакомая настройка, ошибка шапки файла.
+    fx_notes: std::cell::RefCell<Vec<String>>,
     /// Во сколько раз подробнее собирать картинки SVG и значки, чем их размер в пикселях
     /// окна (`set_detail`): редактор увеличивает экран лупой после раскладки.
     detail: f32,
@@ -1882,6 +1893,7 @@ impl UiScreen {
             text_time: 0.0,
             fx_live: std::cell::Cell::new(false),
             gpu_live: std::cell::Cell::new(false),
+            fx_notes: Default::default(),
             detail: 1.0,
             focus_layer: None,
             links: std::cell::RefCell::new(std::collections::HashMap::new()),
@@ -3991,6 +4003,12 @@ impl UiScreen {
 
     /// Ошибка последнего пересчёта по данным игры: путь, которого игра не даёт, или
     /// формула, которая не считается. `None` — всё хорошо.
+    /// Замечания к живым фонам экрана (Эф.1): настройка, которой у эффекта нет, или
+    /// ошибка в шапке его файла. Экран при этом рисуется дальше.
+    pub fn effect_notes(&self) -> Vec<String> {
+        self.fx_notes.borrow().clone()
+    }
+
     pub fn problem(&self) -> Option<&UiError> {
         self.built_problem.as_ref().or(self.problem.as_ref())
     }
@@ -4949,7 +4967,7 @@ impl UiScreen {
         // `.enter(…)`: блок въезжает и проявляется, когда открыли экран.
         let (mut dx, mut dy, mut shown) = (0.0, 0.0, 1.0);
         if let Some((from, secs)) = look.enter {
-            let k = model::ease(el.anim.entered / secs);
+            let k = look.enter_ease.at(el.anim.entered / secs);
             let away = (1.0 - k) * ENTER_DISTANCE;
             match from {
                 model::Enter::Fade => {}
@@ -5163,6 +5181,20 @@ impl UiScreen {
         {
             // Живой фон двигается по времени видеокарты: экран не «успокоился».
             self.gpu_live.set(true);
+            let (numbers, tint, unknown) = fx.spec.resolve(&look.effect_args);
+            let mut notes = self.fx_notes.borrow_mut();
+            let mut note = |text: String| {
+                if !notes.contains(&text) {
+                    notes.push(text);
+                }
+            };
+            for u in unknown {
+                note(format!("{}: настройки «{u}» у эффекта нет", fx.path));
+            }
+            if let Some(e) = &fx.spec_error {
+                note(format!("{}: шапка эффекта: {e}", fx.path));
+            }
+            drop(notes);
             if opacity > 0.0 {
                 out.solid.push(rect);
             }
@@ -5181,6 +5213,8 @@ impl UiScreen {
                 kind: QuadKind::Effect {
                     effect: index,
                     radius: look.radius * scale,
+                    numbers,
+                    tint,
                 },
             });
         }
@@ -5720,7 +5754,7 @@ fn turn_since(el: &Element, path: &[usize], out: &mut UiDraw, from: (usize, usiz
     // `.scale` и появление `.enter(zoom)` — увеличение вокруг середины (АН.1).
     let mut grow = look.scale;
     if let Some((model::Enter::Zoom, secs)) = look.enter {
-        grow *= ENTER_ZOOM + (1.0 - ENTER_ZOOM) * model::ease(el.anim.entered / secs);
+        grow *= ENTER_ZOOM + (1.0 - ENTER_ZOOM) * look.enter_ease.at(el.anim.entered / secs);
     }
     if degrees.abs() < 1e-4 && (grow - 1.0).abs() < 1e-4 {
         return;
@@ -10560,6 +10594,47 @@ mod tests {
         assert!(bad.contains("Может, color?"), "{bad}");
         let bad = e("screen M { Rect().enter(sideways) }");
         assert!(bad.contains(".enter(fade"), "{bad}");
+    }
+
+    /// `ease:` у `.transition`, `.enter` и `.animation` — кривая из общего набора движка;
+    /// без него — `out_cubic`, как было всегда.
+    #[test]
+    fn ease_argument_picks_a_curve() {
+        use reyvec_ease::Ease;
+        let look = |src: &str| {
+            let ui = UiScreen::parse(src).unwrap();
+            ui.element(&[0]).unwrap().look
+        };
+        let l = look("screen S { Rect().transition(0.2) }");
+        assert_eq!(l.transition_ease, Ease::OutCubic);
+        let l = look("screen S { Rect().transition(background, 0.2, ease: in_out_back) }");
+        assert_eq!(l.transition_ease, Ease::InOutBack);
+        assert!((l.transition - 0.2).abs() < 1e-6 && l.transition_mask == 1);
+        let l = look(r#"screen S { Rect().enter(left, 0.4, ease: "easeOutBounce") }"#);
+        assert_eq!(l.enter_ease, Ease::OutBounce);
+        assert_eq!(l.enter.map(|e| e.1), Some(0.4));
+        let l = look(
+            r#"animation P { 50% { .scale(1.1) } }
+            screen S { Rect().animation(P, 1, repeat, ease: linear) }"#,
+        );
+        assert_eq!(l.motion.unwrap().ease, Ease::Linear);
+        // Ровная кривая: на середине пути цвет ровно посередине.
+        let mut ui = UiScreen::parse(
+            r#"screen S {
+                Rect().size(100, 100).background(#000000).transition(background, 1, ease: linear)
+                    .hover { .background(#FFFFFF) }.align(top_left)
+            }"#,
+        )
+        .unwrap();
+        ui.draw([1920.0, 1080.0]);
+        ui.pointer_move([10.0, 10.0]);
+        ui.draw([1920.0, 1080.0]);
+        ui.advance(0.5);
+        let mid = ui.draw([1920.0, 1080.0]).quads[0].color[0];
+        assert!((mid - 0.5).abs() < 0.02, "{mid}");
+        let e = |src: &str| UiScreen::parse(src).err().unwrap().to_string();
+        let bad = e("screen M { Rect().transition(0.2, ease: out_bonce) }");
+        assert!(bad.contains("Может, out_bounce?"), "{bad}");
     }
 
     #[test]

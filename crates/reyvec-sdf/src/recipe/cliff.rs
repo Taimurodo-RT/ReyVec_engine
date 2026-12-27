@@ -472,6 +472,7 @@ impl Generator for Cliff {
             materials,
             meshes: Vec::new(),
             shadows: Vec::new(),
+            sockets: Default::default(),
         })
     }
 }

@@ -60,6 +60,7 @@ mod canvas;
 mod coverage;
 pub(crate) mod debug;
 mod dialogs;
+mod ease_pick;
 mod edit;
 mod elements;
 mod files;
