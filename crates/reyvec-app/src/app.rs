@@ -874,6 +874,10 @@ impl App {
                 r.settings_mut().path.enabled = on;
                 tracing::info!("Эталон 3D {}", if on { "вкл" } else { "выкл" });
             }
+            PanelAction::ModelClusters(on) => {
+                r.settings_mut().model_clusters = on;
+                tracing::info!("Кусочки моделей {}", if on { "вкл" } else { "выкл" });
+            }
             PanelAction::ObjectBoxes(on) => {
                 r.settings_mut().space_object_boxes = on;
                 tracing::info!(
@@ -1664,6 +1668,7 @@ impl App {
                 split_parts: reyvec_sdf::shape3d::split_parts(),
                 brick_lists: reyvec_sdf::brick_lists::brick_lists(),
                 object_boxes: renderer.space_object_boxes(),
+                model_clusters: renderer.model_clusters(),
                 reflections: renderer.reflections(),
                 glossy: renderer.glossy(),
                 path_ref: renderer.path_ref(),

@@ -4875,6 +4875,7 @@ dependencies = [
  "glam 0.30.10",
  "gpu-allocator",
  "kurbo",
+ "meshopt",
  "notify",
  "raw-window-handle",
  "reyvec-frame",

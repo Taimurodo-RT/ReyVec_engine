@@ -403,6 +403,94 @@ impl Demo {
         } else {
             Vec::new()
         };
+        // Кусочки моделей (Кл.1): видеокарта сама пишет список рисования моделей из
+        // файлов — какие куски видны. Тогда «полигоны 3D» рисуют модели по нему.
+        let clusters = frame.space_clusters.filter(|_| frame.space_models);
+        if let Some(c) = clusters {
+            let pipeline = self.space3d.space_model_cull;
+            graph.add_pass("кусочки моделей", &[], move |p| {
+                let push = space_push(
+                    &camera,
+                    ext,
+                    frame.time,
+                    frame.space_address,
+                    SpaceSlots {
+                        edges: c.address,
+                        ..SpaceSlots::default()
+                    },
+                    0,
+                );
+                // Список этой ячейки в прошлый раз читали рисование и копия заголовка.
+                let before_reset = [vk::MemoryBarrier2::default()
+                    .src_stage_mask(
+                        vk::PipelineStageFlags2::DRAW_INDIRECT | vk::PipelineStageFlags2::COPY,
+                    )
+                    .src_access_mask(
+                        vk::AccessFlags2::INDIRECT_COMMAND_READ | vk::AccessFlags2::TRANSFER_READ,
+                    )
+                    .dst_stage_mask(
+                        vk::PipelineStageFlags2::CLEAR | vk::PipelineStageFlags2::COMPUTE_SHADER,
+                    )
+                    .dst_access_mask(
+                        vk::AccessFlags2::TRANSFER_WRITE | vk::AccessFlags2::SHADER_STORAGE_WRITE,
+                    )];
+                let after_reset = [vk::MemoryBarrier2::default()
+                    .src_stage_mask(vk::PipelineStageFlags2::CLEAR)
+                    .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
+                    .dst_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER)
+                    .dst_access_mask(
+                        vk::AccessFlags2::SHADER_STORAGE_READ
+                            | vk::AccessFlags2::SHADER_STORAGE_WRITE,
+                    )];
+                let after = [vk::MemoryBarrier2::default()
+                    .src_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER)
+                    .src_access_mask(vk::AccessFlags2::SHADER_STORAGE_WRITE)
+                    .dst_stage_mask(
+                        vk::PipelineStageFlags2::DRAW_INDIRECT | vk::PipelineStageFlags2::COPY,
+                    )
+                    .dst_access_mask(
+                        vk::AccessFlags2::INDIRECT_COMMAND_READ | vk::AccessFlags2::TRANSFER_READ,
+                    )];
+                let copy = [vk::BufferCopy::default().size(16)];
+                let to_host = [vk::BufferMemoryBarrier2::default()
+                    .buffer(c.counts)
+                    .size(vk::WHOLE_SIZE)
+                    .src_stage_mask(vk::PipelineStageFlags2::COPY)
+                    .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
+                    .dst_stage_mask(vk::PipelineStageFlags2::HOST)
+                    .dst_access_mask(vk::AccessFlags2::HOST_READ)
+                    .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+                    .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)];
+                let (d, cmd) = (p.device, p.cmd);
+                // SAFETY: проход вне рисования; список и буфер его заголовка удаляются
+                // только отложенно, буфер сцены этого кадра жив, пока кадр рисуется;
+                // барьеры упорядочивают список с прошлым кадром ячейки и с рисованием.
+                unsafe {
+                    d.cmd_pipeline_barrier2(
+                        cmd,
+                        &vk::DependencyInfo::default().memory_barriers(&before_reset),
+                    );
+                    d.cmd_fill_buffer(cmd, c.list, 0, 16, 0);
+                    d.cmd_pipeline_barrier2(
+                        cmd,
+                        &vk::DependencyInfo::default().memory_barriers(&after_reset),
+                    );
+                    bindless.bind_compute(d, cmd);
+                    d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, pipeline);
+                    d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
+                    d.cmd_dispatch(cmd, c.slots.div_ceil(64), 1, 1);
+                    d.cmd_pipeline_barrier2(
+                        cmd,
+                        &vk::DependencyInfo::default().memory_barriers(&after),
+                    );
+                    d.cmd_copy_buffer(cmd, c.list, c.counts, &copy);
+                    d.cmd_pipeline_barrier2(
+                        cmd,
+                        &vk::DependencyInfo::default().buffer_memory_barriers(&to_host),
+                    );
+                }
+            });
+        }
         let meshes =
             (frame.space_vertices > 0 || frame.space_shapes || frame.space_models).then(|| {
                 let samples = mesh_msaa.samples();
@@ -468,10 +556,26 @@ impl Demo {
                             d.cmd_draw(cmd, frame.space_vertices, 1, 0, 0);
                         }
                         // Сетки из форм (8.20б): место 0 — модели, у сеток места с 1.
-                        for &[first, count, instances, first_instance] in
-                            shape_draws.iter().chain(&model_draws)
-                        {
+                        for &[first, count, instances, first_instance] in &shape_draws {
                             d.cmd_draw(cmd, count, instances, first, first_instance);
+                        }
+                        match clusters {
+                            // Список кусков: окно на кусок, у отброшенных — ноль вершин.
+                            // Порциями: Vulkan обещает не меньше 65 535 команд за вызов.
+                            Some(c) => {
+                                let mut done = 0u32;
+                                while done < c.slots {
+                                    let n = (c.slots - done).min(65_535);
+                                    let offset = 16 + 16 * u64::from(done);
+                                    d.cmd_draw_indirect(cmd, c.list, offset, n, 16);
+                                    done += n;
+                                }
+                            }
+                            None => {
+                                for &[first, count, instances, first_instance] in &model_draws {
+                                    d.cmd_draw(cmd, count, instances, first, first_instance);
+                                }
+                            }
                         }
                         d.cmd_end_rendering(cmd);
                     }
