@@ -1,0 +1,268 @@
+//! Стенд всех случаев и «Почему тут это?» (Кб.5).
+//!
+//! Стенд: для метки — шестнадцать маленьких островков, в каждом клетка с меткой в
+//! середине и та же метка с каких-то из четырёх сторон (ни одной, одна, угол, прямая,
+//! буква «Т», крест — во всех поворотах). Набор раскладывается на стенде, как в уровне:
+//! клетка, к которой не подошло ни одно правило, — красный куб. Из такого случая одной
+//! кнопкой делается правило.
+//!
+//! «Почему тут это?»: клетка уровня, её соседи словами образца и правила, которые
+//! поставили в неё детали.
+
+use reyvec_blocks::{BlocksEntry, Grid, Layout, Rules};
+
+use super::blocks_edit::SceneKit;
+use super::kit_edit::Pattern;
+
+/// Шаг островков стенда: островок 3 × 3 и клетка зазора.
+const PITCH: i32 = 4;
+
+/// Стороны случая: дальняя (−z), правая (+x), ближняя (+z), левая (−x).
+pub(crate) type Sides = [bool; 4];
+
+/// Сдвиги к сторонам в том же порядке.
+const SIDE: [[i32; 2]; 4] = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+
+/// Случай стенда: где его середина и какие правила в неё что-то поставили.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Case {
+    pub sides: Sides,
+    /// Середина островка `(x, этаж, z)` на стенде.
+    pub cell: [i32; 3],
+    /// Правила, сработавшие в середине (по порядку набора).
+    pub rules: Vec<usize>,
+}
+
+impl Case {
+    /// Ни одно правило не подошло — на стенде красный куб.
+    pub fn missing(&self) -> bool {
+        self.rules.is_empty()
+    }
+
+    /// Образец «этого этажа» для правила из случая.
+    pub fn near(&self, label: &str) -> Pattern {
+        let mut p: Pattern = Default::default();
+        for row in p.iter_mut() {
+            for w in row.iter_mut() {
+                *w = "*".into();
+            }
+        }
+        for (k, d) in SIDE.iter().enumerate() {
+            p[(d[1] + 1) as usize][(d[0] + 1) as usize] = if self.sides[k] {
+                label.to_owned()
+            } else {
+                "_".into()
+            };
+        }
+        p[1][1] = "@".into();
+        p
+    }
+}
+
+/// Все шестнадцать сочетаний сторон, по числу соседей.
+pub(crate) fn all_sides() -> Vec<Sides> {
+    let mut out: Vec<Sides> = (0u8..16)
+        .map(|m| [m & 1 != 0, m & 2 != 0, m & 4 != 0, m & 8 != 0])
+        .collect();
+    out.sort_by_key(|s| s.iter().filter(|&&b| b).count());
+    out
+}
+
+/// Сетка стенда для метки `label` (номер в наборе): островки четыре в ряд.
+pub(crate) fn stand_grid(label: u16) -> (Grid, Vec<(Sides, [i32; 3])>) {
+    let mut grid = Grid::default();
+    let mut cases = Vec::new();
+    for (i, sides) in all_sides().into_iter().enumerate() {
+        let (ix, iz) = (i as i32 % 4, i as i32 / 4);
+        let c = [ix * PITCH + 1, 0, iz * PITCH + 1];
+        grid.set(c, Some(label));
+        for (k, d) in SIDE.iter().enumerate() {
+            if sides[k] {
+                grid.set([c[0] + d[0], 0, c[2] + d[1]], Some(label));
+            }
+        }
+        cases.push((sides, c));
+    }
+    (grid, cases)
+}
+
+/// Строки букв стенда (этаж 0) для окна уровня.
+pub(crate) fn stand_rows(grid: &Grid, chars: &[char]) -> Vec<String> {
+    let cells = grid.cells();
+    let w = cells.iter().map(|(c, _)| c[0]).max().unwrap_or(0) + 1;
+    let d = cells.iter().map(|(c, _)| c[2]).max().unwrap_or(0) + 1;
+    let mut rows = vec![vec![' '; w as usize]; d as usize];
+    for (c, l) in cells {
+        rows[c[2] as usize][c[0] as usize] = chars.get(l as usize).copied().unwrap_or('?');
+    }
+    rows.into_iter()
+        .map(|r| r.into_iter().collect::<String>().trim_end().to_owned())
+        .collect()
+}
+
+/// Случаи стенда метки `label` с правилами, которые в них сработали.
+pub(crate) fn cases(rules: &Rules, label: u16) -> Result<Vec<Case>, String> {
+    let (grid, cases) = stand_grid(label);
+    let layout = rules.layout(&grid, 0, &[])?;
+    Ok(cases
+        .into_iter()
+        .map(|(sides, cell)| Case {
+            sides,
+            cell,
+            rules: rules_at(&layout, cell),
+        })
+        .collect())
+}
+
+/// Правила, поставившие детали в клетку (без повторов, по порядку набора).
+fn rules_at(layout: &Layout, cell: [i32; 3]) -> Vec<usize> {
+    let mut out: Vec<usize> = layout
+        .placed
+        .iter()
+        .filter(|p| p.cell == cell)
+        .filter_map(|p| p.rule)
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// Ответ «Почему тут это?» о клетке уровня.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Why {
+    pub cell: [i32; 3],
+    /// Метка клетки (`None` — клетка пустая).
+    pub label: Option<String>,
+    /// Соседи словами образца: этаж ниже, этот (в середине «@»), выше.
+    pub below: Pattern,
+    pub near: Pattern,
+    pub above: Pattern,
+    /// Правила, поставившие детали, и имена деталей каждого.
+    pub placed: Vec<(usize, Vec<String>)>,
+    /// Клетка закреплена вручную (`pinned`).
+    pub pinned: bool,
+}
+
+impl Why {
+    /// Ни одно правило не подошло (и клетка не закреплена).
+    pub fn missing(&self) -> bool {
+        self.label.is_some() && self.placed.is_empty() && !self.pinned
+    }
+}
+
+/// «Почему тут это?» для клетки `cell` сетки `entry` набора `kit`.
+pub(crate) fn why(kit: &SceneKit, entry: &BlocksEntry, cell: [i32; 3]) -> Result<Why, String> {
+    let rules = kit.rules()?;
+    let grid = rules.grid(entry)?;
+    let layout = rules.layout(&grid, entry.seed, &entry.pinned)?;
+    let low = grid.cells().iter().map(|(c, _)| c[1]).min().unwrap_or(0);
+    let word = |c: [i32; 3]| -> String {
+        match grid.get(c) {
+            Some(l) => rules.labels.get(l as usize).cloned().unwrap_or_default(),
+            None if c[1] < low => reyvec_blocks::GROUND.to_owned(),
+            None => "_".to_owned(),
+        }
+    };
+    let layer = |dy: i32| -> Pattern {
+        let mut p: Pattern = Default::default();
+        for (z, row) in p.iter_mut().enumerate() {
+            for (x, w) in row.iter_mut().enumerate() {
+                *w = word([cell[0] + x as i32 - 1, cell[1] + dy, cell[2] + z as i32 - 1]);
+            }
+        }
+        p
+    };
+    let mut near = layer(0);
+    near[1][1] = "@".into();
+    let mut placed: Vec<(usize, Vec<String>)> = Vec::new();
+    for p in layout.placed.iter().filter(|p| p.cell == cell) {
+        let Some(r) = p.rule else { continue };
+        let name = rules.pieces().get(p.piece).cloned().unwrap_or_default();
+        match placed.iter_mut().find(|(i, _)| *i == r) {
+            Some((_, v)) => v.push(name),
+            None => placed.push((r, vec![name])),
+        }
+    }
+    placed.sort_by_key(|(r, _)| *r);
+    Ok(Why {
+        cell,
+        label: grid
+            .get(cell)
+            .and_then(|l| rules.labels.get(l as usize).cloned()),
+        below: layer(-1),
+        near,
+        above: layer(1),
+        placed,
+        pinned: entry.pinned.iter().any(|p| p.cell == cell),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn warehouse() -> SceneKit {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../scenes/3d/наборы/бетонный-склад.rkit");
+        super::super::blocks_edit::parse_kit(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn stand_has_every_side_mix_once() {
+        let s = all_sides();
+        assert_eq!(s.len(), 16);
+        assert_eq!(s[0], [false; 4]);
+        assert_eq!(s[15], [true; 4]);
+        let (grid, cases) = stand_grid(3);
+        // 16 середин и по стороне на каждого соседа: 0·1 + 1·4 + 2·6 + 3·4 + 4·1 = 32.
+        assert_eq!(grid.len(), 16 + 32);
+        assert!(cases.iter().all(|(_, c)| grid.get(*c) == Some(3)));
+        let rows = stand_rows(&grid, &['a', 'b', 'c', 'S']);
+        assert_eq!(rows.len(), 15);
+        // Середины первого ряда: без соседей, сосед сзади (он в строке выше), справа, спереди.
+        assert_eq!(rows[1], " S   S   SS  S");
+        let near = Case {
+            sides: [true, false, false, true],
+            cell: [0; 3],
+            rules: vec![],
+        }
+        .near("стена");
+        assert_eq!(near[0], ["*", "стена", "*"]);
+        assert_eq!(near[1], ["стена", "@", "_"]);
+        assert_eq!(near[2], ["*", "_", "*"]);
+    }
+
+    /// Склад: у стены все шестнадцать случаев закрыты правилами, у лестницы без
+    /// соседей сверху — нет (лестница одной клеткой не бывает).
+    #[test]
+    fn warehouse_walls_cover_every_case() {
+        let kit = warehouse();
+        let rules = kit.rules().unwrap();
+        let wall = rules.labels.iter().position(|l| l == "стена").unwrap() as u16;
+        let c = cases(&rules, wall).unwrap();
+        assert_eq!(c.len(), 16);
+        assert!(c.iter().all(|c| !c.missing()), "{c:?}");
+        let stair = rules.labels.iter().position(|l| l == "лестница").unwrap() as u16;
+        let c = cases(&rules, stair).unwrap();
+        assert!(c.iter().any(Case::missing), "{c:?}");
+    }
+
+    #[test]
+    fn why_names_rules_and_neighbours() {
+        let kit = warehouse();
+        let text = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/3d/blocks.rspace"),
+        )
+        .unwrap();
+        let entry = super::super::blocks_edit::entries(&text).remove(0);
+        // Угол склада: клетка 0·0·0 — стена, соседи справа и спереди тоже стены.
+        let w = why(&kit, &entry, [0, 0, 0]).unwrap();
+        assert_eq!(w.label.as_deref(), Some("стена"));
+        assert_eq!(w.near[1][1], "@");
+        assert_eq!(w.near[1][2], "стена");
+        assert_eq!(w.below[1][1], reyvec_blocks::GROUND);
+        assert!(!w.placed.is_empty() && !w.missing());
+        let empty = why(&kit, &entry, [-5, 0, -5]).unwrap();
+        assert!(empty.label.is_none() && !empty.missing());
+    }
+}

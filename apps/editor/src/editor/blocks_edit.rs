@@ -295,6 +295,26 @@ pub(crate) fn add_block(text: &str, kit: &str, at: [f32; 3]) -> Result<(String, 
     Ok((t, index))
 }
 
+/// Текст сцены, где у блока `block` вместо этажей — один этаж `rows` (стенд всех
+/// случаев, Кб.5): без ручных исключений и своих букв. В файл не пишется.
+pub(crate) fn stand_text(text: &str, block: usize, rows: &[String]) -> Result<String, String> {
+    let open = block_open(text, block)?;
+    let base = indent(text.as_bytes(), open);
+    let chars: Vec<Vec<char>> = rows.iter().map(|r| r.chars().collect()).collect();
+    let value = format!(
+        "[(level: 0, rows: {})]",
+        rows_text(&chars, &format!("{base}    "))
+    );
+    let mut t = super::ron_edit::set_field_at(text, open, "floors", &value).map_err(|e| e.0)?;
+    for (name, empty) in [("pinned", "[]"), ("legend", "{}")] {
+        let open = block_open(&t, block)?;
+        if field(t.as_bytes(), open, name).is_some() {
+            t = super::ron_edit::set_field_at(&t, open, name, empty).map_err(|e| e.0)?;
+        }
+    }
+    Ok(t)
+}
+
 /// Клетка сетки под точкой мира `p` (на этаже уже выбранной высоты).
 pub(crate) fn cell_at(entry_at: [f32; 3], cell: [f32; 3], p: [f32; 3]) -> [i32; 2] {
     [
@@ -306,6 +326,20 @@ pub(crate) fn cell_at(entry_at: [f32; 3], cell: [f32; 3], p: [f32; 3]) -> [i32; 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stand_text_replaces_the_floors_of_one_block() {
+        let text = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/3d/blocks.rspace"),
+        )
+        .unwrap();
+        let t = stand_text(&text, 0, &[" #".into(), "##".into()]).unwrap();
+        let e = entries(&t).remove(0);
+        assert_eq!(e.floors.len(), 1);
+        assert_eq!(e.floors[0].rows, vec![" #", "##"]);
+        assert!(e.pinned.is_empty());
+        assert_eq!(e.kit, entries(&text)[0].kit);
+    }
 
     const SCENE: &str = "(\n    format: \"reyvec-space\",\n    version: 1,\n    // свет\n    materials: [(name: \"земля\", color: (0.3, 0.3, 0.3))],\n    objects: [],\n    blocks: [\n        (\n            kit: \"наборы/бетонный-склад.rkit\",\n            at: (0.0, 0.0, 0.0),\n            floors: [\n                (level: 0, rows: [\n                    \"###\",\n                    \"#.#\",\n                ]),\n            ],\n        ),\n    ],\n)\n";
 

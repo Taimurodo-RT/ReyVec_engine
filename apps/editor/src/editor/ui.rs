@@ -260,6 +260,8 @@ pub(crate) enum Action {
     ShapeCamera(ShapeCam),
     /// Спрятать деталь модели на подставке (`true`) или показать (в файл не пишется).
     ShapeHide(Vec<usize>, bool),
+    /// Стенд всех случаев набора вместо уровня в окне (Кб.5), `None` — снова уровень.
+    ShapeCases(Option<String>),
     /// Срез уровня из блоков (Кб.3): в окне этажи выше этого спрятаны (`None` — все
     /// этажи). В файл не пишется.
     ShapeSlice(Option<i32>),
@@ -4730,6 +4732,39 @@ mod tests {
             .filter(|c| *c == '.')
             .count();
         assert!(walls >= 8 && floor >= 1, "{:?}", top.rows);
+        // Кб.5: Alt-щелчок — «Почему тут это?» о клетке под мышью, окно набора открылось.
+        let alt = egui::Modifiers::ALT;
+        for (k, pressed) in [(0, None), (1, Some(true)), (2, Some(false)), (3, None)] {
+            let mut events = vec![egui::Event::ModifiersChanged(alt)];
+            events.push(match pressed {
+                Some(p) => egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed: p,
+                    modifiers: alt,
+                },
+                None => egui::Event::PointerMoved(at),
+            });
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0))),
+                time: Some(100.0 + f64::from(k) * 0.05),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |u| ui.draw(u, &level));
+            out.textures_delta.clear();
+        }
+        let why = ui.world.build.why.clone().expect("почему тут это").unwrap();
+        // Этаж 2 выше: камера чуть наклонена, клетка под той же точкой экрана сдвинута.
+        assert_eq!((why.cell[0], why.cell[1]), (6, 2), "{:?}", why.cell);
+        assert!((3..=4).contains(&why.cell[2]), "{:?}", why.cell);
+        assert!(ui.world.build.kit_window.is_some(), "окно набора открылось");
+        assert!(
+            !ui.take_actions()
+                .iter()
+                .any(|a| matches!(a, Action::ShapeText { .. } | Action::TerrainStroke { .. })),
+            "Alt-щелчок не рисует"
+        );
     }
 
     /// Кб.4: окно набора показывает правила с числом срабатываний, правка пишется в файл
@@ -4804,6 +4839,51 @@ mod tests {
         ui.kit_apply(&mut w, kit_window::Edit::Undo);
         ui.kit_apply(&mut w, kit_window::Edit::Undo);
         assert_eq!(std::fs::read_to_string(&kit_path).unwrap(), original);
+        // Кб.5: «Все случаи» для лестницы — окно уровня показывает стенд, у лестницы
+        // есть случаи без правила.
+        let kit = super::super::blocks_edit::parse_kit(&original).unwrap();
+        w.cases = true;
+        w.cases_label = kit
+            .labels
+            .iter()
+            .position(|l| l.name == "лестница")
+            .unwrap();
+        ui.world.build.kit_window = Some(w);
+        frame(&ctx, &mut ui, &level, Vec::new());
+        frame(&ctx, &mut ui, &level, Vec::new());
+        let seen = labels(&ctx, &mut ui, &level);
+        assert!(
+            seen.iter().any(|l| l.starts_with("Нет правила для")),
+            "случаи без правила: {seen:?}"
+        );
+        assert!(
+            ui.take_actions().iter().any(
+                |a| matches!(a, Action::ShapeCases(Some(t)) if t.contains("level: 0") && !t.contains("level: 1"))
+            ),
+            "стенд вместо уровня"
+        );
+        let mut w = ui.world.build.kit_window.take().unwrap();
+        let case = super::super::blocks_cases::cases(&kit.rules().unwrap(), w.cases_label as u16)
+            .unwrap()
+            .into_iter()
+            .find(|c| c.missing())
+            .unwrap();
+        ui.kit_apply(
+            &mut w,
+            kit_window::Edit::NewRule("лестница".into(), case.near("лестница")),
+        );
+        let added = rules(&std::fs::read_to_string(&kit_path).unwrap());
+        assert_eq!(added.len(), n + 1);
+        assert_eq!(added[n].on, "лестница");
+        assert!(added[n].name.starts_with("лестница: "), "{}", added[n].name);
+        // Закрыли окно — окно уровня снова показывает уровень.
+        frame(&ctx, &mut ui, &level, Vec::new());
+        assert!(
+            ui.take_actions()
+                .iter()
+                .any(|a| matches!(a, Action::ShapeCases(None))),
+            "уровень вместо стенда"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
