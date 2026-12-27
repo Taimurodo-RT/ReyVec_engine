@@ -222,7 +222,7 @@ fn tree_version_two_is_cheaper_and_version_one_stays() {
 
 #[test]
 fn tree_version_three_puts_leaves_into_meshes() {
-    use crate::mesh3d::{MAX_TRIANGLES, Mesh3};
+    use crate::mesh3d::{MAX_POSED_TRIANGLES, Mesh3};
     // Фб.2в: в версии 3 купы — сетки (по оттенку), в поле расстояний только кора.
     let v2 = tree_of(2, "\"порода\": \"дуб\"", 1);
     let v3 = tree_of(3, "\"порода\": \"дуб\"", 1);
@@ -241,7 +241,7 @@ fn tree_version_three_puts_leaves_into_meshes() {
             panic!("не купы")
         };
         assert_eq!(near.len(), spheres.len() * 1280);
-        assert!(near.len() <= MAX_TRIANGLES);
+        assert!(near.len() <= MAX_POSED_TRIANGLES);
         assert_eq!(normals.len(), near.len());
     }
     // Тень кроны — невидимые шары; ручкой выключается.

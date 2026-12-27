@@ -4151,6 +4151,7 @@ dependencies = [
  "reyvec-files",
  "reyvec-gpu",
  "reyvec-icons",
+ "reyvec-mesh-import",
  "reyvec-scene",
  "reyvec-screen",
  "reyvec-script",

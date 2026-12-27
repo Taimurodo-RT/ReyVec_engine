@@ -135,7 +135,13 @@ static const uint MESH_DIRTY = MESH_RAY + 1;
 // Следом (ReSTIR DI, как MESH_PREV_VIEW_PROJ в space.rs): матрица камеры прошлого кадра и
 // слово «прошлый кадр годится».
 static const uint MESH_PREV_VIEW_PROJ = MESH_DIRTY + 1;
-static const uint MESH_HEADER_WORDS = MESH_PREV_VIEW_PROJ + 17;
+// Следом (С.9е, как MESH_MODELS в space.rs): модели из файлов на видеокарте — адрес их
+// буфера (2 слова), где их места в сцене и сколько мест.
+static const uint MESH_MODELS = MESH_PREV_VIEW_PROJ + 17;
+static const uint MESH_HEADER_WORDS = MESH_MODELS + 4;
+// Бит номера экземпляра у вызова модели из файла (как MODEL_INSTANCE в space.rs): ниже
+// него — номер места плюс 1.
+static const uint MODEL_INSTANCE = 1u << 19;
 static const uint MESH_SHAPES = 52;
 static const uint MESH_SUN = 56;
 static const uint MESH_SUN_PROJ = 57;
@@ -723,5 +729,45 @@ bool shape_point(uint at, uint vertex, uint instance, out float3 p, out float3 n
     material = uint(m.y);
     // Увеличение у форм одинаково по осям: нормаль поворачивается той же матрицей.
     normal = c0 * n.x + c1 * n.y + c2 * n.z;
+    return true;
+}
+
+// Вершина модели из файла на видеокарте (С.9е): `vertex` — номер вершины в буфере моделей
+// (первая вершина части приходит как firstVertex), место — `instance` без бита
+// MODEL_INSTANCE, минус 1. Вершины в буфере — как вершины кадра (MESH_VERTEX_WORDS слов:
+// место, слово материала, точка текстуры); `uv` — слово точки текстуры как есть.
+bool model_point(uint at, uint vertex, uint instance, out float3 p, out float3 normal,
+                 out uint material, out uint uv)
+{
+    p = float3(0.0, 0.0, 0.0);
+    normal = float3(0.0, 0.0, 0.0);
+    material = 0;
+    uv = 0;
+    uint2 a = uint2(pc.scene[at + MESH_MODELS], pc.scene[at + MESH_MODELS + 1]);
+    uint count = pc.scene[at + MESH_MODELS + 3];
+    uint place = instance & (MODEL_INSTANCE - 1u);
+    if (all(a == 0) || place == 0 || place > count)
+        return false;
+    uint* models = bit_cast<uint*>(a);
+    uint v = vertex * MESH_VERTEX_WORDS;
+    float3 local = float3(asfloat(models[v]), asfloat(models[v + 1]), asfloat(models[v + 2]));
+    uint i = pc.scene[at + MESH_MODELS + 2] + (place - 1) * SHAPE_INSTANCE_WORDS;
+    float3 c0 = float3(asfloat(pc.scene[i]), asfloat(pc.scene[i + 1]), asfloat(pc.scene[i + 2]));
+    float3 c1 = float3(asfloat(pc.scene[i + 3]), asfloat(pc.scene[i + 4]), asfloat(pc.scene[i + 5]));
+    float3 c2 = float3(asfloat(pc.scene[i + 6]), asfloat(pc.scene[i + 7]), asfloat(pc.scene[i + 8]));
+    float3 shift = float3(asfloat(pc.scene[i + 9]), asfloat(pc.scene[i + 10]), asfloat(pc.scene[i + 11]));
+    p = c0 * local.x + c1 * local.y + c2 * local.z + shift;
+    uint word = models[v + 3];
+    if ((word & 0x80000000u) != 0)
+    {
+        float4 m = unpack_mesh(uint2(0u, word));
+        material = uint(m.y);
+        float3 n = oct_decode(m.zw);
+        // Поворот без увеличения: нормаль поворачивается той же матрицей.
+        normal = c0 * n.x + c1 * n.y + c2 * n.z;
+    }
+    else
+        material = word;
+    uv = models[v + 4];
     return true;
 }

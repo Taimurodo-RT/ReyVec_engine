@@ -19,5 +19,6 @@
     rows: [
         (id: "slitok", values: {"vyhod": "slitok", "iz": [{"chto": "ruda", "skolko": 3}], "stanciya": "печь", "vremya": 5.0}),
         (id: "zakalennyj_mech", values: {"vyhod": "zakalennyj_mech", "iz": [{"chto": "mech", "skolko": 1}, {"chto": "slitok", "skolko": 1}], "stanciya": "кузня", "vremya": 4.0}),
+        (id: "gvozdi", values: {"vyhod": "gvozdi", "skolko": 5, "iz": [{"chto": "slitok", "skolko": 1}], "stanciya": "кузня", "vremya": 2.0}),
     ],
 )

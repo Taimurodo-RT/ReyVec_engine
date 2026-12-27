@@ -10,7 +10,7 @@ use reyvec_tool_theme::theme::{
 use reyvec_tool_theme::widgets;
 
 use crate::mesh::MeshView;
-use crate::tools_ui::{pivot_lines, undo_keys};
+use crate::tools_ui::{piece_box, pivot_lines, undo_keys};
 use crate::ui::{Action, Info, Ui, bar_icon, move_camera, status_tail};
 use crate::view::Orbit;
 
@@ -106,6 +106,8 @@ impl Ui {
             if m.tools.is_ok() {
                 let lines = pivot_lines(m, &orbit.camera(), rect);
                 ui.painter_at(rect).extend(lines);
+                ui.painter_at(rect)
+                    .extend(piece_box(m, &orbit.camera(), rect));
             }
         });
         self.open_window(ui.ctx(), &mut out);

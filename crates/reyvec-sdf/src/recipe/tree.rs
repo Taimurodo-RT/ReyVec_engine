@@ -464,7 +464,7 @@ fn material(name: &str, color: [f32; 3]) -> MaterialEntry {
 const MAX_CLUMPS: usize = 400;
 
 /// Версия 3: куп в одной сетке — 12 шаров по 1280 граней вблизи влезают в
-/// [`crate::mesh3d::MAX_TRIANGLES`].
+/// [`crate::mesh3d::MAX_POSED_TRIANGLES`] (купы собираются каждый кадр).
 const CLUMPS_PER_MESH: usize = 12;
 
 /// Сливает купы листвы в `target` шаров (k-средних по серединам, несколько проходов):
