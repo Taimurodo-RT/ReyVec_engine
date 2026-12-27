@@ -324,6 +324,9 @@ pub(crate) enum ShapeCam {
     Mark(usize),
     /// Вернуться к виду из закладки (1…9).
     Recall(usize),
+    /// Встать глазом в первую точку и смотреть на вторую (Кам.2: «Посмотреть через
+    /// камеру» уровня), в координатах подставки.
+    LookFrom(glam::Vec3, glam::Vec3),
 }
 
 pub(crate) struct ShapeInfo<'a> {
