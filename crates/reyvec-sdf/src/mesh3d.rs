@@ -30,6 +30,14 @@ pub enum Mesh3 {
     },
     /// Коробка: ширина, высота, глубина.
     Block { size: [f32; 3] },
+    /// Купы (Фб.2в, листва деревьев): много шаров одной сеткой, каждый `(x, y, z,
+    /// радиус)`, с гладкими нормалями. `detail` — как у [`Mesh3::Icosphere`]; сцена
+    /// берёт подробнее для близкой модели ([`Mesh3::clumps_detail_for`]).
+    Clumps {
+        spheres: Vec<[f32; 4]>,
+        #[serde(default = "two")]
+        detail: u32,
+    },
     /// Кристалл: две пирамиды основаниями друг к другу, `sides` граней по кругу.
     Crystal {
         radius: f32,
@@ -62,6 +70,18 @@ fn one() -> f32 {
     1.0
 }
 
+fn two() -> u32 {
+    2
+}
+
+/// Купы ближе этого (м от глаза до края куп) — подробность 3, ближе [`CLUMPS_MID`] — 2,
+/// дальше — 1.
+/// Треугольники и нормали их вершин.
+pub type Smooth = (Vec<[Vec3; 3]>, Vec<[Vec3; 3]>);
+
+pub const CLUMPS_NEAR: f32 = 8.0;
+pub const CLUMPS_MID: f32 = 25.0;
+
 /// Больше граней на модель не бывает: модели собираются на процессоре каждый кадр.
 pub const MAX_TRIANGLES: usize = 16384;
 /// Заменитель с плоскостями граней — пока граней не больше этого, иначе шар внутри.
@@ -86,6 +106,10 @@ impl Mesh3 {
         match *self {
             Self::Icosphere { radius, detail } => icosphere(radius, detail.min(3)),
             Self::Block { size } => block(Vec3::from(size) * 0.5),
+            Self::Clumps {
+                ref spheres,
+                detail,
+            } => clumps(spheres, detail).0,
             Self::Crystal {
                 radius,
                 height,
@@ -100,6 +124,31 @@ impl Mesh3 {
                     [p(-w, -h), p(w, h), p(-w, h)],
                 ]
             }
+        }
+    }
+
+    /// Купы с подробностью `detail` (больше [`MAX_TRIANGLES`] граней не выйдет:
+    /// подробность снижается) — треугольники и гладкие нормали вершин. У других видов —
+    /// `None`.
+    pub fn clumps_at(&self, detail: u32) -> Option<Smooth> {
+        let Self::Clumps { spheres, .. } = self else {
+            return None;
+        };
+        let mut d = detail.min(3);
+        while d > 0 && spheres.len() * 20 * 4usize.pow(d) > MAX_TRIANGLES {
+            d -= 1;
+        }
+        Some(clumps(spheres, d))
+    }
+
+    /// Подробность куп для глаза на расстоянии `distance` от их края.
+    pub fn clumps_detail_for(distance: f32) -> u32 {
+        if distance < CLUMPS_NEAR {
+            3
+        } else if distance < CLUMPS_MID {
+            2
+        } else {
+            1
         }
     }
 
@@ -160,6 +209,21 @@ pub(crate) fn convex_proxy(triangles: &[[Vec3; 3]]) -> Option<Shape3> {
         shapes,
         smooth: 0.0,
     })
+}
+
+/// Купы: шары-икосаэдры подробности `detail` и нормали от середины каждого шара.
+fn clumps(spheres: &[[f32; 4]], detail: u32) -> Smooth {
+    let unit = icosphere(1.0, detail.min(3));
+    let mut tris = Vec::with_capacity(unit.len() * spheres.len());
+    let mut normals = Vec::with_capacity(unit.len() * spheres.len());
+    for &[x, y, z, r] in spheres {
+        let c = Vec3::new(x, y, z);
+        for t in &unit {
+            tris.push(t.map(|v| c + v * r));
+            normals.push(*t);
+        }
+    }
+    (tris, normals)
 }
 
 fn icosphere(radius: f32, detail: u32) -> Vec<[Vec3; 3]> {
