@@ -77,11 +77,28 @@ SolidSurface solid_surface(uint at, float3 p, float3 n, float px)
     return s;
 }
 
-// То же, но сглаженное внутри пикселя: четыре пробы по следу пикселя на поверхности
-// (повёрнутая решётка, как у MSAA 4×), их среднее. Без этого тонкие кольца и пятна
-// идут «лесенкой». Наклон рельефа — по тем же четырём пробам (плоскость через их высоты),
-// а не по своим пробам у каждой: четыре расчёта материала вместо двенадцати, и рельеф
-// сам сглажен по размеру пикселя — вблизи мелкий, издали спокойный.
+// Один расчёт без рельефа: цвет и шероховатость в точке, нормаль — сама поверхность.
+// Для лучей краёв (их несколько на пиксель, рельеф на ребре не виден) и отражений
+// (отражение мягкое и мелкий рельеф в нём не разглядеть): втрое дешевле solid_surface.
+SolidSurface solid_surface_flat(uint at, float3 p, float3 n, float px)
+{
+    uint along;
+    SolidAt a = solid_piece_at(at, p, n, px, along);
+    SolidRaw r = solid_raw(a, a.p);
+    SolidSurface s;
+    s.albedo = clamp(r.c, float3(0.003), float3(0.92));
+    s.normal = n;
+    s.rough = clamp(r.r, 0.04, 1.0);
+    s.metal = solid_metalness(a);
+    return s;
+}
+
+// Сглаженное внутри пикселя: три пробы треугольником по следу пикселя на поверхности,
+// их среднее. Без этого тонкие кольца и пятна идут «лесенкой». Наклон рельефа — по тем
+// же трём пробам (плоскость через их высоты), а не по своим пробам у каждой: три расчёта
+// материала, как у одного solid_look библиотеки, а рельеф сам сглажен по размеру
+// пикселя — вблизи мелкий, издали спокойный. (Было четыре пробы: на 5080 вблизи
+// 2,4 мс освещения, 2026-12-27.)
 // `ax`, `ay` — сдвиг точки к соседнему пикселю (как в shade_lit), `dir` — луч глаза.
 SolidSurface solid_surface_filtered(uint at, float3 p, float3 n, float3 dir, float3 ax, float3 ay)
 {
@@ -93,10 +110,10 @@ SolidSurface solid_surface_filtered(uint at, float3 p, float3 n, float3 dir, flo
     // Совсем вплотную шаг не мельче, чем у библиотеки (0,12 мм на пробу): иначе разности
     // высот тонут в точности чисел.
     float foot = max(length(ax), length(ay));
-    float grow = max(1.0, 0.00032 / max(foot, 1e-9));
+    float grow = max(1.0, 0.0003 / max(foot, 1e-9));
     ax *= grow;
     ay *= grow;
-    // Каждая проба отвечает за четверть пикселя: мелочь гаснет на полпикселе, а не на трёх.
+    // Каждая проба отвечает за треть пикселя: мелочь гаснет на полпикселе, а не на трёх.
     uint along;
     SolidAt a = solid_piece_at(at, p, n, 0.5 * foot * grow, along);
     float3 pax = solid_to_piece(ax, along);
@@ -106,20 +123,20 @@ SolidSurface solid_surface_filtered(uint at, float3 p, float3 n, float3 dir, flo
     float gx = 0.0;
     float gy = 0.0;
     [loop]
-    for (uint i = 0; i < 4; i++)
+    for (uint i = 0; i < 3; i++)
     {
-        float2 o = float2(i == 0 ? -0.375 : (i == 1 ? 0.125 : (i == 2 ? 0.375 : -0.125)),
-                          i == 0 ? -0.125 : (i == 1 ? -0.375 : (i == 2 ? 0.125 : 0.375)));
+        // Вершины треугольника на круге радиусом 0,4 пикселя.
+        float2 o = float2(i == 0 ? 0.0 : (i == 1 ? -0.3464 : 0.3464), i == 0 ? 0.4 : -0.2);
         SolidRaw r = solid_raw(a, a.p + pax * o.x + pay * o.y);
         albedo += clamp(r.c, float3(0.003), float3(0.92));
         rough += clamp(r.r, 0.04, 1.0);
-        // Плоскость h = h0 + gx·ox + gy·oy по МНК: у этой решётки Σox·oy = 0,
-        // Σox² = Σoy² = 0,3125.
+        // Плоскость h = h0 + gx·ox + gy·oy: у этого треугольника Σox·oy = 0,
+        // Σox² = Σoy² = 0,24.
         gx += r.h * o.x;
         gy += r.h * o.y;
     }
-    gx /= 0.3125;
-    gy /= 0.3125;
+    gx /= 0.24;
+    gy /= 0.24;
     // Наклон высоты по поверхности g: g·ax = gx, g·ay = gy (g в плоскости ax, ay).
     float aa = dot(ax, ax);
     float ab = dot(ax, ay);
@@ -127,9 +144,9 @@ SolidSurface solid_surface_filtered(uint at, float3 p, float3 n, float3 dir, flo
     float det = aa * bb - ab * ab;
     float3 g = det > 1e-20 ? (ax * (gx * bb - gy * ab) + ay * (gy * aa - gx * ab)) / det : float3(0.0);
     SolidSurface s;
-    s.albedo = albedo * 0.25;
+    s.albedo = albedo / 3.0;
     s.normal = normalize(n - g);
-    s.rough = rough * 0.25;
+    s.rough = rough / 3.0;
     s.metal = solid_metalness(a);
     return s;
 }
