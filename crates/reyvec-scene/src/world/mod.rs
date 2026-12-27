@@ -725,6 +725,28 @@ impl SceneWorld {
     pub fn debug(&mut self, command: &DebugCommand) -> Result<String, String> {
         match command {
             DebugCommand::Signals => return Ok(self.signals_text()),
+            DebugCommand::Bot(None) => {
+                return match self.world.remove_resource::<crate::bots::Bot>() {
+                    Some(_) => {
+                        // Последнее нажатие бота не держится дальше.
+                        self.world.resource_mut::<GameInput>().0 = Default::default();
+                        Ok("управление снова у игрока".into())
+                    }
+                    None => Err("бот и так не ведёт героя".into()),
+                };
+            }
+            &DebugCommand::Bot(Some((habit, seed))) => {
+                let mut q = self.world.query::<&Player>();
+                if q.iter(&self.world).next().is_none() {
+                    return Err("в сцене нет героя".into());
+                }
+                self.world
+                    .insert_resource(crate::bots::Bot::new(seed).with_habit(habit));
+                return Ok(format!(
+                    "героя ведёт бот «{}» (зерно {seed}); «бот выкл» — вернуть управление",
+                    habit.name()
+                ));
+            }
             DebugCommand::Samples => {
                 let names = self.world.resource::<PhysicsRes>().extra.spawners();
                 return if names.is_empty() {
@@ -775,7 +797,10 @@ impl SceneWorld {
                 p.health.restore();
                 "герой в начале уровня".into()
             }
-            DebugCommand::Signals | DebugCommand::Samples | DebugCommand::Spawn { .. } => {
+            DebugCommand::Signals
+            | DebugCommand::Samples
+            | DebugCommand::Spawn { .. }
+            | DebugCommand::Bot(_) => {
                 unreachable!("ответ выше")
             }
             DebugCommand::Where => format!(

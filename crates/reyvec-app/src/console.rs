@@ -119,6 +119,10 @@ const HELP: &[(&str, &str)] = &[
         "запись тест",
         "то же — в tests/replays проекта: с этих пор проверка следит, что уровень проходится (record test)",
     ),
+    (
+        "бот [привычка] [зерно]",
+        "героя ведёт бот: обычный, агрессор, исследователь, собиратель, спидраннер, ломатель; «бот выкл» — вернуть управление (bot)",
+    ),
     ("очистить", "очистить журнал (clear)"),
 ];
 
@@ -212,8 +216,35 @@ pub(crate) fn parse(line: &str) -> Result<Command, String> {
             }
             _ => Err("запись — без слов, или «запись тест»".into()),
         },
+        "бот" | "bot" => bot(&args),
         _ => Err(format!("нет команды «{name}». Список — «помощь»")),
     }
+}
+
+/// «бот», «бот ломатель», «бот ломатель 7», «бот выкл» (Пв.2).
+fn bot(args: &[&str]) -> Result<Command, String> {
+    use reyvec_scene::bots::Habit;
+    let names = || {
+        Habit::ALL
+            .iter()
+            .map(|h| h.name())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let habit =
+        |w: &str| Habit::parse(w).ok_or_else(|| format!("нет привычки «{w}»; есть: {}", names()));
+    let seed = |w: &str| {
+        w.parse::<u64>()
+            .map_err(|_| format!("«{w}»: зерно — целое число"))
+    };
+    let order = match args {
+        [] => Some((Habit::Usual, 1)),
+        [w] if matches!(w.to_lowercase().as_str(), "выкл" | "off") => None,
+        [w] => Some((habit(w)?, 1)),
+        [w, n] => Some((habit(w)?, seed(n)?)),
+        _ => return Err("бот [привычка] [зерно], или «бот выкл»".into()),
+    };
+    Ok(Command::World(DebugCommand::Bot(order)))
 }
 
 /// Число с точкой или запятой.
@@ -676,6 +707,20 @@ mod tests {
         assert_eq!(parse("столкновения"), Ok(Command::Colliders(None)));
         assert_eq!(parse("физика вкл"), Ok(Command::Physics(Some(true))));
         assert_eq!(parse("запись"), Ok(Command::Record(RecordTo::Settings)));
+        use reyvec_scene::bots::Habit;
+        assert_eq!(
+            parse("бот ломатель 7"),
+            Ok(Command::World(DebugCommand::Bot(Some((Habit::Breaker, 7)))))
+        );
+        assert_eq!(
+            parse("бот"),
+            Ok(Command::World(DebugCommand::Bot(Some((Habit::Usual, 1)))))
+        );
+        assert_eq!(
+            parse("бот выкл"),
+            Ok(Command::World(DebugCommand::Bot(None)))
+        );
+        assert!(parse("бот лентяй").unwrap_err().contains("ломатель"));
         assert_eq!(parse("запись тест"), Ok(Command::Record(RecordTo::Tests)));
         assert_eq!(parse("record test"), Ok(Command::Record(RecordTo::Tests)));
         assert!(parse("запись куда-то").is_err());
