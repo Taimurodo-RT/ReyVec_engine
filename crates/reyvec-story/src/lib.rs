@@ -27,6 +27,7 @@ pub mod endings;
 pub mod extras;
 pub mod format;
 pub mod life;
+pub mod lore;
 pub mod memory;
 pub mod pages;
 pub mod play;

@@ -25,6 +25,8 @@ pub use reyvec_scene::progression;
 /// Проверка повтора мира (Дт.1): для `--repeat-check` песочницы.
 pub use reyvec_scene::repeat;
 pub use reyvec_scene::replay;
+/// Энциклопедия мира (Сц.1): карточки и где каждая упомянута.
+pub use reyvec_story::lore;
 /// Ролики AV1 (Вд.1): открыть, распаковать, перемотать.
 pub use reyvec_video as video;
 mod gamepad;

@@ -100,6 +100,10 @@ const HELP: &str = "\
                          монеты, герой, память игры с названиями предметов; правки
                          hp=5, coins=40, item.mech=1, item.mech= (убрать) пишут файл
                          (старый остаётся рядом .bak); пример: --save games\\demo
+  --lore <проект> [имя]  без окна: энциклопедия мира — персонажи, места, задания, вещи,
+                         события и где каждый упомянут (диалоги, описания, сцены); с именем —
+                         одна карточка; весь список пишется в settings/entsiklopediya.md
+                         (пример: --lore games\\demo мастер)
   --craft <проект>       без окна: цепочки крафта — дерево рецептов до сырья, сколько
                          сырья на штуку, круги и где цепочка рвётся (пример: --craft games\\demo)
   --balance <сцена> [N]  без окна: лаборатория баланса — бот проходит уровень с каждым
@@ -203,6 +207,8 @@ struct Args {
     economy: Option<(String, u32)>,
     /// `--craft <проект>`: цепочки крафта без окна (Иг.4).
     craft: Option<String>,
+    /// `--lore <проект> [имя]`: энциклопедия мира без окна (Сц.1).
+    lore: Option<(String, Option<String>)>,
     /// `--levels <проект> [опыт]`: кривая уровней героя без окна (Иг.6).
     levels: Option<(String, f64)>,
     /// `--save <проект|файл> [правки]`: редактор сохранений без окна (Пв.4).
@@ -294,6 +300,14 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                     edits.push(e);
                 }
                 out.save = Some((target, edits));
+            }
+            "--lore" => {
+                let dir = it.next().ok_or("после --lore нужна папка проекта")?;
+                let mut name = Vec::new();
+                while let Some(w) = it.next_if(|a| !a.starts_with("--")) {
+                    name.push(w);
+                }
+                out.lore = Some((dir, (!name.is_empty()).then(|| name.join(" "))));
             }
             "--craft" => {
                 out.craft = Some(it.next().ok_or("после --craft нужна папка проекта")?);
@@ -544,6 +558,47 @@ fn data_root(dir: &str) -> Option<std::path::PathBuf> {
         project_file(&format!("{dir}/project.ron"))
             .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
     }
+}
+
+/// Энциклопедия мира (Сц.1): сводка или одна карточка; весь список — в Markdown.
+fn lore(dir: &str, name: Option<&str>) -> ExitCode {
+    let given = std::path::PathBuf::from(dir);
+    let root = if given.join("story").is_dir() {
+        Some(given)
+    } else {
+        project_file(&format!("{dir}/project.ron"))
+            .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
+    };
+    let Some(root) = root else {
+        println!("Не нашлась папка проекта {dir} с папкой story (пример: --lore games\\demo).");
+        return ExitCode::FAILURE;
+    };
+    let lore = reyvec_app::lore::project(&root);
+    if let Some(name) = name {
+        return match lore.find(name) {
+            Ok(card) => {
+                println!("{}", lore.card_text(card));
+                ExitCode::SUCCESS
+            }
+            Err(near) if near.is_empty() => {
+                println!("Нет карточки «{name}».");
+                ExitCode::FAILURE
+            }
+            Err(near) => {
+                let names: Vec<&str> = near.iter().map(|c| c.name.as_str()).collect();
+                println!("«{name}» — несколько карточек: {}", names.join(", "));
+                ExitCode::FAILURE
+            }
+        };
+    }
+    println!("Энциклопедия мира: {} карточек.", lore.cards.len());
+    println!("{}", lore.summary());
+    let file = std::path::Path::new("settings").join("entsiklopediya.md");
+    match std::fs::create_dir_all("settings").and_then(|_| std::fs::write(&file, lore.markdown())) {
+        Ok(()) => println!("Весь список с обратными ссылками: {}", file.display()),
+        Err(e) => println!("Не записался {}: {e}", file.display()),
+    }
+    ExitCode::SUCCESS
 }
 
 /// Цепочки крафта (Иг.4): дерево рецептов, ошибки таблицы рецептов и где цепочка
@@ -1145,6 +1200,9 @@ pub(crate) fn run(player: bool) -> ExitCode {
     if let Some((target, edits)) = &args.save {
         return save_tool(target, edits);
     }
+    if let Some((dir, name)) = &args.lore {
+        return lore(dir, name.as_deref());
+    }
     if let Some(dir) = &args.craft {
         return craft(dir);
     }
@@ -1626,6 +1684,17 @@ mod tests {
         let a = parse("--save games/demo --no-menu").unwrap();
         assert_eq!(a.save, Some(("games/demo".into(), Vec::new())));
         assert!(parse("--save").is_err());
+    }
+
+    #[test]
+    fn lore_flag() {
+        let a = parse("--lore games/demo старый мастер").unwrap();
+        assert_eq!(
+            a.lore,
+            Some(("games/demo".into(), Some("старый мастер".into())))
+        );
+        assert_eq!(parse("--lore .").unwrap().lore, Some((".".into(), None)));
+        assert!(parse("--lore").is_err());
     }
 
     #[test]
