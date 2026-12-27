@@ -445,7 +445,11 @@ impl MeshView {
                     let all = t.base.materials.iter();
                     all.map(|m| (m.index, m.name.clone())).collect()
                 };
-                if old.dirty() && untouched && names(old) == names(t) {
+                if old.dirty()
+                    && untouched
+                    && names(old) == names(t)
+                    && old.base.pieces == t.base.pieces
+                {
                     t.edit = old.edit.clone();
                 }
             }

@@ -1,0 +1,300 @@
+//! Правки формы без новых вершин: куски модели (что убрать) и нормали по углу.
+
+use std::collections::{BTreeSet, HashMap};
+
+use glam::Vec3;
+use serde_json::{Value, json};
+
+use super::{Source, list, number, push};
+
+/// Как считать нормали (по ним свет ложится гладко или с рёбрами).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Normals {
+    /// Как в файле.
+    #[default]
+    Keep,
+    /// Заново: грани, сходящиеся под углом больше этого (градусы), дают острое ребро.
+    /// 0 — каждая грань плоская, 180 — всё гладкое.
+    Angle(f32),
+}
+
+/// Кусок модели: связные треугольники одной сетки. Номера — как в исходном файле.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct PieceKey {
+    pub mesh: usize,
+    pub primitive: usize,
+    pub index: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Piece {
+    pub key: PieceKey,
+    /// Имя сетки в файле.
+    pub mesh: String,
+    pub material: Option<usize>,
+    pub triangles: usize,
+    /// Сколько узлов ставят эту сетку: убранный кусок пропадает у всех копий.
+    pub uses: usize,
+    /// Границы в своей сетке (без узлов над ней).
+    pub lo: Vec3,
+    pub hi: Vec3,
+}
+
+/// Вершины на одном месте — одна точка (у шва картинки вершины разные, а место общее).
+fn weld(points: &[f32]) -> Vec<usize> {
+    let mut first: HashMap<[u32; 3], usize> = HashMap::new();
+    points
+        .chunks_exact(3)
+        .enumerate()
+        .map(|(i, p)| {
+            // −0 и 0 — одно место.
+            let bits = [p[0], p[1], p[2]].map(|v| (v + 0.0).to_bits());
+            *first.entry(bits).or_insert(i)
+        })
+        .collect()
+}
+
+fn root(up: &mut [usize], mut i: usize) -> usize {
+    while up[i] != i {
+        up[i] = up[up[i]];
+        i = up[i];
+    }
+    i
+}
+
+/// Номер куска у каждого треугольника и число кусков; куски — по первому треугольнику.
+fn labels(indices: &[u32], points: &[f32]) -> (Vec<usize>, usize) {
+    let place = weld(points);
+    let mut up: Vec<usize> = (0..place.len()).collect();
+    for t in indices.chunks_exact(3) {
+        let a = root(&mut up, place[t[0] as usize]);
+        for v in &t[1..] {
+            let b = root(&mut up, place[*v as usize]);
+            if a != b {
+                up[b] = a;
+            }
+        }
+    }
+    let mut number = HashMap::new();
+    let out = indices
+        .chunks_exact(3)
+        .map(|t| {
+            let r = root(&mut up, place[t[0] as usize]);
+            let next = number.len();
+            *number.entry(r).or_insert(next)
+        })
+        .collect();
+    (out, number.len())
+}
+
+fn corner(points: &[f32], i: u32) -> Vec3 {
+    let i = i as usize * 3;
+    Vec3::new(points[i], points[i + 1], points[i + 2])
+}
+
+impl Source {
+    /// Точки и номера вершин треугольной сетки; `None` — не треугольники или не читается.
+    fn shape_of(&self, p: &Value) -> Option<(Vec<u32>, Vec<f32>)> {
+        if number(&p["mode"]).unwrap_or(4) != 4 {
+            return None;
+        }
+        let points = self.floats(number(&p["attributes"]["POSITION"])?, 3)?;
+        let count = points.len() / 3;
+        let indices = match number(&p["indices"]) {
+            Some(a) => self.indices(a)?,
+            None => (0..count as u32).collect(),
+        };
+        let fits = indices.len().is_multiple_of(3) && indices.iter().all(|i| (*i as usize) < count);
+        (fits && !indices.is_empty()).then_some((indices, points))
+    }
+
+    /// Все куски модели, по сеткам.
+    pub fn pieces(&self) -> Vec<Piece> {
+        let mut out = Vec::new();
+        for (m, mesh) in list(&self.root, "meshes").iter().enumerate() {
+            let uses = list(&self.root, "nodes")
+                .iter()
+                .filter(|n| number(&n["mesh"]) == Some(m))
+                .count();
+            let name = mesh["name"]
+                .as_str()
+                .map_or_else(|| format!("сетка {}", m + 1), str::to_owned);
+            for (k, p) in list(mesh, "primitives").iter().enumerate() {
+                let Some((indices, points)) = self.shape_of(p) else {
+                    continue;
+                };
+                let (label, count) = labels(&indices, &points);
+                let empty = Piece {
+                    key: PieceKey {
+                        mesh: m,
+                        primitive: k,
+                        index: 0,
+                    },
+                    mesh: name.clone(),
+                    material: number(&p["material"]),
+                    triangles: 0,
+                    uses,
+                    lo: Vec3::INFINITY,
+                    hi: Vec3::NEG_INFINITY,
+                };
+                let mut found = vec![empty; count];
+                for (t, l) in indices.chunks_exact(3).zip(&label) {
+                    let piece = &mut found[*l];
+                    piece.key.index = *l;
+                    piece.triangles += 1;
+                    for v in t {
+                        let at = corner(&points, *v);
+                        piece.lo = piece.lo.min(at);
+                        piece.hi = piece.hi.max(at);
+                    }
+                }
+                out.extend(found);
+            }
+        }
+        out
+    }
+
+    /// Убрать куски `hidden`.
+    pub(super) fn cut(&mut self, hidden: &BTreeSet<PieceKey>) -> Result<(), String> {
+        if hidden.is_empty() {
+            return Ok(());
+        }
+        let mut gone = Vec::new();
+        let sets: BTreeSet<(usize, usize)> = hidden.iter().map(|k| (k.mesh, k.primitive)).collect();
+        for (m, k) in sets {
+            let p = &self.root["meshes"][m]["primitives"][k];
+            let Some((indices, points)) = self.shape_of(p) else {
+                continue;
+            };
+            let (label, _) = labels(&indices, &points);
+            let left: Vec<u32> = indices
+                .chunks_exact(3)
+                .zip(&label)
+                .filter(|(_, l)| {
+                    !hidden.contains(&PieceKey {
+                        mesh: m,
+                        primitive: k,
+                        index: **l,
+                    })
+                })
+                .flat_map(|(t, _)| t.iter().copied())
+                .collect();
+            if left.is_empty() {
+                gone.push((m, k));
+                continue;
+            }
+            let bytes: Vec<u8> = left.iter().flat_map(|v| v.to_le_bytes()).collect();
+            let view = self.append(&bytes);
+            let accessor = json!({
+                "bufferView": view, "componentType": 5125, "count": left.len(), "type": "SCALAR",
+            });
+            let a = push(&mut self.root, "accessors", accessor);
+            self.root["meshes"][m]["primitives"][k]["indices"] = json!(a);
+        }
+        if !gone.is_empty() {
+            // Пометка, а не удаление сразу: иначе номера соседних сеток съедут.
+            for (m, k) in gone {
+                self.root["meshes"][m]["primitives"][k]["mode"] = json!(-1);
+            }
+            self.each_primitive(|p| p["mode"] != json!(-1));
+            self.drop_empty_meshes();
+        }
+        Ok(())
+    }
+
+    /// Нормали заново: острое ребро там, где грани сходятся под углом больше `angle`.
+    pub(super) fn renormal(&mut self, angle: f32) -> Result<(), String> {
+        let limit = angle.clamp(0.0, 180.0).to_radians().cos();
+        for m in 0..list(&self.root, "meshes").len() {
+            for k in 0..list(&self.root["meshes"][m], "primitives").len() {
+                let old = self.root["meshes"][m]["primitives"][k].clone();
+                if let Some(new) = self.renormaled(&old, limit)? {
+                    self.root["meshes"][m]["primitives"][k] = new;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn renormaled(&mut self, p: &Value, limit: f32) -> Result<Option<Value>, String> {
+        let Some((indices, points)) = self.shape_of(p) else {
+            return Ok(None);
+        };
+        let place = weld(&points);
+        // Грани и углы граней при вершинах: вклад грани в нормаль — по углу, иначе
+        // квадрат из двух треугольников весил бы вдвое больше соседнего из одного.
+        let faces: Vec<Vec3> = indices
+            .chunks_exact(3)
+            .map(|t| {
+                let [a, b, c] = [t[0], t[1], t[2]].map(|i| corner(&points, i));
+                (b - a).cross(c - a).normalize_or_zero()
+            })
+            .collect();
+        let mut around: HashMap<usize, Vec<(usize, f32)>> = HashMap::new();
+        for (f, t) in indices.chunks_exact(3).enumerate() {
+            let at = [t[0], t[1], t[2]].map(|i| corner(&points, i));
+            for k in 0..3 {
+                let (a, b) = (at[(k + 1) % 3] - at[k], at[(k + 2) % 3] - at[k]);
+                let list = around.entry(place[t[k] as usize]).or_default();
+                if list.last().map(|l| l.0) != Some(f) {
+                    list.push((f, a.angle_between(b)));
+                }
+            }
+        }
+        // У каждого угла грани своя нормаль; одинаковые у одной вершины — одна вершина.
+        let mut used: Vec<usize> = Vec::new();
+        let mut normals: Vec<f32> = Vec::new();
+        let mut same: HashMap<(u32, [u32; 3]), u32> = HashMap::new();
+        let mut new_indices = Vec::with_capacity(indices.len());
+        for (f, t) in indices.chunks_exact(3).enumerate() {
+            let own = faces[f];
+            for v in t {
+                let mut sum = Vec3::ZERO;
+                for (g, weight) in &around[&place[*v as usize]] {
+                    if faces[*g].dot(own) >= limit - 1e-6 && weight.is_finite() {
+                        sum += faces[*g] * *weight;
+                    }
+                }
+                let n = sum.try_normalize().unwrap_or(own);
+                let n = if n == Vec3::ZERO { Vec3::Y } else { n };
+                let key = (*v, n.to_array().map(f32::to_bits));
+                let at = *same.entry(key).or_insert_with(|| {
+                    used.push(*v as usize);
+                    normals.extend_from_slice(&n.to_array());
+                    (used.len() - 1) as u32
+                });
+                new_indices.push(at);
+            }
+        }
+        let mut new = p.clone();
+        let attributes = |s: &mut Self, set: &mut Value| -> Result<(), String> {
+            for (name, a) in set.as_object_mut().into_iter().flatten() {
+                let a_old = number(a).ok_or("данные вершин модели не читаются")?;
+                *a = json!(s.picked(a_old, &used, name == "POSITION")?);
+            }
+            Ok(())
+        };
+        attributes(self, &mut new["attributes"])?;
+        for t in new
+            .get_mut("targets")
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            attributes(self, t)?;
+        }
+        let bytes: Vec<u8> = normals.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let view = self.append(&bytes);
+        let accessor = json!({
+            "bufferView": view, "componentType": 5126, "count": used.len(), "type": "VEC3",
+        });
+        new["attributes"]["NORMAL"] = json!(push(&mut self.root, "accessors", accessor));
+        let bytes: Vec<u8> = new_indices.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let view = self.append(&bytes);
+        let accessor = json!({
+            "bufferView": view, "componentType": 5125, "count": new_indices.len(), "type": "SCALAR",
+        });
+        new["indices"] = json!(push(&mut self.root, "accessors", accessor));
+        Ok(Some(new))
+    }
+}

@@ -1,5 +1,5 @@
 //! Правка готового `.glb` (С.9ж): место и размер, цвета и картинки материалов, спрятанные
-//! материалы, меньше треугольников. Остальное в файле — скелет, анимации, карты
+//! материалы и куски, меньше треугольников, зеркало, нормали по углу. Остальное в файле — скелет, анимации, карты
 //! шероховатости — остаётся как было. Исходник не меняется: ответ — новый файл.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -9,6 +9,10 @@ use serde_json::{Map, Value, json};
 
 use crate::glb::pack_glb;
 use crate::picture;
+
+mod shape;
+
+pub use shape::{Normals, Piece, PieceKey};
 
 /// Узел, который двигает всю модель. При новой правке он не вкладывается в себя, а
 /// меняется.
@@ -46,6 +50,11 @@ pub struct Edits {
     pub materials: BTreeMap<Option<usize>, MaterialEdit>,
     /// Какую долю треугольников оставить, 0–1.
     pub keep: f32,
+    /// Зеркало после поворота: −1 по оси, которую отражают, иначе 1.
+    pub mirror: Vec3,
+    /// Убранные куски (номера — как в исходнике, до всех правок).
+    pub hidden: std::collections::BTreeSet<PieceKey>,
+    pub normals: Normals,
 }
 
 impl Default for Edits {
@@ -56,6 +65,9 @@ impl Default for Edits {
             shift: Vec3::ZERO,
             materials: BTreeMap::new(),
             keep: 1.0,
+            mirror: Vec3::ONE,
+            hidden: Default::default(),
+            normals: Normals::Keep,
         }
     }
 }
@@ -213,12 +225,17 @@ impl Source {
     /// Новый файл с правками.
     pub fn apply(&self, edits: &Edits) -> Result<Vec<u8>, String> {
         let mut out = self.clone();
+        // Куски знают свои сетки по номерам исходника — первыми, пока номера те же.
+        out.cut(&edits.hidden)?;
         for (index, e) in &edits.materials {
             out.repaint(*index, e)?;
         }
         out.remove(edits);
         if edits.keep < 1.0 {
             out.reduce(edits.keep.max(0.0))?;
+        }
+        if let Normals::Angle(angle) = edits.normals {
+            out.renormal(angle)?;
         }
         out.place(edits)?;
         out.sweep();
@@ -314,6 +331,10 @@ impl Source {
             return;
         }
         self.each_primitive(|p| !gone(p));
+        self.drop_empty_meshes();
+    }
+
+    fn drop_empty_meshes(&mut self) {
         // Пустых сеток в glTF не бывает: узлы остаются (на них держатся кости), а сетка
         // у них пропадает.
         let mut next = 0;
@@ -533,7 +554,7 @@ impl Source {
 
     /// Размер, поворот и сдвиг: общий узел над всей моделью (кости и анимации идут с ним).
     fn place(&mut self, e: &Edits) -> Result<(), String> {
-        if (e.scale, e.turn, e.shift) == (1.0, Quat::IDENTITY, Vec3::ZERO) {
+        if (e.scale, e.turn, e.shift, e.mirror) == (1.0, Quat::IDENTITY, Vec3::ZERO, Vec3::ONE) {
             return Ok(());
         }
         let scene = number(&self.root["scene"]).unwrap_or(0);
@@ -544,7 +565,9 @@ impl Source {
             [one] => number(one).filter(|i| self.root["nodes"][*i]["name"] == PLACE_NODE),
             _ => None,
         };
-        let new = Mat4::from_scale_rotation_translation(Vec3::splat(e.scale), e.turn, e.shift);
+        let new = Mat4::from_translation(e.shift)
+            * Mat4::from_scale(e.mirror)
+            * Mat4::from_scale_rotation_translation(Vec3::splat(e.scale), e.turn, Vec3::ZERO);
         let (at, all) = match own {
             Some(i) => {
                 let n = &self.root["nodes"][i];
@@ -961,6 +984,127 @@ mod tests {
         for (a, b) in ma.iter().zip(&mb) {
             assert!((twice * *a).abs_diff_eq(*b, 1e-3));
         }
+    }
+
+    /// Два кубика одного материала, у второго вершины по граням свои (как в файлах).
+    fn two_cubes() -> Vec<u8> {
+        let mut t = String::from("usemtl a\n");
+        for (k, x) in [0.0f32, 3.0].iter().enumerate() {
+            for c in 0..8 {
+                let v = [c & 1, (c >> 1) & 1, (c >> 2) & 1].map(|b| b as f32);
+                t += &format!("v {} {} {}\n", v[0] + x, v[1], v[2]);
+            }
+            let o = k * 8 + 1;
+            for q in [
+                [0, 2, 3, 1],
+                [4, 5, 7, 6],
+                [0, 1, 5, 4],
+                [2, 6, 7, 3],
+                [0, 4, 6, 2],
+                [1, 3, 7, 5],
+            ] {
+                t += &format!("f {} {} {} {}\n", q[0] + o, q[1] + o, q[2] + o, q[3] + o);
+            }
+        }
+        convert_bytes(t.as_bytes(), &Red).unwrap().glb
+    }
+
+    #[test]
+    fn pieces_are_found_and_removed() {
+        let glb = two_cubes();
+        let s = Source::parse(&glb).unwrap();
+        let pieces = s.pieces();
+        assert_eq!(pieces.len(), 2, "{pieces:?}");
+        assert_eq!((pieces[0].triangles, pieces[1].triangles), (12, 12));
+        assert!(pieces[1].lo.x > 2.9 && pieces[1].hi.x < 4.1);
+        let mut e = Edits::default();
+        e.hidden.insert(pieces[0].key);
+        let new = s.apply(&e).unwrap();
+        let m = load(&new);
+        assert_eq!(m.triangle_count(), 12);
+        assert!(edge(&m).0.x > 2.9);
+        // Оба убраны — сетки нет совсем, но файл читается.
+        e.hidden.insert(pieces[1].key);
+        let none = s.apply(&e).unwrap();
+        assert!(Source::parse(&none).unwrap().pieces().is_empty());
+    }
+
+    #[test]
+    fn normals_follow_the_angle() {
+        let s = Source::parse(&two_cubes()).unwrap();
+        let normals = |angle: f32| {
+            let e = Edits {
+                normals: Normals::Angle(angle),
+                ..Default::default()
+            };
+            let m = load(&s.apply(&e).unwrap());
+            m.parts[0].normals.clone()
+        };
+        // Кубик под углом 30°: у каждой грани свои плоские нормали.
+        for (t, n) in load(&s.apply(&Edits::default()).unwrap()).parts[0]
+            .triangles
+            .iter()
+            .zip(normals(30.0))
+        {
+            let flat = (t[1] - t[0]).cross(t[2] - t[0]).normalize();
+            assert!(n.iter().all(|n| n.dot(flat) > 0.999), "{n:?} {flat}");
+        }
+        // Всё гладко: в углу кубика нормаль смотрит наискосок.
+        let smooth = normals(180.0);
+        assert!(smooth.iter().flatten().all(|n| n.abs().min_element() > 0.5));
+    }
+
+    #[test]
+    fn mirror_flips_the_model_and_keeps_faces_outside() {
+        let glb = two_cubes();
+        let e = Edits {
+            mirror: Vec3::new(-1.0, 1.0, 1.0),
+            ..Default::default()
+        };
+        let new = Source::parse(&glb).unwrap().apply(&e).unwrap();
+        let (a, b) = (load(&glb), load(&new));
+        let ((lo, hi), (lo2, hi2)) = (edge(&a), edge(&b));
+        assert!((lo2.x + hi.x).abs() < 1e-4 && (hi2.x + lo.x).abs() < 1e-4);
+        // Лицевая сторона снаружи: нормаль грани смотрит от середины кубика.
+        for t in &b.parts[0].triangles {
+            let middle = (t[0] + t[1] + t[2]) / 3.0;
+            let centre = if middle.x < -2.0 {
+                Vec3::new(-3.5, 0.5, 0.5)
+            } else {
+                Vec3::new(-0.5, 0.5, 0.5)
+            };
+            let n = (t[1] - t[0]).cross(t[2] - t[0]);
+            assert!(n.dot(middle - centre) > 0.0, "{t:?}");
+        }
+    }
+
+    #[test]
+    fn mirrored_skeleton_keeps_faces_outside() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../games/demo/modeli/strazh.glb"
+        );
+        let glb = std::fs::read(path).unwrap();
+        let e = Edits {
+            mirror: Vec3::new(1.0, 1.0, -1.0),
+            ..Default::default()
+        };
+        let new = Source::parse(&glb).unwrap().apply(&e).unwrap();
+        // Грань и нормали её вершин смотрят в одну сторону.
+        let agree = |g: &[u8]| {
+            let m = load(g);
+            let (mut yes, mut all) = (0, 0);
+            for p in &m.parts {
+                for (t, n) in p.triangles.iter().zip(&p.normals) {
+                    let face = (t[1] - t[0]).cross(t[2] - t[0]);
+                    yes += usize::from(face.dot(n[0] + n[1] + n[2]) > 0.0);
+                    all += 1;
+                }
+            }
+            yes as f32 / all.max(1) as f32
+        };
+        let (before, after) = (agree(&glb), agree(&new));
+        assert!(before > 0.9 && after > 0.9, "{before} {after}");
     }
 
     #[test]

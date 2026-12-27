@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use egui::{Color32, DragValue, Key, Modifiers};
 use glam::Vec3;
-use reyvec_mesh_import::edit::Texture;
+use reyvec_mesh_import::edit::{Normals, Texture};
 use reyvec_mesh_import::folder::Item;
 use reyvec_tool_theme::theme::{GAP_M, MUTED};
 use reyvec_tool_theme::{icons, widgets};
@@ -128,6 +128,11 @@ impl Ui {
                 ),
             );
         });
+        widgets::card(ui, "tools-normals", "Сглаживание", |ui| {
+            normals(ui, t)
+        });
+        let title = format!("Куски ({})", t.base.pieces.len());
+        widgets::card(ui, "tools-pieces", &title, |ui| pieces(ui, t));
         self.materials(ui, t);
     }
 
@@ -387,6 +392,17 @@ fn turn(ui: &mut egui::Ui, t: &mut Tools) {
             ui.label(name);
         });
     }
+    ui.horizontal(|ui| {
+        widgets::prop(ui, "Зеркало");
+        for (k, name, hint) in [
+            (0, "Ширина", "Отразить слева направо"),
+            (1, "Высота", "Отразить сверху вниз"),
+            (2, "Глубина", "Отразить спереди назад"),
+        ] {
+            ui.toggle_value(&mut t.edit.mirror[k], name)
+                .on_hover_text(hint);
+        }
+    });
     let turned = t.edit.turn != glam::Quat::IDENTITY;
     if ui
         .add_enabled(turned, widgets::mini("Без поворота"))
@@ -394,6 +410,158 @@ fn turn(ui: &mut egui::Ui, t: &mut Tools) {
     {
         t.edit.turn = glam::Quat::IDENTITY;
     }
+}
+
+/// Угол острого ребра, когда его выбирают впервые.
+const EDGE_ANGLE: f32 = 40.0;
+
+fn normals(ui: &mut egui::Ui, t: &mut Tools) {
+    let all = [
+        (Normals::Keep, "Как в файле"),
+        (Normals::Angle(180.0), "Всё гладко"),
+        (Normals::Angle(0.0), "Гранями, без сглаживания"),
+    ];
+    for (n, name) in all {
+        ui.radio_value(&mut t.edit.normals, n, name);
+    }
+    let by_angle = matches!(t.edit.normals, Normals::Angle(a) if a > 0.0 && a < 180.0);
+    if ui.radio(by_angle, "Рёбра по углу").clicked() && !by_angle {
+        t.edit.normals = Normals::Angle(EDGE_ANGLE);
+    }
+    if let Normals::Angle(angle) = &mut t.edit.normals
+        && by_angle
+    {
+        let slider = egui::Slider::new(angle, 1.0..=179.0)
+            .fixed_decimals(0)
+            .suffix("°");
+        ui.add(slider);
+    }
+    note(
+        ui,
+        "Где грани сходятся под углом больше заданного, свет ломается ребром, а где меньше — \
+         ложится гладко",
+    );
+}
+
+fn pieces(ui: &mut egui::Ui, t: &mut Tools) {
+    let base = t.base.clone();
+    if base.pieces.len() < 2 {
+        note(ui, "Модель — один цельный кусок");
+        return;
+    }
+    ui.horizontal(|ui| {
+        if !t.edit.hidden.is_empty() && ui.add(widgets::mini("Вернуть все")).clicked() {
+            t.edit.hidden.clear();
+        }
+        if let Some(key) = t.picked {
+            let hint = "Убрать все куски, кроме выбранного";
+            if ui
+                .add(widgets::mini("Только этот"))
+                .on_hover_text(hint)
+                .clicked()
+            {
+                t.edit.hidden = base
+                    .pieces
+                    .iter()
+                    .map(|p| p.key)
+                    .filter(|k| *k != key)
+                    .collect();
+            }
+        }
+    });
+    let row = ROW_ICON + ui.spacing().item_spacing.y;
+    egui::ScrollArea::vertical()
+        .id_salt("tools-pieces-list")
+        .max_height(row * 8.0)
+        .auto_shrink([false, true])
+        .show_rows(ui, row, base.pieces.len(), |ui, rows| {
+            for p in &base.pieces[rows] {
+                let gone = t.edit.hidden.contains(&p.key);
+                ui.horizontal(|ui| {
+                    let (icon, hint) = if gone {
+                        ("eye-off", "Вернуть кусок")
+                    } else {
+                        ("eye", "Убрать кусок из модели")
+                    };
+                    if icons::button(ui, icon, ROW_ICON, hint, "", true).clicked() {
+                        if gone {
+                            t.edit.hidden.remove(&p.key);
+                        } else {
+                            t.edit.hidden.insert(p.key);
+                        }
+                    }
+                    let copies = if p.uses > 1 {
+                        format!(" ×{}", p.uses)
+                    } else {
+                        String::new()
+                    };
+                    let text = format!("{} · {}{copies}", p.mesh, thousands(p.triangles));
+                    let mut text = egui::RichText::new(text);
+                    if gone {
+                        text = text.strikethrough().color(MUTED);
+                    }
+                    let picked = t.picked == Some(p.key);
+                    let hint = if p.uses > 1 {
+                        "Выбрать: кусок обведётся рамкой. Эта сетка стоит в модели несколько \
+                         раз — кусок уберётся у всех копий"
+                    } else {
+                        "Выбрать: кусок обведётся рамкой"
+                    };
+                    let r = ui.add(egui::Button::selectable(picked, text).truncate());
+                    if r.on_hover_text(hint).clicked() {
+                        t.picked = (!picked).then_some(p.key);
+                    }
+                });
+            }
+        });
+    note(
+        ui,
+        "Число — треугольники куска. Кусок — треугольники, связанные между собой",
+    );
+}
+
+/// Рамка выбранного куска.
+pub fn piece_box(
+    m: &MeshView,
+    camera: &reyvec_sdf::Camera3D,
+    rect: egui::Rect,
+) -> Vec<egui::Shape> {
+    let Ok(t) = &m.tools else {
+        return Vec::new();
+    };
+    let Some((key, _, Ok((lo, hi)))) = &t.outline else {
+        return Vec::new();
+    };
+    if t.picked != Some(*key) {
+        return Vec::new();
+    }
+    let matrix = camera.view_proj(rect.width() / rect.height().max(1.0));
+    let screen = |p: Vec3| {
+        let c = matrix * (p * m.view_scale + m.at.shift).extend(1.0);
+        (c.w > camera.near).then(|| {
+            let at = egui::vec2((c.x / c.w + 1.0) * 0.5, (1.0 - c.y / c.w) * 0.5);
+            rect.min + at * rect.size()
+        })
+    };
+    let corner = |k: usize| {
+        Vec3::new(
+            if k & 1 == 0 { lo.x } else { hi.x },
+            if k & 2 == 0 { lo.y } else { hi.y },
+            if k & 4 == 0 { lo.z } else { hi.z },
+        )
+    };
+    let color = Color32::from_rgb(250, 200, 60);
+    let mut out = Vec::new();
+    for a in 0..8usize {
+        for bit in [1, 2, 4] {
+            if a & bit == 0
+                && let (Some(p), Some(q)) = (screen(corner(a)), screen(corner(a | bit)))
+            {
+                out.push(egui::Shape::line_segment([p, q], (1.5, color)));
+            }
+        }
+    }
+    out
 }
 
 /// Точка опоры тремя линиями: вправо красная, вверх зелёная, вперёд синяя.
