@@ -30,6 +30,7 @@
 
 pub mod cliff;
 pub mod fence;
+pub mod house;
 pub mod rng;
 pub mod stone;
 pub mod tree;
@@ -144,6 +145,9 @@ pub struct Built {
     pub meshes: Vec<RecipeMesh>,
     /// Невидимые формы, которые дают только тень (координаты рецепта).
     pub shadows: Vec<Shape3>,
+    /// Точки крепления (Фб.5) в координатах рецепта: на них встают детали сцены
+    /// (`on: (object, socket)`), как на точки модели `.rshape`.
+    pub sockets: BTreeMap<String, crate::shape_model::Socket>,
 }
 
 /// Сетка рецепта: материал (номер по [`Built::materials`]) и многогранник.
@@ -167,7 +171,13 @@ pub trait Generator: Sync {
 
 /// Все генераторы движка.
 pub fn generators() -> &'static [&'static dyn Generator] {
-    &[&fence::Fence, &tree::Tree, &stone::Stone, &cliff::Cliff]
+    &[
+        &fence::Fence,
+        &tree::Tree,
+        &stone::Stone,
+        &cliff::Cliff,
+        &house::House,
+    ]
 }
 
 /// Генератор по имени.

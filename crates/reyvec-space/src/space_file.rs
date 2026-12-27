@@ -2284,14 +2284,18 @@ fn place_on_sockets(
                     if moves(&parent.bob, &parent.circle, &parent.spin) || parent.body.is_some() {
                         return Err(still_only(&label, &on.object));
                     }
-                    let model = uses[p].as_ref().map(|(m, _)| m.clone()).ok_or_else(|| {
+                    let (model, params) = uses[p].as_ref().ok_or_else(|| {
                         format!(
                             "{label}: on: у «{}» форма не Use(model: ...) — точек \
                                  крепления нет",
                             on.object
                         )
                     })?;
-                    let sockets = resolver.sockets(&model).cloned().unwrap_or_default();
+                    let sockets = resolver
+                        .sockets_with(model, params)
+                        .cloned()
+                        .unwrap_or_default();
+                    let model = model.clone();
                     (parent.at, parent.turn, model, sockets)
                 }
                 None => {
@@ -4266,6 +4270,32 @@ mod tests {
             e.contains("нет точки «низ»") && e.contains("бок, верх"),
             "{e}"
         );
+    }
+
+    #[test]
+    fn details_stand_on_sockets_of_recipes() {
+        // Фб.5: генератор «дом» отдаёт точки вместе с формой, они зависят от ручок.
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/3d");
+        let text = std::fs::read_to_string(dir.join("houses.rspace")).unwrap();
+        let scene = SpaceScene::parse_in(&text, Some(&dir)).unwrap();
+        let door = scene
+            .objects()
+            .iter()
+            .find(|o| o.name == "дом 2: дверь")
+            .unwrap();
+        // Дом в (0, 0, −1), глубина 5: фасад на z = 1,5, ниша двери на 8 см глубже.
+        assert!(
+            (Vec3::from(door.at) - Vec3::new(0.0, 0.0, 1.42)).length() < 1e-4,
+            "{:?}",
+            door.at
+        );
+        // Без окон у дома нет и точек окон.
+        let no_windows = text.replace(
+            "Use(model: \"фабрика/дом-вальма\")",
+            "Use(model: \"фабрика/дом-вальма\", params: {\"окна\": 0.0})",
+        );
+        let e = SpaceScene::parse_in(&no_windows, Some(&dir)).unwrap_err();
+        assert!(e.contains("нет точки «окно 1.1»"), "{e}");
     }
 
     #[test]
