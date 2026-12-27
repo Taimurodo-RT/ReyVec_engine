@@ -47,6 +47,12 @@ pub(crate) struct BuildUi {
     kit: Option<(String, std::time::Instant, Result<SceneKit, String>)>,
     /// Окно набора (Кб.4), если открыто.
     pub kit_window: Option<super::kit_window::KitWindow>,
+    /// Стенд всех случаев (Кб.5), который окно набора хочет показать вместо уровня.
+    pub cases: Option<String>,
+    /// Какой стенд уже отдан окну.
+    cases_sent: Option<String>,
+    /// «Почему тут это?» (Alt-щелчок по клетке).
+    pub why: Option<Result<crate::editor::blocks_cases::Why, String>>,
 }
 
 /// Мазок стройки: текст сцены с ним, откуда тянули, прошлая клетка, сколько клеток.
@@ -80,6 +86,9 @@ impl Default for BuildUi {
             stroke: None,
             kit: None,
             kit_window: None,
+            cases: None,
+            cases_sent: None,
+            why: None,
         }
     }
 }
@@ -197,6 +206,16 @@ impl EditorUi {
             self.world.build.sent = want;
             self.actions.push(Action::ShapeSlice(want));
         }
+        // Стенд всех случаев: только пока стройка и окно набора открыты.
+        let cases = if self.building(shape) && self.world.build.kit_window.is_some() {
+            self.world.build.cases.clone()
+        } else {
+            None
+        };
+        if cases != self.world.build.cases_sent {
+            self.world.build.cases_sent.clone_from(&cases);
+            self.actions.push(Action::ShapeCases(cases.clone()));
+        }
         if !self.building(shape) {
             if self.world.build.stroke.is_some() {
                 self.finish_build(None);
@@ -226,6 +245,26 @@ impl EditorUi {
                 plane_hit(o, d, y, shape.camera.far)
             })
             .map(|p| blocks_edit::cell_at(entry.at, cell_size, p.to_array()));
+        // На стенде рисовать нечего: его клетки не из файла.
+        if cases.is_some() {
+            return response.hovered();
+        }
+        // Alt-щелчок: «Почему тут это?» — правило и соседи клетки.
+        if ui.input(|i| i.modifiers.alt) {
+            if response.clicked()
+                && let Some(c) = spot
+            {
+                let cell = [c[0], level, c[1]];
+                self.world.build.why = Some(crate::editor::blocks_cases::why(&kit, &entry, cell));
+                if self.world.build.kit_window.is_none() {
+                    match super::kit_window::KitWindow::open(shape.root.join(&entry.kit)) {
+                        Ok(w) => self.world.build.kit_window = Some(w),
+                        Err(e) => tracing::warn!("Набор не открыт: {e}"),
+                    }
+                }
+            }
+            return spot.is_some() || response.hovered();
+        }
         let held = response.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_down());
         let (shift, ctrl) = ui.input(|i| (i.modifiers.shift, i.modifiers.command));
         let b = &self.world.build;

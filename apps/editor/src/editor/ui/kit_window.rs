@@ -13,6 +13,7 @@ use std::path::PathBuf;
 use egui::{RichText, Ui};
 use reyvec_blocks::{Place, Rule, Turns, Variant};
 
+use super::super::blocks_cases::{self, Case, Why};
 use super::super::blocks_edit::{self, SceneKit};
 use super::super::kit_edit::{self, Pattern};
 use super::super::theme::*;
@@ -31,6 +32,11 @@ pub(crate) struct KitWindow {
     undo: Vec<String>,
     /// Когда сверялись с диском.
     read_at: std::time::Instant,
+    /// Открыта страница «Все случаи» (Кб.5), а не правила.
+    pub cases: bool,
+    /// Метка стенда (номер в наборе) и показывать ли стенд в окне уровня.
+    pub cases_label: usize,
+    pub cases_show: bool,
 }
 
 impl KitWindow {
@@ -42,6 +48,9 @@ impl KitWindow {
             text,
             undo: Vec::new(),
             read_at: std::time::Instant::now(),
+            cases: false,
+            cases_label: 0,
+            cases_show: true,
         })
     }
 }
@@ -53,6 +62,8 @@ pub(super) enum Edit {
     Copy,
     Remove,
     Add(String),
+    /// Новое правило в конец: метка и образец этого этажа (Кб.5, из случая).
+    NewRule(String, Pattern),
     Undo,
 }
 
@@ -80,6 +91,8 @@ impl EditorUi {
             .and_then(|k| k.rules().map(|_| ()));
         let mut open = true;
         let mut edit: Option<Edit> = None;
+        let why = self.world.build.why.clone();
+        let mut close_why = false;
         let title = match &kit {
             Ok(k) => format!("Набор «{}»", k.name),
             Err(_) => "Набор".to_owned(),
@@ -96,6 +109,31 @@ impl EditorUi {
                     ui.label(RichText::new(format!("Набор с ошибкой: {e}")).color(BAD));
                 }
                 let Ok(kit) = &kit else { return };
+                if let Some(why) = &why {
+                    let (e, close) = why_panel(ui, &mut w, kit, why);
+                    edit = edit.take().or(e);
+                    close_why |= close;
+                    ui.separator();
+                }
+                ui.horizontal(|ui| {
+                    if ui.selectable_label(!w.cases, "Правила").clicked() {
+                        w.cases = false;
+                    }
+                    if ui
+                        .selectable_label(w.cases, "Все случаи")
+                        .on_hover_text(
+                            "Стенд: метка со всеми сочетаниями соседей по сторонам. Красный \
+                             куб — случай, для которого в наборе нет правила",
+                        )
+                        .clicked()
+                    {
+                        w.cases = true;
+                    }
+                });
+                if w.cases {
+                    edit = edit.take().or(cases_page(ui, &mut w, kit));
+                    return;
+                }
                 ui.horizontal_top(|ui| {
                     ui.vertical(|ui| {
                         ui.set_width(210.0);
@@ -109,6 +147,14 @@ impl EditorUi {
                     });
                 });
             });
+        if close_why {
+            self.world.build.why = None;
+        }
+        // Стенд в окне уровня: сетка выбранного блока, но с этажом стенда.
+        self.world.build.cases = match (&kit, w.cases && w.cases_show && open) {
+            (Ok(k), true) => stand_level(k, &w, shape, self.world.build.block),
+            _ => None,
+        };
         if let Some(e) = edit {
             self.kit_apply(&mut w, e);
         }
@@ -129,6 +175,18 @@ impl EditorUi {
             Edit::Copy => kit_edit::copy_rule(t, r),
             Edit::Remove => kit_edit::remove_rule(t, r).map(|t| (t, r.saturating_sub(1))),
             Edit::Add(on) => kit_edit::add_rule(t, &on),
+            Edit::NewRule(on, near) => kit_edit::add_rule(t, &on).and_then(|(t, i)| {
+                let t =
+                    kit_edit::set_rule_field(&t, i, "near", &kit_edit::pattern_value(&near, true))?;
+                let name = format!("{on}: {}", case_name(&near));
+                let t = kit_edit::set_rule_field(
+                    &t,
+                    i,
+                    "name",
+                    &super::super::ron_edit::string(&name),
+                )?;
+                Ok((t, i))
+            }),
             Edit::Undo => match w.undo.pop() {
                 Some(prev) => {
                     w.text = prev.clone();
@@ -556,4 +614,277 @@ fn place_rows(
         }
     });
     out
+}
+
+/// Короткое имя случая для нового правила: какие стороны заняты.
+fn case_name(near: &Pattern) -> String {
+    let sides = [
+        (0, 1, "сзади"),
+        (1, 2, "справа"),
+        (2, 1, "спереди"),
+        (1, 0, "слева"),
+    ];
+    let busy: Vec<&str> = sides
+        .iter()
+        .filter(|(z, x, _)| !matches!(near[*z][*x].as_str(), "_" | "*"))
+        .map(|(_, _, n)| *n)
+        .collect();
+    if busy.is_empty() {
+        "одна, без соседей".into()
+    } else {
+        format!("соседи {}", busy.join(", "))
+    }
+}
+
+/// Текст уровня со стендом вместо этажей выбранного блока.
+fn stand_level(kit: &SceneKit, w: &KitWindow, shape: &ShapeInfo, block: usize) -> Option<String> {
+    let label = u16::try_from(w.cases_label.min(kit.labels.len().checked_sub(1)?)).ok()?;
+    let chars: Vec<char> = kit
+        .labels
+        .iter()
+        .map(|l| l.char.chars().next().unwrap_or('?'))
+        .collect();
+    let (grid, _) = blocks_cases::stand_grid(label);
+    let rows = blocks_cases::stand_rows(&grid, &chars);
+    blocks_edit::stand_text(shape.text, block, &rows).ok()
+}
+
+/// Страница «Все случаи»: метка, стенд в окне уровня, шестнадцать случаев.
+fn cases_page(ui: &mut Ui, w: &mut KitWindow, kit: &SceneKit) -> Option<Edit> {
+    let mut edit = None;
+    let Ok(rules) = kit.rules() else {
+        return None;
+    };
+    if kit.labels.is_empty() {
+        return None;
+    }
+    w.cases_label = w.cases_label.min(kit.labels.len() - 1);
+    let name = kit.labels[w.cases_label].name.clone();
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Метка").color(MUTED));
+        widgets::combo("kit-cases-label")
+            .selected_text(&name)
+            .show_ui(ui, |ui| {
+                for (i, l) in kit.labels.iter().enumerate() {
+                    if ui.selectable_label(i == w.cases_label, &l.name).clicked() {
+                        w.cases_label = i;
+                    }
+                }
+            });
+        ui.checkbox(&mut w.cases_show, "Стенд в окне уровня")
+            .on_hover_text(
+                "Пока галочка стоит, окно показывает стенд вместо уровня: файл не меняется",
+            );
+    });
+    let cases = match blocks_cases::cases(&rules, w.cases_label as u16) {
+        Ok(c) => c,
+        Err(e) => {
+            ui.label(RichText::new(e).color(BAD));
+            return None;
+        }
+    };
+    let missing = cases.iter().filter(|c| c.missing()).count();
+    ui.label(
+        RichText::new(if missing == 0 {
+            "Все 16 случаев закрыты правилами".to_owned()
+        } else {
+            format!("Нет правила для {missing} из 16 случаев: на стенде они красные")
+        })
+        .color(if missing == 0 { GOOD } else { BAD })
+        .size(FONT_SMALL),
+    );
+    ui.label(
+        RichText::new("Сосед сверху на картинке — сзади (−z). Здесь только соседи этого этажа")
+            .color(MUTED)
+            .size(FONT_SMALL),
+    );
+    egui::ScrollArea::vertical()
+        .id_salt("kit-cases")
+        .max_height(420.0)
+        .show(ui, |ui| {
+            egui::Grid::new("kit-cases-grid")
+                .spacing(egui::vec2(10.0, 10.0))
+                .show(ui, |ui| {
+                    for (i, c) in cases.iter().enumerate() {
+                        ui.vertical(|ui| {
+                            ui.set_width(130.0);
+                            mini_map(ui, c);
+                            if let Some(e) = case_status(ui, w, kit, c, &name) {
+                                edit = Some(e);
+                            }
+                        });
+                        if i % 4 == 3 {
+                            ui.end_row();
+                        }
+                    }
+                });
+        });
+    edit
+}
+
+/// Картинка случая: клетка в середине, занятые стороны цветом метки.
+fn mini_map(ui: &mut Ui, c: &Case) {
+    let size = 14.0;
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(size * 3.0, size * 3.0), egui::Sense::hover());
+    let p = ui.painter();
+    let busy = |x: usize, z: usize| match (x, z) {
+        (1, 1) => true,
+        (1, 0) => c.sides[0],
+        (2, 1) => c.sides[1],
+        (1, 2) => c.sides[2],
+        (0, 1) => c.sides[3],
+        _ => false,
+    };
+    for z in 0..3 {
+        for x in 0..3 {
+            let r = egui::Rect::from_min_size(
+                rect.min + egui::vec2(x as f32 * size, z as f32 * size),
+                egui::vec2(size - 2.0, size - 2.0),
+            );
+            let color = match (x, z, busy(x, z)) {
+                (1, 1, _) if c.missing() => BAD,
+                (_, _, true) => ACCENT,
+                _ => PANEL,
+            };
+            p.rect_filled(r, 2.0, color);
+        }
+    }
+}
+
+/// Под картинкой случая: какое правило сработало или кнопка нового правила.
+fn case_status(
+    ui: &mut Ui,
+    w: &mut KitWindow,
+    kit: &SceneKit,
+    c: &Case,
+    label: &str,
+) -> Option<Edit> {
+    if c.missing() {
+        ui.label(RichText::new("нет правила").color(BAD).size(FONT_SMALL));
+        let resp = ui
+            .add(widgets::mini("+ правило"))
+            .on_hover_text("Новое правило для этого случая (в конец списка, детали — выбрать)");
+        return resp
+            .clicked()
+            .then(|| Edit::NewRule(label.to_owned(), c.near(label)));
+    }
+    for &r in &c.rules {
+        let name = kit
+            .rules
+            .get(r)
+            .map_or("?", |r| if r.name.is_empty() { &r.on } else { &r.name });
+        if ui
+            .link(RichText::new(format!("{}. {name}", r + 1)).size(FONT_SMALL))
+            .on_hover_text("Открыть правило")
+            .clicked()
+        {
+            w.rule = r;
+            w.cases = false;
+        }
+    }
+    None
+}
+
+/// «Почему тут это?»: клетка, её соседи и правила, поставившие детали. Ответ — правка и
+/// «закрыть».
+fn why_panel(
+    ui: &mut Ui,
+    w: &mut KitWindow,
+    kit: &SceneKit,
+    why: &Result<Why, String>,
+) -> (Option<Edit>, bool) {
+    let mut edit = None;
+    let mut close = false;
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Почему тут это?").color(TEXT));
+        if widgets::cross(ui, true, "Закрыть").clicked() {
+            close = true;
+        }
+    });
+    let why = match why {
+        Ok(w) => w,
+        Err(e) => {
+            ui.label(RichText::new(e).color(BAD).size(FONT_SMALL));
+            return (None, close);
+        }
+    };
+    let [x, y, z] = why.cell;
+    let label = why.label.as_deref().unwrap_or("пусто");
+    ui.label(
+        RichText::new(format!("Клетка {x}·{y}·{z}: «{label}»"))
+            .color(TEXT_DIM)
+            .size(FONT_SMALL),
+    );
+    ui.horizontal_top(|ui| {
+        for (title, p) in [
+            ("Этаж ниже", &why.below),
+            ("Этот этаж", &why.near),
+            ("Этаж выше", &why.above),
+        ] {
+            ui.vertical(|ui| {
+                ui.label(RichText::new(title).color(MUTED).size(FONT_SMALL));
+                egui::Grid::new(("kit-why", title))
+                    .spacing(egui::vec2(2.0, 2.0))
+                    .show(ui, |ui| {
+                        for row in p {
+                            for word in row {
+                                let short: String = word.chars().take(7).collect();
+                                ui.add_enabled(
+                                    false,
+                                    egui::Button::new(RichText::new(short).size(FONT_SMALL))
+                                        .min_size(egui::vec2(54.0, 22.0)),
+                                );
+                            }
+                            ui.end_row();
+                        }
+                    });
+            });
+            ui.add_space(GAP_S);
+        }
+    });
+    if why.pinned {
+        ui.label(
+            RichText::new("Клетка закреплена вручную (pinned): правила её не трогают")
+                .color(MUTED)
+                .size(FONT_SMALL),
+        );
+    } else if why.missing() {
+        ui.label(
+            RichText::new("Ни одно правило не подошло: в уровне тут красный куб")
+                .color(BAD)
+                .size(FONT_SMALL),
+        );
+        if ui
+            .add(widgets::mini("+ правило из этого случая"))
+            .on_hover_text("Образец этого этажа — как у клетки сейчас; детали выбрать в правиле")
+            .clicked()
+        {
+            edit = Some(Edit::NewRule(label.to_owned(), why.near.clone()));
+        }
+    } else if why.label.is_none() {
+        ui.label(RichText::new("Клетка пустая").color(MUTED).size(FONT_SMALL));
+    }
+    for (r, pieces) in &why.placed {
+        let name = kit
+            .rules
+            .get(*r)
+            .map_or("?", |r| if r.name.is_empty() { &r.on } else { &r.name });
+        ui.horizontal(|ui| {
+            if ui
+                .link(RichText::new(format!("{}. {name}", r + 1)).size(FONT_SMALL))
+                .on_hover_text("Открыть правило")
+                .clicked()
+            {
+                w.rule = *r;
+                w.cases = false;
+            }
+            ui.label(
+                RichText::new(format!("→ {}", pieces.join(", ")))
+                    .color(TEXT_DIM)
+                    .size(FONT_SMALL),
+            );
+        });
+    }
+    (edit, close)
 }
