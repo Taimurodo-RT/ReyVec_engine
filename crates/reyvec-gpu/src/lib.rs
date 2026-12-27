@@ -39,6 +39,8 @@ mod demo;
 mod demo_load;
 mod demo_vector;
 mod field;
+#[cfg(test)]
+mod fsr1;
 mod game_port;
 pub use game_port::{BlastSpot, GamePort, WorldAsk, WorldFeed};
 mod game_ui;
@@ -46,6 +48,7 @@ pub use game_ui::WorldUi;
 mod game_ui_fx;
 mod graph;
 mod headless;
+mod hiz;
 mod lab;
 mod level3d;
 mod lights;

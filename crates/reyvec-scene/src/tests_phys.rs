@@ -889,6 +889,23 @@ fn water_bench() -> SceneWorld {
     SceneWorld::new(&file, &mut library(), &mut ShapeCache::new()).unwrap()
 }
 
+/// Зф.2: голова героя под водой — звуки глухие; вынырнул — снова как у уровня.
+#[test]
+fn hero_hears_muffled_sounds_under_water() {
+    let mut w = water_bench();
+    let mut t = run(&mut w, 0.0, 0.2);
+    let mut body = w.player_body().unwrap();
+    body.pos = [2.0, -0.7];
+    body.vel = [0.0, 0.0];
+    w.set_player_body(body);
+    t = run(&mut w, t, 1.0 / 60.0);
+    assert_eq!(w.snapshot().acoustics, reyvec_frame::Acoustics::UNDERWATER);
+    body.pos = [2.0, 0.5];
+    w.set_player_body(body);
+    run(&mut w, t, 1.0 / 60.0);
+    assert_eq!(w.snapshot().acoustics, reyvec_frame::Acoustics::OPEN);
+}
+
 #[test]
 fn wood_floats_stone_sinks_in_the_pond() {
     let mut w = water_bench();

@@ -639,6 +639,9 @@ pub struct SpaceMotion {
     /// Тряска камеры сейчас (С.6в, `scene.shake`): размах, м.
     pub shake: f32,
     pub terrain_edits: Vec<reyvec_terrain::TerrainEdit>,
+    /// Правки сеток блоков из скриптов (Кб.8): рисование повторяет их у себя
+    /// ([`SpaceScene::edit_blocks`]).
+    pub block_edits: Vec<crate::block_world::BlockEdit>,
     pub flow: Option<std::sync::Arc<reyvec_terrain::TerrainRays>>,
     /// Модели, которые ведёт мир (Жн.25: герой-модель со скелетом): место и поза.
     pub meshes: Vec<MeshPlace>,
@@ -697,6 +700,14 @@ pub struct SpaceFile {
     /// большого мира её ставят больше (8.10), иначе город тонет в дымке.
     #[serde(default = "haze")]
     pub haze: f32,
+    /// Акустика сцены (Зф.2): эхо и глухота звуков игры, как у листа —
+    /// `acoustics: "cave"` или `(like: "hall", echo: 0.5)`. Без поля — открытое место.
+    #[serde(default)]
+    pub acoustics: Option<reyvec_frame::AcousticsDesc>,
+    /// Зоны акустики (Зф.2): коробка `at`, `size` и акустика, пока глаза человечка
+    /// внутри (пещера в скале, зал в замке). Под водой звуки глухие сами.
+    #[serde(default)]
+    pub sound_zones: Vec<SoundZoneEntry>,
     /// Земля картой высот (10.13).
     #[serde(default)]
     pub terrain: Option<TerrainEntry>,
@@ -724,6 +735,9 @@ pub struct SpaceFile {
     /// Твёрдые тела уровня из блоков (Кб.2): слитые коробки и пандусы вместо деталей.
     #[serde(skip)]
     pub block_solids: Vec<crate::block_solids::Solid>,
+    /// Сетки блоков самой сцены (Кб.8): их можно менять в игре.
+    #[serde(skip)]
+    pub block_world: crate::block_world::BlockWorld,
     /// Части с подгрузкой (Ур.13б): где лежат их предметы и лампы, заполняет
     /// [`SpaceFile::expand_parts`].
     #[serde(skip)]
@@ -875,7 +889,7 @@ pub const NO_RULE: &str = "блоки: нет правила";
 const MAX_PART_DEPTH: usize = 8;
 
 /// Пустой предмет-образец для копий (растительность, сплайны).
-fn sample_object() -> Result<ObjectEntry, String> {
+pub(crate) fn sample_object() -> Result<ObjectEntry, String> {
     ron::Options::default()
         .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
         .from_str("(material: \"\", shape: Sphere(radius: 1.0))")
@@ -902,96 +916,36 @@ impl SpaceFile {
     }
 
     /// Раскладывает сетки блоков (Кб.1): читает набор, правила ставят детали в клетки,
-    /// каждая деталь — предмет в конце списка («блоки: стена-рука 3·0·1»). Клетка, к
-    /// которой не подошло ни одно правило, — красный куб: набор не дописан.
-    fn expand_blocks(&mut self, dir: Option<&Path>) -> Result<(), String> {
+    /// каждая деталь — предмет («блоки: стена-рука 3·0·1»). Клетка, к которой не подошло
+    /// ни одно правило, — красный куб: набор не дописан. `keep` (Кб.8, сетки самой сцены):
+    /// сетки остаются в `block_world`, их предметы сцена ставит в самый конец списка —
+    /// скрипт может менять клетки, не сдвигая номера других предметов. Без `keep`
+    /// (части уровня) предметы встают в конец списка сразу.
+    fn expand_blocks(&mut self, dir: Option<&Path>, keep: bool) -> Result<(), String> {
         let blocks = std::mem::take(&mut self.blocks);
         for (bi, b) in blocks.iter().enumerate() {
             let label = format!("блоки {} («{}»)", bi + 1, b.kit);
-            let path = match dir {
-                Some(d) => d.join(&b.kit),
-                None => std::path::PathBuf::from(&b.kit),
-            };
-            let text = std::fs::read_to_string(&path).map_err(|e| format!("{label}: {e}"))?;
-            let kit: reyvec_blocks::Kit<Shape3, MaterialEntry> = ron::Options::default()
-                .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
-                .from_str(&text)
-                .map_err(|e| format!("{label}: {e}"))?;
-            let rules = kit.rules().map_err(|e| format!("{label}: {e}"))?;
-            let grid = rules.grid(b).map_err(|e| format!("{label}: {e}"))?;
-            let layout = rules
-                .layout(&grid, b.seed, &b.pinned)
-                .map_err(|e| format!("{label}: {e}"))?;
+            let (grid, path) = crate::block_world::BlockGrid::load(b, dir, &label)?;
             self.kit_files.push(path);
-            for m in kit.materials {
+            for m in grid.materials() {
                 if !self.materials.iter().any(|h| h.name == m.name) {
-                    self.materials.push(m);
+                    self.materials.push(m.clone());
                 }
             }
-            let sample = sample_object()?;
-            let origin = Vec3::from(b.at);
-            // Физика (Кб.2): детали, что раскладываются на коробки вдоль осей, сливаются;
-            // остальные (пандус лестницы) идут как есть.
-            let mut boxes: Vec<(Vec3, Vec3)> = Vec::new();
-            for p in &layout.placed {
-                let piece = &kit.pieces[p.piece];
-                let at = origin + Vec3::from(p.at);
-                let turn = [0.0, p.turn, 0.0];
-                // Правило-ряд (Кб.7б): деталь на весь ряд клеток.
-                let long = |s: &Shape3| crate::block_solids::stretch(s, kit.cell[0], p.length);
-                let shape = long(&piece.shape);
-                let solid = long(piece.solid.as_ref().unwrap_or(&piece.shape));
-                if !crate::block_solids::boxes(&solid, at, turn, &mut boxes) {
-                    self.block_solids.push(crate::block_solids::Solid {
-                        at: at.to_array(),
-                        turn,
-                        shape: solid,
-                    });
-                }
-                let mut o = sample.clone();
-                o.ghost = true;
-                o.name = format!(
-                    "блоки: {} {}·{}·{}",
-                    piece.name, p.cell[0], p.cell[1], p.cell[2]
-                );
-                o.material.clone_from(&piece.material);
-                o.at = (origin + Vec3::from(p.at)).to_array();
-                o.turn = [0.0, p.turn, 0.0];
-                o.shape = shape;
-                self.objects.push(o);
+            // Красный куб: материал есть всегда, когда сетка может поменяться в игре.
+            let missing = grid.objects.iter().any(|o| o.material == NO_RULE);
+            if (missing || keep) && !self.materials.iter().any(|m| m.name == NO_RULE) {
+                let mut m: MaterialEntry =
+                    ron::from_str("(name: \"\", color: (0.9, 0.08, 0.06), glow: 0.6)")
+                        .map_err(|e| e.to_string())?;
+                m.name = NO_RULE.into();
+                self.materials.push(m);
             }
-            self.block_solids.extend(
-                crate::block_solids::merge(boxes)
-                    .into_iter()
-                    .map(|(lo, hi)| crate::block_solids::Solid::aabb(lo, hi)),
-            );
-            if !layout.missing.is_empty() {
-                if !self.materials.iter().any(|m| m.name == NO_RULE) {
-                    let mut m: MaterialEntry =
-                        ron::from_str("(name: \"\", color: (0.9, 0.08, 0.06), glow: 0.6)")
-                            .map_err(|e| e.to_string())?;
-                    m.name = NO_RULE.into();
-                    self.materials.push(m);
-                }
-                let [cx, cy, cz] = rules.cell;
-                for c in &layout.missing {
-                    let mut o = sample.clone();
-                    o.name = format!("блоки: нет правила {}·{}·{}", c[0], c[1], c[2]);
-                    o.material = NO_RULE.into();
-                    o.at = (origin
-                        + Vec3::new(
-                            (c[0] as f32 + 0.5) * cx,
-                            c[1] as f32 * cy + 0.35 * cx.min(cz),
-                            (c[2] as f32 + 0.5) * cz,
-                        ))
-                    .to_array();
-                    let side = 0.6 * cx.min(cz);
-                    o.shape = Shape3::Box {
-                        size: [side; 3],
-                        round: 0.04 * side,
-                    };
-                    self.objects.push(o);
-                }
+            if keep {
+                self.block_world.grids.push(grid);
+            } else {
+                self.objects.extend(grid.objects.iter().cloned());
+                self.block_solids.extend(grid.solids.iter().cloned());
             }
         }
         Ok(())
@@ -1031,7 +985,7 @@ impl SpaceFile {
             part.expand_parts(path.parent(), chain)?;
             chain.pop();
             part.expand_copies(None)?;
-            part.expand_blocks(path.parent())?;
+            part.expand_blocks(path.parent(), false)?;
             self.kit_files.append(&mut part.kit_files);
             let (objects_from, lamps_from) = (self.objects.len(), self.lamps.len());
             for m in part.materials {
@@ -1599,6 +1553,46 @@ pub struct Hero3Entry {
     pub health: u32,
 }
 
+/// Зона акустики (Зф.2): коробка с серединой `at` и размерами `size`.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SoundZoneEntry {
+    pub at: [f32; 3],
+    pub size: [f32; 3],
+    pub acoustics: reyvec_frame::AcousticsDesc,
+}
+
+/// Зона акустики готовой сцены: коробка и что в ней слышно.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SoundZone3 {
+    pub at: [f32; 3],
+    pub size: [f32; 3],
+    pub acoustics: reyvec_frame::Acoustics,
+}
+
+impl SoundZone3 {
+    fn contains(&self, p: [f32; 3]) -> bool {
+        (0..3).all(|i| (p[i] - self.at[i]).abs() <= self.size[i] * 0.5)
+    }
+
+    /// Что слышно там, где уши `ear`: самая маленькая из зон `zones`, где они, иначе
+    /// `base` (акустика сцены).
+    pub fn pick(
+        zones: &[Self],
+        ear: [f32; 3],
+        base: reyvec_frame::Acoustics,
+    ) -> reyvec_frame::Acoustics {
+        zones
+            .iter()
+            .filter(|z| z.contains(ear))
+            .min_by(|a, b| {
+                let v = |z: &Self| z.size.iter().product::<f32>();
+                v(a).total_cmp(&v(b))
+            })
+            .map_or(base, |z| z.acoustics)
+    }
+}
+
 /// Зона камеры героя 3D (Жн.15): коробка с серединой `at` и размерами `size`, в ней
 /// камера за плечом на `distance` м и смотрит на высоте `height` м над ногами.
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
@@ -1938,6 +1932,8 @@ fn world_screen(
         width: 1,
         height: 1,
         levels: vec![vec![6, 7, 9, 255]],
+        linear: false,
+        coverage: None,
     }));
     let texture = textures.len() as u32;
     screens.push(WorldScreen {
@@ -1967,6 +1963,7 @@ fn plain_material(color: [f32; 3], glow: f32, shine: f32, rough: f32) -> Materia
         rough,
         bulb: false,
         solid: None,
+        maps: Default::default(),
     }
 }
 
@@ -2012,6 +2009,9 @@ pub struct SpaceScene {
     pub compute: bool,
     /// Дальность дымки, м ([`SpaceFile::haze`]).
     pub haze: f32,
+    /// Акустика сцены и её зоны (Зф.2).
+    pub acoustics: reyvec_frame::Acoustics,
+    pub sound_zones: Vec<SoundZone3>,
     /// Файлы моделей форм (М.0), которые сцена прочитала.
     pub model_files: Vec<std::path::PathBuf>,
     /// Имена материалов файла по номерам, вместе с материалами моделей форм
@@ -2036,6 +2036,11 @@ pub struct SpaceScene {
     shadow_shapes: Vec<(usize, Shape3)>,
     /// Твёрдые тела уровня из блоков (Кб.2): их детали — предметы с `ghost`.
     solids: Vec<crate::block_solids::Solid>,
+    /// Сетки блоков сцены (Кб.8): предметы с `blocks_first` до конца, твёрдые тела с
+    /// `solids_first` до конца.
+    blocks: crate::block_world::BlockWorld,
+    blocks_first: usize,
+    solids_first: usize,
     /// Где глаз для подробности куп листвы (Фб.2в); `None` — подробность из файла.
     view: Option<Vec3>,
 }
@@ -2520,7 +2525,7 @@ impl SpaceScene {
         // Растительность (Ур.11) и сплайны (Ур.12): копии — предметы в конце списка (номера
         // предметов из файла не сдвигаются). Потом части уровня (Ур.13) — за ними.
         file.expand_copies(terrain.as_ref().map(|t| &t.map))?;
-        file.expand_blocks(dir)?;
+        file.expand_blocks(dir, true)?;
         file.expand_parts(dir, &mut Vec::new())?;
         let streams = std::mem::take(&mut file.streams);
         // Модели (М.0): ссылки Use раскрываются в деревья, их материалы ложатся в конец
@@ -2531,7 +2536,7 @@ impl SpaceScene {
             .objects
             .iter()
             .map(|o| match &o.shape {
-                Shape3::Use { model, params } => Some((model.clone(), params.clone())),
+                Shape3::Use { model, params, .. } => Some((model.clone(), params.clone())),
                 _ => None,
             })
             .collect();
@@ -2541,6 +2546,9 @@ impl SpaceScene {
             resolver
                 .resolve(&mut o.shape)
                 .map_err(|e| format!("{label}: {e}"))?;
+        }
+        for g in &mut file.block_world.grids {
+            g.resolve(|s| resolver.resolve(s))?;
         }
         place_on_sockets(&mut file.objects, &uses, &resolver, &file.meshes, dir)?;
         let extras: Vec<(usize, reyvec_sdf::shape_model::RecipeExtras)> = uses
@@ -2665,6 +2673,12 @@ impl SpaceScene {
             });
             file.objects.extend(std::iter::repeat_n(copy, spawn.max));
         }
+        // Сетки блоков сцены (Кб.8) — в самом конце: правка клетки в игре меняет только
+        // хвост списка, номера остальных предметов не сдвигаются.
+        let blocks_first = file.objects.len();
+        let solids_first = file.block_solids.len();
+        file.objects.extend(file.block_world.objects().cloned());
+        file.block_solids.extend(file.block_world.solids().cloned());
         // Глина (М.9) — кирпичи в формах предметов: их картинки грузит видеокарта.
         let mut bricks: Vec<BrickRef> = Vec::new();
         for o in &file.objects {
@@ -2693,6 +2707,7 @@ impl SpaceScene {
                     .map(|s| s.resolve())
                     .transpose()
                     .map_err(|e| format!("материал «{}»: {e}", m.name))?,
+                maps: Default::default(),
             });
         }
         let mut object_materials = Vec::new();
@@ -2755,7 +2770,7 @@ impl SpaceScene {
         let mut meshes = Vec::new();
         let mut notes = Vec::new();
         let mut textures = Vec::new();
-        let mut texture_keys: Vec<(std::path::PathBuf, usize)> = Vec::new();
+        let mut texture_keys: Vec<(std::path::PathBuf, usize, bool)> = Vec::new();
         let mut screens: Vec<WorldScreen> = Vec::new();
         let mut brick_keys: Vec<String> = Vec::new();
         let mut shared_keys: Vec<(String, SharedParts)> = Vec::new();
@@ -2807,6 +2822,7 @@ impl SpaceScene {
                     let z_up = note.up == reyvec_files::import::Up::Z;
                     let model = reyvec_sdf::model3d::load_turned(&full, *scale * note.scale, z_up)
                         .map_err(|e| format!("{label}: {e}"))?;
+                    notes.extend(model.notes.iter().map(|n| format!("{label}: {n}")));
                     if !m.play.is_empty() && model.skeleton.is_none() {
                         return Err(format!(
                             "{label}: в файле нет скелета, анимацию «{}» (play) играть нечем",
@@ -2834,9 +2850,9 @@ impl SpaceScene {
                     let mut frame = |part: reyvec_sdf::model3d::ModelPart| -> MeshFrame {
                         // Текстура: одна картинка одного файла — одна на сцену, сколько бы
                         // моделей её ни брали.
-                        let texture = part.texture.map(|t| {
+                        let mut scene_texture = |t: usize| {
                             let t = &model.textures[t];
-                            let key = (full.clone(), t.image);
+                            let key = (full.clone(), t.image, t.linear);
                             match texture_keys.iter().position(|k| *k == key) {
                                 Some(at) => at as u32 + 1,
                                 None => {
@@ -2845,26 +2861,22 @@ impl SpaceScene {
                                     textures.len() as u32
                                 }
                             }
-                        });
+                        };
+                        let texture = part.texture.map(&mut scene_texture);
+                        let normal_map = part.normal_map.map(&mut scene_texture);
                         let seen = made.iter().find(|(n, _)| *n == part.material).map(|m| m.1);
                         let index = match (material, seen) {
                             (Some(index), _) => index,
                             (None, Some(index)) => index,
                             (None, None) => {
-                                materials.push(Material3 {
-                                    color: part.color,
-                                    glow: 0.0,
-                                    grid: false,
-                                    texture: texture.unwrap_or(0),
-                                    shine: 0.0,
-                                    rough: 0.0,
-                                    bulb: false,
-                                    solid: None,
-                                });
+                                materials.push(model_material(&part, texture, normal_map));
                                 materials.len() as u32 - 1
                             }
                         };
-                        if part.texture.is_some() && material.is_some() && seen.is_none() {
+                        if (part.texture.is_some() || part.normal_map.is_some())
+                            && material.is_some()
+                            && seen.is_none()
+                        {
                             notes.push(format!(
                                 "{label}: у материала «{}» есть текстура, но задан свой материал — \
                                  текстура не рисуется",
@@ -3172,6 +3184,7 @@ impl SpaceScene {
                     rough: 0.0,
                     bulb: true,
                     solid: None,
+                    maps: Default::default(),
                 });
                 materials.len() as u32 - 1
             }));
@@ -3182,6 +3195,25 @@ impl SpaceScene {
                 materials.len()
             ));
         }
+        let acoustics = match &file.acoustics {
+            Some(a) => a.resolve().map_err(|e| format!("acoustics: {e}"))?,
+            None => reyvec_frame::Acoustics::OPEN,
+        };
+        let sound_zones = file
+            .sound_zones
+            .iter()
+            .enumerate()
+            .map(|(i, z)| {
+                Ok(SoundZone3 {
+                    at: z.at,
+                    size: z.size.map(f32::abs),
+                    acoustics: z
+                        .acoustics
+                        .resolve()
+                        .map_err(|e| format!("sound_zones[{i}]: {e}"))?,
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
         let scene = Self {
             materials,
             lamps: file.lamps,
@@ -3210,6 +3242,8 @@ impl SpaceScene {
             } else {
                 HAZE
             },
+            acoustics,
+            sound_zones,
             model_files,
             material_names,
             hand: Hand::default(),
@@ -3218,6 +3252,9 @@ impl SpaceScene {
             mesh_places: Vec::new(),
             shadow_shapes,
             solids: std::mem::take(&mut file.block_solids),
+            blocks: std::mem::take(&mut file.block_world),
+            blocks_first,
+            solids_first,
             view: None,
         };
         scene.check_hero_model()?;
@@ -3293,6 +3330,40 @@ impl SpaceScene {
         let dirty = t.map.take_dirty();
         std::sync::Arc::make_mut(&mut t.rays).update(&t.map, &dirty);
         true
+    }
+
+    /// Правка сетки блоков из скрипта (Кб.8): клетка меняет метку, детали сетки
+    /// раскладываются заново — меняется только хвост списка предметов (детали сеток) и
+    /// твёрдые тела сеток. `Ok(false)` — ничего не поменялось.
+    pub fn edit_blocks(&mut self, edit: &crate::block_world::BlockEdit) -> Result<bool, String> {
+        if self.blocks.apply(edit)?.is_none() {
+            return Ok(false);
+        }
+        let names = &self.material_names;
+        let mut materials = Vec::with_capacity(self.blocks.object_count());
+        for o in self.blocks.objects() {
+            let Some(m) = names.iter().position(|n| *n == o.material) else {
+                return Err(format!("{}: нет материала «{}»", o.name, o.material));
+            };
+            materials.push(m as u32);
+        }
+        self.objects.truncate(self.blocks_first);
+        self.objects.extend(self.blocks.objects().cloned());
+        self.object_materials.truncate(self.blocks_first);
+        self.object_materials.extend(materials);
+        self.solids.truncate(self.solids_first);
+        self.solids.extend(self.blocks.solids().cloned());
+        Ok(true)
+    }
+
+    /// Сетки блоков сцены (Кб.8): копия для потока физики.
+    pub fn block_world(&self) -> &crate::block_world::BlockWorld {
+        &self.blocks
+    }
+
+    /// С какого номера идут твёрдые тела сеток сцены в [`Self::solids`].
+    pub fn block_solids_first(&self) -> usize {
+        self.solids_first
     }
 
     /// Сколько предметов в сцене (без шариков ламп).
@@ -3949,6 +4020,41 @@ fn model_settings(file: &Path) -> Result<reyvec_files::import::MeshSettings, Str
     })
 }
 
+/// Материал части модели из файла (Мк.1): цвет, текстура цвета, вырез, карта нормалей,
+/// блеск и свечение. `texture` и `normal` — номера в `SpaceScene::textures` плюс 1.
+fn model_material(
+    part: &reyvec_sdf::model3d::ModelPart,
+    texture: Option<u32>,
+    normal: Option<u32>,
+) -> Material3 {
+    let [r, g, b] = part.emissive;
+    let [cr, cg, cb] = part.color;
+    let luma = |r: f32, g: f32, b: f32| 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    // Свечение у нас — доля своего цвета (цвет × glow): подбираем долю по яркости
+    // свечения из файла. Оттенок свечения берётся от цвета материала.
+    let glow = if luma(r, g, b) > 0.0 {
+        (luma(r, g, b) / luma(cr, cg, cb).max(0.02)).min(20.0)
+    } else {
+        0.0
+    };
+    Material3 {
+        color: part.color,
+        glow,
+        grid: false,
+        texture: texture.unwrap_or(0),
+        // Отражает только гладкий металл: у матового и неметалла отражение почти не
+        // видно, а проход отражений стоит времени кадра.
+        shine: part.metal * (1.0 - part.rough) * (1.0 - part.rough),
+        rough: part.rough,
+        bulb: false,
+        solid: None,
+        maps: reyvec_sdf::shape3d::MaterialMaps {
+            cutout: part.cutout.unwrap_or(0.0),
+            normal: normal.unwrap_or(0),
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4007,6 +4113,54 @@ mod tests {
             bad(r#"(name: "а", zone: (at: (0.0, 0.0, 0.0), size: (1.0, 0.0, 1.0)))"#)
                 .contains("zone")
         );
+    }
+
+    /// Зф.2: акустика сцены и её зоны из файла: в туннеле «Холмов» гулко, в гроте —
+    /// своя, снаружи — открытое место; ошибка в имени заготовки — ошибка файла.
+    #[test]
+    fn sound_zones_of_the_hills() {
+        use reyvec_frame::Acoustics;
+        let text = include_str!("../../../scenes/3d/hills.rspace");
+        let file: SpaceFile = ron::Options::default()
+            .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
+            .from_str(text)
+            .unwrap();
+        assert_eq!(file.sound_zones.len(), 2);
+        let zones: Vec<SoundZone3> = file
+            .sound_zones
+            .iter()
+            .map(|z| SoundZone3 {
+                at: z.at,
+                size: z.size,
+                acoustics: z.acoustics.resolve().unwrap(),
+            })
+            .collect();
+        let pick = |p| SoundZone3::pick(&zones, p, Acoustics::OPEN);
+        let tunnel = pick([-10.0, 14.0, 8.0]);
+        assert_eq!((tunnel.echo, tunnel.time), (Acoustics::CAVE.echo, 2.5));
+        let grotto = pick([0.0, 17.0, 20.0]);
+        assert_eq!((grotto.echo, grotto.room), (0.35, Acoustics::ROOM.room));
+        assert_eq!(pick([0.0, 40.0, -50.0]), Acoustics::OPEN);
+
+        let bad = SpaceScene::parse_in(
+            r#"(format: "reyvec-space", version: 1, acoustics: "болото")"#,
+            None,
+        )
+        .unwrap_err();
+        assert!(bad.contains("acoustics") && bad.contains("болото"), "{bad}");
+        let bad = SpaceScene::parse_in(
+            r#"(format: "reyvec-space", version: 1,
+                sound_zones: [(at: (0, 0, 0), size: (1, 1, 1), acoustics: "болото")])"#,
+            None,
+        )
+        .unwrap_err();
+        assert!(bad.contains("sound_zones[0]"), "{bad}");
+        let ok = SpaceScene::parse_in(
+            r#"(format: "reyvec-space", version: 1, acoustics: "hall")"#,
+            None,
+        )
+        .unwrap();
+        assert_eq!(ok.acoustics, Acoustics::HALL);
     }
 
     #[test]
@@ -4560,6 +4714,61 @@ mod tests {
     }
 
     #[test]
+    fn roman_kaykit_assets_load() {
+        // Ассеты Романа (2026-12-27): герои KayKit со скелетом и набор «подземелье».
+        let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+        let heroes =
+            SpaceScene::parse_in(include_str!("../../../scenes/3d/geroi.rspace"), Some(dir))
+                .unwrap();
+        assert_eq!(heroes.mesh_count(), 7);
+        let dungeon = SpaceScene::parse_in(
+            include_str!("../../../scenes/3d/podzemelie.rspace"),
+            Some(dir),
+        )
+        .unwrap();
+        // 25 деталей рядами, 24 плитки пола и ряд из 6 стен.
+        assert_eq!(dungeon.mesh_count(), 25 + 24 + 6);
+    }
+
+    #[test]
+    fn one_cabinet_file_gives_four_states() {
+        // Сс.1: шкаф закрыт, «открыт» (ручка дверцы), «пустой» (банок нет),
+        // «заполненный» (на точках полок слитки) — из одного файла модели.
+        let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+        let text = include_str!("../../../scenes/3d/states.rspace");
+        let scene = SpaceScene::parse_in(text, Some(dir)).unwrap();
+        let d = |name: &str, p: [f32; 3]| {
+            let o = scene.objects().iter().find(|o| o.name == name).unwrap();
+            o.shape.distance(Vec3::from(p))
+        };
+        let door = [0.3, 1.3, 0.315];
+        let jar = [0.0, 0.15, 0.05];
+        let ingot = [-0.18, 1.035, 0.0];
+        assert!(d("шкаф закрыт", door) < 0.005, "дверца закрыта");
+        assert!(d("шкаф открыт", door) > 0.01, "дверца открыта");
+        assert!(d("шкаф закрыт", jar) < 0.0 && d("шкаф открыт", jar) < 0.0);
+        assert!(d("шкаф пустой", jar) > 0.03, "в пустом банок нет");
+        assert!(d("шкаф открыт", ingot) > 0.005, "без слитков");
+        assert!(d("шкаф заполненный", ingot) < 0.005, "слиток на полке");
+        assert!(d("шкаф заполненный", jar) < 0.0, "банки на месте");
+    }
+
+    #[test]
+    fn wrong_state_says_which_ones_exist() {
+        let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+        let e = SpaceScene::parse_in(
+            r#"(format: "reyvec-space", version: 1, materials: [(name: "м", color: (1, 1, 1))],
+                objects: [(material: "м", shape: Use(model: "мебель/шкаф", state: "сломан"))])"#,
+            Some(dir),
+        )
+        .unwrap_err();
+        assert!(
+            e.contains("нет состояния «сломан», есть: заполненный, открыт, пустой"),
+            "{e}"
+        );
+    }
+
+    #[test]
     fn wrong_socket_says_which_ones_exist() {
         let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
         let scene = |objects: &str| {
@@ -4590,6 +4799,51 @@ mod tests {
         ))
         .unwrap_err();
         assert!(err.contains("предмета «нет» нет"), "{err}");
+    }
+
+    #[test]
+    fn second_kit_turns_the_warehouse_into_a_mine() {
+        // Кб.9: тот же уровень с другим набором — те же детали в тех же клетках (имена
+        // деталей у наборов общие), другие формы и материалы.
+        let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+        let parse = |text: &str| SpaceScene::parse_in(text, Some(dir)).unwrap();
+        let store = parse(include_str!("../../../scenes/3d/blocks.rspace"));
+        let mine = parse(include_str!("../../../scenes/3d/blocks-shakhta.rspace"));
+        let blocks = |s: &SpaceScene| {
+            let mut v: Vec<String> = s
+                .objects()
+                .iter()
+                .filter(|o| o.name.starts_with("блоки: "))
+                .map(|o| o.name.clone())
+                .collect();
+            v.sort();
+            v
+        };
+        assert_eq!(blocks(&store), blocks(&mine));
+        assert!(
+            !blocks(&mine)
+                .iter()
+                .any(|n| n.starts_with("блоки: нет правила"))
+        );
+        let material = |s: &SpaceScene, name: &str| {
+            let o = s
+                .objects()
+                .iter()
+                .find(|o| o.name.starts_with(name))
+                .unwrap();
+            o.material.clone()
+        };
+        assert_eq!(material(&store, "блоки: плита "), "бетон-светлый");
+        assert_eq!(material(&mine, "блоки: плита "), "доски");
+        assert_eq!(material(&mine, "блоки: опора "), "дерево-тёмное");
+        // Физика так же сливает детали в коробки: доски с щелями идут плитой, тел
+        // намного меньше, чем деталей.
+        let pieces = blocks(&mine).len();
+        assert!(
+            mine.solids().len() * 2 < pieces,
+            "{} тел на {pieces} деталей",
+            mine.solids().len()
+        );
     }
 
     #[test]

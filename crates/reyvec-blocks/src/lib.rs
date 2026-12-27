@@ -601,6 +601,18 @@ impl Rules {
     }
 
     /// Имена деталей по номерам.
+    /// Номер метки по имени или по её букве (`"стена"` или `"#"`), для скриптов (Кб.8).
+    pub fn label_index(&self, word: &str) -> Option<u16> {
+        if let Some(i) = self.labels.iter().position(|l| l == word) {
+            return Some(i as u16);
+        }
+        let mut it = word.chars();
+        match (it.next(), it.next()) {
+            (Some(c), None) => self.chars.get(&c).copied(),
+            _ => None,
+        }
+    }
+
     pub fn pieces(&self) -> &[String] {
         &self.pieces
     }

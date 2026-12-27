@@ -245,7 +245,7 @@ pub(crate) fn visible(
     cone: bool,
 ) -> bool {
     let center = rot * c.center + at;
-    let r = c.radius * (1.0 + MARGIN) + MARGIN;
+    let r = grown(c.radius);
     for p in planes {
         if p.truncate().dot(center) + p.w < -r {
             return false;
@@ -294,11 +294,17 @@ fn read_cluster(words: &[u32]) -> Option<(Cluster, u32)> {
     Some((c, *words.get(8)?))
 }
 
-/// Список рисования, который пишет `model_cull.slang`: на каждое окно — команда
-/// `VkDrawIndirectCommand` (вершин, мест, первая вершина, первое место). `jobs` — задания
-/// по [`JOB_WORDS`] слов, `clusters` — слова кусков, `instances` — места моделей по
-/// [`crate::space::SHAPE_INSTANCE_WORDS`] слов, `slots` — окон всего. Ответ — команды и
-/// сколько кусков и треугольников видно.
+/// Окно ждёт второго прохода (Кл.2): кусок в кадре, но закрыт по глубине прошлого кадра.
+#[cfg(test)]
+pub(crate) const LATE: u32 = 1;
+
+/// Список рисования, который пишет `model_cull.slang` в первом проходе: на каждое окно —
+/// команда `VkDrawIndirectCommand` (вершин, мест, первая вершина, первое место). `jobs` —
+/// задания по [`JOB_WORDS`] слов, `clusters` — слова кусков, `instances` — места моделей
+/// по [`crate::space::SHAPE_INSTANCE_WORDS`] слов, `slots` — окон всего. `hiz` —
+/// пирамида глубины прошлого кадра (Кл.2): кусок, закрытый по ней, не рисуется, а
+/// получает метку [`LATE`] для второго прохода. Ответ — команды, метки окон и сколько
+/// кусков и треугольников видно.
 #[cfg(test)]
 pub(crate) fn draw_list(
     jobs: &[u32],
@@ -307,44 +313,104 @@ pub(crate) fn draw_list(
     slots: u32,
     view_proj: Mat4,
     eye: Vec3,
-) -> (Vec<[u32; 4]>, u32, u32) {
+    hiz: Option<&[u32]>,
+) -> (Vec<[u32; 4]>, Vec<u32>, u32, u32) {
     let planes = planes(view_proj);
     let mut out = vec![[0u32; 4]; slots as usize];
+    let mut late = vec![0u32; slots as usize];
     let (mut seen, mut triangles) = (0, 0);
-    for (slot, cmd) in out.iter_mut().enumerate() {
-        let Some((place, cluster, cone)) = job_of(jobs, slot as u32) else {
+    for slot in 0..slots {
+        let Some((c, first, place, rot, at, cone)) = slot_cluster(jobs, clusters, instances, slot)
+        else {
             continue;
         };
-        let words = crate::space::SHAPE_INSTANCE_WORDS;
-        let Some(m) = instances.get((place as usize - 1) * words..place as usize * words) else {
+        if !visible(&c, rot, at, &planes, eye, cone) {
             continue;
-        };
-        let Some((c, first)) = read_cluster(
-            clusters
-                .get(cluster as usize * CLUSTER_WORDS..)
-                .unwrap_or(&[]),
-        ) else {
-            continue;
-        };
-        let f = |k: usize| f32::from_bits(m[k]);
-        let rot = Mat3::from_cols(
-            Vec3::new(f(0), f(1), f(2)),
-            Vec3::new(f(3), f(4), f(5)),
-            Vec3::new(f(6), f(7), f(8)),
-        );
-        let at = Vec3::new(f(9), f(10), f(11));
-        if visible(&c, rot, at, &planes, eye, cone) {
-            *cmd = [
-                c.triangles * 3,
-                1,
-                first,
-                crate::space::MODEL_INSTANCE | place,
-            ];
-            seen += 1;
-            triangles += c.triangles;
         }
+        if hiz.is_some_and(|h| crate::hiz::occluded(h, rot * c.center + at, grown(c.radius))) {
+            late[slot as usize] = LATE;
+            continue;
+        }
+        out[slot as usize] = command(&c, first, place);
+        seen += 1;
+        triangles += c.triangles;
+    }
+    (out, late, seen, triangles)
+}
+
+/// Второй проход (Кл.2): окна с меткой [`LATE`] проверяются по пирамиде глубины этого
+/// кадра (её построили по тому, что нарисовал первый проход) — как `model_cull.slang` с
+/// `pc.target == 1`. Ответ — второй список, сколько кусков и треугольников видно.
+#[cfg(test)]
+pub(crate) fn late_list(
+    jobs: &[u32],
+    clusters: &[u32],
+    instances: &[u32],
+    late: &[u32],
+    hiz: &[u32],
+) -> (Vec<[u32; 4]>, u32, u32) {
+    let mut out = vec![[0u32; 4]; late.len()];
+    let (mut seen, mut triangles) = (0, 0);
+    for (slot, &mark) in late.iter().enumerate() {
+        if mark != LATE {
+            continue;
+        }
+        let Some((c, first, place, rot, at, _)) =
+            slot_cluster(jobs, clusters, instances, slot as u32)
+        else {
+            continue;
+        };
+        if crate::hiz::occluded(hiz, rot * c.center + at, grown(c.radius)) {
+            continue;
+        }
+        out[slot] = command(&c, first, place);
+        seen += 1;
+        triangles += c.triangles;
     }
     (out, seen, triangles)
+}
+
+#[cfg(test)]
+/// Шар куска с запасом (как в `visible` и `model_cull.slang`).
+fn grown(radius: f32) -> f32 {
+    radius * (1.0 + MARGIN) + MARGIN
+}
+
+#[cfg(test)]
+fn command(c: &Cluster, first: u32, place: u32) -> [u32; 4] {
+    [
+        c.triangles * 3,
+        1,
+        first,
+        crate::space::MODEL_INSTANCE | place,
+    ]
+}
+
+/// Кусок окна `slot`: сам кусок, его первая вершина, место плюс 1, поворот и сдвиг места,
+/// можно ли отбрасывать спиной.
+#[cfg(test)]
+fn slot_cluster(
+    jobs: &[u32],
+    clusters: &[u32],
+    instances: &[u32],
+    slot: u32,
+) -> Option<(Cluster, u32, u32, Mat3, Vec3, bool)> {
+    let (place, cluster, cone) = job_of(jobs, slot)?;
+    let words = crate::space::SHAPE_INSTANCE_WORDS;
+    let m = instances.get((place as usize - 1) * words..place as usize * words)?;
+    let (c, first) = read_cluster(
+        clusters
+            .get(cluster as usize * CLUSTER_WORDS..)
+            .unwrap_or(&[]),
+    )?;
+    let f = |k: usize| f32::from_bits(m[k]);
+    let rot = Mat3::from_cols(
+        Vec3::new(f(0), f(1), f(2)),
+        Vec3::new(f(3), f(4), f(5)),
+        Vec3::new(f(6), f(7), f(8)),
+    );
+    let at = Vec3::new(f(9), f(10), f(11));
+    Some((c, first, place, rot, at, cone))
 }
 
 /// Задание окна `slot`: место плюс 1, номер куска и можно ли отбрасывать спиной — как
@@ -553,9 +619,10 @@ mod tests {
         let eye = Vec3::new(0.0, -6.0, 0.0);
         let view = Mat4::look_at_rh(eye, Vec3::ZERO, Vec3::Z);
         let proj = Mat4::perspective_rh(0.8, 1.0, 0.1, 100.0);
-        let (list, seen, triangles) =
-            draw_list(&jobs, &clusters, &instances, 2 * n, proj * view, eye);
+        let (list, late, seen, triangles) =
+            draw_list(&jobs, &clusters, &instances, 2 * n, proj * view, eye, None);
         assert_eq!(list.len(), 2 * n as usize);
+        assert!(late.iter().all(|&m| m == 0));
         // Второе место вне кадра: все команды пустые.
         assert!(list[n as usize..].iter().all(|c| *c == [0; 4]));
         let drawn: Vec<_> = list[..n as usize].iter().filter(|c| c[0] > 0).collect();
@@ -572,5 +639,50 @@ mod tests {
         }
         // Окно за концом заданий — пустое.
         assert_eq!(job_of(&jobs, 2 * n), None);
+    }
+
+    /// Кл.2: что отбросила старая глубина, возвращает второй проход, если по глубине
+    /// этого кадра кусок открыт; закрытый стеной кусок не рисуется ни в одном проходе.
+    #[test]
+    fn second_pass_brings_back_what_old_depth_hid() {
+        let tris = ball(16, 32, 1.0);
+        let p = split(&tris);
+        let mut clusters = Vec::new();
+        for c in &p.clusters {
+            clusters.extend(cluster_words(c, c.first * 3));
+        }
+        let mut instances = [0u32; crate::space::SHAPE_INSTANCE_WORDS];
+        for (k, v) in Mat3::IDENTITY
+            .to_cols_array()
+            .into_iter()
+            .chain([0.0; 3])
+            .enumerate()
+        {
+            instances[k] = v.to_bits();
+        }
+        let n = p.clusters.len() as u32;
+        let jobs = [1, 0, n, 0];
+        let eye = Vec3::new(0.0, -6.0, 0.0);
+        let vp = Mat4::perspective_infinite_reverse_rh(0.8, 1.0, 0.1)
+            * Mat4::look_at_rh(eye, Vec3::ZERO, Vec3::Z);
+        let (w, h) = (64, 64);
+        // Глубина сплошной стены на расстоянии `at` от глаза (обратная: 0,1 / расстояние).
+        let wall = |at: f32| crate::hiz::build(&vec![0.1 / at; w * h], 64, 64, 1, vp);
+        let (all, _, seen_all, _) = draw_list(&jobs, &clusters, &instances, n, vp, eye, None);
+        // Старая глубина: стена у самого глаза — первый проход отложил всё видимое.
+        let (first, late, seen, _) =
+            draw_list(&jobs, &clusters, &instances, n, vp, eye, Some(&wall(0.2)));
+        assert_eq!(seen, 0);
+        assert!(first.iter().all(|c| *c == [0; 4]));
+        assert_eq!(late.iter().filter(|&&m| m == LATE).count() as u32, seen_all);
+        // Этот кадр пустой: второй проход рисует ровно то же, что без отсева.
+        let (second, seen2, _) =
+            late_list(&jobs, &clusters, &instances, &late, &wall(f32::INFINITY));
+        assert_eq!(second, all);
+        assert_eq!(seen2, seen_all);
+        // Стена между глазом и шаром: шар не рисуется ни в одном проходе.
+        let (second, seen2, _) = late_list(&jobs, &clusters, &instances, &late, &wall(3.0));
+        assert_eq!(seen2, 0);
+        assert!(second.iter().all(|c| *c == [0; 4]));
     }
 }

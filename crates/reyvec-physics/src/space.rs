@@ -81,27 +81,26 @@ pub struct Surface {
 impl Surface {
     /// Поверхность из прямоугольника или склона уровня.
     pub fn of_collider(c: &Collider) -> Self {
+        Self::of_collider_in(c, &mut None)
+    }
+
+    /// Как [`Surface::of_collider`], но форма берётся из `memo`, если размер и склон
+    /// те же, что в прошлый раз: стоящий предмет уровня не строит форму каждый шаг.
+    pub fn of_collider_in(c: &Collider, memo: &mut Option<ShapeMemo>) -> Self {
         let center = c.aabb.center();
         let hx = ((c.aabb.max[0] - c.aabb.min[0]) * 0.5) as f32;
         let hy = ((c.aabb.max[1] - c.aabb.min[1]) * 0.5) as f32;
-        let shape = if c.slope == 0.0 {
-            SharedShape::cuboid(hx.max(1e-6), hy.max(1e-6))
-        } else {
-            // Склон: верх по прямой от одного верхнего угла вниз на `slope` у другого
-            // края, ниже — сплошной (столбик под склоном у уровня из тайлов).
-            let drop = (c.slope.abs() as f32).min(2.0 * hy);
-            let (left, right) = if c.slope > 0.0 {
-                (hy - drop, hy)
-            } else {
-                (hy, hy - drop)
-            };
-            let pts = [
-                Vector::new(-hx, -hy),
-                Vector::new(hx, -hy),
-                Vector::new(hx, right),
-                Vector::new(-hx, left),
-            ];
-            SharedShape::convex_hull(&pts).unwrap_or_else(|| SharedShape::cuboid(hx, hy))
+        let key = ([hx.to_bits(), hy.to_bits()], c.slope.to_bits());
+        let shape = match memo {
+            Some(m) if m.key == key => m.shape.clone(),
+            _ => {
+                let shape = Self::collider_shape(hx, hy, c.slope);
+                *memo = Some(ShapeMemo {
+                    key,
+                    shape: shape.clone(),
+                });
+                shape
+            }
         };
         Self {
             id: c.id,
@@ -116,6 +115,28 @@ impl Surface {
             center,
             layer: layer::LEVEL,
             mask: layer::ALL,
+        }
+    }
+
+    fn collider_shape(hx: f32, hy: f32, slope: f64) -> SharedShape {
+        if slope == 0.0 {
+            SharedShape::cuboid(hx.max(1e-6), hy.max(1e-6))
+        } else {
+            // Склон: верх по прямой от одного верхнего угла вниз на `slope` у другого
+            // края, ниже — сплошной (столбик под склоном у уровня из тайлов).
+            let drop = (slope.abs() as f32).min(2.0 * hy);
+            let (left, right) = if slope > 0.0 {
+                (hy - drop, hy)
+            } else {
+                (hy, hy - drop)
+            };
+            let pts = [
+                Vector::new(-hx, -hy),
+                Vector::new(hx, -hy),
+                Vector::new(hx, right),
+                Vector::new(-hx, left),
+            ];
+            SharedShape::convex_hull(&pts).unwrap_or_else(|| SharedShape::cuboid(hx, hy))
         }
     }
 
@@ -166,6 +187,14 @@ impl Surface {
             ..self.clone()
         }
     }
+}
+
+/// Собранная форма прямоугольника или склона и размер, при котором она собрана
+/// ([`Surface::of_collider_in`]).
+#[derive(Clone, Debug)]
+pub struct ShapeMemo {
+    key: ([u32; 2], u64),
+    shape: SharedShape,
 }
 
 /// Во что упёрся прямоугольник.
@@ -286,6 +315,19 @@ impl Space {
 
     pub fn get(&self, id: u64) -> Option<&Surface> {
         self.surfaces.iter().find(|s| s.id == id)
+    }
+
+    /// Пустой мир с прежним запасом памяти: для мира, который собирается заново
+    /// каждый шаг.
+    pub fn clear(&mut self) {
+        self.surfaces.clear();
+    }
+
+    /// Стать стоящей копией `from` ([`Space::still`]), не заводя новой памяти.
+    pub fn set_still(&mut self, from: &Space) {
+        self.surfaces.clear();
+        self.surfaces
+            .extend(from.surfaces.iter().map(Surface::still));
     }
 
     /// Тот же мир, где ничего не движется.

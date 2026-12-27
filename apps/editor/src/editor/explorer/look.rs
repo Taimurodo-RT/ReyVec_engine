@@ -73,7 +73,7 @@ pub(super) fn want(path: &Path, kind: &str) -> Want {
     match ext.as_str() {
         "png" | "jpg" | "jpeg" | "bmp" | "tga" | "gif" | "webp" => Want::Picture,
         "svg" => Want::Svg,
-        "wav" | "ogg" | "mp3" | "flac" => Want::Sound,
+        "wav" | "ogg" | "mp3" | "flac" | "rsound" => Want::Sound,
         "ttf" | "otf" => Want::Font,
         "luau" | "lua" | "ron" | "rscene" | "rlevel" | "rspace" | "rshape" | "rpart" | "ranim"
         | "rtable" | "rvars" | "rchar" | "rdlg" | "rquest" | "rplace" | "rlang" | "rui"

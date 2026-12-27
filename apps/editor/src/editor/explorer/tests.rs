@@ -1597,3 +1597,75 @@ fn recipe_knobs_write_the_file_when_released() {
     assert!(f.params.is_empty());
     assert_eq!(f.seed, 2, "число случайности осталось");
 }
+
+/// Зф.4: у выбранного звука по рецепту справа ручки слоёв. «+ Слой» дописывает слой в
+/// файл, «Убрать» убирает, комментарий в начале файла остаётся.
+#[test]
+fn sound_knobs_add_and_remove_layers() {
+    use reyvec_app::for_editor::sound_recipe::Recipe;
+    let sound = "// Дзынь для проверки.\n(format: \"reyvec-sound\", version: 1, layers: [(wave: Sine, pitch: 660.0)])\n";
+    let t = project(&[("assets/sounds/дзынь.rsound", sound)]);
+    let ctx = ctx();
+    ctx.enable_accesskit();
+    let mut ex = Explorer::new(Some(&t.0));
+    let mut time = 0.0;
+    let file = t.0.join("assets/sounds/дзынь.rsound");
+    let read = || Recipe::parse(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    ex.go(t.0.join("assets/sounds"));
+    for _ in 0..3 {
+        frame(&ctx, &mut ex, &mut time, vec![]);
+    }
+    ex.selected = vec![file.clone()];
+    let mut labels = Vec::new();
+    for _ in 0..3 {
+        labels = frame_labels(&ctx, &mut ex, &mut time, vec![]);
+    }
+    let find = |labels: &[(String, Rect)], name: &str| {
+        labels
+            .iter()
+            .find(|(l, _)| l == name)
+            .unwrap_or_else(|| panic!("нет «{name}»: {labels:?}"))
+            .1
+    };
+    assert!(labels.iter().any(|(l, _)| l == "Послушать"), "{labels:?}");
+    assert!(
+        !labels.iter().any(|(l, _)| l == "Убрать"),
+        "один слой не убрать"
+    );
+    let click = |ctx: &egui::Context, ex: &mut Explorer, time: &mut f64, at: Pos2| {
+        frame(ctx, ex, time, vec![egui::Event::PointerMoved(at)]);
+        for pressed in [true, false] {
+            frame(
+                ctx,
+                ex,
+                time,
+                vec![egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                }],
+            );
+        }
+    };
+    click(&ctx, &mut ex, &mut time, find(&labels, "+ Слой").center());
+    assert_eq!(read().layers.len(), 2);
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.starts_with("// Дзынь для проверки.\n"), "{text}");
+    assert!(ex.sound_draft.is_none());
+    let labels = frame_labels(&ctx, &mut ex, &mut time, vec![]);
+    let remove = labels
+        .iter()
+        .filter(|(l, _)| l == "Убрать")
+        .map(|(_, r)| *r)
+        .next()
+        .unwrap_or_else(|| panic!("нет «Убрать»: {labels:?}"));
+    click(&ctx, &mut ex, &mut time, remove.center());
+    let r = read();
+    assert_eq!(r.layers.len(), 1);
+    // Убран первый слой: остался новый, ровный тон 440 Гц.
+    assert_eq!(
+        r.layers[0].pitch,
+        reyvec_app::for_editor::sound_recipe::Sweep::Fixed(440.0)
+    );
+}

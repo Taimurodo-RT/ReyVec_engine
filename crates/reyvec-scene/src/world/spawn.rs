@@ -694,6 +694,12 @@ impl Spawner<'_> {
                 },
                 Dynamic,
             ));
+            // Акустика зоны (Зф.2): файл уже проверен при чтении (`SceneFile::check`).
+            if let Some(a) = z.acoustics.as_ref().and_then(|a| a.resolve().ok()) {
+                self.world
+                    .entity_mut(me)
+                    .insert(super::listen::ZoneSound(a));
+            }
         }
         if let Some(p) = &n.player {
             let layer = self.layer_of(reyvec_game::layer::HERO);

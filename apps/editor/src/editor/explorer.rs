@@ -49,6 +49,7 @@ mod recipe;
 mod reel;
 mod settings;
 mod shelf;
+mod sound_recipe;
 #[cfg(test)]
 mod tests;
 mod tree;
@@ -277,6 +278,8 @@ pub(crate) struct Explorer {
     /// Ручки рецепта, которые сейчас тянут ползунком (Фб.1б): файл пишется, когда
     /// ползунок отпустили.
     recipe_draft: Option<(PathBuf, reyvec_sdf::recipe::RecipeFile)>,
+    /// Ручки звука по рецепту (Зф.4), которые сейчас тянут: так же черновик до отпускания.
+    sound_draft: Option<(PathBuf, reyvec_app::for_editor::sound_recipe::Recipe)>,
 }
 
 impl Explorer {
@@ -329,6 +332,7 @@ impl Explorer {
             band: None,
             note: None,
             recipe_draft: None,
+            sound_draft: None,
             scroll_to: false,
             pending_drop: None,
             in_bin: false,

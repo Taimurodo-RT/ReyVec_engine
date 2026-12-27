@@ -10,3 +10,7 @@
 - Lucide, https://lucide.dev, © Lucide Icons and Contributors — ISC, часть значков из Feather — MIT (icons/lucide/LICENSE)
 - Phosphor 2.1.1, https://phosphoricons.com, © Phosphor Icons — MIT (icons/phosphor/LICENSE)
 - Игровые значки game-icons.net — CC BY 3.0, авторы ниже (icons/game-icons/LICENSE.txt)
+
+Модели примеров (scenes/3d/models, подробности — scenes/3d/models/README.md)
+- KayKit Character Pack: Adventurers 1.0 и Skeletons 1.0, KayKit Dungeon Remastered 1.0, Kay Lousberg, https://kaylousberg.com — CC0 1.0
+- Fox, Khronos glTF Sample Assets: модель PixelMannen — CC0; скелет и анимации tomkranis — CC BY 4.0; перевод в glTF AsoboStudio и scurest — CC BY 4.0

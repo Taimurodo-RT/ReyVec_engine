@@ -82,6 +82,10 @@ pub(crate) enum PanelAction {
     ObjectBoxes(bool),
     /// Кусочки моделей из файлов (Кл.1).
     ModelClusters(bool),
+    /// Отсев кусочков моделей, закрытых другими (Кл.2).
+    ModelOcclusion(bool),
+    /// Растяжение уменьшенной «3D» через FSR 1.
+    SpaceFsr1(bool),
     /// Отражения у блестящих материалов (Л1).
     Reflections(bool),
     /// Размытые отражения шероховатых материалов (Л2).
@@ -250,6 +254,10 @@ pub(crate) struct PanelInfo<'a> {
     pub object_boxes: bool,
     /// Кусочки моделей из файлов (Кл.1).
     pub model_clusters: bool,
+    /// Отсев кусочков моделей, закрытых другими (Кл.2).
+    pub model_occlusion: bool,
+    /// Растяжение уменьшенной «3D» через FSR 1.
+    pub space_fsr1: bool,
     /// Отражения у блестящих материалов (Л1).
     pub reflections: bool,
     /// Размытые отражения шероховатых материалов (Л2).
@@ -1079,6 +1087,8 @@ mod tests {
                     triangles: 104_000,
                     checked: 2_400,
                     total: 3_100,
+                    hidden: 1_100,
+                    occlusion: true,
                 }),
                 rays: Some(
                     [reyvec_gpu::RayCounts {
@@ -1126,6 +1136,8 @@ mod tests {
             brick_lists: false,
             object_boxes: true,
             model_clusters: true,
+            model_occlusion: true,
+            space_fsr1: false,
             reflections: true,
             glossy: true,
             path_ref: false,

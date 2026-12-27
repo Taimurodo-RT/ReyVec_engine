@@ -44,7 +44,7 @@ pub fn plan(model: &Path, aspect: f32) -> Result<ModelViews, String> {
     let mut bounds = built
         .bounds_box()
         .ok_or("у модели нет границ (бесконечная форма): снять нельзя")?;
-    if let Shape3::Use { model, params } = &shape
+    if let Shape3::Use { model, params, .. } = &shape
         && let Some(extras) = resolver.extras(model, params)
     {
         for m in &extras.meshes {
@@ -105,6 +105,7 @@ fn locate(model: &Path) -> Result<(PathBuf, String, Shape3), String> {
             let shape = Shape3::Use {
                 model: name.clone(),
                 params: Default::default(),
+                state: String::new(),
             };
             Ok((space_dir, name, shape))
         }

@@ -1,4 +1,5 @@
-//! Звуки из файлов (Зв.1): WAV (`hound`) и OGG Vorbis (`vorbis_rs`).
+//! Звуки из файлов (Зв.1): WAV (`hound`) и OGG Vorbis (`vorbis_rs`); звуки по рецепту
+//! `.rsound` (Зф.3) собираются `fundsp` ([`crate::recipe`]).
 //!
 //! Файл читается целиком, сводится в один канал и пересчитывается под частоту звуковой
 //! карты — смеситель играет его так же, как звуки синтеза. Чтение идёт в своём потоке
@@ -10,7 +11,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 /// Расширения файлов, которые игра умеет играть.
-pub const EXTENSIONS: &[&str] = &["wav", "ogg"];
+pub const EXTENSIONS: &[&str] = &["wav", "ogg", crate::recipe::EXTENSION];
 
 /// Самый длинный звук, который читается целиком, секунды. Длиннее — музыка: ей нужно
 /// чтение по частям (Зв.3), а целиком она заняла бы сотни мегабайт.
@@ -39,6 +40,13 @@ pub fn load(path: &Path, rate: u32) -> Result<Arc<[f32]>, String> {
         .unwrap_or_default()
         .to_ascii_lowercase();
     let pcm = match ext.as_str() {
+        crate::recipe::EXTENSION => {
+            let text = std::fs::read_to_string(path).map_err(|e| bad(path, &e))?;
+            let recipe = crate::recipe::Recipe::parse(&text)
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            // Рецепт собирается сразу под частоту звуковой карты.
+            return Ok(recipe.render(rate).into());
+        }
         "wav" => wav(path)?,
         "ogg" => ogg(path)?,
         _ => {

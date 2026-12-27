@@ -379,7 +379,7 @@ pub(super) fn collect(
         sounds: sounds.list.clone(),
         images: images.0.clone(),
         music: music.0.clone(),
-        acoustics: acoustics.now(),
+        acoustics: acoustics.here,
         travel: travel.0.clone(),
         menu: menu.0,
     };

@@ -128,7 +128,12 @@ fn bench_3d(path: &Path, seconds: u32) {
 fn main() {
     let only = std::env::args().nth(1);
     let want = |s: &str| only.as_deref().is_none_or(|o| s.contains(o));
-    for name in ["physics-stress.rscene", "physics-polygon.rscene"] {
+    for name in [
+        "physics-stress.rscene",
+        "physics-polygon.rscene",
+        "scripts-stress.rscene",
+        "first-room.rscene",
+    ] {
         if want(name) {
             bench_2d(name, 10);
         }

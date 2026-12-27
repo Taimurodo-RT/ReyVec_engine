@@ -60,7 +60,7 @@ glam = "0.30"
 # тел: уже в дереве у зависимостей, обход одинаков в каждом запуске.
 rustc-hash = "2"
 # Модели из файлов glTF (8.14): только разбор файла, без картинок и встроенных data:-данных.
-gltf = { version = "1.4", default-features = false, features = ["utils", "names"] }
+gltf = { version = "1.4", default-features = false, features = ["utils", "names", "KHR_materials_emissive_strength"] }
 # Чужие форматы моделей (С.9в): FBX и OBJ читает ufbx (код на C внутри, MIT OR Unlicense),
 # пак Unity — архив tar.gz.
 ufbx = "0.11.8"
@@ -69,6 +69,8 @@ meshopt = "0.7"
 # Правка формы треугольных моделей (С.9л–н): ремеш, булевы операции, оболочка. MIT.
 baby_shark = { version = "0.3.13", default-features = false }
 # Точные вырезы и сложения по треугольникам; без видеокарты (wgpu не тянем).
+# Развёртка картинки (С.9р): куски по рёбрам, LSCM + ARAP, упаковка; чистый Rust.
+uvunwrap = "0.3"
 crater = { package = "crater-mesh", version = "1.0", default-features = false }
 # Выпуклые оболочки и V-HACD для форм столкновений (С.9п): та же Parry, что у физики (Apache-2.0).
 parry3d = "0.31"

@@ -842,10 +842,12 @@ mod tests {
             rough: 0.0,
             bulb: false,
             solid: None,
+            maps: Default::default(),
         };
         let solid = entry("brick").resolve().unwrap();
         let board = Material3 {
             solid: Some(solid),
+            maps: Default::default(),
             ..plain
         };
         let w = pack_scene(&[], &[plain, board], &[]);

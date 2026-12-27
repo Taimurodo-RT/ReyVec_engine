@@ -257,6 +257,7 @@ impl Base {
         let k = stand.determinant().abs().cbrt().max(1e-12);
         for m in edits.materials.values_mut() {
             m.cube = m.cube.map(|tile| tile / k);
+            m.unwrap = m.unwrap.map(|tile| tile / k);
         }
         let deformed = (e.twist, e.bend, e.taper) != (0.0, 0.0, 1.0) || !e.pulls.is_empty();
         if e.reshaped() || deformed {
@@ -767,6 +768,31 @@ mod tests {
             points(&m).iter().any(|p| p.distance(moved) < 1e-3),
             "{moved}"
         );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// «Развернуть» тоже меряет картинку в метрах подставки: у ящика грани плоские,
+    /// куски ложатся без растяжек, длины на картинке — длины на модели.
+    #[test]
+    fn unwrap_tile_is_in_stand_metres() {
+        let dir = dir("unwrap");
+        let file = dir.join("a.glb");
+        std::fs::copy(repo("scenes/3d/models/crate.glb"), &file).unwrap();
+        let mut m = MeshView::open(&file).unwrap();
+        let t = tools(&mut m);
+        t.edit.scale = 2.0;
+        let key = t.base.materials[0].index;
+        t.edit.material(key, |e| e.unwrap = Some(0.25));
+        m.finish().unwrap();
+        let bytes = std::fs::read(&m.path).unwrap();
+        let model = from_bytes_turned(&bytes, None, 1.0, true).unwrap();
+        let part = model.parts.iter().find(|p| !p.uvs.is_empty()).unwrap();
+        for (t, uv) in part.triangles.iter().zip(&part.uvs) {
+            for (a, b) in [(0, 1), (1, 2), (2, 0)] {
+                let (dp, du) = ((t[b] - t[a]).length(), (uv[b] - uv[a]).length());
+                assert!((du * 0.25 - dp).abs() < 1e-2 * dp.max(0.01), "{dp} {du}");
+            }
+        }
         std::fs::remove_dir_all(&dir).ok();
     }
 

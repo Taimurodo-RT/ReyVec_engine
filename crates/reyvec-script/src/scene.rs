@@ -77,6 +77,9 @@ pub enum SceneCommand {
         at: [f64; 3],
         vel: [f64; 3],
     },
+    /// Клетка сетки блоков в объёме (Кб.8, `scene.place` / `scene.remove`): точка мира и
+    /// метка (имя или буква; `None` — убрать). Соседние детали перестраиваются сами.
+    Block { at: [f64; 3], label: Option<String> },
     /// Звук и (или) частицы готового отклика `cue`.
     Cue {
         cue: String,
@@ -475,6 +478,50 @@ pub(crate) fn install(lua: &Lua, view: &SharedView) -> mlua::Result<()> {
             let id = target(lua, &view, "signal", &it)?;
             let from = view.current.clone();
             view.commands.push(SceneCommand::Signal { id, name, from });
+            Ok(())
+        })?,
+    )?;
+    // Блоки (Кб.8): метка в клетку сетки блоков под точкой мира — детали (стыки,
+    // перила, бордюр) сетка разложит заново.
+    let v = Arc::clone(view);
+    scene.set(
+        "place",
+        lua.create_function(move |lua, (label, x, y, z): (String, f64, f64, f64)| {
+            let mut view = lock(&v);
+            if !view.volume {
+                return Err(err(
+                    lua,
+                    "scene.place — только в уровне 3D с блоками".into(),
+                ));
+            }
+            if ![x, y, z].iter().all(|n| n.is_finite()) {
+                return Err(err(lua, "scene.place: место — числа".into()));
+            }
+            view.commands.push(SceneCommand::Block {
+                at: [x, y, z],
+                label: Some(label),
+            });
+            Ok(())
+        })?,
+    )?;
+    let v = Arc::clone(view);
+    scene.set(
+        "remove",
+        lua.create_function(move |lua, (x, y, z): (f64, f64, f64)| {
+            let mut view = lock(&v);
+            if !view.volume {
+                return Err(err(
+                    lua,
+                    "scene.remove — только в уровне 3D с блоками".into(),
+                ));
+            }
+            if ![x, y, z].iter().all(|n| n.is_finite()) {
+                return Err(err(lua, "scene.remove: место — числа".into()));
+            }
+            view.commands.push(SceneCommand::Block {
+                at: [x, y, z],
+                label: None,
+            });
             Ok(())
         })?,
     )?;

@@ -266,6 +266,7 @@ mod tests {
             rough: 0.0,
             bulb: false,
             solid: Some(e.resolve().unwrap()),
+            maps: Default::default(),
         }
     }
 

@@ -1227,10 +1227,12 @@ pub(crate) enum NewKind {
     Theme,
     /// Файл стилей экранов `.ruis`.
     Styles,
+    /// Звук по рецепту `.rsound` (Зф.4).
+    Sound,
 }
 
 impl NewKind {
-    pub(crate) const ALL: [NewKind; 7] = [
+    pub(crate) const ALL: [NewKind; 8] = [
         NewKind::Folder,
         NewKind::Scene2D,
         NewKind::Scene3D,
@@ -1238,6 +1240,7 @@ impl NewKind {
         NewKind::Script,
         NewKind::Theme,
         NewKind::Styles,
+        NewKind::Sound,
     ];
 
     pub(crate) fn label(self) -> &'static str {
@@ -1249,6 +1252,7 @@ impl NewKind {
             NewKind::Script => "Скрипт",
             NewKind::Theme => "Тема",
             NewKind::Styles => "Стили",
+            NewKind::Sound => "Звук",
         }
     }
 
@@ -1261,6 +1265,7 @@ impl NewKind {
             NewKind::Script => "новый скрипт.luau",
             NewKind::Theme => "новая тема.ruit",
             NewKind::Styles => "новые стили.ruis",
+            NewKind::Sound => "новый звук.rsound",
         }
     }
 
@@ -1283,12 +1288,26 @@ impl NewKind {
             NewKind::Script => Some(NEW_SCRIPT),
             NewKind::Theme => Some(NEW_THEME),
             NewKind::Styles => Some(NEW_STYLES),
+            NewKind::Sound => Some(NEW_SOUND),
         }
     }
 }
 
 /// Новая тема экранов: два цвета, которые читают как `var(accent)`, `var(text)`.
 pub(crate) const NEW_THEME: &str = "// Тема: переменные, которые стили и экраны читают как var(имя).\n\ntheme Main {\n    accent = #F5A54A\n    text   = #E8ECF2\n}\n";
+
+/// Новый звук по рецепту: короткий «дзынь» — тон, скользящий вверх, и щелчок.
+pub(crate) const NEW_SOUND: &str = r#"// Звук по рецепту: движок собирает его сам из волн. Ручки — справа в «Ассетах»,
+// там же «Послушать». Слои звучат вместе.
+(
+    format: "reyvec-sound",
+    version: 1,
+    layers: [
+        (wave: Sine, pitch: (660.0, 990.0), envelope: (attack: 0.003, hold: 0.0, release: 0.35), volume: 0.6),
+        (wave: Noise, envelope: (attack: 0.0, hold: 0.0, release: 0.03), volume: 0.3, filter: (kind: High, hz: 3000.0, q: 0.7)),
+    ],
+)
+"#;
 
 /// Новый файл стилей экранов: только подсказка.
 pub(crate) const NEW_STYLES: &str =
@@ -1611,6 +1630,8 @@ mod tests {
     #[test]
     fn new_asset_texts_parse() {
         reyvec_scene::SceneFile::parse(NewKind::Scene2D.text().unwrap()).unwrap();
+        reyvec_app::for_editor::sound_recipe::Recipe::parse(NewKind::Sound.text().unwrap())
+            .unwrap();
         reyvec_space::space_file::SpaceScene::parse(NEW_SPACE).unwrap();
         reyvec_sdf::shape_model::ModelFile::parse(NEW_SHAPE).unwrap();
     }

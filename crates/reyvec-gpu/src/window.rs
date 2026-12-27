@@ -942,6 +942,16 @@ impl WindowRenderer {
         self.demo.as_ref().is_none_or(|d| d.glossy())
     }
 
+    /// Растяжение уменьшенной «3D» через FSR 1: включено ли.
+    pub fn space_fsr1(&self) -> bool {
+        self.demo.as_ref().is_some_and(|d| d.space_fsr1())
+    }
+
+    /// Отсев кусочков моделей, закрытых другими (Кл.2): включён ли.
+    pub fn model_occlusion(&self) -> bool {
+        self.demo.as_ref().is_none_or(|d| d.model_occlusion())
+    }
+
     /// Кусочки моделей из файлов (Кл.1): включены ли.
     pub fn model_clusters(&self) -> bool {
         self.demo.as_ref().is_none_or(|d| d.model_clusters())

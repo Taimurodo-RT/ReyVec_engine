@@ -64,6 +64,10 @@ pub struct RenderSettings {
     pub space_object_boxes: bool,
     /// Кусочки моделей из файлов: видеокарта рисует только видимые куски (Кл.1).
     pub model_clusters: bool,
+    /// Отсев кусочков моделей, закрытых другими, по пирамиде глубины (Кл.2).
+    pub model_occlusion: bool,
+    /// Растяжение уменьшенной «3D» через FSR 1 (EASU) вместо кривой Катмулла — Рома.
+    pub space_fsr1: bool,
     /// Тени моделей от плоскостей граней, а не от кирпичей поля.
     pub plane_shadows: bool,
     /// Лучевые ядра видеокарты для теней (опыт; где их нет — выключено).
@@ -150,6 +154,8 @@ impl RenderSettings {
             space_boxes: true,
             space_object_boxes: true,
             model_clusters: true,
+            model_occlusion: true,
+            space_fsr1: false,
             plane_shadows: false,
             space_rt: false,
             shadow_reuse: false,
@@ -265,6 +271,12 @@ impl crate::demo::Demo {
         }
         if changed!(model_clusters) {
             self.set_model_clusters(s.model_clusters);
+        }
+        if changed!(space_fsr1) {
+            self.set_space_fsr1(s.space_fsr1);
+        }
+        if changed!(model_occlusion) {
+            self.set_model_occlusion(s.model_occlusion);
         }
         if changed!(plane_shadows) {
             self.set_plane_shadows(s.plane_shadows);

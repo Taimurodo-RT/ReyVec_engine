@@ -234,6 +234,18 @@ pub(crate) fn read_sound(path: &Path) -> Result<Pcm, String> {
         .unwrap_or_default();
     let bad = |e: &dyn std::fmt::Display| err("Не прочитать", path, e);
     let pcm = match ext.as_str() {
+        // Звук по рецепту (Зф.4): собирается так же, как в игре.
+        "rsound" => {
+            use reyvec_app::for_editor::sound_recipe::Recipe;
+            const RATE: u32 = 48_000;
+            let text = std::fs::read_to_string(path).map_err(|e| bad(&e))?;
+            let r = Recipe::parse(&text).map_err(|e| bad(&e))?;
+            Pcm {
+                rate: RATE,
+                channels: 1,
+                data: r.render(RATE),
+            }
+        }
         "wav" => {
             let r = hound::WavReader::open(path).map_err(|e| bad(&e))?;
             let spec = r.spec();

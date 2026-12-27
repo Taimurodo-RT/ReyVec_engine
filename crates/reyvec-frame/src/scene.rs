@@ -338,7 +338,7 @@ pub struct Travel {
 }
 
 /// Расширения файлов звука, которые играет игра (Зв.1).
-pub const SOUND_EXTENSIONS: &[&str] = &["wav", "ogg"];
+pub const SOUND_EXTENSIONS: &[&str] = &["wav", "ogg", "rsound"];
 
 /// Имя — файл звука (`sounds/clack.wav`), а не готовый отклик (`metal`): по расширению.
 pub fn is_sound_file(name: &str) -> bool {

@@ -492,6 +492,7 @@ pub(super) fn play(
         .filter_map(|b| phys.bodies.iter().position(|&x| x == b))
         .map(|i| PLATFORM_IDS + i as u64)
         .collect();
+    let (mut mine, mut mine_still) = (Space::new(), Space::new());
     for (e, mut t) in &mut targets {
         let layer = t.layer;
         let d = &mut t.dummy;
@@ -502,19 +503,23 @@ pub(super) fn play(
         // Манекены не проходят друг сквозь друга: отброшенный упирается в соседа. Герой
         // для них тоже твёрдый (6.9): враг со скриптом упирается в героя, а не входит в
         // него.
+        // Мир манекена собирается в одни и те же два списка (без новой памяти на
+        // каждого): сразу только то, с чем встречается его слой (9.6а).
         let me = e.to_bits();
-        let mut mine = solid_space(&solids);
-        mine.extend(bodies.iter().filter(|s| s.id != me).cloned());
-        mine.extend(heroes_now.iter().cloned());
+        let meets = |s: &&Surface| reyvec_game::layer::meet((s.layer, s.mask), layer);
         let area = near(d.bounds(), d.body.vel, dt);
+        mine.clear();
+        mine.extend(solids.2.iter().filter(meets).cloned());
+        mine.extend(bodies.iter().filter(|s| s.id != me).filter(meets).cloned());
+        mine.extend(heroes_now.iter().filter(meets).cloned());
         mine.extend(
             phys.surfaces
                 .iter()
                 .filter(|s| area.overlaps(&s.aabb) && !flying.contains(&s.id))
+                .filter(meets)
                 .cloned(),
         );
-        let mine = mine.meeting(layer.0, layer.1);
-        let mine_still = mine.still();
+        mine_still.set_still(&mine);
         let field = field_at(zones.iter(), d.body.pos);
         let saved = d.tuning;
         d.tuning = saved.in_gravity(field.gravity);
