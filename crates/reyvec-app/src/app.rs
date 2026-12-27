@@ -2958,7 +2958,7 @@ fn unlocked_path(game: Option<&str>) -> std::path::PathBuf {
     game_save_path(game).with_file_name(reyvec_story::extras::Unlocked::FILE)
 }
 
-fn game_save_path(game: Option<&str>) -> std::path::PathBuf {
+pub fn game_save_path(game: Option<&str>) -> std::path::PathBuf {
     let saves = crate::controls::controls_path().with_file_name("saves");
     match game.map(save_folder) {
         Some(folder) => saves.join(folder).join("game.ron"),

@@ -93,6 +93,10 @@ const HELP: &str = "\
   --levels <проект> [опыт]  без окна: кривая уровней героя (таблица «Уровни героя»):
                          опыт, шаг, награды и сколько врагов разбить, если за врага
                          столько опыта (по умолчанию 5); пример: --levels games\\demo
+  --save <проект|файл> [запись=значение …]  без окна: сохранение игры таблицей — уровень,
+                         монеты, герой, память игры с названиями предметов; правки
+                         hp=5, coins=40, item.mech=1, item.mech= (убрать) пишут файл
+                         (старый остаётся рядом .bak); пример: --save games\\demo
   --craft <проект>       без окна: цепочки крафта — дерево рецептов до сырья, сколько
                          сырья на штуку, круги и где цепочка рвётся (пример: --craft games\\demo)
   --balance <сцена> [N]  без окна: лаборатория баланса — бот проходит уровень с каждым
@@ -194,6 +198,8 @@ struct Args {
     craft: Option<String>,
     /// `--levels <проект> [опыт]`: кривая уровней героя без окна (Иг.6).
     levels: Option<(String, f64)>,
+    /// `--save <проект|файл> [правки]`: редактор сохранений без окна (Пв.4).
+    save: Option<(String, Vec<String>)>,
     video: Option<String>,
     gpu: Option<String>,
     no_vsync: bool,
@@ -270,6 +276,16 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                     .filter(|x| x.is_finite() && *x > 0.0)
                     .unwrap_or(5.0);
                 out.levels = Some((dir, xp));
+            }
+            "--save" => {
+                let target = it
+                    .next()
+                    .ok_or("после --save нужна папка проекта или файл")?;
+                let mut edits = Vec::new();
+                while let Some(e) = it.next_if(|a| !a.starts_with("--")) {
+                    edits.push(e);
+                }
+                out.save = Some((target, edits));
             }
             "--craft" => {
                 out.craft = Some(it.next().ok_or("после --craft нужна папка проекта")?);
@@ -543,6 +559,67 @@ fn craft(dir: &str) -> ExitCode {
     if calm {
         println!("Цепочки целы: всё сырьё лежит на уровнях.");
     }
+    ExitCode::SUCCESS
+}
+
+/// Редактор сохранений (Пв.4): сохранение игры таблицей и правки «запись=значение».
+fn save_tool(target: &str, edits: &[String]) -> ExitCode {
+    let given = std::path::Path::new(target);
+    let (path, data) = if given.is_dir() {
+        let project = match reyvec_app::Project::open(given) {
+            Ok(p) => p,
+            Err(e) => {
+                println!("Папка {target}: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
+        let data = data_root(target).map(|r| reyvec_app::crafting::load(&r.join("data")));
+        (reyvec_app::game_save_file(Some(&project.name)), data)
+    } else {
+        (given.to_path_buf(), None)
+    };
+    let text = match std::fs::read_to_string(&path) {
+        Ok(t) => t,
+        Err(e) => {
+            println!(
+                "Сохранения {} нет ({e}): сначала сохранись в игре (F5 или меню паузы).",
+                path.display()
+            );
+            return ExitCode::FAILURE;
+        }
+    };
+    let mut save = match reyvec_app::GameSave::parse(&text) {
+        Ok(s) => s,
+        Err(e) => {
+            println!("Сохранение {} не читается: {e}", path.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    println!("Сохранение: {}", path.display());
+    if !edits.is_empty() {
+        match reyvec_app::save_edit::apply(&mut save, edits) {
+            Ok(said) => {
+                let backup = path.with_extension("ron.bak");
+                if let Err(e) = std::fs::copy(&path, &backup)
+                    .and_then(|_| std::fs::write(&path, save.to_text()))
+                {
+                    println!("Не записалось: {e}");
+                    return ExitCode::FAILURE;
+                }
+                println!(
+                    "Поменял: {}. Старое — в {}.",
+                    said.join(", "),
+                    backup.display()
+                );
+                println!("В игре «Продолжить» начнёт с исправленного места.");
+            }
+            Err(e) => {
+                println!("Правка не подошла, файл не тронут: {e}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    print!("{}", reyvec_app::save_edit::describe(&save, data.as_ref()));
     ExitCode::SUCCESS
 }
 
@@ -969,6 +1046,9 @@ pub(crate) fn run(player: bool) -> ExitCode {
     }
     if let Some((dir, xp)) = &args.levels {
         return hero_levels(dir, *xp);
+    }
+    if let Some((target, edits)) = &args.save {
+        return save_tool(target, edits);
     }
     if let Some(dir) = &args.craft {
         return craft(dir);
@@ -1433,6 +1513,21 @@ mod tests {
         let a = parse("--levels games/demo").unwrap();
         assert_eq!(a.levels, Some(("games/demo".into(), 5.0)));
         assert!(parse("--levels").is_err());
+    }
+
+    #[test]
+    fn save_flag() {
+        let a = parse("--save games/demo hp=5 item.mech=1").unwrap();
+        assert_eq!(
+            a.save,
+            Some((
+                "games/demo".into(),
+                vec!["hp=5".to_string(), "item.mech=1".to_string()]
+            ))
+        );
+        let a = parse("--save games/demo --no-menu").unwrap();
+        assert_eq!(a.save, Some(("games/demo".into(), Vec::new())));
+        assert!(parse("--save").is_err());
     }
 
     #[test]

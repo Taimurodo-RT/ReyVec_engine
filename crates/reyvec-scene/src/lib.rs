@@ -4088,6 +4088,8 @@ mod loader;
 mod logic;
 mod physics_desc;
 mod prefab;
+/// Редактор сохранений (Пв.4).
+pub mod save_edit;
 pub use assets::{MorphDesc, MorphTrack, PictureDesc};
 pub use physics_desc::{
     JointKindDesc, JointOn, JointSpec, JointTo, LineDesc, MotorDesc, PinDesc, RepeatDesc,
