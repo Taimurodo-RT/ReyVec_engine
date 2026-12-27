@@ -1587,6 +1587,9 @@ struct SceneMesh {
     top: Vec3,
     /// Скелет и анимация (Жн.25).
     pose: Option<MeshPose>,
+    /// Купы листвы (Фб.2в): сетки подробностью 1, 2, 3 и середина куп в координатах
+    /// модели — по ней кадр выбирает подробность от расстояния до глаза.
+    lod: Option<(Vec<MeshFrame>, Vec3)>,
 }
 
 /// Экран интерфейса в мире (И.7): какой экран `ui/<ui>.rui`, в картинку какого размера и
@@ -1691,6 +1694,11 @@ pub struct SpaceScene {
     pub title: Option<String>,
     /// Модели, которые ведёт мир игры (Жн.25), до следующего кадра.
     mesh_places: Vec<MeshPlace>,
+    /// Невидимые формы только для тени (Фб.2в: тень кроны дерева из рецепта): номер
+    /// предмета, за которым они ездят, и форма в его координатах.
+    shadow_shapes: Vec<(usize, Shape3)>,
+    /// Где глаз для подробности куп листвы (Фб.2в); `None` — подробность из файла.
+    view: Option<Vec3>,
 }
 
 /// Камера и руки для моделей «в руке» (И.7г, [`MeshEntry::held`]).
@@ -1904,6 +1912,16 @@ impl SpaceScene {
         let streams = std::mem::take(&mut file.streams);
         // Модели (М.0): ссылки Use раскрываются в деревья, их материалы ложатся в конец
         // списка материалов сцены.
+        // Рецепт, который и есть вся форма предмета, может построить ещё сетки и формы для
+        // тени (Фб.2в: листва деревьев): они встают рядом с предметом.
+        let uses: Vec<Option<(String, std::collections::BTreeMap<String, f32>)>> = file
+            .objects
+            .iter()
+            .map(|o| match &o.shape {
+                Shape3::Use { model, params } => Some((model.clone(), params.clone())),
+                _ => None,
+            })
+            .collect();
         let mut resolver = reyvec_sdf::shape_model::Resolver::new(dir, &mut file.materials);
         for (i, o) in file.objects.iter_mut().enumerate() {
             let label = object_label(o, i);
@@ -1911,7 +1929,48 @@ impl SpaceScene {
                 .resolve(&mut o.shape)
                 .map_err(|e| format!("{label}: {e}"))?;
         }
+        let extras: Vec<(usize, reyvec_sdf::shape_model::RecipeExtras)> = uses
+            .iter()
+            .enumerate()
+            .filter_map(|(i, u)| {
+                let (model, params) = u.as_ref()?;
+                Some((i, resolver.extras(model, params)?.clone()))
+            })
+            .collect();
         let model_files = resolver.files;
+        let mut shadow_shapes: Vec<(usize, Shape3)> = Vec::new();
+        for (i, e) in extras {
+            let o = &file.objects[i];
+            for (k, m) in e.meshes.into_iter().enumerate() {
+                let material = file
+                    .materials
+                    .get(m.material as usize)
+                    .map(|e| e.name.clone())
+                    .unwrap_or_default();
+                file.meshes.push(MeshEntry {
+                    name: format!("{} · сетка {}", object_label(o, i), k + 1),
+                    material,
+                    at: o.at,
+                    turn: o.turn,
+                    mesh: m.mesh,
+                    bob: o.bob,
+                    circle: o.circle,
+                    spin: o.spin,
+                    shadow: false,
+                    held: false,
+                    play: String::new(),
+                });
+            }
+            if !e.shadows.is_empty() {
+                shadow_shapes.push((
+                    i,
+                    Shape3::Union {
+                        shapes: e.shadows,
+                        smooth: 0.0,
+                    },
+                ));
+            }
+        }
         // Образцы (С.6г): копии образца встают в конец списка предметов — их видят и
         // физика, и рисование; пока скрипт копию не бросил, она спрятана.
         check_cameras(&file.cameras)?;
@@ -2256,6 +2315,27 @@ impl SpaceScene {
                         Vec::new(),
                     )
                 }
+                Mesh3::Clumps { detail, .. } => {
+                    let Some(index) = material else {
+                        return Err(format!("{label}: нужен материал (material: \"…\")"));
+                    };
+                    // Купы (Фб.2в): гладкие нормали; ближе — подробнее (`frame_with`).
+                    let (triangles, normals) = m.mesh.clumps_at(*detail).unwrap_or_default();
+                    let proxies = if m.shadow {
+                        vec![m.mesh.shadow_proxy()]
+                    } else {
+                        Vec::new()
+                    };
+                    (
+                        vec![MeshFrame {
+                            triangles,
+                            material: index,
+                            normals,
+                            uvs: Vec::new(),
+                        }],
+                        proxies,
+                    )
+                }
                 mesh => {
                     let Some(index) = material else {
                         return Err(format!("{label}: нужен материал (material: \"…\")"));
@@ -2309,6 +2389,24 @@ impl SpaceScene {
                 None
             };
             let top = model_top(&parts);
+            let lod = match (&m.mesh, parts.first()) {
+                (Mesh3::Clumps { spheres, .. }, Some(first)) if !spheres.is_empty() => {
+                    let frames = (1..=3)
+                        .map(|d| {
+                            let (triangles, normals) = m.mesh.clumps_at(d).unwrap_or_default();
+                            MeshFrame {
+                                triangles,
+                                material: first.material,
+                                normals,
+                                uvs: Vec::new(),
+                            }
+                        })
+                        .collect();
+                    let sum: Vec3 = spheres.iter().map(|s| Vec3::new(s[0], s[1], s[2])).sum();
+                    Some((frames, sum / spheres.len() as f32))
+                }
+                _ => None,
+            };
             meshes.push(SceneMesh {
                 entry: m.clone(),
                 parts,
@@ -2316,6 +2414,7 @@ impl SpaceScene {
                 brick,
                 top,
                 pose,
+                lod,
             });
         }
         let mut lamp_colors = Vec::new();
@@ -2379,6 +2478,8 @@ impl SpaceScene {
             dir: dir.map(Path::to_path_buf),
             terrain,
             mesh_places: Vec::new(),
+            shadow_shapes,
+            view: None,
         };
         scene.check_hero_model()?;
         Ok(scene)
@@ -2635,7 +2736,16 @@ impl SpaceScene {
                 Some(l) => Some(p.skeleton.matrices(l.clip, l.time)),
                 None => p.clip.map(|c| p.skeleton.matrices(Some(c), time)),
             });
-            for (k, part) in mesh.parts.iter().enumerate() {
+            // Купы листвы (Фб.2в): подробность по расстоянию от глаза до середины куп.
+            let near = mesh
+                .lod
+                .as_ref()
+                .zip(self.view)
+                .map(|((frames, center), eye)| {
+                    let d = Mesh3::clumps_detail_for(eye.distance(at + r * *center));
+                    std::slice::from_ref(&frames[(d.clamp(1, 3) - 1) as usize])
+                });
+            for (k, part) in near.unwrap_or(&mesh.parts).iter().enumerate() {
                 let posed =
                     mesh.pose.as_ref().zip(bones.as_ref()).and_then(|(p, b)| {
                         Some(reyvec_sdf::model3d::pose_part(p.parts.get(k)?, b))
@@ -2664,6 +2774,22 @@ impl SpaceScene {
                 ),
             }
             still.resize(shapes_count + proxies.len(), mesh_still);
+        }
+        // Тени крон (Фб.2в): невидимые формы едут за своим предметом.
+        for (i, shadow) in &self.shadow_shapes {
+            let Some(o) = self.objects.get(*i) else {
+                continue;
+            };
+            let placed = match place_of[*i] {
+                Some(p) => shadow.clone().placed(p.at, p.turn),
+                None => {
+                    let at = Vec3::from(o.at) + motion_offset(&o.bob, &o.circle, time);
+                    let turn = [0, 1, 2].map(|k| o.turn[k] + o.spin[k] * time);
+                    shadow.clone().placed(at.to_array(), turn)
+                }
+            };
+            proxies.push(placed);
+            still.push(still[*i]);
         }
         SpaceFrame {
             shapes,
@@ -2789,6 +2915,12 @@ impl SpaceScene {
     /// [`Self::frame`] модели «в руке» стоят от неё.
     pub fn set_hand(&mut self, hand: Hand) {
         self.hand = hand;
+    }
+
+    /// Где глаз (Фб.2в): купы листвы ближе к нему строятся подробнее
+    /// ([`Mesh3::clumps_detail_for`]). Без вызова — подробность, записанная в сетке.
+    pub fn set_view(&mut self, eye: Vec3) {
+        self.view = Some(eye);
     }
 
     /// Есть ли в сцене экран «в руке» (И.7г).
@@ -3472,6 +3604,54 @@ mod tests {
             for b in &frame.shapes[i + 1..] {
                 assert_ne!(a, b);
             }
+        }
+    }
+
+    #[test]
+    fn tree_leaves_are_meshes_with_crown_shadows_and_near_detail() {
+        // Фб.2в: листва деревьев (рецепт версии 3) — сетки рядом с деревом; у переднего
+        // ряда тень кроны (невидимые шары), у дуба 2 и осеннего клёна — нет.
+        let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+        let text = include_str!("../../../scenes/3d/trees.rspace");
+        let mut scene = SpaceScene::parse_in(text, Some(dir)).unwrap();
+        let of = |scene: &SpaceScene, tree: &str| -> Vec<usize> {
+            (0..scene.meshes.len())
+                .filter(|&k| {
+                    scene.meshes[k]
+                        .entry
+                        .name
+                        .starts_with(&format!("предмет «{tree}»"))
+                })
+                .collect()
+        };
+        let oak = of(&scene, "дуб");
+        assert!(!oak.is_empty(), "у дуба нет сеток листвы");
+        assert!(oak.iter().all(|&k| !scene.meshes[k].entry.shadow));
+        assert!(of(&scene, "сухое").is_empty(), "у голого дерева листвы нет");
+        let shadowed: Vec<usize> = scene.shadow_shapes.iter().map(|(i, _)| *i).collect();
+        let index = |name: &str| scene.objects.iter().position(|o| o.name == name).unwrap();
+        assert!(shadowed.contains(&index("дуб")));
+        assert!(!shadowed.contains(&index("дуб 2")));
+        assert!(!shadowed.contains(&index("клён осенний")));
+        let far = scene.frame(0.0);
+        assert_eq!(
+            far.proxies.len(),
+            shadowed.len(),
+            "тени крон — среди невидимых форм"
+        );
+        let triangles = |f: &SpaceFrame| f.meshes.iter().map(|m| m.triangles.len()).sum::<usize>();
+        // Глаз у самого дуба: его купы подробнее, чем без глаза (подробность из файла).
+        scene.set_view(Vec3::new(-2.0, 4.0, 5.0));
+        let near = scene.frame(0.0);
+        assert!(triangles(&near) > triangles(&far));
+        scene.set_view(Vec3::new(0.0, 4.0, 200.0));
+        assert!(triangles(&scene.frame(0.0)) < triangles(&far));
+        for m in &near.meshes {
+            assert_eq!(
+                m.normals.len(),
+                m.triangles.len(),
+                "купы с гладкими нормалями"
+            );
         }
     }
 

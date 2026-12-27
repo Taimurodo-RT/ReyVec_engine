@@ -131,11 +131,24 @@ impl Values {
     }
 }
 
-/// Что построил генератор: форма и её материалы (номера в `Paint` — по этому списку).
+/// Что построил генератор: форма и её материалы (номера в `Paint` — по этому списку),
+/// а ещё сетки и формы только для тени (Фб.2в: листва деревьев треугольниками).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Built {
     pub shape: Shape3,
     pub materials: Vec<MaterialEntry>,
+    /// Сетки в координатах рецепта; материал — номер по [`Built::materials`]. Сцена
+    /// ставит их моделями рядом с предметом, если рецепт — вся форма предмета.
+    pub meshes: Vec<RecipeMesh>,
+    /// Невидимые формы, которые дают только тень (координаты рецепта).
+    pub shadows: Vec<Shape3>,
+}
+
+/// Сетка рецепта: материал (номер по [`Built::materials`]) и многогранник.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecipeMesh {
+    pub material: u32,
+    pub mesh: crate::mesh3d::Mesh3,
 }
 
 /// Генератор форм.
