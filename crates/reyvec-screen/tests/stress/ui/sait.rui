@@ -1,0 +1,492 @@
+// Стресс-тест 1: сайт целиком. Придуманный сервис «Горн» — мастерская для маленьких
+// студий игр. Главная страница длинная и листается колесом: меню сверху (не уезжает),
+// большой заголовок, полоса «нам доверяют», возможности сеткой, шаги, цены с
+// переключателем «за год», отзывы, вопросы, раскрывающиеся по щелчку, подписка и
+// подвал. Ещё два экрана: статья блога и вход (окно поверх затемнения).
+// Данные (списки карточек, цены, вопросы) пишет скрипт ui/sait.luau при открытии.
+
+head {
+    theme("system:forge")
+    script("ui/sait.luau")
+}
+
+vars {
+    page_w = 1240
+}
+
+style Text.h1 { .text_size(76) .weight(800) .line_height(1.05) .letter_spacing(-1) }
+style Text.h2 { .text_size(44) .weight(700) }
+style Text.h3 { .text_size(26) .weight(600) }
+style Text.lead { .text_size(24) .color(var(muted)) .line_height(1.45) }
+style Text.small { .text_size(17) .color(var(muted)) }
+style Text.kicker { .text_size(16) .weight(700) .letter_spacing(3) .text_case(upper) .color(var(accent)) }
+style Text.navlink { .text_size(19) .color(var(muted)) .hover { .color(var(text)) } }
+style Column.section { .padding(96, 0) .spacing(40) }
+style Column.card {
+    .padding(28) .spacing(12)
+    .background(var(surface_container))
+    .border(var(line), 1)
+    .radius(var(radius_l))
+    .transition(0.15)
+    .hover { .border(var(accent), 1) .offset(0, -4) .shadow(var(shadow), 24, y: 10) }
+}
+style Rect.dot { .size(10, 10) .radius(5) .background(var(accent)) }
+
+// Свой кусок: значок в круге (для карточек и шагов).
+piece Badge(icon) {
+    Stack {
+        Rect().size(56, 56).radius(28).background(var(primary_container))
+        Text("{icon=\(icon)}").text_size(28).color(var(on_primary_container)).align(center)
+    }
+}
+
+// Свой кусок: цена тарифа. Строки списка — в Slot.
+piece Plan(name, price, note) {
+    Column(spacing: 16, align: stretch) {
+        Text(name).class(h3)
+        Row(spacing: 6, align: end) {
+            Text(price).text_size(56).weight(800)
+            Text(note).class(small).margin(0, 0, 10, 0)
+        }
+        Rect().height(1).background(var(line))
+        Slot()
+    }
+}
+
+screen Home {
+    Rect().size(100%, 100%).background(gradient(#12151C, #07080B, 0))
+
+    Scroll(spacing: 0, align: center) {
+        // ── Большой заголовок ─────────────────────────────────────────────
+        Stack {
+            // Свечение за картинкой справа.
+            Rect().size(720, 720).radius(360).background(#F5A54A18).glow(#F5A54A30, 120)
+                .align(top_right).offset(160, -120)
+            Row(spacing: 64, align: center) {
+                Column(spacing: 28) {
+                    Row(spacing: 10, align: center) {
+                        Rect().class(dot).animation(pulse, 1.6, repeat)
+                        Text("Новое: сборка под Windows за один щелчок").class(small)
+                    }
+                    .padding(8, 16).radius(var(radius_full)).border(var(line), 1)
+                    Text("Ваша игра.\nНаша печь.").class(h1)
+                    Text("Горн собирает, проверяет и выкладывает игры маленьких студий, пока вы рисуете следующий уровень. Без серверов и ночных сборок вручную.")
+                        .class(lead).width(560)
+                    Row(spacing: 16) {
+                        Button("Попробовать бесплатно", icon: "flame").look(filled).id(try_free)
+                        Button("Смотреть, как работает", icon: "play") { open(Blog) }.look(outlined)
+                    }
+                    Row(spacing: 24, align: center) {
+                        Row(spacing: -12) {
+                            for a in screen.avatars {
+                                Rect().size(40, 40).radius(20).background(a.color).border(#07080B, 3)
+                            }
+                        }
+                        Text("{b}2 400{/b} студий уже печёт игры с нами").class(small)
+                    }
+                }
+                .width(620)
+                // «Скриншот» продукта: окно из блоков.
+                Column(spacing: 0) {
+                    Row(spacing: 8, align: center) {
+                        Rect().size(12, 12).radius(6).background(#FF5F57)
+                        Rect().size(12, 12).radius(6).background(#FEBC2E)
+                        Rect().size(12, 12).radius(6).background(#28C840)
+                        Spacer()
+                        Text("gorn.app / сборки").class(small)
+                        Spacer()
+                    }
+                    .padding(14, 18).background(#FFFFFF08)
+                    Column(spacing: 10) {
+                        for b in screen.builds {
+                            Row(spacing: 14, align: center) {
+                                Text("{icon=\(b.icon)}").text_size(22).color(b.color)
+                                Column(spacing: 2) {
+                                    Text("\(b.name)").text_size(18).weight(600)
+                                    Text("\(b.when)").class(small).text_size(14)
+                                }
+                                Spacer()
+                                Bar(b.done).width(120).height(8).fill(b.color)
+                            }
+                            .padding(12, 16).radius(var(radius_m)).background(#FFFFFF06)
+                        }
+                    }
+                    .padding(18)
+                }
+                .width(520)
+                .background(var(surface_container_low))
+                .radius(var(radius_l))
+                .border(var(line), 1)
+                .shadow(#000000C0, 60, y: 30)
+                .rotate(-2)
+            }
+        }
+        .width(var(page_w))
+        .padding(170, 0, 80, 0)
+
+        // ── Нам доверяют ──────────────────────────────────────────────────
+        Column(spacing: 20, align: center) {
+            Text("Нам доверяют").class(kicker).color(var(muted))
+            Row(spacing: 56, align: center) {
+                for l in screen.logos {
+                    Row(spacing: 10, align: center) {
+                        Text("{icon=\(l.icon)}").text_size(26)
+                        Text("\(l.name)").text_size(22).weight(700)
+                    }
+                    .opacity(0.45)
+                    .hover { .opacity(1) }
+                }
+            }
+        }
+        .width(100%)
+        .padding(36, 0)
+        .background(#FFFFFF05)
+        .border(var(line), 1)
+
+        // ── Возможности ───────────────────────────────────────────────────
+        Column(align: center) {
+            Text("Возможности").class(kicker)
+            Text("Всё, что между «сохранил» и «игроки скачали»").class(h2).text_align(center)
+            Grid(columns: 3, spacing: 24) {
+                for f in screen.features {
+                    Column {
+                        Badge(f.icon)
+                        Text("\(f.title)").class(h3)
+                        Text("\(f.text)").class(small).line_height(1.5)
+                        Row(spacing: 6, align: center) {
+                            Text("Подробнее").text_size(17).color(var(accent))
+                            Icon("arrow-right").size(16).color(var(accent)).show_on(hover)
+                        }
+                    }
+                    .class(card)
+                    .width(397)   // без ширины числом текст не переносится
+                    .press()
+                    .id(feature)
+                }
+            }
+            .width(var(page_w))
+        }
+        .class(section)
+
+        // ── Три шага ──────────────────────────────────────────────────────
+        Column(align: center) {
+            Text("Как это работает").class(h2)
+            Row(spacing: 0, align: start) {
+                for s in screen.steps {
+                    Column(spacing: 14, align: center) {
+                        Stack {
+                            Rect().size(72, 72).radius(36).background(var(surface_container_high))
+                                .border(var(accent), 2)
+                            Text("\(s.n)").text_size(30).weight(800).color(var(accent)).align(center)
+                        }
+                        Text("\(s.title)").class(h3)
+                        Text("\(s.text)").class(small).text_align(center).width(300)
+                    }
+                    .grow(1)
+                    // Пунктир между шагами — у всех, кроме последнего.
+                    Rect().size(120, 2).background(var(line)).margin(36, 0, 0, 0)
+                        .visible(s.last == false)
+                }
+            }
+            .width(var(page_w))
+        }
+        .class(section)
+        .background(#FFFFFF04)
+        .width(100%)
+
+        // ── Цены ──────────────────────────────────────────────────────────
+        Column(align: center) {
+            Text("Цены").class(kicker)
+            Text("Платите, когда игра растёт").class(h2)
+            Row(spacing: 14, align: center) {
+                Text("Помесячно").class(small).when(screen.yearly == false) { .color(var(text)) }
+                Toggle($screen.yearly).id(yearly)
+                Text("За год").class(small).when(screen.yearly) { .color(var(text)) }
+                Text("−20 %").text_size(15).weight(700).padding(4, 10).radius(var(radius_full))
+                    .background(var(tertiary_container)).color(var(on_tertiary_container))
+            }
+            Row(spacing: 24, align: stretch) {
+                for p in screen.plans {
+                    Column(spacing: 22, align: stretch) {
+                        Text("Выбор студий").text_size(14).weight(700).text_case(upper)
+                            .padding(4, 12).radius(var(radius_full))
+                            .background(var(accent)).color(var(on_primary))
+                            .visible(p.best)
+                        Plan("\(p.name)", "\(p.price)", "\(p.per)") {
+                            Text("\(p.lines)").text_size(18).line_height(1.8)
+                        }
+                        Spacer()
+                        // .look в .when нельзя: две кнопки, видна одна.
+                        Button("\(p.cta)").id(choose_plan).look(filled).visible(p.best)
+                        Button("\(p.cta)").id(choose_plan).look(outlined).visible(p.best == false)
+                    }
+                    .class(card)
+                    .width(380)
+                    .when(p.best) { .border(var(accent), 2) .scale(1.04) }
+                }
+            }
+        }
+        .class(section)
+
+        // ── Отзывы: две колонки разной высоты ─────────────────────────────
+        Column(align: center) {
+            Text("Что говорят студии").class(h2)
+            Row(spacing: 24, align: start) {
+                Column(spacing: 24) {
+                    for q in screen.quotes_left {
+                        Column(spacing: 16) {
+                            Text("«\(q.text)»").text_size(21).line_height(1.5).width(552)
+                            Row(spacing: 12, align: center) {
+                                Rect().size(44, 44).radius(22).background(q.color)
+                                Column(spacing: 0) {
+                                    Text("\(q.who)").weight(700).text_size(18)
+                                    Text("\(q.studio)").class(small).text_size(15)
+                                }
+                            }
+                        }
+                        .class(card)
+                    }
+                }
+                .width(608)   // .grow(1) не даёт переноса текста
+                Column(spacing: 24) {
+                    for q in screen.quotes_right {
+                        Column(spacing: 16) {
+                            Text("«\(q.text)»").text_size(21).line_height(1.5).width(552)
+                            Row(spacing: 12, align: center) {
+                                Rect().size(44, 44).radius(22).background(q.color)
+                                Column(spacing: 0) {
+                                    Text("\(q.who)").weight(700).text_size(18)
+                                    Text("\(q.studio)").class(small).text_size(15)
+                                }
+                            }
+                        }
+                        .class(card)
+                    }
+                }
+                .width(608)
+                .margin(60, 0, 0, 0)
+            }
+            .width(var(page_w))
+        }
+        .class(section)
+
+        // ── Вопросы: щелчок раскрывает ответ ──────────────────────────────
+        Column(align: center) {
+            Text("Частые вопросы").class(h2)
+            Column(spacing: 12, align: stretch) {
+                for q in screen.faq {
+                    Column(spacing: 12, align: stretch) {
+                        Row(align: center) {
+                            Text("\(q.q)").class(h3).text_size(22)
+                            Spacer()
+                            Icon("chevron-down").size(22).rotate(0).when(q.open) { .rotate(180) }
+                                .transition(0.2)
+                        }
+                        Text("\(q.a)").class(small).line_height(1.5).visible(q.open)
+                    }
+                    .padding(22, 28)
+                    .radius(var(radius_m))
+                    .background(var(surface_container))
+                    .press()
+                    .id(faq)
+                }
+            }
+            .width(860)
+        }
+        .class(section)
+
+        // ── Подписка ──────────────────────────────────────────────────────
+        Row(spacing: 40, align: center) {
+            Column(spacing: 10) {
+                Text("Письмо раз в месяц").class(h2).text_size(36)
+                Text("Что нового в Горне и разборы чужих релизов. Без рекламы.").class(lead).text_size(20)
+            }
+            .grow(1)
+            Column(spacing: 8) {
+                Row(spacing: 12) {
+                    TextField($screen.email).width(340).id(email)
+                    Button("Подписаться").look(filled).id(subscribe)
+                }
+                Text("\(screen.email_note)").class(small).text_size(15)
+                    .when(screen.email_bad) { .color(var(danger)) }
+            }
+        }
+        .width(var(page_w))
+        .padding(48, 56)
+        .radius(var(radius_xl))
+        .background(gradient(#3A2410, #1A1E28, 1.57))
+        .border(#F5A54A40, 1)
+        .margin(0, 0, 96, 0)
+
+        // ── Подвал ────────────────────────────────────────────────────────
+        Column(spacing: 40) {
+            Row(spacing: 48, align: start) {
+                Column(spacing: 14) {
+                    Row(spacing: 10, align: center) {
+                        Icon("flame").size(30).color(var(accent))
+                        Text("Горн").text_size(28).weight(800)
+                    }
+                    Text("Печём игры с 2024 года.\nБерлин · Тбилиси · онлайн").class(small).line_height(1.5)
+                }
+                .width(320)
+                Column(spacing: 12) {
+                    Text("Продукт").weight(700).text_size(18)
+                    for l in screen.foot1 {
+                        Text("\(l.text)").class(navlink).text_size(17).press().id(footer_link)
+                    }
+                }
+                .grow(1)
+                Column(spacing: 12) {
+                    Text("Студиям").weight(700).text_size(18)
+                    for l in screen.foot2 {
+                        Text("\(l.text)").class(navlink).text_size(17).press().id(footer_link)
+                    }
+                }
+                .grow(1)
+                Column(spacing: 12) {
+                    Text("Помощь").weight(700).text_size(18)
+                    for l in screen.foot3 {
+                        Text("\(l.text)").class(navlink).text_size(17).press().id(footer_link)
+                    }
+                }
+                .grow(1)
+            }
+            Rect().height(1).background(var(line))
+            Row(align: center) {
+                Text("© 2026 Горн. Все печи защищены.").class(small).text_size(15)
+                Spacer()
+                Row(spacing: 18) {
+                    Icon("ph:github-logo").size(22).color(var(muted)).hover { .color(var(text)) }.press()
+                    Icon("ph:youtube-logo").size(22).color(var(muted)).hover { .color(var(text)) }.press()
+                    Icon("rss").size(22).color(var(muted)).hover { .color(var(text)) }.press()
+                }
+            }
+        }
+        .width(var(page_w))
+        .padding(0, 0, 48, 0)
+    }
+    .size(100%, 100%)
+
+    // ── Меню сверху: лежит поверх прокрутки и не уезжает ─────────────────
+    Row(spacing: 36, align: center) {
+        Row(spacing: 10, align: center) {
+            Icon("flame").size(30).color(var(accent))
+            Text("Горн").text_size(28).weight(800)
+        }
+        .press()
+        Row(spacing: 28, align: center) {
+            Text("Возможности").class(navlink).press()
+            Text("Цены").class(navlink).press()
+            Text("Блог").class(navlink).press().id(nav_blog)
+            Text("Документация").class(navlink).press()
+            Row(spacing: 6, align: center) {
+                Text("Ещё").class(navlink)
+                Icon("chevron-down").size(16).color(var(muted))
+            }
+            .press()
+        }
+        .visible(window.narrow == false)
+        Spacer()
+        Text("Войти").class(navlink).press().id(sign_in)
+        Button("Начать", icon: "arrow-right").look(filled).padding(10, 22)
+    }
+    .width(100%)
+    .height(84)
+    .padding(0, 56)
+    .background(#0A0C10D8)
+    .border(var(line), 1)
+    .anchor(top)
+
+    // ── Окно входа: слой поверх, закрывает щелчок по затемнению ──────────
+    Layer("Вход") {
+        Rect().size(100%, 100%).background(#000000A0).press().id(close_login)
+        Column(spacing: 18, align: stretch) {
+            Row(align: center) {
+                Text("Вход в Горн").class(h3)
+                Spacer()
+                Icon("x").size(22).press().id(close_login_x)
+            }
+            Text("Почта").class(small)
+            TextField($screen.login_mail)
+            Text("Пароль").class(small)
+            TextField($screen.login_pass)
+            Row(spacing: 10, align: center) {
+                Toggle($screen.remember)
+                Text("Запомнить меня").class(small)
+                Spacer()
+                Text("Забыли пароль?").text_size(16).color(var(accent)).press()
+            }
+            Button("Войти").look(filled).id(do_login)
+            Row(spacing: 12, align: center) {
+                Rect().height(1).grow(1).background(var(line))
+                Text("или").class(small)
+                Rect().height(1).grow(1).background(var(line))
+            }
+            Button("Через GitHub", icon: "ph:github-logo").look(outlined)
+            Text("\(screen.login_note)").class(small).visible(screen.login_note != "")
+        }
+        .width(460)
+        .padding(36)
+        .radius(var(radius_xl))
+        .background(var(surface_container))
+        .border(var(line), 1)
+        .shadow(#000000E0, 80, y: 30)
+        .align(center)
+        .enter(bottom, 0.25)
+    }
+    .modal()
+    .visible(screen.login)
+}
+
+// Статья блога: длинный текст с разметкой, колонка оглавления слева, «липкая».
+screen Blog {
+    Rect().size(100%, 100%).background(#0B0D12)
+
+    Row(spacing: 64, align: start) {
+        Column(spacing: 14) {
+            Button("Назад", icon: "arrow-left") { back() }.look(text)
+            Text("В этой статье").class(kicker)
+            for h in screen.toc {
+                Text("\(h.title)").class(navlink).text_size(17)
+                    .when(h.n == screen.toc_here) { .color(var(accent)) }
+                    .press().id(toc)
+            }
+        }
+        .width(260)
+        .padding(120, 0, 0, 0)
+
+        Scroll(spacing: 28) {
+            Text("Разбор · 12 минут").class(kicker)
+            Text("Как мы собрали 40 игр за одну ночь").class(h1).text_size(60).width(820)
+            Row(spacing: 12, align: center) {
+                Rect().size(48, 48).radius(24).background(#7FB2FF)
+                Column(spacing: 0) {
+                    Text("Алёна Кузнецова").weight(700).text_size(18)
+                    Text("Инженер сборок · 3 декабря 2026").class(small).text_size(15)
+                }
+            }
+            Rect().size(820, 360).radius(var(radius_l))
+                .background(gradient(#3A2410, #10131A, 0.8))
+            for p in screen.article {
+                Text("\(p.text)").text_size(21).line_height(1.65).width(820)
+                    .visible(p.kind == "p")
+                Text("\(p.text)").class(h2).text_size(34).margin(24, 0, 0, 0)
+                    .visible(p.kind == "h")
+                Row(spacing: 18) {
+                    Rect().width(4).background(var(accent)).radius(2)
+                    Text("\(p.text)").text_size(24).line_height(1.5).color(var(text)).width(780)
+                        .weight(500)
+                }
+                .visible(p.kind == "q")
+                Text("\(p.text)").text_size(17).line_height(1.5)
+                    .padding(20, 24).radius(var(radius_m)).background(#00000060).width(820)
+                    .border(var(line), 1)
+                    .visible(p.kind == "code")
+            }
+        }
+        .width(880)
+        .height(100%)
+        .padding(120, 0, 80, 0)
+    }
+    .anchor(top)
+}
