@@ -20,6 +20,7 @@ mod logic;
 mod place;
 mod play;
 mod scene;
+mod sound;
 mod stats;
 
 pub use camera::{CameraLook, CameraMode, CameraRig, CameraZone};
@@ -37,6 +38,7 @@ pub use scene::{
     PlayerView, SOUND_EXTENSIONS, Scene, SceneLight, SceneObject, ScenePart, ScriptInfo, SpotView,
     TalkerView, TargetView, Travel, WaterInfo, is_sound_file,
 };
+pub use sound::{ACOUSTICS_PRESETS, Acoustics, AcousticsDesc, AcousticsFields};
 pub use stats::PhysicsStats;
 
 /// Пределы снимка за кадр: столько света и SDF-объектов (и частей у них) берёт видеокарта

@@ -325,3 +325,60 @@ fn the_debug_view_tells_heat_and_wetness() {
         "{labels:?}"
     );
 }
+
+/// Газета Сарая (Сц.6): до пожара пишет, что всё спокойно; разожгли жаровню, баррикада
+/// сгорела — та же газета пишет о пожаре. Отошёл от газеты — документ закрылся.
+#[test]
+fn the_newspaper_writes_about_the_fire() {
+    use reyvec_game::{Action, InputFrame};
+    let dir = std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../games/demo/scenes/vitrina"
+    ));
+    let text = std::fs::read_to_string(dir.join("saray-1.rscene")).unwrap();
+    let file = SceneFile::parse_in(&text, Some(dir)).unwrap();
+    let mut w =
+        SceneWorld::new(&file, &mut ShapeLibrary::new(0.001), &mut ShapeCache::new()).unwrap();
+    let doc = |w: &SceneWorld| {
+        let p = w.progress();
+        let m = reyvec_script::lock_progress(&p);
+        match m.get(reyvec_script::Layer::Game, crate::world::documents::TEXT) {
+            Some(reyvec_script::Value::Text(t)) => t.clone(),
+            _ => String::new(),
+        }
+    };
+    let grab = |w: &mut SceneWorld, t: f64, x: f64| {
+        w.set_player_body(reyvec_game::Body::new([x, -0.64]));
+        let t = run(w, t, 0.1);
+        w.set_input(InputFrame::new(&[], &[Action::Grab]));
+        let t = run(w, t, 1.0 / 60.0);
+        w.set_input(InputFrame::new(&[], &[]));
+        run(w, t, 0.1)
+    };
+    let mut t = run(&mut w, 0.0, 0.3);
+    t = grab(&mut w, t, -3.25);
+    let calm = doc(&w);
+    assert!(
+        calm.contains("всё спокойно") && !calm.contains("ПОЖАР"),
+        "{calm}"
+    );
+    // Отошёл — закрылась.
+    w.set_player_body(reyvec_game::Body::new([-2.6, -0.64]));
+    t = run(&mut w, t, 0.2);
+    assert_eq!(doc(&w), "", "документ закрылся");
+    // Жаровня, ждём, пока баррикада сгорит.
+    t = grab(&mut w, t, -2.0);
+    w.set_player_body(reyvec_game::Body::new([-2.6, -0.64]));
+    t = run(&mut w, t, 12.0);
+    {
+        let p = w.progress();
+        let m = reyvec_script::lock_progress(&p);
+        assert_eq!(m.number("mir.sgorel.баррикада"), 1.0, "мир запомнил пожар");
+    }
+    grab(&mut w, t, -3.25);
+    let fire = doc(&w);
+    assert!(
+        fire.contains("ПОЖАР") && !fire.contains("всё спокойно"),
+        "{fire}"
+    );
+}

@@ -478,6 +478,7 @@ pub(super) fn matter(world: &mut World, dt: f64) -> Vec<(Entity, Signal)> {
                 .push_back((step, GameEvent::Matter { at, half, fx }));
         }
     }
+    remember(world, &fired);
     for e in gone {
         let lamp = world.get::<Matter>(e).is_some_and(|m| m.lamp);
         let mut ent = world.entity_mut(e);
@@ -490,6 +491,47 @@ pub(super) fn matter(world: &mut World, dt: f64) -> Vec<(Entity, Signal)> {
         }
     }
     fired
+}
+
+/// Ключ памяти игры о том, что случилось с предметом (Сц.6): `mir.sgorel.сарай` — 1, и
+/// счётчик `mir.sgorel` — сколько раз за игру. Газета и письма читают их шаблонами.
+pub(crate) fn memory_key(signal: Signal) -> Option<&'static str> {
+    Some(match signal {
+        Signal::Burnt => "mir.sgorel",
+        Signal::Melted => "mir.rastayal",
+        Signal::Frozen => "mir.zamerz",
+        Signal::Broken => "mir.razbit",
+        _ => return None,
+    })
+}
+
+/// Записать в память игры, что сгорело, растаяло, замёрзло и разбилось (Сц.6).
+fn remember(world: &mut World, fired: &[(Entity, Signal)]) {
+    let marks: Vec<(&'static str, String)> = fired
+        .iter()
+        .filter_map(|&(e, sig)| {
+            let key = memory_key(sig)?;
+            let name = world.get::<Name>(e).map(|n| n.as_str().to_owned())?;
+            Some((key, name))
+        })
+        .collect();
+    if marks.is_empty() {
+        return;
+    }
+    let shared = world
+        .resource::<super::ScriptRes>()
+        .scripts
+        .progress()
+        .clone();
+    let mut m = reyvec_script::lock_progress(&shared);
+    for (key, name) in marks {
+        let _ = m.add(reyvec_script::Layer::Game, key, 1.0);
+        m.set(
+            reyvec_script::Layer::Game,
+            &format!("{key}.{name}"),
+            reyvec_script::Value::Int(1),
+        );
+    }
 }
 
 /// Вид предмета по его числам: оттенок фигур, вспышка удара, лампа огня.

@@ -73,6 +73,26 @@ style hint_text {
     .color(#FFFFFF)
 }
 
+// Документ (Сц.6): лист газеты, заголовок крупно, текст тёмным.
+style doc_paper {
+    .width(560)
+    .padding(24, 28)
+    .background(#E4DFD0)
+    .radius(4)
+    .border(#6A645880, 1)
+}
+
+style doc_title {
+    .text_size(30)
+    .weight(bold)
+    .color(#2A2620)
+}
+
+style doc_text {
+    .text_size(19)
+    .color(#2A2620)
+}
+
 // Хозяин уровня (Дм.8): имя и большая полоска сверху.
 style boss_name {
     .text_size(20)

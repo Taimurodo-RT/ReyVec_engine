@@ -31,6 +31,7 @@
 pub mod cliff;
 pub mod fence;
 pub mod house;
+pub mod land;
 pub mod rng;
 pub mod stone;
 pub mod tree;
@@ -176,6 +177,7 @@ pub fn generators() -> &'static [&'static dyn Generator] {
         &tree::Tree,
         &stone::Stone,
         &cliff::Cliff,
+        &land::LandGen,
         &house::House,
     ]
 }

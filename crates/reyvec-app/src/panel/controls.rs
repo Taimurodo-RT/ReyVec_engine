@@ -700,6 +700,19 @@ fn space_experiments(ui: &mut egui::Ui, info: &PanelInfo, actions: &mut Vec<Pane
         {
             actions.push(PanelAction::BrickLists(bricks));
         }
+        let mut clusters = info.model_clusters;
+        if ui
+            .checkbox(&mut clusters, "Модели кусочками")
+            .on_hover_text(
+                "Модели из файлов нарезаны на кусочки до 124 треугольников, и видеокарта \
+             сама выбрасывает кусочки вне кадра и повёрнутые к камере спиной. Вид тот \
+             же. Выключите, чтобы сравнить время «полигонов 3D»; строка «Кусочки \
+             моделей» в счётчиках показывает, сколько нарисовано",
+            )
+            .changed()
+        {
+            actions.push(PanelAction::ModelClusters(clusters));
+        }
         let mut object_boxes = info.object_boxes;
         if ui
             .checkbox(&mut object_boxes, "Коробки предметов в шаге луча")

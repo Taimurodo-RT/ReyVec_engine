@@ -19,6 +19,8 @@ reyvec-sdf.workspace = true
 reyvec-space.workspace = true
 reyvec-terrain.workspace = true
 glam.workspace = true
+# Кусочки моделей (Кл.1): нарезка частей на куски по 64 вершины (MIT OR Apache-2.0).
+meshopt.workspace = true
 reyvec-frame.workspace = true
 ash.workspace = true
 ash-window.workspace = true
