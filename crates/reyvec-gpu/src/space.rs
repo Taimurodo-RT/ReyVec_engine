@@ -43,10 +43,13 @@ fn warn_once(flag: &AtomicBool, over: bool, message: impl FnOnce() -> String) {
 /// их матрицы ([`SUN_CASCADES`] по 16 чисел), потом где раздел коробок для RT-ядер
 /// (опыт Р1, пишет [`set_ray_boxes`]; 0 — его нет) и запасное слово, потом матрица
 /// прошлого кадра, потом модели из файлов на видеокарте (С.9е, пишет
-/// [`set_model_meshes`]). Как в `include/space.slang`.
-const MESH_HEADER_WORDS: usize = MESH_MODELS + 4;
+/// [`set_model_meshes`]), потом куски моделей (Кл.1, пишет [`set_model_clusters`]).
+/// Как в `include/space.slang`.
+const MESH_HEADER_WORDS: usize = MESH_MODELS + 8;
 /// Где в разделе моделей запись моделей из файлов на видеокарте (С.9е): адрес их буфера
-/// (2 слова), где в сцене их места и сколько мест.
+/// (2 слова), где в сцене их места и сколько мест; потом их куски (Кл.1): где в сцене
+/// задания, сколько заданий, сколько окон списка рисования и с какого слова буфера
+/// моделей начинаются куски.
 const MESH_MODELS: usize = MESH_PREV_VIEW_PROJ + 17;
 /// Бит номера экземпляра у вызова модели из файла (С.9е): ниже него — номер места плюс 1.
 /// Как MODEL_INSTANCE в `space.slang`; у карт теней квадрат — с 20-го бита, выше.
@@ -783,11 +786,23 @@ pub(crate) fn shape_mesh_words(
 
 /// Буфер моделей из файлов (С.9е) для видеокарты: вершины всех частей подряд, по
 /// [`VERTEX_WORDS`] слов, как вершины кадра (место, слово материала с нормалью, точка
-/// текстуры). Ответ — слова и для каждой модели у каждой части её первая вершина и число
-/// вершин (для `cmd_draw`).
-pub(crate) fn model_mesh_words(
-    models: &[&[reyvec_space::space_file::MeshFrame]],
-) -> (Vec<u32>, Vec<Vec<(u32, u32)>>) {
+/// текстуры), за ними куски частей (Кл.1, по [`crate::clusters::CLUSTER_WORDS`] слов).
+/// Треугольники части идут по кускам ([`crate::clusters::split`]): часть занимает те же
+/// вершины, только в другом порядке.
+pub(crate) struct ModelWords {
+    pub words: Vec<u32>,
+    /// У каждой модели у каждой части: первая вершина и число вершин (для `cmd_draw`).
+    pub ranges: Vec<Vec<(u32, u32)>>,
+    /// У каждой модели у каждой части: первый кусок и число кусков.
+    pub clusters: Vec<Vec<(u32, u32)>>,
+    /// С какого слова буфера начинаются куски.
+    pub cluster_at: u32,
+    /// Кусков всего.
+    pub cluster_count: u32,
+}
+
+/// Буфер моделей из файлов (С.9е, куски — Кл.1): см. [`ModelWords`].
+pub(crate) fn model_mesh_words(models: &[&[reyvec_space::space_file::MeshFrame]]) -> ModelWords {
     let vertices: usize = models
         .iter()
         .flat_map(|m| m.iter())
@@ -795,24 +810,44 @@ pub(crate) fn model_mesh_words(
         .sum();
     let mut words = Vec::with_capacity(vertices * VERTEX_WORDS);
     let mut ranges = Vec::with_capacity(models.len());
+    let mut cluster_ranges = Vec::with_capacity(models.len());
+    let mut cluster_words: Vec<u32> = Vec::new();
     for parts in models {
         let mut list = Vec::with_capacity(parts.len());
+        let mut pieces = Vec::with_capacity(parts.len());
         for m in parts.iter() {
             let first = (words.len() / VERTEX_WORDS) as u32;
-            for (i, t) in m.triangles.iter().enumerate() {
+            let split = crate::clusters::split(&m.triangles);
+            for &i in &split.order {
+                let i = i as usize;
                 let normals = m.normals.get(i);
                 let uvs = m.uvs.get(i);
-                for (k, v) in t.iter().enumerate() {
+                for (k, v) in m.triangles[i].iter().enumerate() {
                     words.extend(v.to_array().map(f32::to_bits));
                     words.push(vertex_word(m.material, normals.map(|n| n[k])));
                     words.push(uvs.map_or(0, |u| uv_word(u[k])));
                 }
             }
+            let at = (cluster_words.len() / crate::clusters::CLUSTER_WORDS) as u32;
+            for c in &split.clusters {
+                cluster_words.extend(crate::clusters::cluster_words(c, first + c.first * 3));
+            }
             list.push((first, (m.triangles.len() * 3) as u32));
+            pieces.push((at, split.clusters.len() as u32));
         }
         ranges.push(list);
+        cluster_ranges.push(pieces);
     }
-    (words, ranges)
+    let cluster_at = words.len() as u32;
+    let cluster_count = (cluster_words.len() / crate::clusters::CLUSTER_WORDS) as u32;
+    words.extend(cluster_words);
+    ModelWords {
+        words,
+        ranges,
+        clusters: cluster_ranges,
+        cluster_at,
+        cluster_count,
+    }
 }
 
 /// Место модели из файла (С.9е): столбцы поворота и сдвиг, как у сетки из формы.
@@ -848,6 +883,31 @@ pub(crate) fn set_model_meshes(words: &mut Vec<u32>, address: u64, instances: &[
     words[at + MESH_MODELS + 1] = (address >> 32) as u32;
     words[at + MESH_MODELS + 2] = start;
     words[at + MESH_MODELS + 3] = (instances.len() / SHAPE_INSTANCE_WORDS) as u32;
+    true
+}
+
+/// Куски моделей (Кл.1) в раздел моделей: задания (`jobs`, по
+/// [`crate::clusters::JOB_WORDS`] слов) в конец слов сцены, сколько окон у списка
+/// рисования и с какого слова буфера моделей начинаются куски. Вызывается после
+/// [`set_model_meshes`]. `false` — раздела нет или места не хватило.
+pub(crate) fn set_model_clusters(
+    words: &mut Vec<u32>,
+    jobs: &[u32],
+    slots: u32,
+    cluster_at: u32,
+) -> bool {
+    let Some(at) = mesh_section(words) else {
+        return false;
+    };
+    if words.len() + jobs.len() > MAX_WORDS {
+        return false;
+    }
+    let start = words.len() as u32;
+    words.extend_from_slice(jobs);
+    words[at + MESH_MODELS + 4] = start;
+    words[at + MESH_MODELS + 5] = (jobs.len() / crate::clusters::JOB_WORDS) as u32;
+    words[at + MESH_MODELS + 6] = slots;
+    words[at + MESH_MODELS + 7] = cluster_at;
     true
 }
 

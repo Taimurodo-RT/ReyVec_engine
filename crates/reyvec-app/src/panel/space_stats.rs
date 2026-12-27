@@ -103,6 +103,22 @@ pub(super) fn space_stats_lines(ui: &mut egui::Ui, s: &reyvec_gpu::SpaceStats) {
          заменителей для теней {}",
         f.shapes, s.moving, f.mesh_parts, f.triangles, f.proxies
     )));
+    if let Some(c) = s.model_clusters {
+        ui.label(mono(format!(
+            "Кусочки моделей: нарисовано {} из {} проверенных ({:.0} %), треугольников {}",
+            c.seen,
+            c.checked,
+            f64::from(c.seen) * 100.0 / f64::from(c.checked.max(1)),
+            c.triangles
+        )))
+        .on_hover_text(format!(
+            "Модели из файлов нарезаны на кусочки до 124 треугольников (всего у разных \
+             моделей сцены {}). Видеокарта сама выбрасывает кусочки вне кадра и \
+             повёрнутые к камере спиной; «проверенные» — кусочки мест, видимых хотя бы \
+             краем",
+            c.total
+        ));
+    }
     if let Some((dirty, total)) = s.shadow_tiles {
         ui.label(mono(format!(
             "Тени из прошлого кадра: пересчитано квадратов {dirty} из {total} ({:.0} %)",

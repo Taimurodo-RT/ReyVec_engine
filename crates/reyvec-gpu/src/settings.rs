@@ -62,6 +62,8 @@ pub struct RenderSettings {
     pub space_boxes: bool,
     /// Коробки отдельных предметов.
     pub space_object_boxes: bool,
+    /// Кусочки моделей из файлов: видеокарта рисует только видимые куски (Кл.1).
+    pub model_clusters: bool,
     /// Тени моделей от плоскостей граней, а не от кирпичей поля.
     pub plane_shadows: bool,
     /// Лучевые ядра видеокарты для теней (опыт; где их нет — выключено).
@@ -147,6 +149,7 @@ impl RenderSettings {
             space_free: true,
             space_boxes: true,
             space_object_boxes: true,
+            model_clusters: true,
             plane_shadows: false,
             space_rt: false,
             shadow_reuse: false,
@@ -259,6 +262,9 @@ impl crate::demo::Demo {
         }
         if changed!(space_object_boxes) {
             self.set_space_object_boxes(s.space_object_boxes);
+        }
+        if changed!(model_clusters) {
+            self.set_model_clusters(s.model_clusters);
         }
         if changed!(plane_shadows) {
             self.set_plane_shadows(s.plane_shadows);

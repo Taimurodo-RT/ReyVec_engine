@@ -397,6 +397,7 @@ impl Demo {
         let mut space_ray = None;
         let mut space_sun = None;
         let mut space_reuse = None;
+        let mut space_clusters = None;
         let space_bench = if scene == DemoScene::Space {
             self.space3d.tensor_bench.prepare(ctx, res)
         } else {
@@ -834,6 +835,8 @@ impl Demo {
             }
             // Модели из файлов на видеокарте (С.9е): их треугольники грузятся один раз,
             // кадр пишет только места — видимые глазу, потом видимые картам теней.
+            // Счётчики кусочков моделей (Кл.1) прошлого кадра этой ячейки — для панели.
+            self.space3d.cluster_seen = self.take_cluster_counts(res, slot);
             self.space3d.model_draws.clear();
             self.space3d.model_map_draws.clear();
             if !level {
@@ -842,26 +845,26 @@ impl Demo {
                     && !index.is_empty()
                 {
                     let mut words = Vec::new();
+                    // Ответ — вызовы и у каждого вызова номера моделей кадра его мест.
                     let mut lists = |view: glam::Mat4| {
                         let frustum = reyvec_space::view3d::Frustum::new(view);
-                        // Места по частям: (модель буфера, часть) → места.
-                        let mut by_part: Vec<Vec<Vec<[u32; crate::space::SHAPE_INSTANCE_WORDS]>>> =
-                            buffer
-                                .ranges
-                                .iter()
-                                .map(|r| vec![Vec::new(); r.len()])
-                                .collect();
-                        for (m, &b) in frame.models.iter().zip(&index) {
-                            let instance = crate::space::model_instance(m);
+                        // Места по частям: (модель буфера, часть) → номера моделей кадра.
+                        let mut by_part: Vec<Vec<Vec<usize>>> = buffer
+                            .ranges
+                            .iter()
+                            .map(|r| vec![Vec::new(); r.len()])
+                            .collect();
+                        for (n, (m, &b)) in frame.models.iter().zip(&index).enumerate() {
                             for (k, list) in by_part[b].iter_mut().enumerate() {
                                 if m.part_sphere(k).is_some_and(|(c, r)| frustum.sphere(c, r)) {
-                                    list.push(instance);
+                                    list.push(n);
                                 }
                             }
                         }
                         let mut draws = Vec::new();
-                        for (b, parts) in by_part.iter().enumerate() {
-                            for (k, list) in parts.iter().enumerate() {
+                        let mut owners = Vec::new();
+                        for (b, parts) in by_part.into_iter().enumerate() {
+                            for (k, list) in parts.into_iter().enumerate() {
                                 let (first, count) = buffer.ranges[b][k];
                                 if list.is_empty() || count == 0 {
                                     continue;
@@ -873,12 +876,47 @@ impl Demo {
                                     list.len() as u32,
                                     crate::space::MODEL_INSTANCE | (1 + at),
                                 ]);
-                                words.extend(list.iter().flatten());
+                                for &n in &list {
+                                    words.extend(crate::space::model_instance(&frame.models[n]));
+                                }
+                                owners.push((b, k, list));
                             }
                         }
-                        draws
+                        (draws, owners)
                     };
-                    let draws = lists(view_proj);
+                    let (draws, owners) = lists(view_proj);
+                    // Кусочки моделей (Кл.1): на каждое место каждой видимой части —
+                    // задание; какие её куски рисовать, решит видеокарта.
+                    let mut jobs: Vec<u32> = Vec::new();
+                    let mut slots = 0u32;
+                    if self.space3d.model_clusters
+                        && self.space3d.space_model_cull != vk::Pipeline::null()
+                    {
+                        for (draw, (b, k, list)) in draws.iter().zip(&owners) {
+                            let (first_cluster, clusters) = buffer.clusters[*b][*k];
+                            let first_place = draw[3] & !crate::space::MODEL_INSTANCE;
+                            for (j, &n) in list.iter().enumerate() {
+                                let m = &frame.models[n];
+                                // Спиной не отбрасывать, если глаз может быть внутри
+                                // модели или поворот с зеркалом.
+                                let inside = m
+                                    .part_sphere(*k)
+                                    .is_none_or(|(c, r)| c.distance(space_camera.eye) <= r);
+                                let flag = if inside || m.rot.determinant() <= 0.0 {
+                                    crate::clusters::NO_CONE
+                                } else {
+                                    0
+                                };
+                                jobs.extend([
+                                    (first_place + j as u32) | flag,
+                                    first_cluster,
+                                    clusters,
+                                    slots,
+                                ]);
+                                slots += clusters;
+                            }
+                        }
+                    }
                     // Квадраты карт теней — как у сеток из форм: лампы, потом солнце.
                     let lamp_views: &[glam::Mat4] = if self.space3d.lamp_draws.is_empty() {
                         &[]
@@ -893,9 +931,10 @@ impl Demo {
                     let map_draws: Vec<Vec<[u32; 4]>> = lamp_views
                         .iter()
                         .chain(sun_views)
-                        .map(|&m| lists(m))
+                        .map(|&m| lists(m).0)
                         .collect();
                     let id = buffer.id;
+                    let cluster_at = buffer.cluster_at;
                     if crate::space::set_model_meshes(
                         &mut packed.words,
                         res.buffer_address(id),
@@ -903,6 +942,16 @@ impl Demo {
                     ) {
                         self.space3d.model_draws = draws;
                         self.space3d.model_map_draws = map_draws;
+                        if slots > 0
+                            && crate::space::set_model_clusters(
+                                &mut packed.words,
+                                &jobs,
+                                slots,
+                                cluster_at,
+                            )
+                        {
+                            space_clusters = self.cluster_list(ctx, res, slot, slots);
+                        }
                     }
                 }
             }
@@ -1062,6 +1111,10 @@ impl Demo {
                 shadow_tiles: space_reuse
                     .filter(|r| r.reuse)
                     .and(self.space3d.shadow_reuse.last_counts),
+                model_clusters: self
+                    .space3d
+                    .cluster_seen
+                    .map(|c| self.model_cluster_stats(c)),
             });
             self.space3d.space_pack_cache.recycle(packed.words);
         } else {
@@ -1100,6 +1153,7 @@ impl Demo {
             space_counters,
             space_ray,
             space_sun,
+            space_clusters,
             space_reuse,
             space_bench,
             space_field,
