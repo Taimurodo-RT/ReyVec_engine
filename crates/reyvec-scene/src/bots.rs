@@ -40,6 +40,8 @@ pub struct Run {
     pub stuck: Option<([f64; 2], f64)>,
     /// Сколько клеток по полметра обошёл: исследователь обходит больше.
     pub cells: usize,
+    /// С каким оружием из таблицы предметов начал (Пв.3), если дали.
+    pub weapon: Option<String>,
 }
 
 /// Привычка бота (Пв.2): как он играет. Один уровень разные игроки проходят по-разному —
@@ -153,6 +155,8 @@ struct View {
     locks: Vec<[f64; 2]>,
     /// Находки на виду: где и берутся ли действием.
     items: Vec<([f64; 2], bool)>,
+    /// Оружие стреляет (лук, Жн.16): бот держится поодаль.
+    ranged: bool,
 }
 
 fn look(world: &mut SceneWorld) -> Option<View> {
@@ -161,6 +165,7 @@ fn look(world: &mut SceneWorld) -> Option<View> {
     let p = q.iter(w).max_by_key(|p| p.controlled)?;
     let (hero, hp) = (p.body.pos, p.health.hp);
     let (side, on_ground) = (p.view == crate::HeroView::Side, p.body.on_ground);
+    let ranged = p.shot > 0.0;
     let keys_held = p.keys;
     let click = p.view == crate::HeroView::Click;
     let mut q = w.query::<&Target>();
@@ -199,6 +204,7 @@ fn look(world: &mut SceneWorld) -> Option<View> {
         chests: sight.chests,
         locks: sight.locks,
         items: sight.items,
+        ranged,
     })
 }
 
@@ -564,8 +570,14 @@ impl Bot {
         }
         if let Some(e) = nearest {
             let d = dist(e, v.hero);
-            // Подходит, но не вплотную: удар длиннее касания. Агрессор — вплотную.
-            if d > if fighter { 0.18 } else { 0.28 } {
+            // Подходит, но не вплотную: удар длиннее касания. Агрессор — вплотную, с луком —
+            // на выстрел.
+            let (close, reach) = match (v.ranged, fighter) {
+                (true, _) => (1.2, 2.5),
+                (false, true) => (0.18, 0.42),
+                (false, false) => (0.28, 0.42),
+            };
+            if d > close {
                 toward(&mut held, e, v.hero);
             } else if !fighter && self.rng.unit() < 0.3 {
                 // Отходит вбок, чтобы не стоять под ударом.
@@ -575,7 +587,7 @@ impl Bot {
                 ];
                 toward(&mut held, side, v.hero);
             }
-            if d < 0.42 && self.cool == 0 {
+            if d < reach && self.cool == 0 {
                 pressed.push(Action::Attack);
                 self.cool = if fighter {
                     4 + (self.rng.unit() * 6.0) as u32
@@ -767,6 +779,28 @@ pub fn run_habit(
     seconds: f64,
     habit: Habit,
 ) -> Result<(Run, ReplayFile), String> {
+    run_armed(file, scene, seed, seconds, habit, None)
+}
+
+/// Один забег бота, герой с начала уровня с оружием `weapon` — строкой таблицы
+/// предметов (Пв.3), как `player.weapon` в файле.
+pub fn run_armed(
+    file: &SceneFile,
+    scene: &str,
+    seed: u64,
+    seconds: f64,
+    habit: Habit,
+    weapon: Option<&str>,
+) -> Result<(Run, ReplayFile), String> {
+    let mut file = file.clone();
+    if let Some(w) = weapon {
+        for n in &mut file.nodes {
+            if let Some(p) = n.player.as_mut() {
+                p.weapon = Some(w.to_owned());
+            }
+        }
+    }
+    let file = &file;
     let mut world = SceneWorld::new(file, &mut ShapeLibrary::new(0.001), &mut ShapeCache::new())
         .map_err(|e| e.to_string())?;
     let step = STEP.as_secs_f64();
@@ -803,6 +837,7 @@ pub fn run_habit(
             habit,
             stuck: bot.stuck(),
             cells: bot.cells(),
+            weapon: weapon.map(str::to_owned),
             reward: bot.took,
         },
         replay,
@@ -932,6 +967,133 @@ pub fn many_habit(
     });
     all.sort_by_key(|r| r.as_ref().map_or(0, |r| r.seed));
     all.into_iter().collect()
+}
+
+/// Лаборатория баланса (Пв.3): каждое оружие таблицы предметов по `n` забегов (зёрна
+/// `1..=n`, все ядра), герой с ним с начала уровня. Оружия нет — пусто.
+pub fn balance(
+    file: &SceneFile,
+    scene: &str,
+    n: u64,
+    seconds: f64,
+) -> Result<Vec<(String, Vec<Run>)>, String> {
+    let world = SceneWorld::new(file, &mut ShapeLibrary::new(0.001), &mut ShapeCache::new())
+        .map_err(|e| e.to_string())?;
+    let weapons = world.weapons();
+    drop(world);
+    let threads = std::thread::available_parallelism().map_or(4, |c| c.get()) as u64;
+    let jobs: Vec<(usize, u64)> = (0..weapons.len())
+        .flat_map(|w| (1..=n).map(move |s| (w, s)))
+        .collect();
+    let threads = threads.clamp(1, jobs.len().max(1) as u64) as usize;
+    let mut all: Vec<(usize, Result<Run, String>)> = std::thread::scope(|s| {
+        let handles: Vec<_> = (0..threads)
+            .map(|t| {
+                let (jobs, weapons) = (&jobs, &weapons);
+                s.spawn(move || {
+                    tracing::subscriber::with_default(
+                        tracing::subscriber::NoSubscriber::default(),
+                        || {
+                            jobs.iter()
+                                .skip(t)
+                                .step_by(threads)
+                                .map(|&(w, seed)| {
+                                    let id = weapons[w].0.as_str();
+                                    let r = run_armed(
+                                        file,
+                                        scene,
+                                        seed,
+                                        seconds,
+                                        Habit::Usual,
+                                        Some(id),
+                                    )
+                                    .map(|(r, _)| r);
+                                    (w, r)
+                                })
+                                .collect::<Vec<_>>()
+                        },
+                    )
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|h| h.join().unwrap_or_default())
+            .collect()
+    });
+    all.sort_by_key(|(w, r)| (*w, r.as_ref().map_or(0, |r| r.seed)));
+    let mut out: Vec<(String, Vec<Run>)> = weapons
+        .iter()
+        .map(|(_, name)| (name.clone(), Vec::new()))
+        .collect();
+    for (w, r) in all {
+        out[w].1.push(r?);
+    }
+    Ok(out)
+}
+
+/// Отчёт лаборатории баланса (Пв.3): строка на оружие — сколько прошли, за сколько,
+/// гибели, здоровье в конце; внизу — какое лучше всех и какое хуже, и большой ли разрыв.
+pub fn balance_report(groups: &[(String, Vec<Run>)]) -> String {
+    let mut lines = Vec::new();
+    let mut score: Vec<(&str, f64)> = Vec::new();
+    for (name, runs) in groups {
+        if runs.is_empty() {
+            continue;
+        }
+        let n = runs.len() as f64;
+        let passed: Vec<&Run> = runs.iter().filter(|r| r.passed).collect();
+        let share = passed.len() as f64 * 100.0 / n;
+        let mean = |v: Vec<f64>| {
+            if v.is_empty() {
+                0.0
+            } else {
+                v.iter().sum::<f64>() / v.len() as f64
+            }
+        };
+        let time = mean(passed.iter().map(|r| r.seconds).collect());
+        let hp = mean(passed.iter().map(|r| f64::from(r.hp)).collect());
+        let deaths = mean(runs.iter().map(|r| f64::from(r.deaths)).collect());
+        lines.push(format!(
+            "{name}: прошли {share:.0} %, в среднем за {time:.1} с, гибелей {deaths:.2}, здоровья в конце {hp:.1}"
+        ));
+        // Лучше — кто чаще проходит, потом кто быстрее и с большим здоровьем.
+        score.push((name, share * 1000.0 - time * 10.0 + hp - deaths * 50.0));
+    }
+    if score.len() >= 2 {
+        score.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let (best, worst) = (score[0].0, score[score.len() - 1].0);
+        let share = |name: &str| {
+            groups
+                .iter()
+                .find(|(n, _)| n == name)
+                .map_or(0.0, |(_, r)| {
+                    r.iter().filter(|r| r.passed).count() as f64 * 100.0 / r.len().max(1) as f64
+                })
+        };
+        let deaths = |name: &str| {
+            groups
+                .iter()
+                .find(|(n, _)| n == name)
+                .map_or(0.0, |(_, r)| {
+                    r.iter().map(|r| f64::from(r.deaths)).sum::<f64>() / r.len().max(1) as f64
+                })
+        };
+        let gap = share(best) - share(worst);
+        lines.push(format!("Лучше всех — {best}, хуже всех — {worst}."));
+        if gap >= 40.0 {
+            lines.push(format!(
+                "Разрыв большой: {best} проходит на {gap:.0} % чаще. Стоит поправить урон или длину удара в таблице «Предметы»."
+            ));
+        } else if deaths(worst) - deaths(best) >= 0.25 {
+            lines.push(format!(
+                "Проходят все, но с оружием «{worst}» герой гибнет заметно чаще: {:.2} раза за забег против {:.2}.",
+                deaths(worst),
+                deaths(best)
+            ));
+        }
+    }
+    lines.join("\n")
 }
 
 /// Файл сцены для забегов.
@@ -1229,6 +1391,24 @@ mod habit_tests {
             "/../../games/demo/scenes/vitrina"
         ));
         read_scene(&dir.join(name)).unwrap()
+    }
+
+    /// Пв.3: на арене бот проходит с каждым оружием таблицы «Предметы»; отчёт называет
+    /// лучшее и худшее.
+    #[test]
+    fn the_balance_lab_tries_every_weapon() {
+        let file = vitrina("arena-1.rscene");
+        let groups = balance(&file, "arena", 1, 40.0).unwrap();
+        let names: Vec<&str> = groups.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["Лук", "Меч", "Палка", "Топор"]);
+        for (name, runs) in &groups {
+            assert_eq!(runs.len(), 1);
+            assert!(runs[0].passed, "{name}: {:?}", runs[0]);
+            assert!(runs[0].weapon.is_some());
+        }
+        let text = balance_report(&groups);
+        assert!(text.starts_with("Лук: прошли 100 %"), "{text}");
+        assert!(text.contains("Лучше всех — "), "{text}");
     }
 
     #[test]

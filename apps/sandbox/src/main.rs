@@ -79,6 +79,9 @@ const HELP: &str = "\
                          (пример: --bots scenes\\vitrina\\arena-1.rscene 200); после N —
                          привычка бота: агрессор, исследователь, собиратель, спидраннер,
                          ломатель или «все» — строка отчёта на каждую и где застревал
+  --balance <сцена> [N]  без окна: лаборатория баланса — бот проходит уровень с каждым
+                         оружием таблицы «Предметы» N раз (по умолчанию 50): строка на
+                         оружие и какое лучше (пример: --balance scenes\\vitrina\\arena-1.rscene)
   --video <файл>         без окна: проверить ролик AV1 (.webm, .mp4): размер, длина,
                          успевает ли процессор распаковывать вживую, кадр из середины
                          в snapshots (пример: --video assets\\video\\proba-1080.webm), и выйти
@@ -156,6 +159,8 @@ struct Args {
     replay: Option<String>,
     /// Сцена, сколько забегов и привычка бота (пусто — обычный, «все» — каждая).
     bots: Option<(String, u64, String)>,
+    /// Лаборатория баланса (Пв.3): сцена и сколько забегов на оружие.
+    balance: Option<(String, u64)>,
     video: Option<String>,
     gpu: Option<String>,
     no_vsync: bool,
@@ -211,6 +216,14 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                     })
                     .unwrap_or_default();
                 out.bots = Some((scene, n, habit));
+            }
+            "--balance" => {
+                let scene = it.next().ok_or("после --balance нужен файл сцены")?;
+                let n = it
+                    .next_if(|x| x.parse::<u64>().is_ok())
+                    .and_then(|x| x.parse::<u64>().ok())
+                    .map_or(50, |n| n.clamp(1, 100_000));
+                out.balance = Some((scene, n));
             }
             "--video" => {
                 out.video = Some(it.next().ok_or("после --video нужен файл ролика")?);
@@ -413,6 +426,47 @@ fn user_file(
             }
         }
     }
+}
+
+/// Лаборатория баланса (Пв.3): бот проходит уровень с каждым оружием таблицы предметов
+/// по `n` раз, отчёт — строка на оружие и какое лучше.
+fn balance(scene: &str, n: u64) -> ExitCode {
+    let given = std::path::PathBuf::from(scene);
+    let Some(path) = given
+        .is_file()
+        .then_some(given)
+        .or_else(|| project_file(scene))
+        .or_else(|| project_file(&format!("games/demo/{scene}")))
+    else {
+        println!("Не нашлась сцена {scene} (путь от папки движка или от games\\demo).");
+        return ExitCode::FAILURE;
+    };
+    let file = match reyvec_app::bots::read_scene(&path) {
+        Ok(f) => f,
+        Err(e) => {
+            println!("{e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    println!(
+        "Лаборатория баланса: {} — каждое оружие {n} раз…",
+        path.display()
+    );
+    let started = std::time::Instant::now();
+    let groups = match reyvec_app::bots::balance(&file, scene, n, 180.0) {
+        Ok(g) => g,
+        Err(e) => {
+            println!("Забег не удался: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if groups.is_empty() {
+        println!("В таблице «Предметы» проекта нет оружия (вид oruzhie или урон uron).");
+        return ExitCode::FAILURE;
+    }
+    println!("{}", reyvec_app::bots::balance_report(&groups));
+    println!("Посчитано за {:.1} с.", started.elapsed().as_secs_f64());
+    ExitCode::SUCCESS
 }
 
 /// Массовый прогон ботом (Жн.20): `n` забегов без окна, отчёт в консоль. Привычка
@@ -738,6 +792,9 @@ pub(crate) fn run(player: bool) -> ExitCode {
     }
     if let Some((scene, n, habit)) = &args.bots {
         return bots(scene, *n, habit);
+    }
+    if let Some((scene, n)) = &args.balance {
+        return balance(scene, *n);
     }
     if let Some(file) = &args.video {
         // Путь от текущей папки, а если там нет — от папки движка (как у примеров сцен).
@@ -1154,6 +1211,15 @@ mod tests {
             Some(("арена.rscene".into(), 100, "ломатель".into()))
         );
         assert!(parse("--bots").is_err());
+    }
+
+    #[test]
+    fn balance_flag() {
+        let a = parse("--balance арена.rscene 30").unwrap();
+        assert_eq!(a.balance, Some(("арена.rscene".into(), 30)));
+        let a = parse("--balance арена.rscene").unwrap();
+        assert_eq!(a.balance, Some(("арена.rscene".into(), 50)));
+        assert!(parse("--balance").is_err());
     }
 
     #[test]

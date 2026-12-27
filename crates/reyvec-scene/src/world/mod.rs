@@ -859,6 +859,17 @@ impl SceneWorld {
     }
 
     /// Сам мир (для проверок и будущих систем логики).
+    /// Оружие из таблицы предметов проекта (Пв.3): имя строки и название, по порядку строк.
+    pub fn weapons(&self) -> Vec<(String, String)> {
+        let items = self.world.resource::<live::Items>();
+        let mut all: Vec<&reyvec_data::items::Item> =
+            items.0.values().filter(|i| i.weapon.is_some()).collect();
+        all.sort_by(|a, b| a.id.cmp(&b.id));
+        all.into_iter()
+            .map(|i| (i.id.clone(), i.name.clone()))
+            .collect()
+    }
+
     pub fn world_mut(&mut self) -> &mut World {
         &mut self.world
     }
