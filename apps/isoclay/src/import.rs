@@ -8,6 +8,8 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime};
 
+use reyvec_files::import::note_path;
+use reyvec_mesh_import::folder::safe_name;
 use reyvec_mesh_import::pack::{EXT as PACK_EXT, Progress};
 use reyvec_mesh_import::{Converted, EXTS, Pack, convert_file};
 
@@ -33,7 +35,7 @@ pub fn is_pack(path: &Path) -> bool {
 
 /// Своя временная папка; пропадает вместе с моделью.
 #[derive(Debug)]
-struct Temp(PathBuf);
+pub struct Temp(PathBuf);
 
 impl Temp {
     /// Свободное имя папки (самой папки ещё нет).
@@ -49,10 +51,14 @@ impl Temp {
         base.join(format!("{TEMP_PREFIX}{}-{born}-{n}", std::process::id()))
     }
 
-    fn new() -> std::io::Result<Self> {
+    pub fn new() -> std::io::Result<Self> {
         let dir = Self::free();
         std::fs::create_dir_all(&dir)?;
         Ok(Self(dir))
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
     }
 }
 
@@ -134,7 +140,7 @@ pub struct Job<T> {
 }
 
 impl<T: Send + 'static> Job<T> {
-    fn start(work: impl FnOnce() -> Result<T, String> + Send + 'static) -> Self {
+    pub fn start(work: impl FnOnce() -> Result<T, String> + Send + 'static) -> Self {
         let (tx, rx) = channel();
         std::thread::spawn(move || {
             // Окно могли закрыть: ответ уже никому не нужен.
@@ -156,7 +162,10 @@ impl<T: Send + 'static> Job<T> {
 }
 
 pub fn file_job(path: PathBuf) -> Job<MeshView> {
-    Job::start(move || open_file(&path))
+    Job::start(move || match is_import(&path) {
+        true => open_file(&path),
+        false => MeshView::open(&path),
+    })
 }
 
 /// Слова поиска, маленькими буквами.
@@ -173,6 +182,7 @@ pub fn fits(name: &str, words: &[String]) -> bool {
 /// Пак Unity в окне: распаковывается или уже показывает список.
 #[derive(Debug)]
 pub struct PackView {
+    pub path: PathBuf,
     pub name: String,
     pub search: String,
     size: u64,
@@ -188,6 +198,7 @@ impl PackView {
         let progress = Arc::new(Progress::default());
         let (from, seen) = (path.to_path_buf(), progress.clone());
         Self {
+            path: path.to_path_buf(),
             name: path
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
@@ -275,11 +286,12 @@ pub fn project(roots: &[PathBuf]) -> Option<&PathBuf> {
         .find(|r| r.file_name().is_some_and(|n| n == "models"))
 }
 
-/// Можно ли сохранить модель в проект: она переведена из другого формата или её `.glb`
-/// лежит в стороне (`.gltf` не копируем: у него рядом свои файлы).
-pub fn can_save(m: &MeshView, roots: &[PathBuf]) -> bool {
-    m.origin.is_some()
-        || has_ext(&m.path, &["glb"]) && project(roots).is_some_and(|r| !m.path.starts_with(r))
+/// Лежит ли `.glb` вне проекта: тогда его можно туда скопировать (`.gltf` не копируем: у
+/// него рядом свои файлы).
+pub fn is_outside(m: &MeshView, roots: &[PathBuf]) -> bool {
+    m.file
+        .as_ref()
+        .is_some_and(|f| has_ext(f, &["glb"]) && project(roots).is_some_and(|r| !f.starts_with(r)))
 }
 
 /// Сохранить модель `.glb`: в папку `import` моделей проекта, а без неё — рядом с
@@ -294,19 +306,8 @@ pub fn save(m: &mut MeshView, roots: &[PathBuf]) -> Result<PathBuf, String> {
     };
     std::fs::create_dir_all(&dir).map_err(|e| format!("«{}»: {e}", dir.display()))?;
     let stem = title.rsplit_once('.').map_or(&*title, |s| s.0);
-    // Имя из пака может содержать то, чего Windows в именах не любит.
-    let stem: String = stem
-        .chars()
-        .map(|c| match c {
-            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
-            c if c.is_control() => '_',
-            c => c,
-        })
-        .collect();
-    let stem = match stem.trim_matches(['.', ' ']) {
-        "" => "модель",
-        s => s,
-    };
+    let stem = safe_name(stem);
+    m.finish()?;
     let data = std::fs::read(&m.path).map_err(|e| e.to_string())?;
     for n in 1..1000 {
         let name = match n {
@@ -322,6 +323,16 @@ pub fn save(m: &mut MeshView, roots: &[PathBuf]) -> Result<PathBuf, String> {
                     // Обрывок файла (например, кончилось место) не оставляем.
                     std::fs::remove_file(&path).ok();
                     return Err(fail(e));
+                }
+                // Записка импорта (размер, ось вверх) — часть вида модели.
+                if let Some(from) = &m.file {
+                    let (from, to) = (note_path(from), note_path(&path));
+                    if from.is_file() {
+                        std::fs::copy(&from, &to).map_err(fail)?;
+                    }
+                }
+                if m.origin.is_some() {
+                    m.mark_written();
                 }
                 m.saved = Some(path.clone());
                 return Ok(path);
@@ -361,14 +372,14 @@ pub mod tests {
         let two = save(&mut m, &roots).unwrap();
         assert!(two.ends_with("Стол-2.glb"), "готовый файл не затирается");
         assert_eq!(MeshView::open(&one).unwrap().triangle_count(), 2);
-        assert!(!can_save(&MeshView::open(&one).unwrap(), &roots));
+        assert!(!is_outside(&MeshView::open(&one).unwrap(), &roots));
         // Модель из Unreal: уже `.glb`, но не в проекте.
         let far = dir.join("unreal").join("Дом.glb");
         std::fs::create_dir_all(far.parent().unwrap()).unwrap();
         std::fs::copy(&one, &far).unwrap();
         let mut house = MeshView::open(&far).unwrap();
         let both = [dir.join("unreal"), roots[0].clone()];
-        assert!(can_save(&house, &both));
+        assert!(is_outside(&house, &both));
         let saved = save(&mut house, &both).unwrap();
         assert_eq!(saved, roots[0].join("import").join("Дом.glb"));
         // Без папки проекта — рядом с исходником.

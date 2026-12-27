@@ -1,0 +1,431 @@
+//! Панель правки треугольной модели (С.9ж) и окно выбора картинки.
+
+use std::path::PathBuf;
+
+use egui::{Color32, DragValue, Key, Modifiers};
+use glam::Vec3;
+use reyvec_mesh_import::edit::Texture;
+use reyvec_mesh_import::folder::Item;
+use reyvec_tool_theme::theme::{GAP_M, MUTED};
+use reyvec_tool_theme::{icons, widgets};
+
+use crate::import::{fits, words};
+use crate::mesh::MeshView;
+use crate::mesh_ui::{length, thousands};
+use crate::tools::{Pivot, Tools};
+use crate::ui::{Action, Ui};
+
+const ROW_ICON: f32 = 22.0;
+/// Меньше доли треугольников ползунок не оставляет.
+const KEEP_MIN: f32 = 0.01;
+
+/// Для какого материала выбирают картинку.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PictureFor {
+    pub key: Option<usize>,
+    pub name: String,
+    pub search: String,
+}
+
+fn note(ui: &mut egui::Ui, text: impl Into<String>) {
+    ui.label(egui::RichText::new(text).color(MUTED).small());
+}
+
+/// Отмена и повтор.
+pub fn undo_keys(ctx: &egui::Context, t: &mut Tools) {
+    let shift = Modifiers::COMMAND | Modifiers::SHIFT;
+    let key = |m, k| ctx.input_mut(|i| i.consume_key(m, k));
+    if key(shift, Key::Z) || key(Modifiers::COMMAND, Key::Y) {
+        t.redo();
+    } else if key(Modifiers::COMMAND, Key::Z) {
+        t.undo();
+    }
+}
+
+impl Ui {
+    /// Правая панель: всё, что можно сделать с моделью.
+    pub(crate) fn mesh_tools(
+        &mut self,
+        ui: &mut egui::Ui,
+        m: &mut MeshView,
+        out: &mut Vec<Action>,
+    ) {
+        let own = m.file.is_some();
+        let (backup, triangles) = (m.has_backup(), m.triangle_count());
+        let t = match &mut m.tools {
+            Ok(t) => t,
+            Err(e) => {
+                widgets::card(ui, "tools-none", "Правка", |ui| {
+                    ui.label(format!("Эта модель только для просмотра: {e}."));
+                });
+                return;
+            }
+        };
+        widgets::card(ui, "tools-file", "Файл", |ui| {
+            let (text, hint) = if own {
+                ("Сохранить", "Ctrl+S: записать модель на место")
+            } else {
+                ("Сохранить .glb", "Ctrl+S: записать в проект новым файлом")
+            };
+            ui.horizontal(|ui| {
+                let button = egui::Button::new(text);
+                let r = ui.add_enabled(t.unwritten(), button);
+                if r.on_hover_text(hint).clicked() {
+                    out.push(Action::Save);
+                }
+                if own && backup {
+                    let hint = "Показать модель, какой она была до правок. \
+                                Файл изменится, только если потом сохранить";
+                    if ui.button("Вернуть исходную").on_hover_text(hint).clicked() {
+                        out.push(Action::Revert);
+                    }
+                }
+            });
+            if t.auto.keep < 1.0 {
+                note(
+                    ui,
+                    format!(
+                        "В файле {} треугольников, движок рисует до {}. Показана упрощённая \
+                         модель; «Сохранить» запишет её",
+                        thousands(t.base.triangles),
+                        thousands(reyvec_sdf::mesh3d::MAX_TRIANGLES)
+                    ),
+                );
+            }
+        });
+        widgets::card(ui, "tools-size", "Размер", |ui| size(ui, t));
+        widgets::card(ui, "tools-turn", "Поворот", |ui| turn(ui, t));
+        widgets::card(ui, "tools-pivot", "Точка опоры", |ui| {
+            let all = [
+                (Pivot::AsFile, "Как в файле"),
+                (Pivot::Bottom, "Внизу по центру"),
+                (Pivot::Center, "В центре модели"),
+            ];
+            for (p, name) in all {
+                ui.radio_value(&mut t.edit.pivot, p, name);
+            }
+            note(
+                ui,
+                "За эту точку модель ставят в сцену. На подставке она отмечена тремя \
+                 цветными линиями",
+            );
+        });
+        widgets::card(ui, "tools-keep", "Упростить", |ui| {
+            let mut percent = t.edit.keep * 100.0;
+            let slider = egui::Slider::new(&mut percent, KEEP_MIN * 100.0..=100.0)
+                .logarithmic(true)
+                .fixed_decimals(0)
+                .suffix(" %");
+            if ui.add(slider).changed() {
+                t.edit.keep = (percent / 100.0).clamp(KEEP_MIN, 1.0);
+            }
+            note(
+                ui,
+                format!(
+                    "Треугольников: {} из {}. Сетку линиями включает W",
+                    thousands(triangles),
+                    thousands(t.base.triangles)
+                ),
+            );
+        });
+        self.materials(ui, t);
+    }
+
+    fn materials(&mut self, ui: &mut egui::Ui, t: &mut Tools) {
+        let base = t.base.clone();
+        let title = format!("Материалы ({})", base.materials.len());
+        widgets::card(ui, "tools-materials", &title, |ui| {
+            for m in &base.materials {
+                let now = t.edit.materials.get(&m.index).cloned().unwrap_or_default();
+                ui.push_id(m.index, |ui| {
+                    ui.horizontal(|ui| {
+                        let mut color = now.color.unwrap_or(m.color);
+                        let r = ui.add_enabled_ui(!now.remove, |ui| {
+                            egui::color_picker::color_edit_button_rgb(ui, &mut color)
+                        });
+                        if r.inner.changed() {
+                            t.edit.material(m.index, |e| {
+                                e.color = (color != m.color).then_some(color);
+                            });
+                        }
+                        let (icon, hint) = if now.remove {
+                            ("eye-off", "Вернуть убранное")
+                        } else {
+                            ("eye", "Убрать из модели всё с этим материалом")
+                        };
+                        if icons::button(ui, icon, ROW_ICON, hint, "", true).clicked() {
+                            t.edit.material(m.index, |e| e.remove = !e.remove);
+                        }
+                        let mut name = egui::RichText::new(&m.name);
+                        if now.remove {
+                            name = name.strikethrough().color(MUTED);
+                        }
+                        ui.add(egui::Label::new(name).truncate());
+                    });
+                    if now.remove {
+                        return;
+                    }
+                    ui.horizontal(|ui| {
+                        let has = match &now.texture {
+                            Texture::Keep => m.texture.is_some(),
+                            Texture::None => false,
+                            Texture::New(_) => true,
+                        };
+                        if ui.add(widgets::mini("Картинка…")).clicked() {
+                            self.picture_for = Some(PictureFor {
+                                key: m.index,
+                                name: m.name.clone(),
+                                search: String::new(),
+                            });
+                        }
+                        if has && ui.add(widgets::mini("Без картинки")).clicked() {
+                            t.edit.material(m.index, |e| {
+                                // Своей картинки не было — «без» значит «как в файле».
+                                e.texture = match m.texture {
+                                    Some(_) => Texture::None,
+                                    None => Texture::Keep,
+                                };
+                            });
+                        }
+                        let changed = now != Default::default();
+                        if changed && ui.add(widgets::mini("Как было")).clicked() {
+                            t.edit.materials.remove(&m.index);
+                        }
+                    });
+                    let picture = match (&now.texture, m.texture) {
+                        (Texture::New(_), _) => "новая картинка".into(),
+                        (Texture::Keep, Some([w, h])) => format!("картинка {w}×{h}"),
+                        _ => "без картинки".to_string(),
+                    };
+                    note(ui, format!("{} треуг., {picture}", thousands(m.triangles)));
+                    ui.add_space(GAP_M);
+                });
+            }
+        });
+    }
+
+    /// Окно «Картинка»: картинки рабочей папки; любую другую можно перетащить.
+    pub(crate) fn picture_window(&mut self, ctx: &egui::Context, out: &mut Vec<Action>) {
+        let Some(pick) = &mut self.picture_for else {
+            return;
+        };
+        let folder = self.work.as_ref().and_then(|w| w.folder.as_ref());
+        let all: &[Item] = folder.map_or(&[], |f| &f.pictures);
+        let mut open = true;
+        let mut chosen: Option<PathBuf> = None;
+        egui::Window::new(format!("Картинка для «{}»", pick.name))
+            .id(egui::Id::unique("isoclay-picture"))
+            .open(&mut open)
+            .collapsible(false)
+            .default_size([380.0, 420.0])
+            .show(ctx, |ui| {
+                ui.label("Перетащите сюда файл картинки или выберите из рабочей папки пака.");
+                if all.is_empty() {
+                    note(ui, "Рабочая папка не открыта или картинок в ней нет.");
+                    return;
+                }
+                ui.add(
+                    widgets::line(&mut pick.search)
+                        .hint_text("Поиск по имени")
+                        .desired_width(f32::INFINITY),
+                );
+                let words = words(&pick.search);
+                let found: Vec<_> = all.iter().filter(|p| fits(&p.name, &words)).collect();
+                let row = ui.spacing().interact_size.y;
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show_rows(ui, row, found.len(), |ui, rows| {
+                        for p in &found[rows] {
+                            if ui.selectable_label(false, &p.name).clicked() {
+                                chosen = Some(p.path.clone());
+                            }
+                        }
+                    });
+            });
+        if let Some(file) = chosen {
+            // Окно остаётся: картинки удобно перебирать, глядя на модель.
+            out.push(Action::Paint(pick.key, file));
+        }
+        if !open {
+            self.picture_for = None;
+        }
+    }
+
+    /// Рабочая папка пака: модели, поиск, что изменено.
+    pub(crate) fn work_window(
+        &mut self,
+        ctx: &egui::Context,
+        shown: Option<&std::path::Path>,
+        out: &mut Vec<Action>,
+    ) {
+        let Some(work) = &mut self.work else {
+            return;
+        };
+        let mut open = true;
+        egui::Window::new(format!("Рабочая папка: {}", work.name))
+            .id(egui::Id::unique("isoclay-work"))
+            .open(&mut open)
+            .default_pos(egui::pos2(292.0, 56.0))
+            .default_size([330.0, 520.0])
+            .show(ctx, |ui| {
+                let Some(folder) = &work.folder else {
+                    let (done, all) = work.done();
+                    ui.label(format!("Перевожу модели пака: {done} из {all}"));
+                    let part = done as f32 / all.max(1) as f32;
+                    ui.add(egui::ProgressBar::new(part).show_percentage());
+                    return;
+                };
+                let changed = folder.models.iter().filter(|m| m.changed).count();
+                let total = folder.models.len();
+                if !folder.skipped.is_empty() {
+                    let list: Vec<String> = folder
+                        .skipped
+                        .iter()
+                        .take(20)
+                        .map(|(n, why)| format!("{n}: {why}"))
+                        .collect();
+                    let text = format!("Не перевелось: {}", folder.skipped.len());
+                    ui.label(egui::RichText::new(text).color(MUTED).small())
+                        .on_hover_text(list.join("\n"));
+                }
+                ui.add(
+                    widgets::line(&mut work.search)
+                        .hint_text("Поиск по имени")
+                        .desired_width(f32::INFINITY),
+                );
+                let text = format!("Только изменённые ({changed})");
+                ui.checkbox(&mut work.changed_only, text);
+                let found = work.found();
+                note(ui, format!("Моделей {} из {total}", found.len()));
+                let row = ui.spacing().interact_size.y;
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show_rows(ui, row, found.len(), |ui, rows| {
+                        for m in &found[rows] {
+                            let name = m.name.rsplit('/').next().unwrap_or(&m.name);
+                            let name = if m.changed {
+                                format!("{name}  • изменена")
+                            } else {
+                                name.to_string()
+                            };
+                            let r = ui.selectable_label(shown == Some(&*m.path), name);
+                            if r.on_hover_text(&m.name).clicked() {
+                                out.push(Action::Open(m.path.clone()));
+                            }
+                        }
+                    });
+            });
+        if !open {
+            self.work = None;
+        }
+    }
+}
+
+fn size(ui: &mut egui::Ui, t: &mut Tools) {
+    let now = t.size();
+    let turned = now / t.edit.scale;
+    ui.horizontal(|ui| {
+        widgets::prop(ui, "Высота");
+        let mut height = now.y;
+        let field = DragValue::new(&mut height)
+            .speed(f64::from(now.y.max(1e-4)) * 0.01)
+            .range(1e-4..=1e4)
+            .max_decimals(3)
+            .suffix(" м");
+        // У плоской модели высоты нет: её размер — только множителем.
+        if ui.add_enabled(turned.y > 1e-6, field).changed() {
+            t.edit.scale = height / turned.y;
+        }
+    });
+    ui.horizontal(|ui| {
+        widgets::prop(ui, "Множитель");
+        let speed = f64::from(t.edit.scale) * 0.01;
+        ui.add(
+            DragValue::new(&mut t.edit.scale)
+                .speed(speed)
+                .range(1e-5..=1e5)
+                .max_decimals(4)
+                .prefix("×"),
+        );
+        for (text, k, hint) in [
+            (
+                "÷100",
+                0.01,
+                "Модель записана в сантиметрах, а прочлась в метрах",
+            ),
+            ("×100", 100.0, "Модель получилась в сто раз меньше нужного"),
+        ] {
+            if ui.add(widgets::mini(text)).on_hover_text(hint).clicked() {
+                t.edit.scale = (t.edit.scale * k).clamp(1e-5, 1e5);
+            }
+        }
+    });
+    note(
+        ui,
+        format!("Ширина {}, глубина {}", length(now.x), length(now.z)),
+    );
+}
+
+fn turn(ui: &mut egui::Ui, t: &mut Tools) {
+    ui.horizontal(|ui| {
+        widgets::prop(ui, "Шаг");
+        for step in [90.0, 45.0, 15.0, 5.0] {
+            ui.selectable_value(&mut t.step, step, format!("{step}°"));
+        }
+    });
+    for (name, axis) in [
+        ("Вокруг вертикали", Vec3::Y),
+        ("Наклон вперёд", Vec3::X),
+        ("Наклон вбок", Vec3::Z),
+    ] {
+        ui.horizontal(|ui| {
+            for (icon, sign) in [("rotate-ccw", 1.0), ("rotate-cw", -1.0)] {
+                if icons::button(ui, icon, ROW_ICON, name, "", true).clicked() {
+                    t.turn(axis, t.step * sign);
+                }
+            }
+            ui.label(name);
+        });
+    }
+    let turned = t.edit.turn != glam::Quat::IDENTITY;
+    if ui
+        .add_enabled(turned, widgets::mini("Без поворота"))
+        .clicked()
+    {
+        t.edit.turn = glam::Quat::IDENTITY;
+    }
+}
+
+/// Точка опоры тремя линиями: вправо красная, вверх зелёная, вперёд синяя.
+pub fn pivot_lines(
+    m: &MeshView,
+    camera: &reyvec_sdf::Camera3D,
+    rect: egui::Rect,
+) -> Vec<egui::Shape> {
+    let matrix = camera.view_proj(rect.width() / rect.height().max(1.0));
+    let screen = |p: Vec3| {
+        let c = matrix * p.extend(1.0);
+        (c.w > camera.near).then(|| {
+            let at = egui::vec2((c.x / c.w + 1.0) * 0.5, (1.0 - c.y / c.w) * 0.5);
+            rect.min + at * rect.size()
+        })
+    };
+    let long = m.at.radius * 0.35;
+    let colors = [
+        (Vec3::X, Color32::from_rgb(230, 80, 80)),
+        (Vec3::Y, Color32::from_rgb(110, 210, 90)),
+        (Vec3::Z, Color32::from_rgb(90, 140, 240)),
+    ];
+    let Some(from) = screen(m.at.shift) else {
+        return Vec::new();
+    };
+    let mut out: Vec<egui::Shape> = colors
+        .iter()
+        .filter_map(|(axis, color)| {
+            let to = screen(m.at.shift + *axis * long)?;
+            Some(egui::Shape::line_segment([from, to], (2.0, *color)))
+        })
+        .collect();
+    out.push(egui::Shape::circle_filled(from, 3.5, Color32::WHITE));
+    out
+}

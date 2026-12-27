@@ -4,9 +4,13 @@
 //!
 //! - [`convert_file`] — файл с диска; картинки ищутся рядом с ним;
 //! - [`Pack`] — пак Unity `.unitypackage`: список моделей и перевод любой из них;
+//! - [`edit`] — правка готового `.glb`: размер, материалы, меньше треугольников;
+//! - [`folder`] — рабочая папка пака: все его модели готовыми `.glb`;
 //! - [`picture`] — картинки, которых нет в glTF (TGA, TIFF, PSD…), в PNG.
 
 mod convert;
+pub mod edit;
+pub mod folder;
 mod glb;
 pub mod pack;
 pub mod picture;

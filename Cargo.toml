@@ -59,6 +59,8 @@ gltf = { version = "1.4", default-features = false, features = ["utils", "names"
 # Чужие форматы моделей (С.9в): FBX и OBJ читает ufbx (код на C внутри, MIT OR Unlicense),
 # пак Unity — архив tar.gz.
 ufbx = "0.11.8"
+# Упрощение сеток в IsoClay (С.9ж): meshoptimizer (C++ внутри, MIT OR Apache-2.0).
+meshopt = "0.7"
 tar = { version = "0.4", default-features = false }
 flate2 = "1"
 ash = "0.38"

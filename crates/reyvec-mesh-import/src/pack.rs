@@ -174,6 +174,19 @@ impl Pack {
             .unwrap_or_default()
     }
 
+    /// Картинки пака: путь в проекте Unity и файл.
+    pub(crate) fn pictures(&self) -> Vec<(&str, PathBuf)> {
+        let mut out: Vec<_> = self
+            .names
+            .iter()
+            .filter(|(_, n)| picture::EXTS.contains(&ext_of(n).as_str()))
+            .map(|(guid, n)| (n.as_str(), self.file(guid, "asset")))
+            .filter(|(_, f)| f.is_file())
+            .collect();
+        out.sort();
+        out
+    }
+
     /// Модель номер `index` — в `.glb`.
     pub fn convert(&self, index: usize) -> Result<Converted, String> {
         let m = self.models.get(index).ok_or("нет такой модели в паке")?;
