@@ -59,6 +59,7 @@ impl Explorer {
                 let total: u64 = many.iter().map(|i| i.size).sum();
                 fact(ui, "Размер файлов", &size_text(total));
                 self.label_picker(ui);
+                self.stage_picker(ui);
             }
         }
     }
@@ -133,6 +134,7 @@ impl Explorer {
             self.ask_convert();
         }
         self.label_picker(ui);
+        self.stage_picker(ui);
         // Где используется — из указателя ссылок проекта (К.4б, `refs.rs`); щелчок ведёт
         // к месту ссылки: сцена — в «Мир», скрипт — на строку.
         if !item.folder && crate::editor::refs::is_ref_text(&item.path) {

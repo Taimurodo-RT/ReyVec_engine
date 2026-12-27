@@ -50,6 +50,7 @@ mod reel;
 mod settings;
 mod shelf;
 mod sound_recipe;
+mod stages;
 #[cfg(test)]
 mod tests;
 mod tree;
