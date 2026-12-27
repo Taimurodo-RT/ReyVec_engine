@@ -44,6 +44,7 @@ mod nav;
 mod ops;
 mod player;
 mod quick;
+mod recipe;
 mod reel;
 mod settings;
 mod shelf;
@@ -176,6 +177,7 @@ impl Item {
     fn has_thumb(&self) -> bool {
         !self.folder
             && (self.kind == "модель формы"
+                || self.kind == "рецепт"
                 || self.kind == "сцена 3D"
                 || self.kind == "сцена 2D"
                 || self.name.to_lowercase().ends_with(".rui")
@@ -271,6 +273,9 @@ pub(crate) struct Explorer {
     quick: quick::Quick,
     /// Окно «Переименовать несколько» (А.7).
     many: Option<many::Many>,
+    /// Ручки рецепта, которые сейчас тянут ползунком (Фб.1б): файл пишется, когда
+    /// ползунок отпустили.
+    recipe_draft: Option<(PathBuf, reyvec_sdf::recipe::RecipeFile)>,
 }
 
 impl Explorer {
@@ -322,6 +327,7 @@ impl Explorer {
             creating: None,
             band: None,
             note: None,
+            recipe_draft: None,
             scroll_to: false,
             pending_drop: None,
             in_bin: false,

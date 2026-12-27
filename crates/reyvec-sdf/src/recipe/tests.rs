@@ -108,9 +108,13 @@ fn board_wider_than_pitch_is_an_error() {
 }
 
 fn tree(params: &str, seed: u64) -> Built {
+    tree_of(2, params, seed)
+}
+
+fn tree_of(version: u32, params: &str, seed: u64) -> Built {
     RecipeFile::parse(&format!(
         "(format: \"reyvec-recipe\", version: 1, generator: \"дерево\", \
-         generator_version: 1, seed: {seed}, params: {{{params}}})"
+         generator_version: {version}, seed: {seed}, params: {{{params}}})"
     ))
     .unwrap()
     .build()
@@ -141,13 +145,16 @@ fn turn_to_points_the_y_axis_along_the_direction() {
 
 #[test]
 fn every_species_grows_and_fits_the_part_limit() {
-    for sp in ["дуб", "берёза", "сосна", "ель", "клён"] {
+    for (version, sp) in [1, 2]
+        .into_iter()
+        .flat_map(|v| ["дуб", "берёза", "сосна", "ель", "клён"].map(|sp| (v, sp)))
+    {
         for (extra, seed) in [
             ("", 1),
             ("\"ветвление\": 3.0, \"ветки\": 12.0, \"листва\": 1.0", 2),
             ("\"ветвление\": 1.0, \"ветки\": 2.0, \"листва\": 0.0", 3),
         ] {
-            let b = tree(&format!("\"порода\": \"{sp}\", {extra}"), seed);
+            let b = tree_of(version, &format!("\"порода\": \"{sp}\", {extra}"), seed);
             let n = parts_of(&b);
             assert!(n <= crate::shape3d::SPLIT_MAX_PARTS, "{sp} {extra}: {n}");
             let programs = compile_parts(&b.shape).unwrap();
@@ -164,7 +171,9 @@ fn seed_changes_the_tree_and_bare_tree_has_no_leaves() {
     let b = tree("\"порода\": \"дуб\"", 2);
     assert_ne!(a.shape, b.shape);
     let bare = tree("\"порода\": \"дуб\", \"листва\": 0.0", 1);
-    assert!(parts_of(&bare) < parts_of(&a));
+    // В версии 1 голое дерево — те же ветки без листвы (в версии 2 у голого веток больше).
+    let bare_v1 = tree_of(1, "\"порода\": \"дуб\", \"листва\": 0.0", 1);
+    assert!(parts_of(&bare_v1) < parts_of(&tree_of(1, "\"порода\": \"дуб\"", 1)));
     // Голое дерево — только кора (материал 0).
     let text = format!("{:?}", bare.shape);
     assert!(!text.contains("material: 1") && !text.contains("material: 2"));
@@ -189,4 +198,24 @@ fn tree_stays_inside_its_height() {
         let trunk = d(0.0, 0.5, 0.0);
         assert!(trunk < 0.05, "{sp}: ствол у земли {trunk}");
     }
+}
+
+#[test]
+fn tree_version_two_is_cheaper_and_version_one_stays() {
+    // Версия 1 записана в рецептах до замера 5080 и не должна меняться.
+    let old = tree_of(1, "\"порода\": \"дуб\"", 1);
+    let new = tree_of(2, "\"порода\": \"дуб\"", 1);
+    assert_eq!(
+        parts_of(&old),
+        parts_of(&tree_of(1, "\"порода\": \"дуб\"", 1))
+    );
+    assert!(
+        parts_of(&new) * 2 < parts_of(&old),
+        "версия 2: {} деталей, версия 1: {}",
+        parts_of(&new),
+        parts_of(&old)
+    );
+    // Голое дерево в версии 2 оставляет больше веток, чем густое: их видно.
+    let bare = tree_of(2, "\"порода\": \"дуб\", \"листва\": 0.0", 1);
+    assert!(parts_of(&bare) > parts_of(&new) / 2);
 }
