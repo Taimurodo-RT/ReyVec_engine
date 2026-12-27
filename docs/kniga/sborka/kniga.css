@@ -1,0 +1,118 @@
+/* Вид книги ReyVec. Шрифты берутся из engine-content/fonts (Inter и JetBrains Mono, OFL). */
+@font-face { font-family: "Inter"; src: url("{{FONTS}}/Inter-Regular.otf"); font-weight: 400; }
+@font-face { font-family: "Inter"; src: url("{{FONTS}}/Inter-SemiBold.otf"); font-weight: 600 700; }
+@font-face { font-family: "JetBrains Mono"; src: url("{{FONTS}}/JetBrainsMono-Regular.ttf"); }
+@font-face { font-family: "Noto Emoji"; src: url("{{FONTS}}/NotoEmoji-Regular.ttf"); }
+
+:root {
+  --tekst: #1b2230;
+  --tusk: #5a6478;
+  --sin: #3d6bb3;
+  --sin-fon: #eef3fb;
+  --zel: #2f8a57;
+  --zel-fon: #ecf7f0;
+  --zhel: #b07a12;
+  --zhel-fon: #fdf6e6;
+  --kras: #b8433b;
+  --kras-fon: #fbefee;
+  --kod-fon: #f4f5f8;
+  --linia: #d9dde5;
+}
+
+@page {
+  size: A4;
+  margin: 22mm 20mm 22mm 22mm;
+  @top-left { content: string(titul); font: 8.5pt Inter, sans-serif; color: var(--tusk); }
+  @top-right { content: "ReyVec"; font: 600 8.5pt Inter, sans-serif; color: var(--sin); }
+  @bottom-center { content: counter(page); font: 9pt Inter, sans-serif; color: var(--tusk); }
+}
+@page oblozhka { margin: 0; @top-left { content: none; } @top-right { content: none; } @bottom-center { content: none; } }
+@page chast { @top-left { content: none; } @top-right { content: none; } @bottom-center { content: none; } }
+
+html { font-family: Inter, "Noto Emoji", sans-serif; font-size: 10.2pt; line-height: 1.5; color: var(--tekst); }
+body { margin: 0; }
+p { margin: 0 0 0.6em; orphans: 3; widows: 3; text-align: left; hyphens: auto; }
+a { color: var(--sin); text-decoration: none; }
+strong { font-weight: 600; }
+
+/* Обложка */
+.oblozhka { page: oblozhka; height: 297mm; box-sizing: border-box; padding: 60mm 24mm 24mm;
+  background: linear-gradient(160deg, #142034 0%, #22406e 55%, #3d6bb3 100%); color: #fff; break-after: page; position: relative; }
+.oblozhka .zagl { font-size: 46pt; font-weight: 600; margin: 0 0 6mm; }
+.oblozhka .pod { font-size: 17pt; opacity: 0.92; max-width: 140mm; line-height: 1.35; }
+.oblozhka .data { position: absolute; bottom: 24mm; left: 24mm; font-size: 10pt; opacity: 0.8; }
+.oblozhka img { position: absolute; right: 0; bottom: 40mm; width: 150mm; border-radius: 3mm 0 0 3mm; box-shadow: 0 4mm 12mm rgba(0,0,0,.35); }
+
+/* Части и главы */
+h1 { font-size: 22pt; font-weight: 600; margin: 0 0 6mm; padding-bottom: 3mm; border-bottom: 2px solid var(--sin);
+  break-before: page; string-set: titul content(text); line-height: 1.2; }
+section.chast { page: chast; break-before: page; }
+section.chast + section > h1 { break-before: auto; }
+section.chast > p { font-size: 12pt; color: #3a4256; max-width: 140mm; }
+h1.chast { break-before: avoid; border: 0; font-size: 30pt; color: var(--sin);
+  padding-top: 90mm; text-align: left; }
+.chast-opisanie { page: chast; }
+h2 { font-size: 14.5pt; font-weight: 600; margin: 8mm 0 3mm; break-after: avoid; color: #20314f; }
+h3 { font-size: 11.5pt; font-weight: 600; margin: 5mm 0 2mm; break-after: avoid; }
+h4 { font-size: 10.2pt; font-weight: 600; margin: 4mm 0 1.5mm; break-after: avoid; color: var(--tusk); }
+section.level1 > p:first-of-type { font-size: 11pt; }
+
+/* Оглавление */
+section.bez-oglavleniya > h1 { break-before: avoid; }
+#oglavlenie-spisok { list-style: none; padding: 0; margin: 0; }
+#oglavlenie-spisok li { margin: 0; }
+#oglavlenie-spisok a { display: flex; color: var(--tekst); }
+#oglavlenie-spisok a::after { content: target-counter(attr(href), page); margin-left: auto; padding-left: 3mm; color: var(--tusk); }
+#oglavlenie-spisok a { border-bottom: 1px dotted #c9ced8; }
+#oglavlenie-spisok .ogl-chast { font-weight: 600; font-size: 12pt; color: var(--sin); margin-top: 5mm; }
+#oglavlenie-spisok .ogl-glava { font-weight: 600; margin-top: 1.6mm; }
+#oglavlenie-spisok .ogl-razdel { padding-left: 6mm; font-size: 9pt; }
+#oglavlenie-spisok .ogl-razdel a { color: #39425a; }
+
+/* Код */
+code { font-family: "JetBrains Mono", monospace; font-size: 0.86em; background: var(--kod-fon); padding: 0.05em 0.3em; border-radius: 3px; }
+pre { font-family: "JetBrains Mono", monospace; font-size: 8.3pt; line-height: 1.42; background: var(--kod-fon);
+  border-left: 3px solid var(--sin); padding: 3mm 4mm; margin: 2mm 0 4mm; white-space: pre-wrap; word-break: break-word; border-radius: 0 2mm 2mm 0; }
+pre code { background: none; padding: 0; font-size: inherit; }
+
+/* Таблицы */
+table { border-collapse: collapse; width: 100%; margin: 2mm 0 5mm; font-size: 9pt; }
+th { text-align: left; background: var(--sin-fon); font-weight: 600; }
+th, td { border-bottom: 1px solid var(--linia); padding: 1.6mm 2mm; vertical-align: top; }
+tr { break-inside: avoid; }
+
+/* Картинки */
+figure { margin: 3mm 0 5mm; break-inside: avoid; }
+figure img, p > img { max-width: 100%; max-height: 120mm; display: block; margin: 0 auto; border-radius: 1.5mm; border: 1px solid var(--linia); }
+figcaption { font-size: 8.8pt; color: var(--tusk); text-align: center; margin-top: 1.5mm; }
+.shema { margin: 3mm 0 5mm; text-align: center; break-inside: avoid; }
+.shema svg { max-width: 100%; height: auto; max-height: 150mm; }
+
+/* Врезки: ::: sovet / vazhno / slabo / ideya / proverka */
+div.sovet, div.vazhno, div.slabo, div.ideya, div.proverka, div.netu {
+  padding: 2.6mm 4mm 1.2mm 13mm; margin: 3mm 0 4mm; border-radius: 2mm; position: relative; break-inside: avoid; }
+div.sovet::before, div.vazhno::before, div.slabo::before, div.ideya::before, div.proverka::before, div.netu::before {
+  position: absolute; left: 4mm; top: 2.3mm; font-family: "Noto Emoji"; font-size: 12pt; }
+div.sovet { background: var(--zel-fon); border-left: 3px solid var(--zel); } div.sovet::before { content: "💡"; }
+div.ideya { background: var(--sin-fon); border-left: 3px solid var(--sin); } div.ideya::before { content: "🧭"; }
+div.vazhno { background: var(--zhel-fon); border-left: 3px solid var(--zhel); } div.vazhno::before { content: "⚠"; }
+div.slabo { background: var(--kras-fon); border-left: 3px solid var(--kras); } div.slabo::before { content: "🩹"; }
+div.proverka { background: #f1f0fb; border-left: 3px solid #6a55b8; } div.proverka::before { content: "👀"; }
+div.netu { background: #f3f3f3; border-left: 3px solid #999; } div.netu::before { content: "🚧"; }
+
+/* Рецепт: шапка-карточка */
+div.recept { border: 1px solid var(--linia); border-radius: 2.5mm; padding: 3mm 4mm 1mm; margin: 2mm 0 5mm; background: #fbfcfe; break-inside: avoid; }
+div.recept p { margin-bottom: 1.2mm; }
+div.recept strong { color: var(--sin); }
+
+/* Шаги рецепта */
+ol { padding-left: 6mm; } li { margin-bottom: 1mm; }
+ol.shagi, div.shagi ol { counter-reset: shag; list-style: none; padding-left: 0; }
+div.shagi ol > li { counter-increment: shag; position: relative; padding-left: 9mm; margin-bottom: 2mm; }
+div.shagi ol > li::before { content: counter(shag); position: absolute; left: 0; top: 0; width: 6mm; height: 6mm; border-radius: 50%;
+  background: var(--sin); color: #fff; font-weight: 600; font-size: 8.5pt; text-align: center; line-height: 6mm; }
+
+kbd { font-family: Inter, sans-serif; font-size: 0.85em; border: 1px solid #b9c0cc; border-bottom-width: 2px; border-radius: 3px; padding: 0 0.35em; background: #fff; }
+blockquote { margin: 3mm 0; padding: 1mm 5mm; border-left: 3px solid var(--linia); color: #3a4256; font-style: normal; }
+hr { border: 0; border-top: 1px solid var(--linia); margin: 5mm 0; }
+.footnotes { font-size: 8.5pt; color: var(--tusk); }
