@@ -4101,6 +4101,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "reyvec-blocks"
+version = "0.1.0"
+dependencies = [
+ "ron",
+ "serde",
+]
+
+[[package]]
 name = "reyvec-cook"
 version = "0.1.0"
 dependencies = [
@@ -4353,6 +4361,7 @@ name = "reyvec-space"
 version = "0.1.0"
 dependencies = [
  "glam 0.30.10",
+ "reyvec-blocks",
  "reyvec-files",
  "reyvec-frame",
  "reyvec-sdf",
