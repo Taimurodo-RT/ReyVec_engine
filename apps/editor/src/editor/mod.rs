@@ -67,6 +67,7 @@ mod luau_help;
 mod luau_text;
 mod luau_tree;
 mod menu;
+mod model_look;
 mod model_params;
 mod model_states;
 mod node_canvas;

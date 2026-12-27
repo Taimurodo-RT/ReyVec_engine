@@ -1484,6 +1484,10 @@ impl EditorUi {
                 }
             });
         }
+        if let Some(reyvec_sdf::mesh3d::Mesh3::Model { file, .. }) = mesh.as_ref().map(|e| &e.mesh)
+        {
+            model_looks_card(ui, shape.root, file);
+        }
         if ui.input(|i| i.pointer.any_released()) && !out.iter().any(|(_, c)| *c) {
             end = true;
         }
@@ -1520,6 +1524,47 @@ impl EditorUi {
         self.scene_send(r, true);
         true
     }
+}
+
+/// Материалы модели glTF (Пд.9): что движок взял из файла — прозрачность, рельеф, металл,
+/// свечение — и чего не взял. Только показ.
+fn model_looks_card(ui: &mut Ui, root: &std::path::Path, file: &str) {
+    let looks = crate::editor::model_look::gltf_looks(root, file);
+    card(ui, "Материалы файла", |ui| {
+        if let Some(e) = &looks.error {
+            ui.label(RichText::new(e).color(BAD).size(FONT_SMALL));
+            return;
+        }
+        for m in &looks.materials {
+            ui.horizontal(|ui| {
+                let c = m
+                    .color
+                    .map(|x| (x.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0) as u8);
+                let (r, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+                ui.painter()
+                    .rect_filled(r, 2, Color32::from_rgb(c[0], c[1], c[2]));
+                let name = if m.name.is_empty() {
+                    "без имени"
+                } else {
+                    &m.name
+                };
+                ui.label(RichText::new(name).color(TEXT));
+            });
+            ui.label(RichText::new(m.summary()).color(MUTED).size(FONT_SMALL));
+        }
+        for n in &looks.notes {
+            ui.label(
+                RichText::new(format!("Не взято: {n}"))
+                    .color(WARN)
+                    .size(FONT_SMALL),
+            );
+        }
+        ui.label(
+            RichText::new("Меняются в программе, где сделана модель (Blender…).")
+                .color(MUTED)
+                .size(FONT_SMALL),
+        );
+    });
 }
 
 #[cfg(test)]
