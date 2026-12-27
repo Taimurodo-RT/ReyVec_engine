@@ -27,7 +27,11 @@ game.hero.mana_max: число      // маны всего
 game.doc.shown: да/нет         // открыт документ: газета, письмо (Сц.6)
 game.doc.title: текст          // заголовок документа
 game.doc.text: текст           // текст документа, уже собранный по памяти игры
-game.doc.kind: текст           // вид: gazeta, pismo, udostoverenie, zapiska
+game.doc.kind: текст           // вид: gazeta, pismo, udostoverenie, zapiska, sajt
+game.doc.back: да/нет          // есть прошлая страница: кнопка «Назад» — page_back() (Ин.1)
+game.doc.links: список         // ссылки страницы: кнопка на каждую — open_page(link.id)
+game.doc.links[].id: текст     // имя документа, куда ведёт ссылка
+game.doc.links[].title: текст  // надпись на кнопке
 
 // Уровень
 game.level.name: текст         // имя уровня

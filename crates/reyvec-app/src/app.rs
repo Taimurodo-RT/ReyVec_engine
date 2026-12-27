@@ -4591,20 +4591,29 @@ fn hero_mana(game: &crate::GameHost) -> Option<(f64, f64)> {
     (max > 0.0).then(|| (m.number(reyvec_scene::skills::MANA), max))
 }
 
-/// Открытый документ (Сц.6): заголовок, текст и вид из памяти игры.
-fn open_document(game: &crate::GameHost) -> Option<(String, String, String)> {
-    use reyvec_scene::documents::{KIND, TEXT, TITLE};
+/// Открытый документ (Сц.6): заголовок, текст, вид, ссылки и путь назад (Ин.1) из
+/// памяти игры.
+fn open_document(game: &crate::GameHost) -> Option<crate::rui_demo::OpenDocument> {
+    use reyvec_scene::documents::{BACK, KIND, LINKS, TEXT, TITLE};
     let logic = game.logic()?;
     let m = reyvec_script::lock_progress(logic.progress());
     let text = |k: &str| match m.get(reyvec_script::Layer::Game, k) {
         Some(reyvec_script::Value::Text(t)) => Some(t.clone()),
         _ => None,
     };
-    Some((
-        text(TITLE)?,
-        text(TEXT).unwrap_or_default(),
-        text(KIND).unwrap_or_default(),
-    ))
+    let links = text(LINKS)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.split_once('\t'))
+        .map(|(id, title)| (id.to_owned(), title.to_owned()))
+        .collect();
+    Some(crate::rui_demo::OpenDocument {
+        title: text(TITLE)?,
+        text: text(TEXT).unwrap_or_default(),
+        kind: text(KIND).unwrap_or_default(),
+        links,
+        back: text(BACK).is_some_and(|b| !b.trim().is_empty()),
+    })
 }
 
 /// Найденные умения героя (Жн.3): `ability.<имя>` — да в памяти игры.

@@ -758,6 +758,8 @@ impl SceneWorld {
             DebugCommand::Signals => return Ok(self.signals_text()),
             DebugCommand::Inspect(Some(name)) => return inspect::one(&mut self.world, name),
             DebugCommand::Inspect(None) => return Ok(inspect::all(&mut self.world, 16)),
+            DebugCommand::Page(Some(id)) => return documents::follow(&self.world, id),
+            DebugCommand::Page(None) => return documents::back(&self.world),
             DebugCommand::Decisions => {
                 let Some(story) = self.world.resource::<ScriptRes>().scripts.story().cloned()
                 else {
@@ -848,6 +850,7 @@ impl SceneWorld {
             | DebugCommand::Spawn { .. }
             | DebugCommand::Bot(_)
             | DebugCommand::Inspect(_)
+            | DebugCommand::Page(_)
             | DebugCommand::Decisions => {
                 unreachable!("ответ выше")
             }

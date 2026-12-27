@@ -261,6 +261,9 @@ pub enum DebugCommand {
     /// Какие решения игрок уже принял (Сц.3): выбранные варианты и переменные сюжета,
     /// которые уже не такие, как в начале.
     Decisions,
+    /// Страница документа (Ин.1): `Some(id)` — по ссылке открытой страницы, `None` —
+    /// «Назад». Кнопки экрана `open_page(id)` и `page_back()`.
+    Page(Option<String>),
 }
 
 #[derive(Component, Clone, Debug, PartialEq)]

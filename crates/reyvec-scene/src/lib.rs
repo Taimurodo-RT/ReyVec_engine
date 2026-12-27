@@ -4160,7 +4160,7 @@ pub mod bots;
 /// Прогон экономики (Иг.5): рынок по таблицам «Данных» без графики.
 /// Документы в мире (Сц.6): ключи памяти открытого документа.
 pub mod documents {
-    pub use crate::world::documents::{KIND, TEXT, TITLE};
+    pub use crate::world::documents::{BACK, ID, KIND, LINKS, TEXT, TITLE};
 }
 pub use reyvec_data::crafting;
 pub use reyvec_data::economy;

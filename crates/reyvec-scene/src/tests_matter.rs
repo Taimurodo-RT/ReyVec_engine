@@ -382,3 +382,75 @@ fn the_newspaper_writes_about_the_fire() {
         "{fire}"
     );
 }
+
+/// Ин.1: компьютер в «Сарае» открывает форум — страницы со ссылками и «Назад»; после
+/// пожара на главной появляется новая тема.
+#[test]
+fn the_forum_has_links_back_and_a_topic_about_the_fire() {
+    use reyvec_game::{Action, InputFrame};
+    let dir = std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../games/demo/scenes/vitrina"
+    ));
+    let text = std::fs::read_to_string(dir.join("saray-1.rscene")).unwrap();
+    let file = SceneFile::parse_in(&text, Some(dir)).unwrap();
+    let mut w =
+        SceneWorld::new(&file, &mut ShapeLibrary::new(0.001), &mut ShapeCache::new()).unwrap();
+    let get = |w: &SceneWorld, key: &str| {
+        let p = w.progress();
+        let m = reyvec_script::lock_progress(&p);
+        match m.get(reyvec_script::Layer::Game, key) {
+            Some(reyvec_script::Value::Text(t)) => t.clone(),
+            _ => String::new(),
+        }
+    };
+    use crate::world::documents::{BACK, LINKS, TITLE};
+    let grab = |w: &mut SceneWorld, t: f64, x: f64| {
+        w.set_player_body(reyvec_game::Body::new([x, -0.64]));
+        let t = run(w, t, 0.1);
+        w.set_input(InputFrame::new(&[], &[Action::Grab]));
+        let t = run(w, t, 1.0 / 60.0);
+        w.set_input(InputFrame::new(&[], &[]));
+        run(w, t, 0.1)
+    };
+    let mut t = run(&mut w, 0.0, 0.3);
+    t = grab(&mut w, t, 1.4);
+    assert_eq!(get(&w, TITLE), "Форум долины — главная");
+    let links = get(&w, LINKS);
+    assert!(links.contains("forum_novosti\tНовости сарая"), "{links}");
+    assert!(
+        !links.contains("forum_pozhar"),
+        "темы о пожаре ещё нет: {links}"
+    );
+    assert_eq!(get(&w, BACK), "", "назад некуда");
+    // По ссылке — другая страница, «Назад» есть.
+    w.debug(&DebugCommand::Page(Some("forum_novosti".into())))
+        .unwrap();
+    t = run(&mut w, t, 0.1);
+    assert_eq!(get(&w, TITLE), "Новости сарая");
+    assert_eq!(get(&w, BACK), "forum");
+    w.debug(&DebugCommand::Page(None)).unwrap();
+    assert_eq!(get(&w, TITLE), "Форум долины — главная");
+    assert!(
+        w.debug(&DebugCommand::Page(None)).is_err(),
+        "дальше назад некуда"
+    );
+    assert!(
+        w.debug(&DebugCommand::Page(Some("net_takoj".into())))
+            .is_err()
+    );
+    // Отошёл — форум закрылся.
+    w.set_player_body(reyvec_game::Body::new([-2.6, -0.64]));
+    t = run(&mut w, t, 0.2);
+    assert_eq!(get(&w, TITLE), "");
+    // Пожар — на главной новая тема.
+    t = grab(&mut w, t, -2.0);
+    w.set_player_body(reyvec_game::Body::new([-2.6, -0.64]));
+    t = run(&mut w, t, 12.0);
+    grab(&mut w, t, 1.4);
+    assert!(
+        get(&w, LINKS).contains("forum_pozhar"),
+        "{}",
+        get(&w, LINKS)
+    );
+}
