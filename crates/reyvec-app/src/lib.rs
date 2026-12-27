@@ -20,6 +20,7 @@ pub use reyvec_scene::bots;
 pub use reyvec_scene::crafting;
 pub use reyvec_scene::economy;
 pub use reyvec_scene::passage;
+pub use reyvec_scene::progression;
 /// Проверка повтора мира (Дт.1): для `--repeat-check` песочницы.
 pub use reyvec_scene::repeat;
 pub use reyvec_scene::replay;

@@ -82,6 +82,9 @@ const HELP: &str = "\
   --economy <проект> [дни]  без окна: прогон экономики — рынок по таблицам «Товары» и
                          «Участники рынка» на столько игровых дней (по умолчанию 100):
                          цены, запасы, нехватки, кто разоряется (пример: --economy games\\demo)
+  --levels <проект> [опыт]  без окна: кривая уровней героя (таблица «Уровни героя»):
+                         опыт, шаг, награды и сколько врагов разбить, если за врага
+                         столько опыта (по умолчанию 5); пример: --levels games\\demo
   --craft <проект>       без окна: цепочки крафта — дерево рецептов до сырья, сколько
                          сырья на штуку, круги и где цепочка рвётся (пример: --craft games\\demo)
   --balance <сцена> [N]  без окна: лаборатория баланса — бот проходит уровень с каждым
@@ -170,6 +173,8 @@ struct Args {
     economy: Option<(String, u32)>,
     /// `--craft <проект>`: цепочки крафта без окна (Иг.4).
     craft: Option<String>,
+    /// `--levels <проект> [опыт]`: кривая уровней героя без окна (Иг.6).
+    levels: Option<(String, f64)>,
     video: Option<String>,
     gpu: Option<String>,
     no_vsync: bool,
@@ -233,6 +238,15 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                     .and_then(|x| x.parse::<u32>().ok())
                     .map_or(100, |n| n.clamp(1, 100_000));
                 out.economy = Some((dir, days));
+            }
+            "--levels" => {
+                let dir = it.next().ok_or("после --levels нужна папка проекта")?;
+                let xp = it
+                    .next_if(|x| x.parse::<f64>().is_ok())
+                    .and_then(|x| x.parse::<f64>().ok())
+                    .filter(|x| x.is_finite() && *x > 0.0)
+                    .unwrap_or(5.0);
+                out.levels = Some((dir, xp));
             }
             "--craft" => {
                 out.craft = Some(it.next().ok_or("после --craft нужна папка проекта")?);
@@ -484,6 +498,30 @@ fn craft(dir: &str) -> ExitCode {
     }
     if calm {
         println!("Цепочки целы: всё сырьё лежит на уровнях.");
+    }
+    ExitCode::SUCCESS
+}
+
+/// Кривая уровней героя (Иг.6) и ошибки таблицы уровней.
+fn hero_levels(dir: &str, xp: f64) -> ExitCode {
+    let Some(root) = data_root(dir) else {
+        println!("Не нашлась папка проекта {dir} с папкой data (пример: --levels games\\demo).");
+        return ExitCode::FAILURE;
+    };
+    let data = reyvec_app::crafting::load(&root.join("data"));
+    println!("{}", reyvec_app::progression::curve(&data, xp));
+    println!("(за врага {xp} опыта)");
+    let found = reyvec_app::progression::check(&data);
+    for p in &found {
+        let kind = if p.warning {
+            "Внимание"
+        } else {
+            "Ошибка"
+        };
+        println!("{kind}: {} {}: {}", p.file, p.place, p.text);
+    }
+    if found.is_empty() {
+        println!("Кривая ровная: резких скачков нет.");
     }
     ExitCode::SUCCESS
 }
@@ -884,6 +922,9 @@ pub(crate) fn run(player: bool) -> ExitCode {
     }
     if let Some((scene, n, habit)) = &args.bots {
         return bots(scene, *n, habit);
+    }
+    if let Some((dir, xp)) = &args.levels {
+        return hero_levels(dir, *xp);
     }
     if let Some(dir) = &args.craft {
         return craft(dir);
@@ -1318,6 +1359,15 @@ mod tests {
         let a = parse("--economy games/demo").unwrap();
         assert_eq!(a.economy, Some(("games/demo".into(), 100)));
         assert!(parse("--economy").is_err());
+    }
+
+    #[test]
+    fn levels_flag() {
+        let a = parse("--levels games/demo 10").unwrap();
+        assert_eq!(a.levels, Some(("games/demo".into(), 10.0)));
+        let a = parse("--levels games/demo").unwrap();
+        assert_eq!(a.levels, Some(("games/demo".into(), 5.0)));
+        assert!(parse("--levels").is_err());
     }
 
     #[test]

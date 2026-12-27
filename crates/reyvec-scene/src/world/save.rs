@@ -642,6 +642,8 @@ impl SceneWorld {
                 None => p.new_game(),
             }
         }
+        // Прокачка (Иг.6): здоровье героев по уровню из загруженной памяти.
+        super::levelup::sync_health(w);
 
         let mut q = w.query::<(&mut Player, &mut Placement, &SaveKey)>();
         let mut found = 0;

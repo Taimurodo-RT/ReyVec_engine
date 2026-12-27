@@ -689,6 +689,7 @@ pub(super) fn signals(world: &mut World) {
     fired.extend(super::matter::matter(world, dt));
     super::director::direct(world, now);
     super::craft::finish(world, now);
+    super::levelup::experience(world);
 
     // Датчики уровня воды (10.12): перемену заметил шаг воды.
     let mut q = world.query::<(Entity, &mut super::water::Sensor)>();
