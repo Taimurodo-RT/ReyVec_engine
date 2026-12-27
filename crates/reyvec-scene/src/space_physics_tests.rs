@@ -1252,6 +1252,79 @@ function update(me, hero, dt) end
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Зф.2: `scene.acoustics` в скрипте 3D меняет акустику сцены, без заготовки —
+/// обратно к файлу; ошибка в имени не ломает скрипт и не меняет акустику.
+#[test]
+fn a_script_sets_the_acoustics_in_3d() {
+    use reyvec_frame::Acoustics;
+    let dir = std::env::temp_dir().join(format!("reyvec-zf2-3d-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("bell.luau"),
+        r#"
+function on_signal(me, name, from)
+    if name == "зал" then scene.acoustics("hall", { echo = 0.6 }) end
+    if name == "опечатка" then scene.acoustics("болото") end
+    if name == "назад" then scene.acoustics() end
+end
+function update(me, hero, dt) end
+"#,
+    )
+    .unwrap();
+    let text = r#"(format: "reyvec-space", version: 1, acoustics: "room",
+        materials: [(name: "м", color: (0.5, 0.5, 0.5))],
+        objects: [
+            (name: "пол", material: "м", shape: Plane(normal: (0.0, 1.0, 0.0), offset: 0.0)),
+            (name: "колокол", material: "м", at: (2.0, 1.0, 0.0), shape: Sphere(radius: 0.1), script: "bell.luau"),
+        ])"#;
+    let s = SpaceScene::parse_in(text, Some(&dir)).unwrap();
+    assert_eq!(s.acoustics, Acoustics::ROOM);
+    let mut p = SpacePhysics::new(&s).unwrap().unwrap();
+    run(&mut p, 0.1);
+    assert_eq!(p.script_acoustics(), None);
+    let hall = Acoustics {
+        echo: 0.6,
+        ..Acoustics::HALL
+    };
+    for (signal, want) in [
+        ("зал", Some(hall)),
+        ("опечатка", Some(hall)),
+        ("назад", None),
+    ] {
+        let sys = p.scripts.as_mut().unwrap();
+        let k = sys.by_name("колокол").unwrap();
+        sys.send(k, signal, "проверка");
+        p.advance(1.0 / 60.0);
+        assert!(p.script_errors().is_empty(), "{:?}", p.script_errors());
+        assert_eq!(p.script_acoustics(), want, "после «{signal}»");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Зф.2: в сцене «3D» уши под водой с волнами — глухо, в зоне — её акустика, снаружи —
+/// акустика файла.
+#[test]
+fn underwater_and_zones_in_3d() {
+    use reyvec_frame::Acoustics;
+    let mut g = crate::Game3d::new();
+    let scene = g.load(
+        r#"(format: "reyvec-space", version: 1, acoustics: "hall",
+            materials: [(name: "м", color: (0.5, 0.5, 0.5)), (name: "вода", color: (0.1, 0.3, 0.4))],
+            terrain: (
+                land: (chunks: (1, 1), shape: Flat(height: 0.0)),
+                layers: [(material: "м")],
+                water: (level: 3.0, material: "вода", height: 0.05, length: 6.0),
+            ),
+            sound_zones: [(at: (20.0, 6.0, 0.0), size: (4.0, 4.0, 4.0), acoustics: "cave")],
+        )"#,
+        None,
+    );
+    assert!(scene.is_some(), "{:?}", g.error());
+    assert_eq!(g.acoustics([0.0, 1.0, 0.0], 0.0), Acoustics::UNDERWATER);
+    assert_eq!(g.acoustics([0.0, 8.0, 0.0], 0.0), Acoustics::HALL);
+    assert_eq!(g.acoustics([20.0, 6.0, 0.0], 0.0), Acoustics::CAVE);
+}
+
 /// С.6г: `scene.spawn` в скриптах 3D — образец в мире не виден, скрипт бросает его копии;
 /// запас кончился — берётся самая старая, через `life` секунд копия исчезает.
 #[test]

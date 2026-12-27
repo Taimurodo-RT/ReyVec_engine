@@ -31,6 +31,9 @@
 //! `scene.camera("имя", секунды)` (Кам.1) — кадр показывает камеру уровня из `cameras`
 //! сцены, переход за столько секунд; `scene.camera()` — обратно к камере героя.
 //!
+//! `scene.acoustics("cave", {echo = 0.6})` (Зф.2) — акустика сцены, как на листе;
+//! `scene.acoustics()` — снова как в файле. Зоны `sound_zones` и вода важнее её.
+//!
 //! `scene.spawn("образец", x, y, z, vx, vy, vz)` (С.6г) бросает в мир копию предмета с
 //! телом и полем `spawn` в файле.
 //!
@@ -566,7 +569,16 @@ impl SpacePhysics {
                 }
                 SceneCommand::Travel { .. } => sys.warn_once("scene.travel"),
                 SceneCommand::Music { .. } => sys.warn_once("scene.music"),
-                SceneCommand::Acoustics { .. } => sys.warn_once("scene.acoustics"),
+                SceneCommand::Acoustics {
+                    like,
+                    echo,
+                    room,
+                    time,
+                    muffle,
+                } => match crate::script_acoustics(like, [echo, room, time, muffle]) {
+                    Ok(a) => self.acoustics = a,
+                    Err(e) => tracing::warn!("Скрипт 3D: scene.acoustics: {e}"),
+                },
                 SceneCommand::Menu => sys.warn_once("scene.menu"),
                 SceneCommand::Shake { power, time } => {
                     if time > 0.0 && power > 0.0 {

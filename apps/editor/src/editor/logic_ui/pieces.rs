@@ -234,8 +234,14 @@ pub(crate) fn counter_text(c: &CounterDesc) -> String {
 }
 
 pub(crate) fn zone_text(z: &ZoneDesc) -> String {
+    // Акустика зоны (Зф.2) пишется, только если она есть: правка ветра её не теряет.
+    let sound = z
+        .acoustics
+        .as_ref()
+        .map(|a| format!(", acoustics: {}", a.text()))
+        .unwrap_or_default();
     format!(
-        "(size: {}, wind: {}, gravity: {}, magnet: {})",
+        "(size: {}, wind: {}, gravity: {}, magnet: {}{sound})",
         pair([z.size.0, z.size.1]),
         pair([z.wind.0, z.wind.1]),
         num(z.gravity),
@@ -724,25 +730,37 @@ fn piece_fields(ui: &mut Ui, piece: Piece, node: &NodeDesc, f: &mut Form) {
             ui.end_row();
         }
         Piece::Zone => {
-            let Some(z) = node.zone else { return };
+            let Some(z) = node.zone.clone() else { return };
             prop(ui, "Размер");
             if let Some((size, c)) = f.pair(ui, z.size, 0.01) {
-                f.set(zone_text(&ZoneDesc { size, ..z }), c);
+                f.set(zone_text(&ZoneDesc { size, ..z.clone() }), c);
             }
             ui.end_row();
             prop(ui, "Ветер");
             if let Some((wind, c)) = f.pair(ui, z.wind, NO_MIN) {
-                f.set(zone_text(&ZoneDesc { wind, ..z }), c);
+                f.set(zone_text(&ZoneDesc { wind, ..z.clone() }), c);
             }
             ui.end_row();
             prop(ui, "Тяжесть");
             if let Some((gravity, c)) = f.number(ui, z.gravity, 0.01, NO_MIN, " ×") {
-                f.set(zone_text(&ZoneDesc { gravity, ..z }), c);
+                f.set(
+                    zone_text(&ZoneDesc {
+                        gravity,
+                        ..z.clone()
+                    }),
+                    c,
+                );
             }
             ui.end_row();
             prop(ui, "Магнит");
             if let Some((magnet, c)) = f.number(ui, z.magnet, 0.01, 0.0, "") {
-                f.set(zone_text(&ZoneDesc { magnet, ..z }), c);
+                f.set(
+                    zone_text(&ZoneDesc {
+                        magnet,
+                        ..z.clone()
+                    }),
+                    c,
+                );
             }
             ui.end_row();
         }
@@ -793,8 +811,21 @@ mod tests {
             wind: (4.0, 0.5),
             gravity: 0.2,
             magnet: 1.0,
+            acoustics: None,
         };
-        assert_eq!(node(&format!("zone: {}", zone_text(&z))).zone, Some(z));
+        assert_eq!(
+            node(&format!("zone: {}", zone_text(&z))).zone,
+            Some(z.clone())
+        );
+        // Акустика зоны (Зф.2) переживает запись.
+        let cave = ZoneDesc {
+            acoustics: Some(reyvec_scene::AcousticsDesc::Preset("cave".into())),
+            ..z
+        };
+        assert_eq!(
+            node(&format!("zone: {}", zone_text(&cave))).zone,
+            Some(cave)
+        );
         let b = ButtonDesc {
             size: (0.4, 0.1),
             mode: ButtonMode::Switch,

@@ -116,6 +116,37 @@ pub struct AcousticsFields {
 }
 
 impl AcousticsDesc {
+    /// Текст для файла сцены, как его читает [`AcousticsDesc`]: `"cave"` или
+    /// `(like: "hall", echo: 0.5)` — редактор пишет поле, не теряя чисел.
+    pub fn text(&self) -> String {
+        let quote = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
+        match self {
+            Self::Preset(name) => quote(name),
+            Self::Custom(f) => {
+                let mut parts = Vec::new();
+                if let Some(like) = &f.like {
+                    parts.push(format!("like: {}", quote(like)));
+                }
+                for (key, v) in [
+                    ("echo", f.echo),
+                    ("room", f.room),
+                    ("time", f.time),
+                    ("muffle", f.muffle),
+                ] {
+                    if let Some(v) = v {
+                        parts.push(format!("{key}: {v:?}"));
+                    }
+                }
+                if parts.is_empty() {
+                    // Пустые скобки RON не читает как описание: то же самое — открытое место.
+                    quote("open")
+                } else {
+                    format!("({})", parts.join(", "))
+                }
+            }
+        }
+    }
+
     /// Акустика из описания; неизвестное имя заготовки — ошибка с подсказкой.
     pub fn resolve(&self) -> Result<Acoustics, String> {
         let named = |name: &str| {
@@ -167,6 +198,12 @@ mod tests {
         let bad = read("\"болото\"").unwrap_err();
         assert!(bad.contains("болото") && bad.contains("cave"), "{bad}");
         assert!(read("(eho: 1.0)").is_err(), "опечатка в поле — ошибка");
+        // Запись и чтение дают то же самое.
+        for text in ["\"cave\"", "(like: \"hall\", echo: 0.5)", "(muffle: 0.25)"] {
+            let desc: AcousticsDesc = ron::from_str(text).unwrap();
+            assert_eq!(desc.text(), text);
+            assert_eq!(ron::from_str::<AcousticsDesc>(&desc.text()).unwrap(), desc);
+        }
     }
 
     #[test]

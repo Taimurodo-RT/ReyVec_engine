@@ -48,6 +48,7 @@ mod inspect;
 pub(crate) use details::bot_sight;
 mod draw;
 mod earth;
+mod listen;
 pub(crate) mod live;
 mod puzzle;
 pub use earth::ShapeMail;
@@ -178,10 +179,12 @@ impl SceneWorld {
                 .as_deref()
                 .and_then(|m| music_path(file.dir.as_deref(), m)),
         ));
+        let acoustics = file.acoustics().unwrap_or_default();
         world.insert_resource(LevelAcoustics {
             // Файл уже проверен при чтении (`SceneFile::check`).
-            file: file.acoustics().unwrap_or_default(),
+            file: acoustics,
             script: None,
+            here: acoustics,
         });
         world.init_resource::<Logic>();
         world.init_resource::<signals::TravelWish>();
@@ -466,7 +469,7 @@ impl SceneWorld {
                 combat_look,
                 (pose_bones, sprite_frames).chain(),
                 propagate_again,
-                collect,
+                (listen::listen, collect).chain(),
             )
                 .chain(),
         );

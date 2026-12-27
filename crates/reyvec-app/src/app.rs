@@ -1337,12 +1337,21 @@ impl App {
         let music = (renderer.scene() == DemoScene::File)
             .then(|| self.game.flat.scene().music.clone())
             .flatten();
-        // Акустика места (Зф.1): эхо и глухота звуков игры — из сцены с героем; в других
-        // сценах звуки звучат как есть.
-        let acoustics = if renderer.scene() == DemoScene::File {
-            self.game.flat.scene().acoustics
-        } else {
-            reyvec_frame::Acoustics::OPEN
+        // Акустика места (Зф.1, Зф.2): эхо и глухота звуков игры — из сцены с героем и
+        // сцены «3D»; в других сценах звуки звучат как есть.
+        let acoustics = match renderer.scene() {
+            DemoScene::File => self.game.flat.scene().acoustics,
+            // Сцена «3D» (Зф.2): уши — глаза человечка, без него — камера.
+            DemoScene::Space => {
+                let ear = self
+                    .game
+                    .space_walker_eye(renderer)
+                    .unwrap_or_else(|| renderer.space_camera().eye.to_array());
+                self.game
+                    .space
+                    .acoustics(ear, renderer.space_time().unwrap_or(0.0))
+            }
+            _ => reyvec_frame::Acoustics::OPEN,
         };
         self.audio.set_acoustics(crate::sound::acoustics(acoustics));
         // Скрипт мира попросил главное меню (`scene.menu`, Нв.2): новый мир считает с нуля.

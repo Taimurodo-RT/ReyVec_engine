@@ -625,9 +625,12 @@ pub(super) struct Music(pub(super) Option<Arc<str>>);
 pub(super) struct LevelAcoustics {
     pub(super) file: reyvec_frame::Acoustics,
     pub(super) script: Option<reyvec_frame::Acoustics>,
+    /// Там, где сейчас уши героя (Зф.2): под водой, в зоне или как у уровня.
+    pub(super) here: reyvec_frame::Acoustics,
 }
 
 impl LevelAcoustics {
+    /// Акустика уровня без зон: выбор скрипта или файл.
     pub(super) fn now(&self) -> reyvec_frame::Acoustics {
         self.script.unwrap_or(self.file)
     }

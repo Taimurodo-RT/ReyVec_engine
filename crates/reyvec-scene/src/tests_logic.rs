@@ -1547,6 +1547,44 @@ fn acoustics_come_from_the_level_file_and_scripts() {
     );
 }
 
+/// Зф.2: пока уши героя в зоне с акустикой — её акустика (в пещере внутри зала —
+/// пещера), вышел — снова как у уровня; ошибка в имени у зоны — ошибка файла.
+#[test]
+fn zones_change_acoustics_where_the_hero_stands() {
+    use reyvec_frame::Acoustics;
+    let dir = std::env::temp_dir().join(format!("reyvec-zf2-{}", std::process::id()));
+    let mut w = scene_in(
+        &dir,
+        r#"(name: "зал", at: (0.5, -0.5), zone: (size: (2.0, 1.0), acoustics: "hall")),
+           (name: "пещера", at: (1.2, -0.5), zone: (size: (0.4, 1.0), acoustics: (like: "cave", echo: 0.8)))"#,
+        &[],
+    );
+    let mut at = |x: f64| {
+        let mut body = w.player_body().unwrap();
+        body.pos = [x, -0.64];
+        body.vel = [0.0, 0.0];
+        w.set_player_body(body);
+        run(&mut w, 0.0, 1.0 / 60.0);
+        w.snapshot().acoustics
+    };
+    assert_eq!(at(-1.5), Acoustics::OPEN, "вне зон — как у уровня");
+    assert_eq!(at(0.0), Acoustics::HALL);
+    let cave = at(1.2);
+    assert_eq!((cave.echo, cave.room), (0.8, Acoustics::CAVE.room));
+    assert_eq!(at(-1.5), Acoustics::OPEN);
+
+    let bad = SceneFile::parse(
+        r#"(format: "reyvec-scene", version: 1, nodes: [
+            (name: "грот", zone: (acoustics: "болото")),
+        ])"#,
+    )
+    .unwrap_err();
+    assert!(
+        bad.message.contains("грот") && bad.message.contains("болото"),
+        "{bad}"
+    );
+}
+
 fn two_heroes() -> SceneWorld {
     let path = std::path::Path::new(EXAMPLE_DIR).join("two-heroes.rscene");
     let text = std::fs::read_to_string(&path).unwrap();

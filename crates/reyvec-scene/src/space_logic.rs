@@ -61,6 +61,8 @@ struct Snapshot {
     /// Камера уровня от скрипта (Кам.1).
     shot: Option<(String, Option<f32>)>,
     eye: Option<[f32; 3]>,
+    /// Акустика от скрипта (Зф.2).
+    acoustics: Option<reyvec_frame::Acoustics>,
     stats: SpacePhysicsStats,
     /// Карта верха текущей воды (10.20) для лучей.
     flow: Option<Arc<reyvec_terrain::TerrainRays>>,
@@ -240,6 +242,11 @@ impl SpaceLogic {
         };
         let t = blend(snaps.0.time, snaps.1.time, time).min(1.0);
         Some(Vec3::from(a).lerp(Vec3::from(b), t).to_array())
+    }
+
+    /// Акустика, которую выбрал скрипт на последнем шаге (Зф.2); `None` — как в файле.
+    pub fn script_acoustics(&self) -> Option<reyvec_frame::Acoustics> {
+        lock(&self.shared.snaps).1.acoustics
     }
 
     /// Ходит ли человечек.
@@ -461,6 +468,7 @@ fn snapshot(p: &SpacePhysics, time: f64) -> Snapshot {
         shake: p.shake(),
         shot: p.shot(),
         eye: p.walker_eye().map(|(eye, _)| eye),
+        acoustics: p.script_acoustics(),
         stats: p.stats(),
         flow: p.flow_surface(),
         meshes: p.mesh_places(),

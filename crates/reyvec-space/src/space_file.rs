@@ -688,6 +688,14 @@ pub struct SpaceFile {
     /// большого мира её ставят больше (8.10), иначе город тонет в дымке.
     #[serde(default = "haze")]
     pub haze: f32,
+    /// Акустика сцены (Зф.2): эхо и глухота звуков игры, как у листа —
+    /// `acoustics: "cave"` или `(like: "hall", echo: 0.5)`. Без поля — открытое место.
+    #[serde(default)]
+    pub acoustics: Option<reyvec_frame::AcousticsDesc>,
+    /// Зоны акустики (Зф.2): коробка `at`, `size` и акустика, пока глаза человечка
+    /// внутри (пещера в скале, зал в замке). Под водой звуки глухие сами.
+    #[serde(default)]
+    pub sound_zones: Vec<SoundZoneEntry>,
     /// Земля картой высот (10.13).
     #[serde(default)]
     pub terrain: Option<TerrainEntry>,
@@ -1590,6 +1598,46 @@ pub struct Hero3Entry {
     pub health: u32,
 }
 
+/// Зона акустики (Зф.2): коробка с серединой `at` и размерами `size`.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SoundZoneEntry {
+    pub at: [f32; 3],
+    pub size: [f32; 3],
+    pub acoustics: reyvec_frame::AcousticsDesc,
+}
+
+/// Зона акустики готовой сцены: коробка и что в ней слышно.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SoundZone3 {
+    pub at: [f32; 3],
+    pub size: [f32; 3],
+    pub acoustics: reyvec_frame::Acoustics,
+}
+
+impl SoundZone3 {
+    fn contains(&self, p: [f32; 3]) -> bool {
+        (0..3).all(|i| (p[i] - self.at[i]).abs() <= self.size[i] * 0.5)
+    }
+
+    /// Что слышно там, где уши `ear`: самая маленькая из зон `zones`, где они, иначе
+    /// `base` (акустика сцены).
+    pub fn pick(
+        zones: &[Self],
+        ear: [f32; 3],
+        base: reyvec_frame::Acoustics,
+    ) -> reyvec_frame::Acoustics {
+        zones
+            .iter()
+            .filter(|z| z.contains(ear))
+            .min_by(|a, b| {
+                let v = |z: &Self| z.size.iter().product::<f32>();
+                v(a).total_cmp(&v(b))
+            })
+            .map_or(base, |z| z.acoustics)
+    }
+}
+
 /// Зона камеры героя 3D (Жн.15): коробка с серединой `at` и размерами `size`, в ней
 /// камера за плечом на `distance` м и смотрит на высоте `height` м над ногами.
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
@@ -1939,6 +1987,9 @@ pub struct SpaceScene {
     pub compute: bool,
     /// Дальность дымки, м ([`SpaceFile::haze`]).
     pub haze: f32,
+    /// Акустика сцены и её зоны (Зф.2).
+    pub acoustics: reyvec_frame::Acoustics,
+    pub sound_zones: Vec<SoundZone3>,
     /// Файлы моделей форм (М.0), которые сцена прочитала.
     pub model_files: Vec<std::path::PathBuf>,
     /// Имена материалов файла по номерам, вместе с материалами моделей форм
@@ -3011,6 +3062,25 @@ impl SpaceScene {
                 materials.len()
             ));
         }
+        let acoustics = match &file.acoustics {
+            Some(a) => a.resolve().map_err(|e| format!("acoustics: {e}"))?,
+            None => reyvec_frame::Acoustics::OPEN,
+        };
+        let sound_zones = file
+            .sound_zones
+            .iter()
+            .enumerate()
+            .map(|(i, z)| {
+                Ok(SoundZone3 {
+                    at: z.at,
+                    size: z.size.map(f32::abs),
+                    acoustics: z
+                        .acoustics
+                        .resolve()
+                        .map_err(|e| format!("sound_zones[{i}]: {e}"))?,
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
         let scene = Self {
             materials,
             lamps: file.lamps,
@@ -3039,6 +3109,8 @@ impl SpaceScene {
             } else {
                 HAZE
             },
+            acoustics,
+            sound_zones,
             model_files,
             material_names,
             hand: Hand::default(),
@@ -3834,6 +3906,54 @@ mod tests {
             bad(r#"(name: "а", zone: (at: (0.0, 0.0, 0.0), size: (1.0, 0.0, 1.0)))"#)
                 .contains("zone")
         );
+    }
+
+    /// Зф.2: акустика сцены и её зоны из файла: в туннеле «Холмов» гулко, в гроте —
+    /// своя, снаружи — открытое место; ошибка в имени заготовки — ошибка файла.
+    #[test]
+    fn sound_zones_of_the_hills() {
+        use reyvec_frame::Acoustics;
+        let text = include_str!("../../../scenes/3d/hills.rspace");
+        let file: SpaceFile = ron::Options::default()
+            .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
+            .from_str(text)
+            .unwrap();
+        assert_eq!(file.sound_zones.len(), 2);
+        let zones: Vec<SoundZone3> = file
+            .sound_zones
+            .iter()
+            .map(|z| SoundZone3 {
+                at: z.at,
+                size: z.size,
+                acoustics: z.acoustics.resolve().unwrap(),
+            })
+            .collect();
+        let pick = |p| SoundZone3::pick(&zones, p, Acoustics::OPEN);
+        let tunnel = pick([-10.0, 14.0, 8.0]);
+        assert_eq!((tunnel.echo, tunnel.time), (Acoustics::CAVE.echo, 2.5));
+        let grotto = pick([0.0, 17.0, 20.0]);
+        assert_eq!((grotto.echo, grotto.room), (0.35, Acoustics::ROOM.room));
+        assert_eq!(pick([0.0, 40.0, -50.0]), Acoustics::OPEN);
+
+        let bad = SpaceScene::parse_in(
+            r#"(format: "reyvec-space", version: 1, acoustics: "болото")"#,
+            None,
+        )
+        .unwrap_err();
+        assert!(bad.contains("acoustics") && bad.contains("болото"), "{bad}");
+        let bad = SpaceScene::parse_in(
+            r#"(format: "reyvec-space", version: 1,
+                sound_zones: [(at: (0, 0, 0), size: (1, 1, 1), acoustics: "болото")])"#,
+            None,
+        )
+        .unwrap_err();
+        assert!(bad.contains("sound_zones[0]"), "{bad}");
+        let ok = SpaceScene::parse_in(
+            r#"(format: "reyvec-space", version: 1, acoustics: "hall")"#,
+            None,
+        )
+        .unwrap();
+        assert_eq!(ok.acoustics, Acoustics::HALL);
     }
 
     #[test]

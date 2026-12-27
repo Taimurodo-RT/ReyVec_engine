@@ -152,6 +152,8 @@ pub struct SpacePhysics {
     /// Камера уровня, которую включил скрипт (Кам.1, `scene.camera`): имя и время
     /// перехода (`None` — как у камеры). `None` — решает зона или камера героя.
     shot: Option<(String, Option<f32>)>,
+    /// Акустика от скрипта (`scene.acoustics`, Зф.2); `None` — как в файле сцены.
+    acoustics: Option<reyvec_frame::Acoustics>,
     /// Сколько ещё секунд провод светится в отладочном показе (9.19), по номеру провода.
     flash: Vec<f32>,
     /// Сколько неподвижных частей мира и сколько из них — сетки треугольников.
@@ -619,6 +621,7 @@ impl SpacePhysics {
             pools: Vec::new(),
             shake: [0.0; 3],
             shot: None,
+            acoustics: None,
             fixed: 0,
             meshes: 0,
             ground_keys: Vec::new(),
@@ -1463,6 +1466,11 @@ impl SpacePhysics {
     /// Камера уровня, которую включил скрипт (Кам.1): имя и время перехода.
     pub fn shot(&self) -> Option<(String, Option<f32>)> {
         self.shot.clone()
+    }
+
+    /// Акустика, которую выбрал скрипт (Зф.2); `None` — как в файле сцены.
+    pub fn script_acoustics(&self) -> Option<reyvec_frame::Acoustics> {
+        self.acoustics
     }
 
     /// Тряска камеры сейчас (С.6в): размах в метрах, затухает к концу срока.
