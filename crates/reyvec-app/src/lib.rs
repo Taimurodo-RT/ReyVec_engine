@@ -27,6 +27,7 @@ pub use reyvec_scene::progression;
 pub use reyvec_scene::repeat;
 pub use reyvec_scene::replay;
 pub use reyvec_scene::residents;
+pub use reyvec_scene::town_life;
 /// Энциклопедия мира (Сц.1): карточки и где каждая упомянута.
 pub use reyvec_story::lore;
 /// Следы решений (Сц.3): где каждая переменная сюжета ставится и где читается.

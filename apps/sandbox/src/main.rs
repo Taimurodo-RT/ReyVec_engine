@@ -97,6 +97,10 @@ const HELP: &str = "\
                          «Профессии» и «Имена» столько жителей (по умолчанию 200) из числа
                          случайности (по умолчанию 1), семьями; пишет таблицу data/zhiteli
                          и сводку (пример: --residents games\\demo 200)
+  --town <проект> [дни] [число]  без окна: город без игрока — жители фабрики (200, то же
+                         число случайности) живут столько дней (по умолчанию 30): доход,
+                         еда, смена работы, переезды, ссоры, драки; журнал и итог
+                         (пример: --town games\\demo 30)
   --levels <проект> [опыт]  без окна: кривая уровней героя (таблица «Уровни героя»):
                          опыт, шаг, награды и сколько врагов разбить, если за врага
                          столько опыта (по умолчанию 5); пример: --levels games\\demo
@@ -222,6 +226,7 @@ struct Args {
     /// Прогон экономики (Иг.5): папка проекта и сколько игровых дней.
     economy: Option<(String, u32)>,
     residents: Option<(String, usize, u64)>,
+    town: Option<(String, u32, u64)>,
     /// `--craft <проект>`: цепочки крафта без окна (Иг.4).
     craft: Option<String>,
     /// `--talk <проект> <диалог> [правки] [vs правки]` (Сц.7).
@@ -317,6 +322,18 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                     .and_then(|x| x.parse::<u64>().ok())
                     .unwrap_or(1);
                 out.residents = Some((dir, n, seed));
+            }
+            "--town" => {
+                let dir = it.next().ok_or("после --town нужна папка проекта")?;
+                let days = it
+                    .next_if(|x| x.parse::<u32>().is_ok())
+                    .and_then(|x| x.parse::<u32>().ok())
+                    .map_or(30, |n| n.clamp(1, 3650));
+                let seed = it
+                    .next_if(|x| x.parse::<u64>().is_ok())
+                    .and_then(|x| x.parse::<u64>().ok())
+                    .unwrap_or(1);
+                out.town = Some((dir, days, seed));
             }
             "--levels" => {
                 let dir = it.next().ok_or("после --levels нужна папка проекта")?;
@@ -876,6 +893,27 @@ fn residents(dir: &str, n: usize, seed: u64) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// Город без игрока (Жм.3): жители фабрики живут `days` дней, отчёт и журнал.
+fn town(dir: &str, days: u32, seed: u64) -> ExitCode {
+    use reyvec_app::{residents as rs, town_life};
+    let Some(root) = data_root(dir) else {
+        println!("Не нашлась папка проекта {dir} с папкой data (пример: --town games\\demo).");
+        return ExitCode::FAILURE;
+    };
+    let Some((rules, problems)) = rs::load(&root.join("data")) else {
+        println!("В папке data проекта нет таблицы {} (профессии).", rs::JOBS);
+        return ExitCode::FAILURE;
+    };
+    for p in &problems {
+        println!("Ошибка: {p}");
+    }
+    let start = rules.town(200, seed);
+    println!("Число случайности: {seed}, жителей: {}", start.people.len());
+    let life = town_life::live(&rules, start, days, seed);
+    println!("{}", life.report(&rules, 60));
+    ExitCode::SUCCESS
+}
+
 fn economy(dir: &str, days: u32) -> ExitCode {
     let Some(root) = data_root(dir) else {
         println!("Не нашлась папка проекта {dir} с папкой data (пример: --economy games\\demo).");
@@ -1396,6 +1434,9 @@ pub(crate) fn run(player: bool) -> ExitCode {
     if let Some((dir, n, seed)) = &args.residents {
         return residents(dir, *n, *seed);
     }
+    if let Some((dir, days, seed)) = &args.town {
+        return town(dir, *days, *seed);
+    }
     if let Some((scene, n)) = &args.balance {
         return balance(scene, *n);
     }
@@ -1839,6 +1880,15 @@ mod tests {
             Some(("арена.rscene".into(), 100, "ломатель".into()))
         );
         assert!(parse("--bots").is_err());
+    }
+
+    #[test]
+    fn town_flag() {
+        let a = parse("--town games/demo 60 3").unwrap();
+        assert_eq!(a.town, Some(("games/demo".into(), 60, 3)));
+        let a = parse("--town games/demo").unwrap();
+        assert_eq!(a.town, Some(("games/demo".into(), 30, 1)));
+        assert!(parse("--town").is_err());
     }
 
     #[test]

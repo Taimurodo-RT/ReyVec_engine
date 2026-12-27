@@ -792,6 +792,7 @@ pub mod materials;
 pub mod progression;
 pub mod residents;
 pub mod skills;
+pub mod town_life;
 
 #[cfg(test)]
 mod tests {
