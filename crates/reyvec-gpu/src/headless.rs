@@ -480,6 +480,8 @@ fn render(
             #[cfg(test)]
             demo.set_space_fsr1(tests::SPACE_FSR1.get());
             #[cfg(test)]
+            demo.set_space_rcas(tests::SPACE_RCAS.get());
+            #[cfg(test)]
             demo.set_level_view(tests::LEVEL_VIEW.get());
             demo.set_level_render(crate::LevelRender::Sdf);
             #[cfg(test)]
@@ -1187,6 +1189,8 @@ pub(crate) mod tests {
         pub(super) static MODEL_OCCLUSION: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
         /// Растяжение FSR 1 уменьшенной «3D»; по умолчанию, как в песочнице, выключено.
         pub(super) static SPACE_FSR1: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// Резкость RCAS при FSR 1; по умолчанию, как в песочнице, включена.
+        pub(super) static SPACE_RCAS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
         /// Тени через RT-ядра (опыт Р1); по умолчанию, как в песочнице, выключены.
         pub(super) static SPACE_RT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         /// Кэш солнца (опыт Р2); по умолчанию выключен. В тестах карта меньше и печётся
@@ -3070,6 +3074,9 @@ pub(crate) mod tests {
         SPACE_SCALE.set(crate::SpaceScale::Half);
         let old = render_headless(&options, &scene).expect("кадр");
         SPACE_FSR1.set(true);
+        SPACE_RCAS.set(false);
+        let soft = render_headless(&options, &scene).expect("кадр");
+        SPACE_RCAS.set(true);
         let fsr = render_headless(&options, &scene).expect("кадр");
         SPACE_FSR1.set(false);
         SPACE_SCALE.set(crate::SpaceScale::Full);
@@ -3086,7 +3093,14 @@ pub(crate) mod tests {
             mean(&full.image.rgba, &fsr.image.rgba),
         );
         let between = mean(&old.image.rgba, &fsr.image.rgba);
-        eprintln!("от полного: прежний {to_old:.2}, FSR 1 {to_fsr:.2}; между ними {between:.2}");
+        let to_soft = mean(&full.image.rgba, &soft.image.rgba);
+        let rcas = mean(&soft.image.rgba, &fsr.image.rgba);
+        eprintln!(
+            "от полного: прежний {to_old:.2}, FSR 1 {to_fsr:.2} (без RCAS {to_soft:.2}); \
+             между ними {between:.2}, RCAS меняет {rcas:.2}"
+        );
+        assert!(rcas > 0.0, "RCAS не включился");
+        assert!(to_soft < to_old * 1.3 + 0.5, "EASU дальше от полного кадра");
         assert!(between > 0.0, "FSR 1 не включился");
         assert!(to_fsr < to_old * 1.3 + 0.5, "FSR 1 дальше от полного кадра");
         assert_eq!(validation_error_count(), errors, "ошибки валидации");
