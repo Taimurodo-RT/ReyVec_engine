@@ -44,16 +44,16 @@ unsafe impl GlobalAlloc for Counting {
 static GLOBAL: Counting = Counting;
 
 /// Сцены и потолок выделений на шаг (среднее за `MEASURED` шагов после разгона).
-/// Замер 2026-12-27 (Linux): 799, 599, 1029, 1414 — потолок с запасом в четверть на
-/// разницу систем. Откуда они (`docs/roadmap/gotovye-resheniya.md`, Гр.4): поверхности
+/// Замер 2026-12-27 (Linux): 799, 599, 1029, 1414; после чистки выделений в шаге
+/// (9.22, PR 917) — 655, 591, 1003, 876. Потолок с запасом в четверть на разницу систем. Откуда они (`docs/roadmap/gotovye-resheniya.md`, Гр.4): поверхности
 /// физики собираются заново каждый шаг (`Surface::of_collider`, `soft_surfaces`), части
 /// сцены копируются (`ScenePart::to_vec`), запросы ECS создаются каждый шаг
 /// (`QueryState::new`), скрипты.
 const BUDGET: &[(&str, f64)] = &[
-    ("first-room.rscene", 1000.0),
-    ("logic-room.rscene", 750.0),
-    ("physics-polygon.rscene", 1300.0),
-    ("scripts-stress.rscene", 1800.0),
+    ("first-room.rscene", 820.0),
+    ("logic-room.rscene", 740.0),
+    ("physics-polygon.rscene", 1260.0),
+    ("scripts-stress.rscene", 1100.0),
 ];
 const WARM: u64 = 120;
 const MEASURED: u64 = 120;
