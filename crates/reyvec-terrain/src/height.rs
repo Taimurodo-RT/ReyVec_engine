@@ -54,6 +54,10 @@ pub enum HeightShape {
         #[serde(default = "sharp")]
         sharp: f32,
     },
+    /// Земля по рецепту генератора «местность» (Фб.8): `model` — имя рецепта, как у
+    /// `Use` (`"местность/остров"` → `models/местность/остров.rrecipe`). Высоты ставит
+    /// сцена ([`HeightMap::fill`]): сама карта рецептов не читает и начинает ровной.
+    Recipe { model: String },
 }
 
 fn scale() -> f32 {
@@ -148,6 +152,7 @@ impl HeightMap {
                 let [x, z] = map.point_xz(gi, gj);
                 let y = match desc.shape {
                     HeightShape::Flat { height } => height,
+                    HeightShape::Recipe { .. } => 0.0,
                     HeightShape::Noise {
                         seed,
                         base,
@@ -161,6 +166,17 @@ impl HeightMap {
             }
         }
         Ok(map)
+    }
+
+    /// Высота каждой точки по формуле `height(x, z)` (земля по рецепту, Фб.8).
+    pub fn fill(&mut self, height: impl Fn(f32, f32) -> f32) {
+        let [w, h] = self.points();
+        for gj in 0..h {
+            for gi in 0..w {
+                let [x, z] = self.point_xz(gi, gj);
+                self.set_point(gi, gj, height(x, z));
+            }
+        }
     }
 
     /// Точек по x и по z на всю карту.
