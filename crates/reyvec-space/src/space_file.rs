@@ -4254,6 +4254,23 @@ mod tests {
     }
 
     #[test]
+    fn roman_kaykit_assets_load() {
+        // Ассеты Романа (2026-12-27): герои KayKit со скелетом и набор «подземелье».
+        let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+        let heroes =
+            SpaceScene::parse_in(include_str!("../../../scenes/3d/geroi.rspace"), Some(dir))
+                .unwrap();
+        assert_eq!(heroes.mesh_count(), 7);
+        let dungeon = SpaceScene::parse_in(
+            include_str!("../../../scenes/3d/podzemelie.rspace"),
+            Some(dir),
+        )
+        .unwrap();
+        // 25 деталей рядами, 24 плитки пола и ряд из 6 стен.
+        assert_eq!(dungeon.mesh_count(), 25 + 24 + 6);
+    }
+
+    #[test]
     fn wrong_socket_says_which_ones_exist() {
         let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
         let scene = |objects: &str| {
