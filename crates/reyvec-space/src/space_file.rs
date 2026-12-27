@@ -138,6 +138,10 @@ pub struct ObjectEntry {
     /// детали, на которую легло, и едет вместе с предметом.
     #[serde(default)]
     pub stains: Vec<reyvec_sdf::solid_material::StainEntry>,
+    /// Дырки от пуль (Мт.9): `holes: [(at: (0.1, 0.1, 0.0), size: 0.02)]` — выемка с
+    /// рваными краями и подпалиной; `cheap: true` — только тёмный след.
+    #[serde(default)]
+    pub holes: Vec<reyvec_sdf::stains::HoleEntry>,
     /// Деталь уровня из блоков (Кб.2): видна, но в мире столкновений её нет — там
     /// слитые коробки [`SpaceScene::solids`]. В файле не пишется.
     #[serde(skip)]
@@ -2580,9 +2584,9 @@ impl SpaceScene {
             }
             check_logic(o, &label, &file.objects)?;
         }
-        // Пятна (Мт.8): детали с пятнами получают свои копии материалов.
+        // Пятна (Мт.8) и дырки (Мт.9): детали с ними получают свои копии материалов.
         for (i, o) in file.objects.iter_mut().enumerate() {
-            if o.stains.is_empty() {
+            if o.stains.is_empty() && o.holes.is_empty() {
                 continue;
             }
             let label = object_label(o, i);
@@ -2592,6 +2596,9 @@ impl SpaceScene {
                 &mut materials,
                 &o.stains,
             )
+            .and_then(|s| {
+                reyvec_sdf::stains::place_holes(&s, object_materials[i], &mut materials, &o.holes)
+            })
             .map_err(|e| format!("{label}: {e}"))?;
         }
         let mut meshes = Vec::new();

@@ -174,6 +174,9 @@ pub enum StainKind {
     Soot,
     /// Вода: место мокрое (как `wet`, только пятном).
     Water,
+    /// Подпалина кольцом: сажа вокруг, середина (до половины радиуса) чистая — край дырки
+    /// от пули (Мт.9).
+    Scorch,
 }
 
 impl StainKind {
@@ -183,6 +186,7 @@ impl StainKind {
             Self::Dirt => 1,
             Self::Soot => 2,
             Self::Water => 3,
+            Self::Scorch => 4,
         }
     }
 }
@@ -313,6 +317,10 @@ pub fn stain_mix(s: &Solid3, local: [f32; 3]) -> StainMix {
             }
             StainKind::Water => {
                 m.wet = m.wet.max(w);
+                [1.0; 3]
+            }
+            StainKind::Scorch => {
+                m.burn = m.burn.max(w * smooth(0.5, 0.75, d));
                 [1.0; 3]
             }
         };

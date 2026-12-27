@@ -140,8 +140,10 @@ void solid_stains(inout SolidFrame f, uint at, float3 local)
         }
         else if (kind == 2)
             f.stain_burn = max(f.stain_burn, wt);
-        else
+        else if (kind == 3)
             f.stain_wet = max(f.stain_wet, wt);
+        else
+            f.stain_burn = max(f.stain_burn, wt * smoothstep(0.5, 0.75, d));
     }
     f.stain_rough = min(f.stain_rough, 0.5);
 }

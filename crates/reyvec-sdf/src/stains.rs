@@ -9,7 +9,7 @@
 use glam::Vec3;
 
 use crate::shape3d::{Material3, Shape3, compile, part_frame};
-use crate::solid_material::{MAX_STAINS, Stain3, StainEntry};
+use crate::solid_material::{MAX_STAINS, SolidFace, Stain3, StainEntry, StainKind};
 
 /// Сколько деталей перебирается, чтобы найти ту, на которую легло пятно.
 const MAX_LEAVES: usize = 256;
@@ -58,11 +58,8 @@ pub fn place_stains(
         let copy = match copies.iter().find(|c| c.0 == leaf) {
             Some(c) => c.1,
             None => {
-                let mut fresh = materials[m as usize];
-                if let Some(s) = fresh.solid.as_mut() {
-                    s.stain_count = 0;
-                }
-                materials.push(fresh);
+                // Копия берёт и пятна, что уже были у материала (дырки поверх пятен).
+                materials.push(materials[m as usize]);
                 let index = materials.len() as u32 - 1;
                 copies.push((leaf, index));
                 index
@@ -93,6 +90,91 @@ pub fn place_stains(
         out = paint_leaf(&out, leaf, copy);
     }
     Ok(out)
+}
+
+/// Дырка от пули в файле сцены (Мт.9): поле `holes` у предмета.
+///
+/// ```ron
+/// holes: [(at: (0.1, 0.1, 0.0), size: 0.02)],
+/// ```
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct HoleEntry {
+    /// Точка на поверхности (м): сдвиг от места предмета, в его осях.
+    pub at: [f32; 3],
+    /// Поперечник дырки (м).
+    pub size: f32,
+    /// Дешёвая: только тёмный след, без выемки (для дальних и мелких попаданий).
+    #[serde(default)]
+    pub cheap: bool,
+    /// Случайное число края подпалины.
+    #[serde(default = "one")]
+    pub seed: u32,
+}
+
+fn one() -> u32 {
+    1
+}
+
+/// Форма предмета с дырками `holes` (Мт.9). Настоящая дырка — выемка: из формы вычитается
+/// шар поперечником `size` с серединой в `at`, внутри виден сплошной материал детали, а
+/// грань выемки у этой детали становится сломанной (`cut: Broken` копии её материала —
+/// для всех срезов этой детали). Вокруг — подпалина (пятно сажи). Дешёвая дырка — только
+/// тёмный след. Пятна дырок добавляются к пятнам детали ([`place_stains`]).
+pub fn place_holes(
+    shape: &Shape3,
+    material: u32,
+    materials: &mut Vec<Material3>,
+    holes: &[HoleEntry],
+) -> Result<Shape3, String> {
+    if holes.is_empty() {
+        return Ok(shape.clone());
+    }
+    for (n, h) in holes.iter().enumerate() {
+        if !(h.size.is_finite() && h.size > 0.0) {
+            return Err(format!("дырка {}: size должен быть больше 0", n + 1));
+        }
+    }
+    let marks: Vec<StainEntry> = holes
+        .iter()
+        .map(|h| StainEntry {
+            at: h.at,
+            size: h.size * if h.cheap { 1.3 } else { 2.2 },
+            kind: if h.cheap {
+                StainKind::Soot
+            } else {
+                StainKind::Scorch
+            },
+            amount: if h.cheap { 1.0 } else { 0.85 },
+            seed: h.seed,
+        })
+        .collect();
+    let before = materials.len();
+    let marked = place_stains(shape, material, materials, &marks)
+        .map_err(|e| e.replace("пятно", "дырка"))?;
+    let real: Vec<Shape3> = holes
+        .iter()
+        .filter(|h| !h.cheap)
+        .map(|h| {
+            Shape3::Sphere {
+                radius: h.size * 0.5,
+            }
+            .at(h.at)
+        })
+        .collect();
+    if real.is_empty() {
+        return Ok(marked);
+    }
+    for m in &mut materials[before..] {
+        if let Some(s) = m.solid.as_mut() {
+            s.cut = SolidFace::Broken;
+        }
+    }
+    Ok(Shape3::Subtract {
+        base: Box::new(marked),
+        cut: real,
+        smooth: 0.0,
+    })
 }
 
 /// Сколько деталей у формы в обходе [`paint_leaf`].
@@ -263,6 +345,43 @@ mod tests {
         let many: Vec<_> = (0..9).map(|i| blood([i as f32 * 0.05, 0.1, 0.0])).collect();
         let err = place_stains(&board(), 0, &mut materials, &many).unwrap_err();
         assert!(err.contains("больше 8"), "{err}");
+    }
+
+    /// Дырка в доске: выемка, внутри грань сломана, вокруг подпалина; дешёвая — без выемки.
+    #[test]
+    fn a_bullet_hole_is_a_real_dent_with_a_broken_face() {
+        let mut materials = vec![pine()];
+        let hole = |cheap| HoleEntry {
+            at: [0.1, 0.1, 0.0],
+            size: 0.04,
+            cheap,
+            seed: 1,
+        };
+        let out = place_holes(&board(), 0, &mut materials, &[hole(false)]).unwrap();
+        let prog = compile(&out.clone().paint(0)).unwrap();
+        // Дно выемки на 2 см ниже верха доски, и это срез сломанной копии материала.
+        let bottom = Vec3::new(0.1, 0.08, 0.0);
+        assert!(prog.distance(bottom).0.abs() < 1e-4);
+        let hit = prog.part_at(bottom).unwrap();
+        assert!(hit.cut);
+        let m = prog.distance(bottom).1 as usize;
+        let s = materials[m].solid.unwrap();
+        assert_eq!((m, s.cut, s.stain_count), (1, SolidFace::Broken, 1));
+        assert_eq!(s.stains[0].kind, StainKind::Scorch);
+        // Внутри выемки подпалины нет, на кольце вокруг — есть.
+        let local = |p: Vec3| {
+            let f = part_frame(&prog.words, hit.index);
+            (f.point(p) - Vec3::from(s.center)).to_array()
+        };
+        let mix = crate::solid_material::stain_mix;
+        assert_eq!(mix(&s, local(bottom)).burn, 0.0);
+        assert!(mix(&s, local(Vec3::new(0.13, 0.1, 0.0))).burn > 0.2);
+        // Дешёвая — поверхность цела, только след.
+        let mut materials = vec![pine()];
+        let cheap = place_holes(&board(), 0, &mut materials, &[hole(true)]).unwrap();
+        let prog = compile(&cheap.paint(0)).unwrap();
+        assert!(prog.distance(Vec3::new(0.1, 0.1, 0.0)).0.abs() < 1e-4);
+        assert_eq!(materials[1].solid.unwrap().cut, SolidFace::Sawn);
     }
 
     /// Пятна на вырезанной доске ложатся на основу, а у составной формы — на свою деталь.
