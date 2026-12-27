@@ -34,6 +34,10 @@ pub struct ProjectFile {
     /// Приложение (витрина UI): вместо уровня и главного меню сразу открывается экран,
     /// окно своего размера. Нет в файле — обычная игра.
     pub app: Option<AppFile>,
+    /// Уровень-меню (Кам.3): живой уровень (`.rscene` или `.rspace`) за главным меню,
+    /// как в Unreal. Мир в нём идёт, герой стоит; «Новая игра» открывает первую сцену,
+    /// выход в главное меню — снова этот уровень. Нет в файле — меню над первой сценой.
+    pub menu_scene: Option<String>,
 }
 
 /// Запись `app: (…)` в `project.ron`: проект — приложение на одном экране.
@@ -108,6 +112,8 @@ pub struct Project {
     pub novel: Option<String>,
     /// Проект — приложение: открывается сразу экран ([`ProjectFile::app`]).
     pub app: Option<ProjectApp>,
+    /// Уровень-меню за главным меню ([`ProjectFile::menu_scene`]): полный путь и вид.
+    pub menu: Option<(PathBuf, SceneKind)>,
 }
 
 impl Project {
@@ -143,10 +149,15 @@ impl Project {
             Some(_) => None,
             None => Some(first_scene(dir, file.first_scene.as_deref())?),
         };
+        let menu = match (&app, file.menu_scene.as_deref().map(str::trim)) {
+            (None, Some(rel)) if !rel.is_empty() => Some(menu_scene(dir, rel)?),
+            _ => None,
+        };
         Ok(Self {
             dir: dir.to_owned(),
             name,
             first,
+            menu,
             talk_pauses_world: file.talk_pauses_world,
             novel: file
                 .novel
@@ -156,6 +167,20 @@ impl Project {
                 .map(str::to_owned),
             app,
         })
+    }
+}
+
+/// Уровень-меню из записи `menu_scene`: лист или объём, который есть в проекте.
+fn menu_scene(dir: &Path, rel: &str) -> Result<(PathBuf, SceneKind), String> {
+    let path = dir.join(rel);
+    match SceneKind::of(&path) {
+        Some(kind @ (SceneKind::Sheet | SceneKind::Volume)) if path.is_file() => Ok((path, kind)),
+        Some(SceneKind::Sheet | SceneKind::Volume) => {
+            Err(format!("уровень-меню «{rel}»: такого файла в проекте нет"))
+        }
+        _ => Err(format!(
+            "уровень-меню «{rel}»: нужен файл .rscene или .rspace"
+        )),
     }
 }
 
@@ -268,6 +293,28 @@ mod tests {
         let p = Project::open(dir).unwrap();
         assert_eq!(p.novel.as_deref(), Some("glava1"));
         assert!(dir.join("scenes/novella.rscene").is_file());
+    }
+
+    /// Кам.3: уровень-меню читается, если файл есть и это лист или объём.
+    #[test]
+    fn menu_scene_is_read_and_checked() {
+        let dir = temp("menu");
+        std::fs::write(dir.join("scenes/a.rscene"), "()").unwrap();
+        std::fs::write(dir.join("scenes/3d/menyu.rspace"), "()").unwrap();
+        let open = |menu: &str| {
+            std::fs::write(
+                dir.join(FILE),
+                format!(r#"(name: "И", first_scene: "scenes/a.rscene", menu_scene: {menu})"#),
+            )
+            .unwrap();
+            Project::open(&dir)
+        };
+        let p = open(r#""scenes/3d/menyu.rspace""#).unwrap();
+        assert_eq!(p.menu.as_ref().map(|m| m.1), Some(SceneKind::Volume));
+        assert!(open("\"scenes/net.rspace\"").unwrap_err().contains("нет"));
+        assert!(open("\"ui/menu.rui\"").unwrap_err().contains(".rscene"));
+        assert!(open("\"\"").unwrap().menu.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
