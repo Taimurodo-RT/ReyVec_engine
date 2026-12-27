@@ -4937,7 +4937,7 @@ impl UiScreen {
         // `.enter(…)`: блок въезжает и проявляется, когда открыли экран.
         let (mut dx, mut dy, mut shown) = (0.0, 0.0, 1.0);
         if let Some((from, secs)) = look.enter {
-            let k = model::ease(el.anim.entered / secs);
+            let k = look.enter_ease.at(el.anim.entered / secs);
             let away = (1.0 - k) * ENTER_DISTANCE;
             match from {
                 model::Enter::Fade => {}
@@ -5708,7 +5708,7 @@ fn turn_since(el: &Element, path: &[usize], out: &mut UiDraw, from: (usize, usiz
     // `.scale` и появление `.enter(zoom)` — увеличение вокруг середины (АН.1).
     let mut grow = look.scale;
     if let Some((model::Enter::Zoom, secs)) = look.enter {
-        grow *= ENTER_ZOOM + (1.0 - ENTER_ZOOM) * model::ease(el.anim.entered / secs);
+        grow *= ENTER_ZOOM + (1.0 - ENTER_ZOOM) * look.enter_ease.at(el.anim.entered / secs);
     }
     if degrees.abs() < 1e-4 && (grow - 1.0).abs() < 1e-4 {
         return;
@@ -10548,6 +10548,47 @@ mod tests {
         assert!(bad.contains("Может, color?"), "{bad}");
         let bad = e("screen M { Rect().enter(sideways) }");
         assert!(bad.contains(".enter(fade"), "{bad}");
+    }
+
+    /// `ease:` у `.transition`, `.enter` и `.animation` — кривая из общего набора движка;
+    /// без него — `out_cubic`, как было всегда.
+    #[test]
+    fn ease_argument_picks_a_curve() {
+        use reyvec_ease::Ease;
+        let look = |src: &str| {
+            let ui = UiScreen::parse(src).unwrap();
+            ui.element(&[0]).unwrap().look
+        };
+        let l = look("screen S { Rect().transition(0.2) }");
+        assert_eq!(l.transition_ease, Ease::OutCubic);
+        let l = look("screen S { Rect().transition(background, 0.2, ease: in_out_back) }");
+        assert_eq!(l.transition_ease, Ease::InOutBack);
+        assert!((l.transition - 0.2).abs() < 1e-6 && l.transition_mask == 1);
+        let l = look(r#"screen S { Rect().enter(left, 0.4, ease: "easeOutBounce") }"#);
+        assert_eq!(l.enter_ease, Ease::OutBounce);
+        assert_eq!(l.enter.map(|e| e.1), Some(0.4));
+        let l = look(
+            r#"animation P { 50% { .scale(1.1) } }
+            screen S { Rect().animation(P, 1, repeat, ease: linear) }"#,
+        );
+        assert_eq!(l.motion.unwrap().ease, Ease::Linear);
+        // Ровная кривая: на середине пути цвет ровно посередине.
+        let mut ui = UiScreen::parse(
+            r#"screen S {
+                Rect().size(100, 100).background(#000000).transition(background, 1, ease: linear)
+                    .hover { .background(#FFFFFF) }.align(top_left)
+            }"#,
+        )
+        .unwrap();
+        ui.draw([1920.0, 1080.0]);
+        ui.pointer_move([10.0, 10.0]);
+        ui.draw([1920.0, 1080.0]);
+        ui.advance(0.5);
+        let mid = ui.draw([1920.0, 1080.0]).quads[0].color[0];
+        assert!((mid - 0.5).abs() < 0.02, "{mid}");
+        let e = |src: &str| UiScreen::parse(src).err().unwrap().to_string();
+        let bad = e("screen M { Rect().transition(0.2, ease: out_bonce) }");
+        assert!(bad.contains("Может, out_bounce?"), "{bad}");
     }
 
     #[test]

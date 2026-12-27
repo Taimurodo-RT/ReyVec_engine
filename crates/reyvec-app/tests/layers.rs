@@ -26,6 +26,9 @@ const LAYERS: &[(&str, u8, &[&str])] = &[
     ("reyvec-mesh-import", 0, &[]),
     // Значки (И.14в): Lucide и позже Phosphor — данные и SVG по имени, без зависимостей.
     ("reyvec-icons", 0, &[]),
+    // Плавности (кривые easings.net): один набор и одни имена для интерфейса, скриптов,
+    // постановок, камеры и эффектов. Без зависимостей.
+    ("reyvec-ease", 0, &[]),
     // Договор между миром и службами: снимок кадра, события, счётчики (Д.2).
     ("reyvec-frame", 0, &["reyvec-vector"]),
     // Диалоговая система (Рч, решение 0027): отдельный модуль `dlg-*`, движка не знает.
@@ -45,8 +48,9 @@ const LAYERS: &[(&str, u8, &[&str])] = &[
     (
         "reyvec-ui",
         1,
-        // Значки `Icon("…")` (И.14в2) — из библиотеки значков.
+        // Значки `Icon("…")` (И.14в2) — из библиотеки значков; плавности `ease:` — общие.
         &[
+            "reyvec-ease",
             "reyvec-files",
             "reyvec-icons",
             "reyvec-text",
@@ -71,10 +75,14 @@ const LAYERS: &[(&str, u8, &[&str])] = &[
     ("reyvec-physics", 1, &["reyvec-frame"]),
     // Игровые системы поверх физики: герой, бой, анимация, ввод.
     ("reyvec-game", 1, &["reyvec-frame", "reyvec-physics"]),
-    ("reyvec-story", 1, &["reyvec-data"]),
+    ("reyvec-story", 1, &["reyvec-data", "reyvec-ease"]),
     // Хозяин диалоговой системы в движке (Рч.2): пакет, мир разговоров, живой разговор.
     ("reyvec-dialog", 1, &["reyvec-files"]),
-    ("reyvec-script", 1, &["reyvec-data", "reyvec-story"]),
+    (
+        "reyvec-script",
+        1,
+        &["reyvec-data", "reyvec-ease", "reyvec-story"],
+    ),
     ("reyvec-sdf", 1, &[]),
     // Документ модели для IsoClay (С.1б): стопка правок, команды, отмена, запись файла.
     // Только формы; окно редактора — отдельная программа поверх него.
