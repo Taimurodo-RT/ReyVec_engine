@@ -1471,6 +1471,7 @@ impl StoryUi {
                         chats: Vec::new(),
                         blocks: BTreeMap::new(),
                         parts: Vec::new(),
+                        gone: String::new(),
                     },
                 );
                 if let Some(c) = s.characters.get_mut(&id) {
