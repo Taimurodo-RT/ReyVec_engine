@@ -138,6 +138,18 @@ fn load(path: &Path) -> Result<Loaded, String> {
     let parent = path.parent().unwrap_or(Path::new("."));
     // У сцены кадр ставится по предметам без сетки (пол с сеткой огромный).
     let mut framing: Vec<usize> = Vec::new();
+    // Рецепт (Фб.1б): форму строит генератор по ручкам из файла.
+    if reyvec_sdf::recipe::is_recipe_file(&path.to_string_lossy()) {
+        let built = reyvec_sdf::recipe::RecipeFile::parse(&text)?.build()?;
+        let mut shape = built.shape;
+        bricks_on_cpu(&mut shape);
+        return Ok(Loaded {
+            shape,
+            frame: None,
+            materials: built.materials,
+            deps: vec![path.to_path_buf()],
+        });
+    }
     let (mut shape, mut materials, dir) = if let Ok(f) = ModelFile::parse(&text) {
         // Модель из папки `models`: вложенные ссылки считаются от папки над `models`.
         let dir = model_of(path).map_or_else(|| parent.to_path_buf(), |(root, _)| root);
@@ -582,6 +594,16 @@ mod tests {
         let covered = (0..n * n).filter(|i| pic.rgba[i * 4 + 3] > 0).count();
         assert!(covered > n * n / 10, "модель видна: {covered} точек");
         assert!(alpha(n / 2, n / 2) > 0 || covered > n * n / 4);
+    }
+
+    /// Рецепт (Фб.1б) снимается как модель: форму строит генератор по ручкам.
+    #[test]
+    fn recipe_thumbnail_builds_the_fence() {
+        let file = project().join("scenes/3d/models/фабрика/забор-белый.rrecipe");
+        let (pic, deps) = render(&file).unwrap();
+        let covered = pic.rgba.chunks(4).filter(|c| c[3] > 0).count();
+        assert!(covered > 1000, "забор виден: {covered} точек");
+        assert!(deps.is_empty(), "{deps:?}");
     }
 
     /// Модель с вложенными моделями и глиной помнит, из чего собрана.

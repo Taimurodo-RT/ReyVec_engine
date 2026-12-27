@@ -177,7 +177,8 @@
 | Метки файлов едут за файлами | `labels_follow_files`, `set_follow_copy_and_erase` |
 | Новые ассеты по шаблонам читаются | `new_asset_texts_parse`, `names_split_and_check` |
 | Конвертер звука, отмена | `convert_sound_and_undo`, `kbps_table` |
-| Миниатюры моделей и сцен | `rack_thumbnail_has_model_in_middle`, `forge_billet_lists_clay_and_scene_renders`, `saved_thumbnail_is_fresh_until_file_changes`, `old_size_thumbnail_is_stale`, `half_keeps_colour_at_edges` |
+| Ручки рецепта в свойствах (Фб.1б): «Другой», ползунок пишет файл, когда отпустили, «Ручки по умолчанию»; комментарии в начале файла остаются | `recipe_knobs_write_the_file_when_released`, `recipe_text_keeps_comments_and_reads_back` |
+| Миниатюры моделей, рецептов и сцен | `recipe_thumbnail_builds_the_fence`, `rack_thumbnail_has_model_in_middle`, `forge_billet_lists_clay_and_scene_renders`, `saved_thumbnail_is_fresh_until_file_changes`, `old_size_thumbnail_is_stale`, `half_keeps_colour_at_edges` |
 | Миниатюры картинок (мелкая — без размытия), рисунков SVG, звука (волна), шрифтов («Аа» буквами шрифта), сеток glTF | `every_media_kind_gets_a_picture`, `small_picture_is_enlarged_without_blur_and_centered`, `sound_wave_and_font_letters_sit_in_the_middle` |
 | «Проверить проект» | `example_is_clean_and_breakage_is_found` |
 | Где используется (один проход для карты сюжета) | `users_by_ext_matches_used_in_in_one_pass` |
