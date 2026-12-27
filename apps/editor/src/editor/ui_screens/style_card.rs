@@ -1659,6 +1659,19 @@ impl UiScreens {
             let pngs = images(ui_dir.as_deref(), "png");
             let svgs = images(ui_dir.as_deref(), "svg");
             let fxs = files_in(ui_dir.as_deref(), "fx", "slang");
+            // Пд.4: эффекты игры и полки движка («Огонь», «Портал»…) с подписями.
+            let fx_all = super::fx_card::choices(ui_dir.as_deref(), &fxs);
+            let fx_raw = block
+                .as_ref()
+                .and_then(|b| {
+                    b.mods
+                        .iter()
+                        .rev()
+                        .find(|m| m.name == "background" && !m.inner)
+                })
+                .and_then(|m| m.args.clone())
+                .and_then(|r| src.get(r))
+                .and_then(super::fx_card::ShaderCall::parse);
             ui.horizontal(|ui| {
                 Card::label(ui, "Вид");
                 let mut to = fill;
@@ -1679,7 +1692,7 @@ impl UiScreens {
                             let can = match f {
                                 Fill::Image | Fill::Frame => !pngs.is_empty(),
                                 Fill::Vector => !svgs.is_empty(),
-                                Fill::Shader => !fxs.is_empty(),
+                                Fill::Shader => !fx_all.is_empty(),
                                 _ => true,
                             };
                             let r =
@@ -1687,7 +1700,9 @@ impl UiScreens {
                             let r = if can {
                                 r
                             } else if f == Fill::Shader {
-                                r.on_disabled_hover_text("В папке ui/fx нет файлов .slang")
+                                r.on_disabled_hover_text(
+                                    "Нет эффектов: ни в папке ui/fx, ни на полке движка",
+                                )
                             } else {
                                 r.on_disabled_hover_text("В папке ui/images нет подходящих файлов")
                             };
@@ -1706,7 +1721,7 @@ impl UiScreens {
                             Fill::Image => set(format!("image(\"{}\")", pngs[0])),
                             Fill::Frame => set(format!("frame(\"{}\", slice: 16)", pngs[0])),
                             Fill::Vector => set(format!("shape(\"{}\")", svgs[0])),
-                            Fill::Shader => set(format!("shader(\"{}\")", fxs[0])),
+                            Fill::Shader => set(format!("shader(\"{}\")", fx_all[0].path)),
                         },
                         true,
                     ));
@@ -1788,18 +1803,35 @@ impl UiScreens {
                 }
                 Fill::Shader => {
                     let now = look.effect.map(reyvec_ui::image::path).unwrap_or_default();
+                    let call = fx_raw.clone().unwrap_or(super::fx_card::ShaderCall {
+                        path: now.clone(),
+                        args: Vec::new(),
+                    });
+                    let shown = fx_all
+                        .iter()
+                        .find(|f| f.path == now)
+                        .map_or(now.clone(), |f| f.label.clone());
                     ui.horizontal(|ui| {
-                        Card::label(ui, "Файл");
+                        Card::label(ui, "Эффект");
                         crate::editor::widgets::combo("ui-style-fx")
-                            .selected_text(now.as_str())
-                            .width(180.0)
+                            .selected_text(shown)
+                            .width(200.0)
+                            .height(360.0)
                             .show_ui(ui, |ui| {
-                                for f in &fxs {
-                                    if ui.selectable_label(*f == now, f.as_str()).clicked()
-                                        && *f != now
+                                for f in &fx_all {
+                                    if ui
+                                        .selectable_label(f.path == now, f.label.as_str())
+                                        .on_hover_text(f.path.as_str())
+                                        .clicked()
+                                        && f.path != now
                                     {
+                                        // Другой эффект — свои настройки с нуля: у него
+                                        // другие имена.
                                         card.edits.push((
-                                            Edit::Set("background", format!("shader(\"{f}\")")),
+                                            Edit::Set(
+                                                "background",
+                                                format!("shader(\"{}\")", f.path),
+                                            ),
                                             true,
                                         ));
                                     }
@@ -1808,8 +1840,15 @@ impl UiScreens {
                     })
                     .response
                     .on_hover_text(
-                        "Живой фон: функция effect(uv, size, time) из файла .slang в ui/fx",
+                        "Живой фон: функция effect(uv, size, time) из файла .slang — своего \
+                         в ui/fx или с полки движка; ползунки ниже — из шапки файла",
                     );
+                    if fx_raw.is_some()
+                        && let Some((v, done)) =
+                            super::fx_card::sliders(ui, ui_dir.as_deref(), &call)
+                    {
+                        card.edits.push((Edit::Set("background", v), done));
+                    }
                 }
                 Fill::None => {}
             }
@@ -3363,6 +3402,31 @@ mod tests {
         bot.settle();
         assert!(
             read().contains(&format!(".background(shader(\"{other}\"))")),
+            "{}",
+            read()
+        );
+        // Пд.4: эффект с полки движка — по имени из его шапки, ползунки — из неё же.
+        bot.choose(other, "Огонь (полка движка)");
+        bot.settle();
+        assert!(
+            read().contains(".background(shader(\"engine:/fx/ogon.slang\"))"),
+            "{}",
+            read()
+        );
+        // «Высота» есть и у размера блока: ползунок огня — та, что ниже.
+        let n = bot.all("Высота").len();
+        let height = bot.numbers_right_of("Высота", n - 1);
+        bot.set_number(&height[0], 1.2);
+        bot.settle();
+        assert!(
+            read().contains(".background(shader(\"engine:/fx/ogon.slang\", height: 1.2))"),
+            "{}",
+            read()
+        );
+        bot.click("Как в эффекте");
+        bot.settle();
+        assert!(
+            read().contains(".background(shader(\"engine:/fx/ogon.slang\"))"),
             "{}",
             read()
         );
