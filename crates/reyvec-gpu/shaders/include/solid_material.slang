@@ -39,6 +39,19 @@ struct SolidSurface
     float metal;
 };
 
+#ifdef REYVEC_SOLID_QUAD
+// Материал пикселя, уже посчитанный одним расчётом с рельефом по соседям в квадрате 2×2
+// (solid_quad_prepare в raymarch_shade.slang). `ok` — годится: соседи на том же куске,
+// на той же поверхности, и рисунок между ними плавный.
+struct SolidQuad
+{
+    bool ok;
+    uint at;
+    SolidSurface surface;
+};
+static SolidQuad solid_quad;
+#endif
+
 // Точка мира `p` с нормалью `n` (пиксель — `px` метров) в осях куска, чья запись
 // начинается со слова `at` буфера сцены (12 слов, solid_words). `along` — как лежит кусок.
 SolidAt solid_piece_at(uint at, float3 p, float3 n, float px, out uint along)

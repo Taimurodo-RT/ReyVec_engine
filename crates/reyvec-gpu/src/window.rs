@@ -188,8 +188,12 @@ pub struct WindowRenderer {
     /// [`Self::set_scene_backdrop`].
     backdrop: Option<[f32; 4]>,
     snapshot_requested: bool,
-    snapshot_pending: Option<PendingSnapshot>,
-    snapshot_ready: Option<FrameImage>,
+    /// Запись ролика (Рл.1): снимок каждого кадра.
+    recording: bool,
+    /// Снимки в работе: не больше одного на ячейку кадра.
+    snapshot_pending: Vec<PendingSnapshot>,
+    /// Готовые снимки по порядку кадров.
+    snapshot_ready: std::collections::VecDeque<FrameImage>,
     /// Устройство графа последнего кадра (в лог пишется, когда оно меняется).
     last_graph: Option<GraphReport>,
     /// Сквозной номер кадра, нужен очереди отложенного удаления.
@@ -276,8 +280,9 @@ impl WindowRenderer {
             view_rect: None,
             backdrop: None,
             snapshot_requested: false,
-            snapshot_pending: None,
-            snapshot_ready: None,
+            recording: false,
+            snapshot_pending: Vec::new(),
+            snapshot_ready: std::collections::VecDeque::new(),
             last_graph: None,
             frame_number: 0,
             swapchain_loader,
@@ -1058,9 +1063,18 @@ impl WindowRenderer {
         self.snapshot_supported
     }
 
-    /// Готовый снимок кадра, если он есть (каждый снимок отдаётся один раз).
+    /// Готовый снимок кадра, если он есть (каждый снимок отдаётся один раз, старые
+    /// раньше новых).
     pub fn take_snapshot(&mut self) -> Option<FrameImage> {
-        self.snapshot_ready.take()
+        self.snapshot_ready.pop_front()
+    }
+
+    /// Запись ролика (Рл.1): `true` — снимок каждого кадра; они приходят через
+    /// [`Self::take_snapshot`] на пару кадров позже, по порядку. `false`, если видеокарта
+    /// не умеет копировать картинки окна.
+    pub fn set_recording(&mut self, on: bool) -> bool {
+        self.recording = on && self.snapshot_supported;
+        self.snapshot_supported
     }
 
     /// Окно просмотра: кадр сцены рисуется только в прямоугольнике `[x, y, ширина,
@@ -1243,12 +1257,14 @@ impl WindowRenderer {
         if let Some(timer) = self.timer.as_mut() {
             timer.begin_frame(&self.ctx, self.frame_index)?;
         }
-        if self
+        let done = self
             .snapshot_pending
-            .as_ref()
-            .is_some_and(|p| p.slot == self.frame_index)
-            && let (Some(p), Some(res)) = (self.snapshot_pending.take(), self.resources.as_mut())
+            .iter()
+            .position(|p| p.slot == self.frame_index);
+        if let Some(i) = done
+            && let Some(res) = self.resources.as_mut()
         {
+            let p = self.snapshot_pending.remove(i);
             // Кадр со снимком закончен (его забор дождались выше): читаем пиксели.
             let len = (p.width * p.height * 4) as usize;
             if let Some(mut rgba) = res.read_buffer(p.buffer, len) {
@@ -1257,7 +1273,7 @@ impl WindowRenderer {
                         px.swap(0, 2);
                     }
                 }
-                self.snapshot_ready = Some(FrameImage {
+                self.snapshot_ready.push_back(FrameImage {
                     width: p.width,
                     height: p.height,
                     rgba,
@@ -1383,8 +1399,9 @@ impl WindowRenderer {
                     Some(r) => r.prepare(&self.ctx, res, self.frame_index, scene_extent, time)?,
                     None => None,
                 };
-                let snapshot = if self.snapshot_requested
-                    && self.snapshot_pending.is_none()
+                let slot = self.frame_index;
+                let snapshot = if (self.snapshot_requested || self.recording)
+                    && !self.snapshot_pending.iter().any(|p| p.slot == slot)
                     && self.snapshot_supported
                 {
                     self.snapshot_requested = false;
@@ -1395,7 +1412,7 @@ impl WindowRenderer {
                         BufferMemory::GpuToCpu,
                         "снимок кадра",
                     )?;
-                    self.snapshot_pending = Some(PendingSnapshot {
+                    self.snapshot_pending.push(PendingSnapshot {
                         slot: self.frame_index,
                         buffer: id,
                         width: extent.width,

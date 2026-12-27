@@ -511,6 +511,11 @@ impl Data {
                 self.check_values(&file, &r.id, &t.columns, &values, &mut out);
             }
         }
+        // Таблицы, которые движок понимает сам: события (Сц.5), рецепты (Иг.4), рынок (Иг.5).
+        out.extend(happenings::check(self));
+        out.extend(crafting::check(self));
+        out.extend(progression::check(self));
+        out.extend(economy::check(self));
         out
     }
 
@@ -775,9 +780,12 @@ pub const EXAMPLE: &[(&str, &str)] = &[
     ),
 ];
 
+pub mod crafting;
+pub mod economy;
 pub mod happenings;
 pub mod items;
 pub mod materials;
+pub mod progression;
 
 #[cfg(test)]
 mod tests {

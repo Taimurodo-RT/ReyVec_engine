@@ -169,6 +169,27 @@ pub struct Resolver<'a> {
     clay: HashMap<String, crate::brick3d::BrickRef>,
     /// Файлы прочитанных моделей и глины (для слежки за сохранением).
     pub files: Vec<PathBuf>,
+    /// Сетки и формы для тени, которые построили рецепты (Фб.2в), по той же паре
+    /// «имя, ручки», что и готовые деревья; номера материалов — уже в списке сцены.
+    extras: HashMap<(String, Vec<(String, u32)>), RecipeExtras>,
+}
+
+/// Что рецепт построил кроме формы (Фб.2в): сетки (материал — номер в списке сцены) и
+/// невидимые формы для тени, в координатах рецепта.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RecipeExtras {
+    pub meshes: Vec<crate::recipe::RecipeMesh>,
+    pub shadows: Vec<Shape3>,
+}
+
+fn values_key(name: &str, values: &BTreeMap<String, f32>) -> (String, Vec<(String, u32)>) {
+    (
+        name.to_string(),
+        values
+            .iter()
+            .map(|(k, v)| (k.clone(), v.to_bits()))
+            .collect(),
+    )
 }
 
 impl<'a> Resolver<'a> {
@@ -182,7 +203,16 @@ impl<'a> Resolver<'a> {
             done: HashMap::new(),
             clay: HashMap::new(),
             files: Vec::new(),
+            extras: HashMap::new(),
         }
+    }
+
+    /// Сетки и формы для тени рецепта `model` с ручками `params` (после [`Self::resolve`]
+    /// формы, где была эта ссылка). `None` — это не рецепт или он их не строит.
+    pub fn extras(&self, model: &str, params: &BTreeMap<String, f32>) -> Option<&RecipeExtras> {
+        self.extras
+            .get(&values_key(model, params))
+            .filter(|e| !e.meshes.is_empty() || !e.shadows.is_empty())
     }
 
     /// Заменяет все `Use` в форме деревьями моделей.
@@ -227,13 +257,7 @@ impl<'a> Resolver<'a> {
         values: &BTreeMap<String, f32>,
         chain: &mut Vec<String>,
     ) -> Result<Shape3, String> {
-        let key = (
-            name.to_string(),
-            values
-                .iter()
-                .map(|(k, v)| (k.clone(), v.to_bits()))
-                .collect(),
-        );
+        let key = values_key(name, values);
         if let Some(done) = self.done.get(&key) {
             return Ok(done.clone());
         }
@@ -256,11 +280,26 @@ impl<'a> Resolver<'a> {
                 shape
             }
             Source::Recipe(recipe, base) => {
-                let mut shape = recipe
+                let built = recipe
                     .build_with(values)
-                    .map_err(|e| format!("рецепт «{name}»: {e}"))?
-                    .shape;
+                    .map_err(|e| format!("рецепт «{name}»: {e}"))?;
+                let mut shape = built.shape;
                 shift_paint(&mut shape, base);
+                let meshes = built
+                    .meshes
+                    .into_iter()
+                    .map(|mut m| {
+                        m.material += base;
+                        m
+                    })
+                    .collect();
+                self.extras.insert(
+                    key.clone(),
+                    RecipeExtras {
+                        meshes,
+                        shadows: built.shadows,
+                    },
+                );
                 shape
             }
         };

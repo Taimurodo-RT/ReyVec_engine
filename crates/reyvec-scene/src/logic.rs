@@ -8,10 +8,15 @@
 //!
 //! Общие данные между потоками — только снимки под коротким замком (кладём и берём
 //! готовое) и очередь команд; сам мир живёт только в потоке логики.
+//!
+//! Ведомые часы (Бп.1, прогон быстрее жизни): поток не смотрит на настенные часы, а
+//! шагает ровно столько, сколько времени игры ему дали ([`SceneLogic::drive`],
+//! [`SceneLogic::advance`]), и кадр ждёт, пока он догонит ([`SceneLogic::catch_up`]).
+//! Тогда один кадр — ровно 1/N секунды игры, как бы быстро или медленно он ни рисовался.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -25,6 +30,9 @@ pub const STEP: Duration = Duration::from_nanos(1_000_000_000 / 60);
 /// система не давала потоку работать), догонять не пытаемся: время сцены просто идёт
 /// дальше с текущего момента.
 const MAX_CATCH_UP: u32 = 5;
+/// С ведомыми часами (Бп.1): сколько поток спит, когда шагать нечего. Новое время
+/// будит его сразу, это только подстраховка.
+const DRIVEN_IDLE: Duration = Duration::from_millis(5);
 
 /// Что герои нового мира берут от прежнего.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,8 +87,21 @@ struct Frames {
     cur_at: Instant,
 }
 
+/// Ведомые часы (Бп.1): сколько времени игры дано и ещё не прошагано.
+#[derive(Default)]
+struct Driven {
+    on: bool,
+    /// Секунды игры, которые поток ещё должен прошагать.
+    owed: f64,
+    /// Поток сейчас делает шаг (`owed` уже уменьшен, а снимка ещё нет).
+    busy: bool,
+}
+
 struct Shared {
     frames: Mutex<Frames>,
+    driven: Mutex<Driven>,
+    /// Будит того, кто ждёт, пока поток догонит ведомые часы.
+    driven_done: Condvar,
     stop: AtomicBool,
     /// Пауза (6.10б, открыто меню): мир не шагает, время сцены стоит.
     paused: AtomicBool,
@@ -134,6 +155,8 @@ impl SceneLogic {
                 cur: first,
                 cur_at: Instant::now(),
             }),
+            driven: Mutex::new(Driven::default()),
+            driven_done: Condvar::new(),
             stop: AtomicBool::new(false),
             paused: AtomicBool::new(false),
             debug_paused: AtomicBool::new(false),
@@ -284,13 +307,65 @@ impl SceneLogic {
             .extend(delivered);
     }
 
-    /// Снимок для кадра в момент `now`: между двумя последними шагами логики.
+    /// Снимок для кадра в момент `now`: между двумя последними шагами логики. С
+    /// ведомыми часами — по ним, а не по `now`: доля шага, которую поток ещё не прошагал.
     pub fn frame(&self, now: Instant) -> Scene {
-        let frames = self.shared.frames.lock().expect("снимки логики");
-        let since = now.saturating_duration_since(frames.cur_at).as_secs_f64();
         let interval = STEP.as_secs_f64() / self.time_scale();
+        let driven = {
+            let d = self.shared.driven.lock().expect("ведомые часы");
+            d.on.then_some(d.owed)
+        };
+        let frames = self.shared.frames.lock().expect("снимки логики");
+        let since =
+            driven.unwrap_or_else(|| now.saturating_duration_since(frames.cur_at).as_secs_f64());
         let alpha = (since / interval).clamp(0.0, 1.0);
         Scene::lerp(&frames.prev, &frames.cur, alpha as f32)
+    }
+
+    /// Ведомые часы (Бп.1): `true` — поток шагает только по [`Self::advance`], настенные
+    /// часы ему не указ. `false` — снова как в жизни.
+    pub fn drive(&self, on: bool) {
+        let mut d = self.shared.driven.lock().expect("ведомые часы");
+        d.on = on;
+        d.owed = 0.0;
+        drop(d);
+        self.wake();
+    }
+
+    /// С ведомыми часами: прошло ещё `seconds` времени игры (кадр). Пауза и скорость
+    /// времени работают как в жизни: на паузе время уходит без шагов.
+    pub fn advance(&self, seconds: f64) {
+        if !(seconds.is_finite() && seconds > 0.0) {
+            return;
+        }
+        let mut d = self.shared.driven.lock().expect("ведомые часы");
+        if d.on {
+            d.owed += seconds;
+        }
+        drop(d);
+        self.wake();
+    }
+
+    /// С ведомыми часами: ждать, пока поток прошагает всё данное время, но не дольше
+    /// `timeout`. `false` — не успел (мир тяжёлый или поток встал).
+    pub fn catch_up(&self, timeout: Duration) -> bool {
+        let interval = STEP.as_secs_f64() / self.time_scale();
+        let d = self.shared.driven.lock().expect("ведомые часы");
+        let (d, wait) = self
+            .shared
+            .driven_done
+            .wait_timeout_while(d, timeout, |d| {
+                d.on && (d.busy || d.owed >= interval - 1e-9)
+            })
+            .expect("ведомые часы");
+        drop(d);
+        !wait.timed_out()
+    }
+
+    fn wake(&self) {
+        if let Some(t) = &self.thread {
+            t.thread().unpark();
+        }
     }
 
     /// Действие игрока нажато или отпущено. Поток логики возьмёт его в ближайший шаг.
@@ -684,14 +759,40 @@ fn run(
         {
             publish_debug(&mut world, shared, &mut logged);
         }
-        if now < next {
-            std::thread::park_timeout(next - now);
-            continue;
-        }
-        // Отстали сильно — не догоняем, а продолжаем с текущего момента.
-        let behind = ((now - next).as_secs_f64() / interval.as_secs_f64()) as u32;
-        if behind > MAX_CATCH_UP {
-            next = now;
+        // Ведомые часы (Бп.1): шаг — когда дали время игры на целый шаг.
+        let driven = {
+            let mut d = shared.driven.lock().expect("ведомые часы");
+            let owe = interval.as_secs_f64();
+            if !d.on {
+                None
+            } else if d.owed + 1e-9 >= owe {
+                d.owed = (d.owed - owe).max(0.0);
+                d.busy = true;
+                Some(true)
+            } else {
+                d.busy = false;
+                shared.driven_done.notify_all();
+                Some(false)
+            }
+        };
+        match driven {
+            Some(true) => {}
+            Some(false) => {
+                std::thread::park_timeout(DRIVEN_IDLE);
+                next = Instant::now() + interval;
+                continue;
+            }
+            None => {
+                if now < next {
+                    std::thread::park_timeout(next - now);
+                    continue;
+                }
+                // Отстали сильно — не догоняем, а продолжаем с текущего момента.
+                let behind = ((now - next).as_secs_f64() / interval.as_secs_f64()) as u32;
+                if behind > MAX_CATCH_UP {
+                    next = now;
+                }
+            }
         }
         let stepping = shared.debug_paused.load(Ordering::Relaxed)
             && !shared.paused.load(Ordering::Relaxed)

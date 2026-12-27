@@ -91,6 +91,16 @@ pub struct AppConfig {
     pub app: Option<reyvec_files::project::ProjectApp>,
     /// Сценарий (файл с шагами и папка для итогов): игра играет сама и закрывается.
     pub scenario: Option<(std::path::PathBuf, std::path::PathBuf)>,
+    /// Ровный шаг (Бп.1, `--fixed-fps N`): каждый кадр — ровно 1/N секунды игры, логика
+    /// шагает с кадрами шаг в шаг. Без vsync игра идёт так быстро, как рисует видеокарта.
+    pub fixed_fps: Option<u32>,
+    /// Без звука (Бп.1, быстрый прогон): ускоренная игра звучала бы кашей.
+    pub mute: bool,
+    /// Окно не показывается (Бп.2, прогон без окна): кадры рисуются как обычно, только
+    /// на экране их нет.
+    pub hidden: bool,
+    /// Записать кадры в ролик `.avi` (Рл.1). Нужен ровный шаг: иначе ролик шёл бы рывками.
+    pub movie: Option<std::path::PathBuf>,
 }
 
 /// Итог работы окна.
@@ -152,6 +162,12 @@ pub fn run_with(
     let event_loop = EventLoop::new().map_err(|e| AppError::Window(e.to_string()))?;
     event_loop.set_control_flow(ControlFlow::Poll);
     let mut game = crate::GameHost::new();
+    // Ролик (Рл.1) пишется кадр в кадр: без ровного шага он шёл бы рывками.
+    if let Some(fps) = config.fixed_fps.or(config.movie.is_some().then_some(60)) {
+        crate::clock::set_fixed(fps);
+        game.set_lockstep(true);
+        tracing::info!("Ровный шаг: кадр — 1/{fps} секунды игры, логика идёт с кадрами");
+    }
     if let Some(world) = config.world.clone() {
         game.set_world(world);
     }
@@ -172,7 +188,14 @@ pub fn run_with(
         .unwrap_or_default();
     // Настройки игрока прошлого запуска: громкости (Пр.4), размер интерфейса и
     // скорость текста (ТК.6).
-    let mut audio = reyvec_audio::Audio::new(true);
+    // Ролик (Рл.2): звук не в звуковую карту, а в ролик, по часам игры.
+    let mut audio = if config.movie.is_some() {
+        reyvec_audio::Audio::offline(true)
+    } else if config.mute {
+        reyvec_audio::Audio::silent(true)
+    } else {
+        reyvec_audio::Audio::new(true)
+    };
     let (sound_keeper, saved) = crate::sound::SoundKeeper::open(
         crate::controls::controls_path().with_file_name("player.ron"),
         crate::sound::SoundFile::of(
@@ -197,6 +220,7 @@ pub fn run_with(
         saving: Vec::new(),
         error: None,
         start: Instant::now(),
+        game_start: crate::clock::now(),
         frames: 0,
         trace: std::env::var_os("REYVEC_TRACE_HERO").map(|_| HeroTrace::default()),
         stats: FrameStats::new(Instant::now()),
@@ -302,15 +326,19 @@ pub fn run_with(
         shots: crate::shots::Shots::default(),
         play_camera: None,
         hand: crate::close_up::Hand::default(),
-        last_frame: Instant::now(),
+        last_frame: crate::clock::now(),
         lab,
         scenario,
         scenario_ok: None,
         acting: false,
+        movie: None,
+        movie_sound: Vec::new(),
+        sound_frames: 0,
     };
     event_loop
         .run_app(&mut app)
         .map_err(|e| AppError::Window(e.to_string()))?;
+    app.finish_movie();
     for handle in app.saving.drain(..) {
         let _ = handle.join();
     }
@@ -349,6 +377,8 @@ struct App {
     saving: Vec<std::thread::JoinHandle<()>>,
     error: Option<AppError>,
     start: Instant,
+    /// Начало по часам игры (Бп.1): с ровным шагом они идут кадрами, а не в жизни.
+    game_start: Instant,
     frames: u64,
     /// След героя для автопроверок (`REYVEC_TRACE_HERO`): раз в секунду в журнал.
     trace: Option<HeroTrace>,
@@ -498,6 +528,13 @@ struct App {
     scenario_ok: Option<bool>,
     /// Событие окна сейчас придумал сценарий, а не человек.
     acting: bool,
+    /// Запись ролика (Рл.1): начинается с первым снятым кадром, его размером.
+    movie: Option<reyvec_video::Recorder>,
+    /// Звук ролика (Рл.2), который ещё не отдан записи: она начинается с первым снятым
+    /// кадром, а звук идёт с первого нарисованного.
+    movie_sound: Vec<f32>,
+    /// Сколько отсчётов звука ролика уже снято (на канал).
+    sound_frames: u64,
 }
 
 impl App {
@@ -532,7 +569,8 @@ impl App {
             .with_resizable(resizable)
             .with_maximized(self.config.maximized)
             // Сценарий не отбирает клавиатуру у программы, в которой работает человек.
-            .with_active(self.scenario.is_none());
+            .with_active(self.scenario.is_none() && !self.config.hidden)
+            .with_visible(!self.config.hidden);
         let window = Arc::new(
             event_loop
                 .create_window(attributes)
@@ -636,8 +674,12 @@ impl App {
         renderer.settings_mut().perceptual_edges = self.config.perceptual_edges;
         renderer.settings_mut().fill = self.config.fill;
         renderer.set_zoom(self.config.zoom);
+        if self.config.movie.is_some() && !renderer.set_recording(true) {
+            tracing::warn!("Эта видеокарта не умеет копировать картинку окна: ролика не будет");
+        }
         self.renderer = Some(renderer);
         self.start = Instant::now();
+        self.game_start = crate::clock::now();
         self.stats.last_title = self.start;
         self.stats.frames_since_title = 0;
         Ok(())
@@ -961,6 +1003,8 @@ impl App {
         if self.closing {
             return;
         }
+        // Ровный шаг (Бп.1): кадр — ровно 1/N секунды игры.
+        crate::clock::tick();
         // Нажатое мышкой на панели в прошлом кадре.
         let actions = self
             .panel
@@ -1079,7 +1123,7 @@ impl App {
         };
         let _zone = reyvec_gpu::cpu_zone!("кадр");
         // Полёт камерой сцены «3D» (7.1): шаг по времени с прошлого кадра.
-        let now = Instant::now();
+        let now = crate::clock::now();
         let dt = (now - self.last_frame).as_secs_f32().min(0.1);
         self.last_frame = now;
         if renderer.scene() == DemoScene::Space {
@@ -1269,7 +1313,7 @@ impl App {
             .lab
             .as_ref()
             .and_then(|l| l.frozen_time())
-            .unwrap_or_else(|| self.start.elapsed().as_secs_f32());
+            .unwrap_or_else(|| crate::clock::since(self.game_start).as_secs_f32());
         let field_bench_text = self.lab.as_ref().and_then(|l| l.bench_text());
         let msaa_options: Vec<Msaa> = [Msaa::Off, Msaa::X2, Msaa::X4, Msaa::X8]
             .into_iter()
@@ -1759,7 +1803,7 @@ impl App {
                                 point,
                                 finish: false,
                             }),
-                            Instant::now(),
+                            crate::clock::now(),
                             false,
                         ));
                     }
@@ -2000,18 +2044,40 @@ impl App {
             Ok(FrameStatus::Presented) => {
                 self.frames += 1;
                 self.pace.shown(Instant::now());
+                // При записи ролика (Рл.1) снимок — каждый кадр: снимок сценария и F12
+                // берут последний из них.
+                let mut images: Vec<_> = std::iter::from_fn(|| renderer.take_snapshot()).collect();
+                let shot = images.last().cloned();
+                if self.config.movie.is_some() {
+                    images.pop();
+                }
                 if let Some(s) = self.scenario.as_mut()
                     && let Some(path) = s.shot_path().map(std::path::Path::to_path_buf)
                 {
-                    if let Some(image) = renderer.take_snapshot() {
-                        let saved = crate::snapshot::save_png(&path, &image);
+                    if let Some(image) = &shot {
+                        let saved = crate::snapshot::save_png(&path, image);
                         s.shot_done(saved.map_err(|e| e.to_string()));
                     }
-                } else if let Some(image) = renderer.take_snapshot()
+                } else if self.config.movie.is_none()
+                    && let Some(image) = shot.clone()
                     && let Some((name, handle)) = save_snapshot(image)
                 {
                     self.last_snapshot = Some(name);
                     self.saving.push(handle);
+                }
+                if self.config.movie.is_some() {
+                    images.extend(shot);
+                    movie_push(&mut self.movie, self.config.movie.as_deref(), images);
+                    // Звук этого кадра: ровно столько, сколько игры прошло за кадр.
+                    let fps = u64::from(crate::clock::fixed_fps().unwrap_or(60).max(1));
+                    let rate = u64::from(reyvec_audio::OFFLINE_RATE);
+                    let until = crate::clock::frames() * rate / fps;
+                    let n = until.saturating_sub(self.sound_frames);
+                    self.sound_frames += n;
+                    self.movie_sound.extend(self.audio.render(n as usize));
+                    if let Some(m) = self.movie.as_mut() {
+                        m.push_audio(&std::mem::take(&mut self.movie_sound));
+                    }
                 }
                 if let Some(client) = tracy_client::Client::running() {
                     client.frame_mark();
@@ -2070,7 +2136,9 @@ impl App {
         }
         // Сразу просим следующий кадр. На Windows, пока окно тянут мышкой, система крутит
         // свой цикл сообщений и about_to_wait не вызывается; без этого картинка замирает.
-        if !self.minimized {
+        // Без окна (Бп.2) кадры зовёт сам цикл (`about_to_wait`): невидимому окну система
+        // может не слать просьбу перерисовать.
+        if !self.minimized && !self.config.hidden {
             window.request_redraw();
         }
     }
@@ -2401,11 +2469,11 @@ impl App {
                 return;
             }
             self.rui_demo.set_curtain(true);
-            self.travel = Some((wish, Instant::now(), false));
+            self.travel = Some((wish, crate::clock::now(), false));
             return;
         };
         if !opened {
-            if since.elapsed() < TRAVEL_FADE {
+            if crate::clock::since(since) < TRAVEL_FADE {
                 return;
             }
             // Путь уровня — от папки проекта; без файла проекта — от папки нынешней сцены.
@@ -2423,8 +2491,8 @@ impl App {
             tracing::info!("Переход на уровень {}", next.display());
             self.open_scene_file_at(next, Some(&wish.point));
             self.travel_done = Some(Arc::clone(&wish));
-            self.travel = Some((wish, Instant::now(), true));
-        } else if since.elapsed() >= TRAVEL_FADE && !self.game.flat.loading() {
+            self.travel = Some((wish, crate::clock::now(), true));
+        } else if crate::clock::since(since) >= TRAVEL_FADE && !self.game.flat.loading() {
             self.rui_demo.set_curtain(false);
             self.travel = None;
         }
@@ -3167,7 +3235,7 @@ impl App {
                 seen.over = self.rui_demo.over_button();
             }
         }
-        let acts = scenario.drive(self.start.elapsed().as_secs_f64(), &seen);
+        let acts = scenario.drive(crate::clock::since(self.game_start).as_secs_f64(), &seen);
         self.scenario_ok = scenario.finished();
         self.acting = true;
         for act in acts {
@@ -3276,6 +3344,69 @@ impl App {
         self.scenario = Some(scenario);
         if self.scenario_ok.is_some() {
             self.close(event_loop);
+        }
+    }
+}
+
+/// Кадры в ролик (Рл.1); первый кадр начинает запись своим размером.
+fn movie_push(
+    movie: &mut Option<reyvec_video::Recorder>,
+    path: Option<&std::path::Path>,
+    images: Vec<crate::snapshot::FrameImage>,
+) {
+    let Some(path) = path else { return };
+    for image in images {
+        if movie.is_none() {
+            let fps = crate::clock::fixed_fps().unwrap_or(60);
+            let rate = Some(reyvec_audio::OFFLINE_RATE);
+            match reyvec_video::Recorder::start(path, image.width, image.height, fps, rate) {
+                Ok(r) => {
+                    tracing::info!(
+                        "Ролик: пишу {} ({}×{}, {fps} кадров в секунду)",
+                        path.display(),
+                        image.width,
+                        image.height
+                    );
+                    *movie = Some(r);
+                }
+                Err(e) => {
+                    tracing::error!("Ролик не начался: {e}");
+                    return;
+                }
+            }
+        }
+        if let Some(r) = movie.as_mut() {
+            r.push(image.width, image.height, image.rgba);
+        }
+    }
+}
+
+impl App {
+    /// Дописать ролик (Рл.1) и сказать, что вышло.
+    fn finish_movie(&mut self) {
+        let Some(r) = self.movie.take() else { return };
+        match r.finish() {
+            Ok(m) => {
+                let seconds = m.frames as f64 / f64::from(m.fps.max(1));
+                tracing::info!(
+                    "Ролик записан: {} — {} кадров ({seconds:.1} с, звука {:.1} с), {:.0} МБ{}{}",
+                    m.path.display(),
+                    m.frames,
+                    m.audio_seconds,
+                    m.bytes as f64 / 1e6,
+                    if m.skipped > 0 {
+                        format!(", пропущено кадров другого размера: {}", m.skipped)
+                    } else {
+                        String::new()
+                    },
+                    if m.full {
+                        ", файл дорос до 4 ГБ"
+                    } else {
+                        ""
+                    },
+                );
+            }
+            Err(e) => tracing::error!("Ролик не дописан: {e}"),
         }
     }
 }
@@ -3843,7 +3974,10 @@ impl ApplicationHandler for App {
             return;
         }
         event_loop.set_control_flow(ControlFlow::Poll);
-        if let Some(w) = &self.window {
+        if self.config.hidden && self.window.is_some() {
+            self.play_scenario(event_loop);
+            self.redraw(event_loop);
+        } else if let Some(w) = &self.window {
             w.request_redraw();
         }
     }
