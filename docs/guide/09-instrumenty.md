@@ -138,7 +138,7 @@ Slang и cargo-deny кешируются в Actions по версии.
 
 ### Скрипты
 
-`update.bat` → `scripts/update.ps1` (`-Branch`, `-NoPull`), `run.bat` → `scripts/run.ps1`, `tools\editor.bat` → `scripts/editor.ps1`, `tools\isoclay.bat` → `scripts/isoclay.ps1` (запускает `dist\isoclay.exe` из папки репозитория, чтобы «Открыть» видело `scenes\3d\models`). `update.ps1` собирает редактор и IsoClay отдельными шагами: если один не собрался — жёлтое предупреждение, остальное обновлено. Правила: `.ps1` в UTF-8 с BOM, `.bat` и `.ps1` с CRLF, комментарии в `.bat` латиницей.
+`update.bat` → `scripts/update.ps1` (`-Branch`, `-NoPull`), `run.bat` → `scripts/run.ps1`, `tools\editor.bat` → `scripts/editor.ps1`, `tools\isoclay.bat` → `scripts/isoclay.ps1` (запускает `dist\isoclay.exe` из папки репозитория, чтобы «Открыть» видело `scenes\3d\models`). `update.ps1` собирает песочницу, редактор и IsoClay одной командой `cargo build --release --keep-going -p reyvec-sandbox -p reyvec-editor -p isoclay`: так общие библиотеки собираются один раз с одним набором features (тремя командами подряд движок после правки пересобирался трижды: 218 с против 105 с). Если команда упала, скрипт собирает программы по отдельности, чтобы понять, какая сломалась: песочница обязательна, у редактора и IsoClay — жёлтое предупреждение, остальное обновлено. `[profile.release]` с `incremental = true`: после правки в глубоком крейте пересборка около 25 с; архив игры собирается профилем `igra` без incremental. Правила: `.ps1` в UTF-8 с BOM, `.bat` и `.ps1` с CRLF, комментарии в `.bat` латиницей.
 
 В корне репозитория только `launcher.bat`, `update.bat` и `run.bat`; остальные батники лежат в `tools\` и зовут свой скрипт как `%~dp0..\scripts\<имя>.ps1`.
 
