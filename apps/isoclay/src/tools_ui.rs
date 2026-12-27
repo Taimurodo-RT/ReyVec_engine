@@ -215,15 +215,36 @@ impl Ui {
                         }
                     });
                     ui.horizontal(|ui| {
-                        let mut on = now.cube.is_some();
+                        // Как лечь картинке заново: «кубом» или развернуть по кускам.
+                        let unwrapped = now.unwrap.is_some();
+                        let cubed = now.cube.is_some() && !unwrapped;
+                        let tile = now.unwrap.or(now.cube);
+                        let mut on = cubed;
                         let hint = "Наложить картинку заново: каждая грань берёт её с ближайшей \
                                     стороны куба. Годится для повторяющихся картинок — доски, \
                                     камень, ткань — и для моделей без своей развёртки";
                         if ui.checkbox(&mut on, "Кубом").on_hover_text(hint).changed() {
-                            t.edit
-                                .material(m.index, |e| e.cube = on.then_some(CUBE_TILE));
+                            t.edit.material(m.index, |e| {
+                                e.cube = on.then_some(tile.unwrap_or(CUBE_TILE));
+                                e.unwrap = None;
+                            });
                         }
-                        if let Some(mut tile) = now.cube {
+                        let mut on = unwrapped;
+                        let hint = "Развернуть модель заново, как в Blender: поверхность \
+                                    режется на куски по рёбрам, каждый ложится плоско, и \
+                                    картинка не тянется даже на круглом. Швы — по краям \
+                                    кусков, а не по сторонам куба";
+                        if ui
+                            .checkbox(&mut on, "Развернуть")
+                            .on_hover_text(hint)
+                            .changed()
+                        {
+                            t.edit.material(m.index, |e| {
+                                e.unwrap = on.then_some(tile.unwrap_or(CUBE_TILE));
+                                e.cube = None;
+                            });
+                        }
+                        if let Some(mut tile) = tile {
                             let field = DragValue::new(&mut tile)
                                 .speed(0.01)
                                 .range(0.01..=100.0)
@@ -231,7 +252,13 @@ impl Ui {
                                 .suffix(" м");
                             let r = ui.add(field).on_hover_text("Сторона одной картинки");
                             if r.changed() {
-                                t.edit.material(m.index, |e| e.cube = Some(tile));
+                                t.edit.material(m.index, |e| {
+                                    if unwrapped {
+                                        e.unwrap = Some(tile);
+                                    } else {
+                                        e.cube = Some(tile);
+                                    }
+                                });
                             }
                         }
                     });

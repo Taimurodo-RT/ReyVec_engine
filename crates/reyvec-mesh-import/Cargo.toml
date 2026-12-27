@@ -18,6 +18,8 @@ meshopt.workspace = true
 baby_shark.workspace = true
 # Точные вырезы и сложения: в 10–80 раз быстрее пути через объём (С.9с).
 crater.workspace = true
+# Развёртка картинки заново, как в Blender (С.9р).
+uvunwrap.workspace = true
 # Выпуклые оболочки и разбиение на выпуклые части для столкновений (С.9п): та же
 # геометрия Parry, что у физики движка (копия в third_party).
 parry3d.workspace = true
