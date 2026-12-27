@@ -1,6 +1,6 @@
 // Рецепты демо (Иг.4): из чего что делается, где и сколько секунд. Цепочка
-// руда → слиток → закалённый меч; «Проверить проект» рисует её и говорит, где она
-// рвётся (руды нет ни на одном уровне — так задумано для примера).
+// руда → слиток → закалённый меч; варят её в витрине «Ремесло» (печь и кузня —
+// детали `craft`). «Цепочки крафта» в лаунчере рисуют её деревом.
 (
     format: "reyvec-table",
     version: 1,
@@ -18,6 +18,6 @@
     ],
     rows: [
         (id: "slitok", values: {"vyhod": "slitok", "iz": [{"chto": "ruda", "skolko": 3}], "stanciya": "печь", "vremya": 5.0}),
-        (id: "zakalennyj_mech", values: {"vyhod": "zakalennyj_mech", "iz": [{"chto": "mech", "skolko": 1}, {"chto": "slitok", "skolko": 2}], "stanciya": "кузня", "vremya": 4.0}),
+        (id: "zakalennyj_mech", values: {"vyhod": "zakalennyj_mech", "iz": [{"chto": "mech", "skolko": 1}, {"chto": "slitok", "skolko": 1}], "stanciya": "кузня", "vremya": 4.0}),
     ],
 )

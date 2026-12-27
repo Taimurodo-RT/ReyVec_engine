@@ -772,16 +772,18 @@ mod tests {
                 && t.contains("ни один уровень")),
             "{text:#?}"
         );
-        // Иг.4: руды для слитка нет ни на одном уровне — цепочка рвётся; меч лежит.
-        let broken: Vec<&String> = text
-            .iter()
-            .filter(|t| t.contains("цепочка рвётся"))
-            .collect();
+        // Иг.4: сырьё рецептов (руда, меч) лежит в витрине «Ремесло» — цепочки целы.
         assert!(
-            broken.len() == 1
-                && broken[0].contains("recepty")
-                && broken[0].contains("для «Слиток» нужно «Руда»"),
+            !text.iter().any(|t| t.contains("цепочка рвётся")),
             "{text:#?}"
+        );
+        // А без уровней всё сырьё — разрыв.
+        let broken = broken_chains(&demo(), &BTreeMap::new());
+        assert!(
+            broken
+                .iter()
+                .any(|n| n.file.contains("recepty") && n.text.contains("для «Слиток» нужно «Руда»")),
+            "{broken:#?}"
         );
     }
 

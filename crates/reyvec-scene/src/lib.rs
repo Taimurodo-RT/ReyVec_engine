@@ -621,6 +621,17 @@ pub struct NodeDesc {
     /// `director: (table: "sobytiya", every: (8.0, 15.0))`.
     #[serde(default)]
     pub director: Option<DirectorDesc>,
+    /// Станция варки (Иг.4): «Место» «варить», берёт рецепты таблицы `recepty` со
+    /// столбцом `stanciya`, равным `station`: `craft: (station: "печь")`.
+    #[serde(default)]
+    pub craft: Option<CraftDesc>,
+}
+
+/// Станция варки (Иг.4): её имя в столбце `stanciya` рецептов.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CraftDesc {
+    pub station: String,
 }
 
 /// Режиссёр событий (Сц.5): какая таблица, как часто, с каким зерном случайности.
@@ -2066,6 +2077,7 @@ impl NodeDesc {
             material: None,
             emit: None,
             director: None,
+            craft: None,
             beam: None,
             mirror: None,
             lens: None,
@@ -4125,6 +4137,8 @@ mod tests;
 mod tests_bridge;
 #[cfg(test)]
 mod tests_catalog;
+#[cfg(test)]
+mod tests_craft;
 #[cfg(test)]
 mod tests_director;
 #[cfg(test)]

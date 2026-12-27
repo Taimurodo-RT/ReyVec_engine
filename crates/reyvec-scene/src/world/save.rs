@@ -222,6 +222,9 @@ pub struct ItemState {
     /// Режиссёр событий (Сц.5): случайность, что было и что отменить.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub director: Option<DirectorState>,
+    /// Станция варки (Иг.4): что варится и сколько секунд осталось.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub craft: Option<(String, f64)>,
 }
 
 /// Режиссёр событий в сохранении (Сц.5). Времена — секунды от минуты сохранения:
@@ -409,6 +412,10 @@ impl SceneWorld {
                 director: w
                     .get::<super::director::Director>(e)
                     .map(|d| d.save(w.resource::<SceneTime>().0)),
+                craft: w
+                    .get::<super::craft::Workbench>(e)
+                    .and_then(|b| b.busy.clone())
+                    .map(|(id, at)| (id, at - w.resource::<SceneTime>().0)),
             };
             let interesting = item.hidden
                 || item.place.is_some()
@@ -423,7 +430,8 @@ impl SceneWorld {
                 || item.sensor.is_some()
                 || item.matter.is_some()
                 || item.emit.is_some()
-                || item.director.is_some();
+                || item.director.is_some()
+                || item.craft.is_some();
             if interesting {
                 items.push(item);
             }
@@ -733,6 +741,12 @@ impl SceneWorld {
             }
             if let (Some(run), Some(mut s)) = (i.emit, ent.get_mut::<super::matter::Emitter>()) {
                 s.run = run;
+            }
+            {
+                let now = ent.world().resource::<SceneTime>().0;
+                if let Some(mut b) = ent.get_mut::<super::craft::Workbench>() {
+                    b.busy = i.craft.clone().map(|(id, left)| (id, now + left));
+                }
             }
             if let Some(state) = &i.director {
                 let now = ent.world().resource::<SceneTime>().0;
