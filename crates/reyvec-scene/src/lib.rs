@@ -4139,6 +4139,8 @@ mod tests_bridge;
 #[cfg(test)]
 mod tests_catalog;
 #[cfg(test)]
+mod tests_combat_table;
+#[cfg(test)]
 mod tests_craft;
 #[cfg(test)]
 mod tests_director;
