@@ -91,6 +91,11 @@ pub struct AppConfig {
     pub app: Option<reyvec_files::project::ProjectApp>,
     /// Сценарий (файл с шагами и папка для итогов): игра играет сама и закрывается.
     pub scenario: Option<(std::path::PathBuf, std::path::PathBuf)>,
+    /// Ровный шаг (Бп.1, `--fixed-fps N`): каждый кадр — ровно 1/N секунды игры, логика
+    /// шагает с кадрами шаг в шаг. Без vsync игра идёт так быстро, как рисует видеокарта.
+    pub fixed_fps: Option<u32>,
+    /// Без звука (Бп.1, быстрый прогон): ускоренная игра звучала бы кашей.
+    pub mute: bool,
 }
 
 /// Итог работы окна.
@@ -152,6 +157,11 @@ pub fn run_with(
     let event_loop = EventLoop::new().map_err(|e| AppError::Window(e.to_string()))?;
     event_loop.set_control_flow(ControlFlow::Poll);
     let mut game = crate::GameHost::new();
+    if let Some(fps) = config.fixed_fps {
+        crate::clock::set_fixed(fps);
+        game.set_lockstep(true);
+        tracing::info!("Ровный шаг: кадр — 1/{fps} секунды игры, логика идёт с кадрами");
+    }
     if let Some(world) = config.world.clone() {
         game.set_world(world);
     }
@@ -172,7 +182,11 @@ pub fn run_with(
         .unwrap_or_default();
     // Настройки игрока прошлого запуска: громкости (Пр.4), размер интерфейса и
     // скорость текста (ТК.6).
-    let mut audio = reyvec_audio::Audio::new(true);
+    let mut audio = if config.mute {
+        reyvec_audio::Audio::silent(true)
+    } else {
+        reyvec_audio::Audio::new(true)
+    };
     let (sound_keeper, saved) = crate::sound::SoundKeeper::open(
         crate::controls::controls_path().with_file_name("player.ron"),
         crate::sound::SoundFile::of(
@@ -197,6 +211,7 @@ pub fn run_with(
         saving: Vec::new(),
         error: None,
         start: Instant::now(),
+        game_start: crate::clock::now(),
         frames: 0,
         trace: std::env::var_os("REYVEC_TRACE_HERO").map(|_| HeroTrace::default()),
         stats: FrameStats::new(Instant::now()),
@@ -302,7 +317,7 @@ pub fn run_with(
         shots: crate::shots::Shots::default(),
         play_camera: None,
         hand: crate::close_up::Hand::default(),
-        last_frame: Instant::now(),
+        last_frame: crate::clock::now(),
         lab,
         scenario,
         scenario_ok: None,
@@ -349,6 +364,8 @@ struct App {
     saving: Vec<std::thread::JoinHandle<()>>,
     error: Option<AppError>,
     start: Instant,
+    /// Начало по часам игры (Бп.1): с ровным шагом они идут кадрами, а не в жизни.
+    game_start: Instant,
     frames: u64,
     /// След героя для автопроверок (`REYVEC_TRACE_HERO`): раз в секунду в журнал.
     trace: Option<HeroTrace>,
@@ -638,6 +655,7 @@ impl App {
         renderer.set_zoom(self.config.zoom);
         self.renderer = Some(renderer);
         self.start = Instant::now();
+        self.game_start = crate::clock::now();
         self.stats.last_title = self.start;
         self.stats.frames_since_title = 0;
         Ok(())
@@ -961,6 +979,8 @@ impl App {
         if self.closing {
             return;
         }
+        // Ровный шаг (Бп.1): кадр — ровно 1/N секунды игры.
+        crate::clock::tick();
         // Нажатое мышкой на панели в прошлом кадре.
         let actions = self
             .panel
@@ -1079,7 +1099,7 @@ impl App {
         };
         let _zone = reyvec_gpu::cpu_zone!("кадр");
         // Полёт камерой сцены «3D» (7.1): шаг по времени с прошлого кадра.
-        let now = Instant::now();
+        let now = crate::clock::now();
         let dt = (now - self.last_frame).as_secs_f32().min(0.1);
         self.last_frame = now;
         if renderer.scene() == DemoScene::Space {
@@ -1269,7 +1289,7 @@ impl App {
             .lab
             .as_ref()
             .and_then(|l| l.frozen_time())
-            .unwrap_or_else(|| self.start.elapsed().as_secs_f32());
+            .unwrap_or_else(|| crate::clock::since(self.game_start).as_secs_f32());
         let field_bench_text = self.lab.as_ref().and_then(|l| l.bench_text());
         let msaa_options: Vec<Msaa> = [Msaa::Off, Msaa::X2, Msaa::X4, Msaa::X8]
             .into_iter()
@@ -1759,7 +1779,7 @@ impl App {
                                 point,
                                 finish: false,
                             }),
-                            Instant::now(),
+                            crate::clock::now(),
                             false,
                         ));
                     }
@@ -2401,11 +2421,11 @@ impl App {
                 return;
             }
             self.rui_demo.set_curtain(true);
-            self.travel = Some((wish, Instant::now(), false));
+            self.travel = Some((wish, crate::clock::now(), false));
             return;
         };
         if !opened {
-            if since.elapsed() < TRAVEL_FADE {
+            if crate::clock::since(since) < TRAVEL_FADE {
                 return;
             }
             // Путь уровня — от папки проекта; без файла проекта — от папки нынешней сцены.
@@ -2423,8 +2443,8 @@ impl App {
             tracing::info!("Переход на уровень {}", next.display());
             self.open_scene_file_at(next, Some(&wish.point));
             self.travel_done = Some(Arc::clone(&wish));
-            self.travel = Some((wish, Instant::now(), true));
-        } else if since.elapsed() >= TRAVEL_FADE && !self.game.flat.loading() {
+            self.travel = Some((wish, crate::clock::now(), true));
+        } else if crate::clock::since(since) >= TRAVEL_FADE && !self.game.flat.loading() {
             self.rui_demo.set_curtain(false);
             self.travel = None;
         }
@@ -3167,7 +3187,7 @@ impl App {
                 seen.over = self.rui_demo.over_button();
             }
         }
-        let acts = scenario.drive(self.start.elapsed().as_secs_f64(), &seen);
+        let acts = scenario.drive(crate::clock::since(self.game_start).as_secs_f64(), &seen);
         self.scenario_ok = scenario.finished();
         self.acting = true;
         for act in acts {

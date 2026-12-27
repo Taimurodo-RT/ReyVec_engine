@@ -180,6 +180,16 @@ impl Audio {
     /// Открывает звуковую карту по умолчанию и начинает собирать звуки в фоне. Ошибки не
     /// мешают игре: без звуковой карты звук просто молчит.
     pub fn new(music: bool) -> Self {
+        Self::build(music, true)
+    }
+
+    /// Без звуковой карты (Бп.1, прогон быстрее жизни): звуки не звучат, а всё
+    /// остальное — громкости, музыка уровня, файлы — работает как обычно.
+    pub fn silent(music: bool) -> Self {
+        Self::build(music, false)
+    }
+
+    fn build(music: bool, device: bool) -> Self {
         let (file_tx, file_rx) = channel();
         let (music_errors, music_failed) = channel();
         let mut audio = Self {
@@ -208,7 +218,12 @@ impl Audio {
             voice_until: None,
             settings: HashMap::new(),
         };
-        match open() {
+        let opened = if device {
+            open()
+        } else {
+            Err("звук выключен на время прогона".to_owned())
+        };
+        match opened {
             Ok((stream, commands, rate, name)) => {
                 tracing::info!("Звук: {name}");
                 audio.stats.device = Some(name);
@@ -229,7 +244,11 @@ impl Audio {
                 }
             }
             Err(e) => {
-                tracing::warn!("Звука не будет: {e}");
+                if device {
+                    tracing::warn!("Звука не будет: {e}");
+                } else {
+                    tracing::info!("Звука не будет: {e}");
+                }
                 audio.stats.error = Some(e);
             }
         }

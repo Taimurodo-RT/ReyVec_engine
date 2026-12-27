@@ -314,7 +314,13 @@ pub(crate) struct Scenario {
     held: Vec<Input>,
     mouse: Option<[f32; 2]>,
     ignored: Option<String>,
-    last_frame: Option<f64>,
+    /// Настенное время прошлого кадра: замер меряет, как быстро рисуется, даже при
+    /// ровном шаге часов игры (Бп.1).
+    last_frame: Option<std::time::Instant>,
+    /// Первый кадр: секунды игры и настенный момент; и секунды игры последнего кадра.
+    /// По ним итог говорит, во сколько раз прогон быстрее жизни (Бп.1).
+    began: Option<(f64, std::time::Instant)>,
+    game_now: f64,
     frames_ms: Vec<f32>,
     /// Куда сохранить снимок, который ждём.
     shot: Option<PathBuf>,
@@ -340,6 +346,8 @@ impl Scenario {
             mouse: None,
             ignored: None,
             last_frame: None,
+            began: None,
+            game_now: 0.0,
             frames_ms: Vec::new(),
             shot: None,
             shot_result: None,
@@ -441,10 +449,15 @@ impl Scenario {
         self.queue.push_back(acts);
     }
 
-    /// Что сделать в этом кадре. `now` — секунды с начала работы окна.
+    /// Что сделать в этом кадре. `now` — секунды игры с начала работы окна (при ровном
+    /// шаге, Бп.1, они идут кадрами, а не в жизни).
     pub(crate) fn drive(&mut self, now: f64, seen: &Seen) -> Vec<Act> {
-        if let Some(before) = self.last_frame.replace(now) {
-            self.frames_ms.push(((now - before) * 1000.0) as f32);
+        let wall = std::time::Instant::now();
+        self.began.get_or_insert((now, wall));
+        self.game_now = now;
+        if let Some(before) = self.last_frame.replace(wall) {
+            self.frames_ms
+                .push((wall - before).as_secs_f64() as f32 * 1000.0);
         }
         if self.finished {
             return Vec::new();
@@ -654,10 +667,25 @@ impl Scenario {
     fn finish(&mut self) -> Vec<Act> {
         self.finished = true;
         let path = self.out.join("result.json");
+        let (game_seconds, wall_seconds) = self.began.map_or((0.0, 0.0), |(t, wall)| {
+            (self.game_now - t, wall.elapsed().as_secs_f64())
+        });
+        // Во сколько раз быстрее жизни шла игра (с ровным шагом часов, Бп.1, бывает
+        // больше 1; с настенными — около 1).
+        let speed = (wall_seconds > 0.0).then(|| game_seconds / wall_seconds);
+        if let Some(k) = speed {
+            tracing::info!(
+                "Сценарий: {game_seconds:.1} с игры за {wall_seconds:.1} с, в {k:.1} раза быстрее жизни"
+            );
+        }
         let result = serde_json::json!({
             "ok": self.error.is_none(),
             "error": self.error,
             "not_run": self.steps.len() - self.at,
+            "game_seconds": game_seconds,
+            "wall_seconds": wall_seconds,
+            "speed": speed,
+            "fixed_fps": crate::clock::fixed_fps(),
             "steps": self.results,
         });
         match std::fs::write(&path, format!("{result:#}\n")) {
