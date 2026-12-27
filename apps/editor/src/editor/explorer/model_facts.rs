@@ -1,5 +1,6 @@
 //! Что движок возьмёт из файла модели `.glb` / `.gltf`: треугольники, дальние версии
-//! (`…_LOD1`…`_LOD3`) и формы столкновений (`UCX_…`) — строками в свойствах «Ассетов».
+//! (`…_LOD1`…`_LOD3`), формы столкновений (`UCX_…`) и точки крепления (`SOCKET_…`) —
+//! строками в свойствах «Ассетов».
 //! Их делают в IsoClay (карточка «Дальние версии и столкновения») или в Blender по тем
 //! же именам, что у Unreal и Unity.
 
@@ -19,6 +20,8 @@ pub(super) struct ModelFacts {
     pub lods: Vec<usize>,
     /// Сколько выпуклых оболочек для столкновений.
     pub hulls: usize,
+    /// Имена точек крепления.
+    pub sockets: Vec<String>,
 }
 
 /// Последняя прочитанная сводка: файл, его время, ответ.
@@ -39,6 +42,7 @@ pub(super) fn read(path: &Path) -> Result<ModelFacts, String> {
         triangles: model.triangle_count(),
         lods: model.lods.iter().map(|l| count(l)).collect(),
         hulls: model.hulls.len(),
+        sockets: model.sockets.keys().cloned().collect(),
     })
 }
 
@@ -59,6 +63,12 @@ pub(super) fn lines(f: &ModelFacts) -> Vec<(&'static str, String)> {
         n => format!("{n} выпуклых оболочек"),
     };
     out.push(("Столкновения", hulls));
+    let sockets = match f.sockets.as_slice() {
+        [] => "нет".to_string(),
+        s if s.len() <= 4 => format!("{}: {}", s.len(), s.join(", ")),
+        s => format!("{}: {}, …", s.len(), s[..3].join(", ")),
+    };
+    out.push(("Точки крепления", sockets));
     out
 }
 
@@ -121,6 +131,14 @@ mod tests {
         let plain = read(&repo("scenes/3d/models/crate.glb")).unwrap();
         assert!(plain.lods.is_empty() && plain.hulls == 0);
         assert_eq!(lines(&plain)[1].1, "нет: вдали та же модель");
+        assert_eq!(lines(&plain)[3].1, "нет");
+        let with = read(&repo("scenes/3d/models/ящик-с-точками.glb")).unwrap();
+        assert!(!with.sockets.is_empty());
+        assert!(
+            lines(&with)[3]
+                .1
+                .starts_with(&with.sockets.len().to_string())
+        );
     }
 
     #[test]
