@@ -628,12 +628,7 @@ pub fn turn_point([mut x, mut z]: [f32; 2], k: u32) -> [f32; 2] {
 
 /// Номер варианта по весам: случайно, но для клетки, правила и числа случайности всегда
 /// один и тот же; правка соседней клетки его не меняет.
-fn pick(
-    variants: &[(f32, Vec<Put>)],
-    seed: u64,
-    cell: [i32; 3],
-    rule: usize,
-) -> usize {
+fn pick(variants: &[(f32, Vec<Put>)], seed: u64, cell: [i32; 3], rule: usize) -> usize {
     if variants.len() < 2 {
         return 0;
     }
