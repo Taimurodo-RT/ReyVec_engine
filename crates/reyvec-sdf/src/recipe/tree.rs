@@ -12,8 +12,9 @@
 
 use glam::Vec3;
 
-use super::{Built, Generator, ParamKind, ParamSpec, Rng, Values};
+use super::{Built, Generator, ParamKind, ParamSpec, RecipeMesh, Rng, Values};
 use crate::material_file::{Color3, MaterialEntry};
+use crate::mesh3d::Mesh3;
 use crate::shape3d::{SPLIT_MAX_PARTS, Shape3};
 
 /// Генератор дерева.
@@ -116,6 +117,12 @@ const PARAMS: &[ParamSpec] = &[
             max: 1.0,
             unit: "",
         },
+    },
+    ParamSpec {
+        name: "тень кроны",
+        hint: "Крона бросает тень на землю (несколько крупных невидимых шаров); без неё \
+               дешевле, тень только от веток. С версии 3",
+        kind: ParamKind::Flag { default: true },
     },
 ];
 
@@ -453,6 +460,13 @@ fn material(name: &str, color: [f32; 3]) -> MaterialEntry {
     }
 }
 
+/// Версия 3: больше куп одного оттенка в сетку не идёт.
+const MAX_CLUMPS: usize = 400;
+
+/// Версия 3: куп в одной сетке — 12 шаров по 1280 граней вблизи влезают в
+/// [`crate::mesh3d::MAX_TRIANGLES`].
+const CLUMPS_PER_MESH: usize = 12;
+
 /// Сливает купы листвы в `target` шаров (k-средних по серединам, несколько проходов):
 /// шар — в середине своих куп, по объёму чуть пышнее их суммы, но не меньше их разлёта.
 fn merge_clumps(clumps: &[(Vec3, f32, u32)], target: usize) -> Vec<(Vec3, f32, u32)> {
@@ -519,7 +533,7 @@ impl Generator for Tree {
     }
 
     fn version(&self) -> u32 {
-        2
+        3
     }
 
     fn params(&self) -> &'static [ParamSpec] {
@@ -582,13 +596,15 @@ impl Generator for Tree {
             &mut rng,
         );
         debug_assert!(g.wood.len() <= WOOD_SHARE);
-        if version >= 2 {
+        if version == 2 {
             let target = (CLUMPS_MIN + (CLUMPS_MAX - CLUMPS_MIN) * foliage).round() as usize;
             g.clumps = merge_clumps(&g.clumps, target);
         }
         let mut out = std::mem::take(&mut g.wood);
         let room = SPLIT_MAX_PARTS - out.len();
 
+        let mut meshes: Vec<RecipeMesh> = Vec::new();
+        let mut shadows: Vec<Shape3> = Vec::new();
         // Листва: шары или ярусы хвои; сколько влезет в предел деталей.
         let mut leaf_rng = root.split("листва");
         let mut leaves: Vec<Shape3> = Vec::new();
@@ -614,6 +630,36 @@ impl Generator for Tree {
                         }),
                     }),
                 });
+            }
+        } else if version >= 3 {
+            // Версия 3 (Фб.2в): купы — сетками из треугольников, по одной на оттенок; в
+            // поле расстояний их нет, поэтому и предел деталей их не касается.
+            for shade in 0..3 {
+                let spheres: Vec<[f32; 4]> = g
+                    .clumps
+                    .iter()
+                    .filter(|c| c.2 == shade)
+                    .take(MAX_CLUMPS)
+                    .map(|&(at, r, _)| [at.x, at.y, at.z, r])
+                    .collect();
+                // По [`CLUMPS_PER_MESH`] куп в сетке: так и вблизи (подробность 3) сетка
+                // не упирается в предел треугольников.
+                for chunk in spheres.chunks(CLUMPS_PER_MESH) {
+                    meshes.push(RecipeMesh {
+                        material: LEAVES + shade,
+                        mesh: Mesh3::Clumps {
+                            spheres: chunk.to_vec(),
+                            detail: 2,
+                        },
+                    });
+                }
+            }
+            if v.flag("тень кроны") && !g.clumps.is_empty() {
+                shadows.extend(
+                    g.clumps
+                        .iter()
+                        .map(|&(at, r, _)| Shape3::Sphere { radius: r * 0.6 }.at(at.to_array())),
+                );
             }
         } else {
             for &(at, r, shade) in &g.clumps {
@@ -659,6 +705,8 @@ impl Generator for Tree {
                 smooth: 0.0,
             },
             materials,
+            meshes,
+            shadows,
         })
     }
 }

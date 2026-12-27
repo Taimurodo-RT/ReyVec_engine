@@ -621,6 +621,17 @@ pub struct NodeDesc {
     /// `director: (table: "sobytiya", every: (8.0, 15.0))`.
     #[serde(default)]
     pub director: Option<DirectorDesc>,
+    /// Станция варки (Иг.4): «Место» «варить», берёт рецепты таблицы `recepty` со
+    /// столбцом `stanciya`, равным `station`: `craft: (station: "печь")`.
+    #[serde(default)]
+    pub craft: Option<CraftDesc>,
+}
+
+/// Станция варки (Иг.4): её имя в столбце `stanciya` рецептов.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CraftDesc {
+    pub station: String,
 }
 
 /// Режиссёр событий (Сц.5): какая таблица, как часто, с каким зерном случайности.
@@ -2066,6 +2077,7 @@ impl NodeDesc {
             material: None,
             emit: None,
             director: None,
+            craft: None,
             beam: None,
             mirror: None,
             lens: None,
@@ -4078,6 +4090,9 @@ pub use physics_desc::{
 use reyvec_motif::MorphFile;
 use reyvec_svg::SvgDrawing;
 pub mod bots;
+/// Прогон экономики (Иг.5): рынок по таблицам «Данных» без графики.
+pub use reyvec_data::crafting;
+pub use reyvec_data::economy;
 pub mod floor;
 pub mod nav3d;
 pub mod passage;
@@ -4108,10 +4123,11 @@ pub use reyvec_script::{Answer, Heard, Screen, SharedStory, StoryHost, lock_stor
 pub use reyvec_story as story;
 pub use tiles::TilesDesc;
 pub use world::{
-    BodyState, Button, Carry, Checkpoint, Counter, DebugCommand, Door, Dynamic, GlobalPlacement,
-    HeroCarry, HeroState, Hidden, ItemState, LightSource, Motion, Mover, Placement, Pointer, Props,
-    SAVE_FORMAT, SAVE_VERSION, STATION_HERE, SaveId, SaveKey, SaveState, SceneDebug, SceneTime,
-    SceneWorld, SdfShape, ShapeMail, SheetLink, SignalNote, SvgPicture, VectorShape, station_key,
+    BodyState, Button, Carry, Checkpoint, Counter, DebugCommand, DirectorState, Door, Dynamic,
+    GlobalPlacement, HeroCarry, HeroState, Hidden, ItemState, LightSource, Motion, Mover,
+    Placement, Pointer, Props, SAVE_FORMAT, SAVE_VERSION, STATION_HERE, SaveId, SaveKey, SaveState,
+    SceneDebug, SceneTime, SceneWorld, SdfShape, ShapeMail, SheetLink, SignalNote, SvgPicture,
+    VectorShape, station_key,
 };
 pub use world_file::{MAX_SHEETS, SheetEntry, WORLD_FORMAT, WORLD_VERSION, WorldFile};
 
@@ -4121,6 +4137,8 @@ mod tests;
 mod tests_bridge;
 #[cfg(test)]
 mod tests_catalog;
+#[cfg(test)]
+mod tests_craft;
 #[cfg(test)]
 mod tests_director;
 #[cfg(test)]
