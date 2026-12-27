@@ -39,6 +39,13 @@ pub(crate) fn signal_title(s: Signal) -> &'static str {
         Signal::Used => "сделали действие места",
         Signal::Lit => "свет упал",
         Signal::Dark => "в тени",
+        Signal::Ignited => "загорелся",
+        Signal::Burnt => "сгорел",
+        Signal::Melted => "растаял",
+        Signal::Frozen => "замёрз",
+        Signal::Soaked => "намок",
+        Signal::Powered => "пошёл ток",
+        Signal::Unpowered => "ток пропал",
     }
 }
 
@@ -56,6 +63,20 @@ fn own_signals(n: &NodeDesc) -> Vec<Signal> {
     }
     if n.light_sensor.is_some() {
         out.extend([Signal::Lit, Signal::Dark]);
+    }
+    if n.material.is_some() {
+        out.extend([
+            Signal::Ignited,
+            Signal::Burnt,
+            Signal::Melted,
+            Signal::Frozen,
+            Signal::Soaked,
+            Signal::Powered,
+            Signal::Unpowered,
+        ]);
+        if n.dummy.is_none() {
+            out.push(Signal::Broken);
+        }
     }
     if n.timer.is_some() {
         out.push(Signal::Timer);
