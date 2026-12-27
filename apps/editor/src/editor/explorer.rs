@@ -40,6 +40,7 @@ mod look;
 mod many;
 mod marks;
 mod migrate;
+mod model_facts;
 mod nav;
 mod ops;
 mod pack;
@@ -260,6 +261,8 @@ pub(crate) struct Explorer {
     health: Option<health::Health>,
     /// Сведения о звуке или картинке выбранного: для какого файла и что прочитано.
     about: Option<(PathBuf, Option<String>)>,
+    /// Сводка выбранной модели .glb: дальние версии, столкновения.
+    model_facts: model_facts::FactsCache,
     out: Vec<Out>,
     /// Что открыто в редакторе сейчас (сцена «Мира» и есть ли в ней правки): каркас
     /// сообщает перед кадром ([`Explorer::set_busy`]).
@@ -344,6 +347,7 @@ impl Explorer {
             migrating: None,
             health: None,
             about: None,
+            model_facts: None,
             out: Vec::new(),
             busy_now: (None, false),
             check: None,

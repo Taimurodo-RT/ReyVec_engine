@@ -97,6 +97,7 @@ impl Explorer {
             fact(ui, "Изменён", &when_text(m));
         }
         self.media_fact(ui, item);
+        self.model_facts(ui, item);
         self.import_settings(ui, item);
         self.recipe_knobs(ui, item);
         if let Some(rel) = self.rel(&item.path) {
