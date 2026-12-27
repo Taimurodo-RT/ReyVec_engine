@@ -133,8 +133,13 @@ pub struct SpaceMark {
 /// модели сверху (лопасти вентилятора на станке завода).
 const MARK_LIFT: f32 = 0.45;
 
-/// За сколько кадров проверяются стены у всех значков.
+/// За сколько кадров (не меньше) проверяются стены у всех значков.
 const MARK_TURNS: usize = 4;
+
+/// Сколько значков за кадр проверяют стены, не больше: луч сверяется со всеми формами
+/// сцены, и в Bistro (1296 моделей, 2353 тени-заменителя) четверть значков за кадр стоила
+/// 19 мс процессора на RTX 5080 (замер 2026-12-27).
+const MARK_RAYS: usize = 16;
 
 /// Из чего состоит кадр сцены «3D» до отсева по взгляду (8.7).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -3182,10 +3187,13 @@ fn fountain_at(player: Option<[f64; 2]>, camera: reyvec_vector::Camera2D) -> [f3
 
 /// Значки над моделями (И.9б): точка над верхом каждой на экране и видна ли она из
 /// камеры. Луч идёт от ближней плоскости камеры через эту точку экрана — так и для
-/// плоской камеры. Стены проверяются у каждого [`MARK_TURNS`]-го значка за кадр (у
-/// своей четверти в кадре `turn`), остальные берут ответ прошлых кадров `before`: на
-/// заводе 96 значков стоят около 1,2 мс процессора, четверть — около 0,3 мс. Значок
-/// прячется за стеной с опозданием до трёх кадров.
+/// плоской камеры. Стены проверяются у каждого `n`-го значка за кадр (у своей доли в
+/// кадре `turn`; `n` — [`MARK_TURNS`] или больше, чтобы проверок было не больше
+/// [`MARK_RAYS`]), остальные берут ответ прошлых кадров `before`: на заводе 96 значков
+/// стоят около 1,2 мс процессора, четверть — около 0,3 мс. Значок прячется за стеной с
+/// опозданием до `n - 1` кадров (на заводе — трёх, в Bistro — около восьмидесяти).
+/// Значок, только что вышедший на экран, ждёт своей проверки в том же пределе: до неё
+/// он виден, если был виден раньше.
 fn space_marks(
     space: &reyvec_space::SpaceScene,
     frame: &reyvec_space::SpaceFrame,
@@ -3194,27 +3202,30 @@ fn space_marks(
     aspect: f32,
     (before, turn): (&[SpaceMark], usize),
 ) -> Vec<SpaceMark> {
-    let sight = frame.sight();
+    // Формы с шарами — только если хоть один луч понадобится.
+    let sight = std::cell::OnceCell::new();
     let on_screen = |p: [f32; 2]| p[0].abs() <= 1.2 && p[1].abs() <= 1.2;
-    space
-        .model_tops(time)
-        .into_iter()
+    let tops = space.model_tops(time);
+    let period = MARK_TURNS.max(tops.len().div_ceil(MARK_RAYS));
+    let mut rays = 0;
+    tops.into_iter()
         .enumerate()
         .map(|(i, m)| {
             let point = m.top + glam::Vec3::Y * MARK_LIFT;
             let at = camera.project(point, aspect).map(|p| [p.x, p.y]);
-            let old = before
-                .get(i)
-                .filter(|b| b.name == m.name && (i + turn) % MARK_TURNS != 0);
+            let mine = before.get(i).filter(|b| b.name == m.name);
+            let old = mine.filter(|_| (i + turn) % period != 0);
             // За краем экрана лучи не нужны: значка там всё равно нет.
             let seen = at.is_some_and(|p| {
                 on_screen(p)
                     && match old {
                         // Прошлый ответ годится, только если тогда стены проверяли.
                         Some(b) if b.at.is_some_and(on_screen) => b.seen,
+                        _ if rays >= MARK_RAYS => mine.is_some_and(|b| b.seen),
                         _ => {
+                            rays += 1;
                             let (origin, _) = camera.ray(p, aspect);
-                            sight.mark_seen(point, origin)
+                            sight.get_or_init(|| frame.sight()).mark_seen(point, origin)
                         }
                     }
             });
