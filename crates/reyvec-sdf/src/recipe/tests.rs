@@ -106,3 +106,87 @@ fn board_wider_than_pitch_is_an_error() {
     let r = RecipeFile::parse(&fence("\"шаг\": 0.1, \"доска\": 0.2")).unwrap();
     assert!(r.build().unwrap_err().contains("налезут"));
 }
+
+fn tree(params: &str, seed: u64) -> Built {
+    RecipeFile::parse(&format!(
+        "(format: \"reyvec-recipe\", version: 1, generator: \"дерево\", \
+         generator_version: 1, seed: {seed}, params: {{{params}}})"
+    ))
+    .unwrap()
+    .build()
+    .unwrap()
+}
+
+fn parts_of(b: &Built) -> usize {
+    match &b.shape {
+        Shape3::Union { shapes, .. } => shapes.len(),
+        _ => 1,
+    }
+}
+
+#[test]
+fn turn_to_points_the_y_axis_along_the_direction() {
+    use glam::Vec3;
+    for d in [
+        Vec3::Y,
+        Vec3::X,
+        Vec3::new(0.3, 0.8, -0.5),
+        Vec3::new(-0.7, -0.2, 0.1),
+        Vec3::new(0.0, 0.0, -1.0),
+    ] {
+        let r = crate::shape3d::rotation(tree::turn_to(d)) * Vec3::Y;
+        assert!((r - d.normalize()).length() < 1e-4, "{d} → {r}");
+    }
+}
+
+#[test]
+fn every_species_grows_and_fits_the_part_limit() {
+    for sp in ["дуб", "берёза", "сосна", "ель", "клён"] {
+        for (extra, seed) in [
+            ("", 1),
+            ("\"ветвление\": 3.0, \"ветки\": 12.0, \"листва\": 1.0", 2),
+            ("\"ветвление\": 1.0, \"ветки\": 2.0, \"листва\": 0.0", 3),
+        ] {
+            let b = tree(&format!("\"порода\": \"{sp}\", {extra}"), seed);
+            let n = parts_of(&b);
+            assert!(n <= crate::shape3d::SPLIT_MAX_PARTS, "{sp} {extra}: {n}");
+            let programs = compile_parts(&b.shape).unwrap();
+            // Голая ель — один ствол из пяти отрезков: это одна программа, а не детали.
+            let split = n >= crate::shape3d::SPLIT_MIN_PARTS;
+            assert_eq!(programs.len() > 1, split, "{sp} {extra}: {n} деталей");
+        }
+    }
+}
+
+#[test]
+fn seed_changes_the_tree_and_bare_tree_has_no_leaves() {
+    let a = tree("\"порода\": \"дуб\"", 1);
+    let b = tree("\"порода\": \"дуб\"", 2);
+    assert_ne!(a.shape, b.shape);
+    let bare = tree("\"порода\": \"дуб\", \"листва\": 0.0", 1);
+    assert!(parts_of(&bare) < parts_of(&a));
+    // Голое дерево — только кора (материал 0).
+    let text = format!("{:?}", bare.shape);
+    assert!(!text.contains("material: 1") && !text.contains("material: 2"));
+}
+
+#[test]
+fn tree_stays_inside_its_height() {
+    // Корень у земли, верх не выше высоты с запасом на листву.
+    for sp in ["дуб", "ель", "берёза"] {
+        let b = tree(&format!("\"порода\": \"{sp}\", \"высота\": 8.0"), 5);
+        let parts = compile_parts(&b.shape).unwrap();
+        let d = |x: f32, y: f32, z: f32| {
+            parts
+                .iter()
+                .map(|p| p.distance(glam::Vec3::new(x, y, z)).0)
+                .fold(f32::MAX, f32::min)
+        };
+        let below = d(0.0, -1.0, 0.0);
+        assert!(below > 0.5, "{sp}: под землёй {below}");
+        let above = d(0.0, 13.0, 0.0);
+        assert!(above > 0.5, "{sp}: над деревом {above}");
+        let trunk = d(0.0, 0.5, 0.0);
+        assert!(trunk < 0.05, "{sp}: ствол у земли {trunk}");
+    }
+}
