@@ -763,6 +763,33 @@ fn piece_fields(ui: &mut Ui, piece: Piece, node: &NodeDesc, f: &mut Form) {
                 );
             }
             ui.end_row();
+            // Зф.4: пока голова героя в зоне, звуки звучат так.
+            prop(ui, "Акустика");
+            use crate::editor::acoustics_ui::{Picked, field};
+            match field(
+                ui,
+                "зона",
+                z.acoustics.as_ref(),
+                Some("как у уровня"),
+                f.editing,
+            ) {
+                Some(Picked::Set(a, c)) => f.set(
+                    zone_text(&ZoneDesc {
+                        acoustics: Some(a),
+                        ..z.clone()
+                    }),
+                    c,
+                ),
+                Some(Picked::Clear) => f.set(
+                    zone_text(&ZoneDesc {
+                        acoustics: None,
+                        ..z.clone()
+                    }),
+                    true,
+                ),
+                None => {}
+            }
+            ui.end_row();
         }
     }
 }
