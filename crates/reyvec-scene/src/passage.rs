@@ -53,6 +53,10 @@ struct Level {
     gives: Vec<(String, i64)>,
     /// Отметки «Мест»: какой предмет нужен (пусто — никакой) и какая отметка ставится.
     flags: Vec<(String, String)>,
+    /// Станции варки уровня (`craft`, Иг.4) по именам.
+    stations: Vec<String>,
+    /// Рецепты этих станций: варятся, когда всех входов хватает.
+    crafts: Vec<reyvec_data::crafting::Recipe>,
 }
 
 /// Уровень на карте проекта (Жн.8): путь, название, начало ли и дойти ли до него.
@@ -254,6 +258,14 @@ fn load(project: &Path) -> (BTreeMap<String, Level>, Vec<Note>) {
     collect(&project.join("scenes"), &mut files);
     files.sort();
     let mut levels: BTreeMap<String, Level> = BTreeMap::new();
+    let recipes = {
+        let dir = project.join("data");
+        if dir.is_dir() {
+            reyvec_data::crafting::recipes(&reyvec_data::Data::load_dir(&dir).0)
+        } else {
+            Vec::new()
+        }
+    };
     for file in &files {
         let Ok(text) = std::fs::read_to_string(file) else {
             continue;
@@ -264,7 +276,18 @@ fn load(project: &Path) -> (BTreeMap<String, Level>, Vec<Note>) {
         let path = relative(project, file);
         notes.extend(walk_notes(&path, &scene));
         let items = crate::project_items(file.parent().unwrap_or(project));
-        levels.insert(path, level(&scene, &items));
+        let mut l = level(&scene, &items);
+        l.crafts = recipes
+            .iter()
+            .filter(|r| {
+                !r.combo
+                    && l.stations
+                        .iter()
+                        .any(|s| s.trim().to_lowercase() == r.station.trim().to_lowercase())
+            })
+            .cloned()
+            .collect();
+        levels.insert(path, l);
     }
     (levels, notes)
 }
@@ -363,6 +386,7 @@ pub fn check(project: &Path) -> Vec<Note> {
         });
     }
     notes.extend(broken_chains(project, &levels));
+    notes.extend(director_waits(project, &levels));
 
     let has_finish = levels
         .values()
@@ -402,6 +426,52 @@ pub fn check(project: &Path) -> Vec<Note> {
         });
     }
     notes
+}
+
+/// Условия режиссёра событий (Сц.5), которых никто не ставит: ключ `nuzhno` таблицы
+/// событий не даёт ни один уровень (находки, `remember`, отметки «Мест») и не пишет ни
+/// одно событие (`zapis`) — такое событие не случится. Ставить может скрипт или сюжет,
+/// поэтому это предупреждение.
+fn director_waits(project: &Path, levels: &BTreeMap<String, Level>) -> Vec<Note> {
+    let dir = project.join("data");
+    if !dir.is_dir() {
+        return Vec::new();
+    }
+    let data = reyvec_data::Data::load_dir(&dir).0;
+    let tables = reyvec_data::happenings::tables(&data);
+    let mut set: BTreeSet<String> = levels
+        .values()
+        .flat_map(|l| {
+            l.gives
+                .iter()
+                .map(|(k, _)| k.clone())
+                .chain(l.flags.iter().map(|(_, f)| f.clone()))
+        })
+        .collect();
+    set.extend(
+        tables
+            .values()
+            .flatten()
+            .filter(|h| !h.mark.is_empty())
+            .map(|h| h.mark.clone()),
+    );
+    let mut out = Vec::new();
+    for (name, rows) in &tables {
+        for h in rows
+            .iter()
+            .filter(|h| !h.need.is_empty() && !set.contains(&h.need))
+        {
+            out.push(Note {
+                warning: true,
+                file: format!("data/{}", data.file(name)),
+                text: format!(
+                    "событие «{}» ждёт «{}» в памяти игры, а этого не ставит ни один уровень и ни одно событие (если ставит скрипт или сюжет — всё в порядке)",
+                    h.name, h.need
+                ),
+            });
+        }
+    }
+    out
 }
 
 /// Где рвутся цепочки крафта (Иг.4): сырьё рецептов, которого нет ни на одном уровне
@@ -502,6 +572,9 @@ fn level(scene: &SceneFile, items: &[reyvec_data::items::Item]) -> Level {
         if let Some(r) = &n.remember {
             l.gives.push((r.clone(), 1));
         }
+        if let Some(c) = &n.craft {
+            l.stations.push(c.station.clone());
+        }
         if let Some(s) = &n.spot {
             for u in &s.uses {
                 if !u.flag.trim().is_empty() {
@@ -597,6 +670,24 @@ fn travel(levels: &BTreeMap<String, Level>, starts: &[String]) -> Walked {
         for (item, flag) in flags {
             if item.is_empty() || game.contains_key(&reyvec_data::items::memory_key(&item)) {
                 game.insert(flag, reyvec_story::format::Value::Bool(true));
+            }
+        }
+        // Варка (Иг.4): у станции вошедшего уровня рецепт, всех входов которого хватает,
+        // даёт свой результат (грубо: входы не тратятся, как и находки).
+        for (p, _) in &entered {
+            for r in &levels[p].crafts {
+                let have = |k: &str| match game.get(&reyvec_data::items::memory_key(k)) {
+                    Some(reyvec_story::format::Value::Int(n)) => *n as f64,
+                    Some(_) => 1.0,
+                    None => 0.0,
+                };
+                let out = reyvec_data::items::memory_key(&r.out);
+                if !game.contains_key(&out) && r.inputs.iter().all(|(i, n)| have(i) >= *n) {
+                    game.insert(
+                        out,
+                        reyvec_story::format::Value::Int(r.count.max(1.0) as i64),
+                    );
+                }
             }
         }
         let state = reyvec_story::State {
@@ -777,6 +868,10 @@ mod tests {
             !text.iter().any(|t| t.contains("цепочка рвётся")),
             "{text:#?}"
         );
+        // Сц.5: торговец двора ждёт грозы, а гроза пишет dvor.grozy — условие ставится.
+        assert!(!text.iter().any(|t| t.contains("ждёт «")), "{text:#?}");
+        let waits = director_waits(&demo(), &BTreeMap::new());
+        assert!(waits.is_empty(), "{waits:#?}");
         // А без уровней всё сырьё — разрыв.
         let broken = broken_chains(&demo(), &BTreeMap::new());
         assert!(
@@ -785,6 +880,36 @@ mod tests {
                 .any(|n| n.file.contains("recepty") && n.text.contains("для «Слиток» нужно «Руда»")),
             "{broken:#?}"
         );
+    }
+
+    /// Сц.5: событие ждёт ключа памяти, которого никто не ставит, — предупреждение у
+    /// таблицы событий.
+    #[test]
+    fn a_director_waiting_for_nothing_is_named() {
+        let dir = std::env::temp_dir().join(format!("reyvec-waits-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("data")).unwrap();
+        std::fs::write(
+            dir.join("data/sob.rtable"),
+            r#"(format: "reyvec-table", version: 1, title: "События",
+                columns: [(id: "name", title: "Название", kind: Text), (id: "ves", title: "Вес", kind: Float(min: 0)),
+                    (id: "nuzhno", title: "Только если", kind: Text), (id: "komu", title: "Кому", kind: Text),
+                    (id: "delat", title: "Что", kind: Text), (id: "zapis", title: "Запомнить", kind: Text)],
+                rows: [
+                    (id: "a", values: {"name": "Дождь", "komu": "x", "delat": "show", "zapis": "bylo.dozhd"}),
+                    (id: "b", values: {"name": "Радуга", "nuzhno": "bylo.dozhd", "komu": "x", "delat": "show"}),
+                    (id: "c", values: {"name": "Дракон", "nuzhno": "bylo.nikogda", "komu": "x", "delat": "show"}),
+                ])"#,
+        )
+        .unwrap();
+        let waits = director_waits(&dir, &BTreeMap::new());
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(waits.len(), 1, "{waits:#?}");
+        assert!(
+            waits[0].text.contains("«Дракон» ждёт «bylo.nikogda»"),
+            "{waits:#?}"
+        );
+        assert_eq!(waits[0].file, "data/sob.rtable");
     }
 
     /// Жн.8: карта уровней демо — уровни с началом, связи «Кладовой» вперёд, проход
@@ -839,6 +964,56 @@ mod tests {
         assert!(has("такого уровня нет"), "{notes:#?}");
         assert!(has("ни один уровень"), "{notes:#?}");
         assert!(has("до финиша не дойти"), "{notes:#?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Иг.4: преграда ждёт слиток, которого нет на уровне, но его варят в печи из руды,
+    /// что лежит рядом, — до финиша дойти; без руды — нет, и цепочка рвётся.
+    #[test]
+    fn a_crafted_item_opens_the_way() {
+        let dir = std::env::temp_dir().join(format!("reyvec-craft-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        std::fs::create_dir_all(dir.join("data")).unwrap();
+        std::fs::write(
+            dir.join("project.ron"),
+            "(name: \"t\", first_scene: \"scenes/a.rscene\")",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("data/recepty.rtable"),
+            r#"(format: "reyvec-table", version: 1, title: "Рецепты",
+                columns: [(id: "vyhod", title: "Что", kind: Text),
+                    (id: "iz", title: "Из", kind: List([(id: "chto", title: "Что", kind: Text), (id: "skolko", title: "Сколько", kind: Int(min: 1))])),
+                    (id: "stanciya", title: "Где", kind: Text)],
+                rows: [(id: "slitok", values: {"vyhod": "slitok", "iz": [{"chto": "ruda", "skolko": 2}], "stanciya": "печь"})])"#,
+        )
+        .unwrap();
+        let write = |ore: usize| {
+            let ores: String = (0..ore)
+                .map(|i| format!("(name: \"руда {i}\", at: (0.{i}, 0), item: \"ruda\"),"))
+                .collect();
+            std::fs::write(
+                dir.join("scenes/a.rscene"),
+                format!(
+                    "(format: \"reyvec-scene\", version: 1, title: \"А\", nodes: [
+                     (name: \"герой\", at: (0, 0), player: ()), {ores}
+                     (name: \"печь\", at: (0.5, 0), touch: (0.3, 0.3), craft: (station: \"печь\")),
+                     (name: \"стена\", at: (1, 0), barrier: \"has(\\\"slitok\\\")\"),
+                     (name: \"финиш\", at: (3, 0), exit: (finish: true))])"
+                ),
+            )
+            .unwrap();
+            check(&dir)
+        };
+        let notes = write(2);
+        let has = |n: &[Note], s: &str| n.iter().any(|n| n.text.contains(s));
+        assert!(!has(&notes, "до финиша не дойти"), "{notes:#?}");
+        assert!(!has(&notes, "цепочка рвётся"), "{notes:#?}");
+        let notes = write(1);
+        assert!(has(&notes, "до финиша не дойти"), "{notes:#?}");
+        let notes = write(0);
+        assert!(has(&notes, "цепочка рвётся"), "{notes:#?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
