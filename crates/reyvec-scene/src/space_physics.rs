@@ -163,6 +163,11 @@ pub struct SpacePhysics {
     terrain: Option<reyvec_terrain::HeightMap>,
     /// Правки земли из скриптов, ещё не отданные рисованию.
     terrain_edits: Vec<reyvec_terrain::TerrainEdit>,
+    /// Сетки блоков сцены (Кб.8): своя копия, их твёрдые тела в мире и правки для
+    /// рисования.
+    blocks: reyvec_space::block_world::BlockWorld,
+    block_bodies: Vec<BodyId3>,
+    block_edits: Vec<reyvec_space::block_world::BlockEdit>,
     /// Текущая вода над землёй (10.20) и её последняя карта для лучей.
     flow: Option<crate::space_flow::Flow>,
     flow_surface: Option<std::sync::Arc<reyvec_terrain::TerrainRays>>,
@@ -624,6 +629,9 @@ impl SpacePhysics {
             ground_keys: Vec::new(),
             terrain: None,
             terrain_edits: Vec::new(),
+            blocks: scene.block_world().clone(),
+            block_bodies: Vec::new(),
+            block_edits: Vec::new(),
             flow: None,
             flow_surface: None,
             flow_steps: 0,
@@ -814,39 +822,15 @@ impl SpacePhysics {
             out.fixed += 1;
             out.meshes += 1;
         }
-        // Уровень из блоков (Кб.2): слитые коробки и пандусы вместо деталей.
+        // Уровень из блоков (Кб.2): слитые коробки и пандусы вместо деталей. Тела сеток
+        // самой сцены (Кб.8) помнятся: скрипт может перестроить сетку.
+        let first = scene.block_solids_first();
         for (k, sd) in scene.solids().iter().enumerate() {
-            let here = |e: String| format!("блоки, тело {}: {e}", k + 1);
-            let at = Vec3::from(sd.at);
-            let rot = quat(sd.turn);
-            if let Some(parts) = pieces(&sd.shape) {
-                for (shape, local_at, local_rot) in parts {
-                    out.world
-                        .add_fixed(
-                            &shape,
-                            (at + rot * local_at).to_array(),
-                            xyzw(rot * local_rot),
-                        )
-                        .map_err(here)?;
-                    out.fixed += 1;
-                }
-                continue;
+            let ids = add_solid(&mut out.world, sd, k, &mut out.meshes)?;
+            out.fixed += ids.len();
+            if k >= first {
+                out.block_bodies.extend(ids);
             }
-            let (points, triangles) = mesh(&sd.shape).map_err(here)?;
-            let m = Mat3::from_quat(rot);
-            let vertices = points.iter().map(|p| (at + m * *p).to_array()).collect();
-            out.world
-                .add_fixed(
-                    &Shape3D::Mesh {
-                        vertices,
-                        triangles,
-                    },
-                    [0.0; 3],
-                    xyzw(Quat::IDENTITY),
-                )
-                .map_err(here)?;
-            out.fixed += 1;
-            out.meshes += 1;
         }
         // Твёрдые модели из файлов (С.9п): оболочки из файла, коробка или сетка.
         for sp in scene.mesh_solids() {
@@ -1047,6 +1031,36 @@ impl SpacePhysics {
     /// своей карте.
     pub fn take_terrain_edits(&mut self) -> Vec<reyvec_terrain::TerrainEdit> {
         std::mem::take(&mut self.terrain_edits)
+    }
+
+    /// Правка сетки блоков (Кб.8, `scene.place` / `scene.remove`): своя копия сеток
+    /// раскладывается заново, твёрдые тела сеток заменяются; рисование возьмёт правку из
+    /// очереди ([`Self::take_block_edits`]). `Ok(false)` — ничего не поменялось.
+    pub fn edit_blocks(
+        &mut self,
+        edit: &reyvec_space::block_world::BlockEdit,
+    ) -> Result<bool, String> {
+        if self.blocks.apply(edit)?.is_none() {
+            return Ok(false);
+        }
+        for id in self.block_bodies.drain(..) {
+            self.world.remove_fixed(id);
+            self.fixed = self.fixed.saturating_sub(1);
+        }
+        let mut meshes = 0;
+        let solids: Vec<_> = self.blocks.solids().cloned().collect();
+        for (k, sd) in solids.iter().enumerate() {
+            let ids = add_solid(&mut self.world, sd, k, &mut meshes)?;
+            self.fixed += ids.len();
+            self.block_bodies.extend(ids);
+        }
+        self.block_edits.push(edit.clone());
+        Ok(true)
+    }
+
+    /// Правки сеток блоков с прошлого раза — рисованию (Кб.8).
+    pub fn take_block_edits(&mut self) -> Vec<reyvec_space::block_world::BlockEdit> {
+        std::mem::take(&mut self.block_edits)
     }
 
     /// Высота земли над (x, z) по своей копии карты (`None` — земли нет).
@@ -1932,3 +1946,46 @@ pub struct SpacePhysicsStats {
 #[cfg(test)]
 #[path = "space_physics_tests.rs"]
 mod tests;
+
+/// Твёрдое тело сетки блоков (Кб.2) в мир столкновений: коробки и простые формы — как
+/// есть, остальное — сеткой. Ответ — неподвижные части мира, что встали.
+fn add_solid(
+    world: &mut Physics3D,
+    sd: &reyvec_space::block_solids::Solid,
+    k: usize,
+    meshes: &mut usize,
+) -> Result<Vec<BodyId3>, String> {
+    let here = |e: String| format!("блоки, тело {}: {e}", k + 1);
+    let at = Vec3::from(sd.at);
+    let rot = quat(sd.turn);
+    if let Some(parts) = pieces(&sd.shape) {
+        let mut ids = Vec::new();
+        for (shape, local_at, local_rot) in parts {
+            ids.push(
+                world
+                    .add_fixed(
+                        &shape,
+                        (at + rot * local_at).to_array(),
+                        xyzw(rot * local_rot),
+                    )
+                    .map_err(here)?,
+            );
+        }
+        return Ok(ids);
+    }
+    let (points, triangles) = mesh(&sd.shape).map_err(here)?;
+    let m = Mat3::from_quat(rot);
+    let vertices = points.iter().map(|p| (at + m * *p).to_array()).collect();
+    let id = world
+        .add_fixed(
+            &Shape3D::Mesh {
+                vertices,
+                triangles,
+            },
+            [0.0; 3],
+            xyzw(Quat::IDENTITY),
+        )
+        .map_err(here)?;
+    *meshes += 1;
+    Ok(vec![id])
+}

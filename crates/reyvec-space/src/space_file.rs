@@ -630,6 +630,9 @@ pub struct SpaceMotion {
     /// Тряска камеры сейчас (С.6в, `scene.shake`): размах, м.
     pub shake: f32,
     pub terrain_edits: Vec<reyvec_terrain::TerrainEdit>,
+    /// Правки сеток блоков из скриптов (Кб.8): рисование повторяет их у себя
+    /// ([`SpaceScene::edit_blocks`]).
+    pub block_edits: Vec<crate::block_world::BlockEdit>,
     pub flow: Option<std::sync::Arc<reyvec_terrain::TerrainRays>>,
     /// Модели, которые ведёт мир (Жн.25: герой-модель со скелетом): место и поза.
     pub meshes: Vec<MeshPlace>,
@@ -715,6 +718,9 @@ pub struct SpaceFile {
     /// Твёрдые тела уровня из блоков (Кб.2): слитые коробки и пандусы вместо деталей.
     #[serde(skip)]
     pub block_solids: Vec<crate::block_solids::Solid>,
+    /// Сетки блоков самой сцены (Кб.8): их можно менять в игре.
+    #[serde(skip)]
+    pub block_world: crate::block_world::BlockWorld,
     /// Части с подгрузкой (Ур.13б): где лежат их предметы и лампы, заполняет
     /// [`SpaceFile::expand_parts`].
     #[serde(skip)]
@@ -866,7 +872,7 @@ pub const NO_RULE: &str = "блоки: нет правила";
 const MAX_PART_DEPTH: usize = 8;
 
 /// Пустой предмет-образец для копий (растительность, сплайны).
-fn sample_object() -> Result<ObjectEntry, String> {
+pub(crate) fn sample_object() -> Result<ObjectEntry, String> {
     ron::Options::default()
         .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
         .from_str("(material: \"\", shape: Sphere(radius: 1.0))")
@@ -893,96 +899,36 @@ impl SpaceFile {
     }
 
     /// Раскладывает сетки блоков (Кб.1): читает набор, правила ставят детали в клетки,
-    /// каждая деталь — предмет в конце списка («блоки: стена-рука 3·0·1»). Клетка, к
-    /// которой не подошло ни одно правило, — красный куб: набор не дописан.
-    fn expand_blocks(&mut self, dir: Option<&Path>) -> Result<(), String> {
+    /// каждая деталь — предмет («блоки: стена-рука 3·0·1»). Клетка, к которой не подошло
+    /// ни одно правило, — красный куб: набор не дописан. `keep` (Кб.8, сетки самой сцены):
+    /// сетки остаются в `block_world`, их предметы сцена ставит в самый конец списка —
+    /// скрипт может менять клетки, не сдвигая номера других предметов. Без `keep`
+    /// (части уровня) предметы встают в конец списка сразу.
+    fn expand_blocks(&mut self, dir: Option<&Path>, keep: bool) -> Result<(), String> {
         let blocks = std::mem::take(&mut self.blocks);
         for (bi, b) in blocks.iter().enumerate() {
             let label = format!("блоки {} («{}»)", bi + 1, b.kit);
-            let path = match dir {
-                Some(d) => d.join(&b.kit),
-                None => std::path::PathBuf::from(&b.kit),
-            };
-            let text = std::fs::read_to_string(&path).map_err(|e| format!("{label}: {e}"))?;
-            let kit: reyvec_blocks::Kit<Shape3, MaterialEntry> = ron::Options::default()
-                .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
-                .from_str(&text)
-                .map_err(|e| format!("{label}: {e}"))?;
-            let rules = kit.rules().map_err(|e| format!("{label}: {e}"))?;
-            let grid = rules.grid(b).map_err(|e| format!("{label}: {e}"))?;
-            let layout = rules
-                .layout(&grid, b.seed, &b.pinned)
-                .map_err(|e| format!("{label}: {e}"))?;
+            let (grid, path) = crate::block_world::BlockGrid::load(b, dir, &label)?;
             self.kit_files.push(path);
-            for m in kit.materials {
+            for m in grid.materials() {
                 if !self.materials.iter().any(|h| h.name == m.name) {
-                    self.materials.push(m);
+                    self.materials.push(m.clone());
                 }
             }
-            let sample = sample_object()?;
-            let origin = Vec3::from(b.at);
-            // Физика (Кб.2): детали, что раскладываются на коробки вдоль осей, сливаются;
-            // остальные (пандус лестницы) идут как есть.
-            let mut boxes: Vec<(Vec3, Vec3)> = Vec::new();
-            for p in &layout.placed {
-                let piece = &kit.pieces[p.piece];
-                let at = origin + Vec3::from(p.at);
-                let turn = [0.0, p.turn, 0.0];
-                // Правило-ряд (Кб.7б): деталь на весь ряд клеток.
-                let long = |s: &Shape3| crate::block_solids::stretch(s, kit.cell[0], p.length);
-                let shape = long(&piece.shape);
-                let solid = long(piece.solid.as_ref().unwrap_or(&piece.shape));
-                if !crate::block_solids::boxes(&solid, at, turn, &mut boxes) {
-                    self.block_solids.push(crate::block_solids::Solid {
-                        at: at.to_array(),
-                        turn,
-                        shape: solid,
-                    });
-                }
-                let mut o = sample.clone();
-                o.ghost = true;
-                o.name = format!(
-                    "блоки: {} {}·{}·{}",
-                    piece.name, p.cell[0], p.cell[1], p.cell[2]
-                );
-                o.material.clone_from(&piece.material);
-                o.at = (origin + Vec3::from(p.at)).to_array();
-                o.turn = [0.0, p.turn, 0.0];
-                o.shape = shape;
-                self.objects.push(o);
+            // Красный куб: материал есть всегда, когда сетка может поменяться в игре.
+            let missing = grid.objects.iter().any(|o| o.material == NO_RULE);
+            if (missing || keep) && !self.materials.iter().any(|m| m.name == NO_RULE) {
+                let mut m: MaterialEntry =
+                    ron::from_str("(name: \"\", color: (0.9, 0.08, 0.06), glow: 0.6)")
+                        .map_err(|e| e.to_string())?;
+                m.name = NO_RULE.into();
+                self.materials.push(m);
             }
-            self.block_solids.extend(
-                crate::block_solids::merge(boxes)
-                    .into_iter()
-                    .map(|(lo, hi)| crate::block_solids::Solid::aabb(lo, hi)),
-            );
-            if !layout.missing.is_empty() {
-                if !self.materials.iter().any(|m| m.name == NO_RULE) {
-                    let mut m: MaterialEntry =
-                        ron::from_str("(name: \"\", color: (0.9, 0.08, 0.06), glow: 0.6)")
-                            .map_err(|e| e.to_string())?;
-                    m.name = NO_RULE.into();
-                    self.materials.push(m);
-                }
-                let [cx, cy, cz] = rules.cell;
-                for c in &layout.missing {
-                    let mut o = sample.clone();
-                    o.name = format!("блоки: нет правила {}·{}·{}", c[0], c[1], c[2]);
-                    o.material = NO_RULE.into();
-                    o.at = (origin
-                        + Vec3::new(
-                            (c[0] as f32 + 0.5) * cx,
-                            c[1] as f32 * cy + 0.35 * cx.min(cz),
-                            (c[2] as f32 + 0.5) * cz,
-                        ))
-                    .to_array();
-                    let side = 0.6 * cx.min(cz);
-                    o.shape = Shape3::Box {
-                        size: [side; 3],
-                        round: 0.04 * side,
-                    };
-                    self.objects.push(o);
-                }
+            if keep {
+                self.block_world.grids.push(grid);
+            } else {
+                self.objects.extend(grid.objects.iter().cloned());
+                self.block_solids.extend(grid.solids.iter().cloned());
             }
         }
         Ok(())
@@ -1022,7 +968,7 @@ impl SpaceFile {
             part.expand_parts(path.parent(), chain)?;
             chain.pop();
             part.expand_copies(None)?;
-            part.expand_blocks(path.parent())?;
+            part.expand_blocks(path.parent(), false)?;
             self.kit_files.append(&mut part.kit_files);
             let (objects_from, lamps_from) = (self.objects.len(), self.lamps.len());
             for m in part.materials {
@@ -1963,6 +1909,11 @@ pub struct SpaceScene {
     shadow_shapes: Vec<(usize, Shape3)>,
     /// Твёрдые тела уровня из блоков (Кб.2): их детали — предметы с `ghost`.
     solids: Vec<crate::block_solids::Solid>,
+    /// Сетки блоков сцены (Кб.8): предметы с `blocks_first` до конца, твёрдые тела с
+    /// `solids_first` до конца.
+    blocks: crate::block_world::BlockWorld,
+    blocks_first: usize,
+    solids_first: usize,
     /// Где глаз для подробности куп листвы (Фб.2в); `None` — подробность из файла.
     view: Option<Vec3>,
 }
@@ -2399,7 +2350,7 @@ impl SpaceScene {
         // Растительность (Ур.11) и сплайны (Ур.12): копии — предметы в конце списка (номера
         // предметов из файла не сдвигаются). Потом части уровня (Ур.13) — за ними.
         file.expand_copies(terrain.as_ref().map(|t| &t.map))?;
-        file.expand_blocks(dir)?;
+        file.expand_blocks(dir, true)?;
         file.expand_parts(dir, &mut Vec::new())?;
         let streams = std::mem::take(&mut file.streams);
         // Модели (М.0): ссылки Use раскрываются в деревья, их материалы ложатся в конец
@@ -2420,6 +2371,9 @@ impl SpaceScene {
             resolver
                 .resolve(&mut o.shape)
                 .map_err(|e| format!("{label}: {e}"))?;
+        }
+        for g in &mut file.block_world.grids {
+            g.resolve(|s| resolver.resolve(s))?;
         }
         place_on_sockets(&mut file.objects, &uses, &resolver)?;
         let extras: Vec<(usize, reyvec_sdf::shape_model::RecipeExtras)> = uses
@@ -2544,6 +2498,12 @@ impl SpaceScene {
             });
             file.objects.extend(std::iter::repeat_n(copy, spawn.max));
         }
+        // Сетки блоков сцены (Кб.8) — в самом конце: правка клетки в игре меняет только
+        // хвост списка, номера остальных предметов не сдвигаются.
+        let blocks_first = file.objects.len();
+        let solids_first = file.block_solids.len();
+        file.objects.extend(file.block_world.objects().cloned());
+        file.block_solids.extend(file.block_world.solids().cloned());
         // Глина (М.9) — кирпичи в формах предметов: их картинки грузит видеокарта.
         let mut bricks: Vec<BrickRef> = Vec::new();
         for o in &file.objects {
@@ -3047,6 +3007,9 @@ impl SpaceScene {
             mesh_places: Vec::new(),
             shadow_shapes,
             solids: std::mem::take(&mut file.block_solids),
+            blocks: std::mem::take(&mut file.block_world),
+            blocks_first,
+            solids_first,
             view: None,
         };
         scene.check_hero_model()?;
@@ -3122,6 +3085,40 @@ impl SpaceScene {
         let dirty = t.map.take_dirty();
         std::sync::Arc::make_mut(&mut t.rays).update(&t.map, &dirty);
         true
+    }
+
+    /// Правка сетки блоков из скрипта (Кб.8): клетка меняет метку, детали сетки
+    /// раскладываются заново — меняется только хвост списка предметов (детали сеток) и
+    /// твёрдые тела сеток. `Ok(false)` — ничего не поменялось.
+    pub fn edit_blocks(&mut self, edit: &crate::block_world::BlockEdit) -> Result<bool, String> {
+        if self.blocks.apply(edit)?.is_none() {
+            return Ok(false);
+        }
+        let names = &self.material_names;
+        let mut materials = Vec::with_capacity(self.blocks.object_count());
+        for o in self.blocks.objects() {
+            let Some(m) = names.iter().position(|n| *n == o.material) else {
+                return Err(format!("{}: нет материала «{}»", o.name, o.material));
+            };
+            materials.push(m as u32);
+        }
+        self.objects.truncate(self.blocks_first);
+        self.objects.extend(self.blocks.objects().cloned());
+        self.object_materials.truncate(self.blocks_first);
+        self.object_materials.extend(materials);
+        self.solids.truncate(self.solids_first);
+        self.solids.extend(self.blocks.solids().cloned());
+        Ok(true)
+    }
+
+    /// Сетки блоков сцены (Кб.8): копия для потока физики.
+    pub fn block_world(&self) -> &crate::block_world::BlockWorld {
+        &self.blocks
+    }
+
+    /// С какого номера идут твёрдые тела сеток сцены в [`Self::solids`].
+    pub fn block_solids_first(&self) -> usize {
+        self.solids_first
     }
 
     /// Сколько предметов в сцене (без шариков ламп).

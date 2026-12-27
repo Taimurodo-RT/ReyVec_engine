@@ -588,6 +588,31 @@ pub const SCENE: &[Cap] = &[
         Ty::Nothing,
         "новое тело образца с spawn в файле сцены; в 3D — scene.spawn(\"образец\", x, y, z, vx, vy, vz)",
     ),
+    func(
+        "place",
+        "Поставить блок",
+        "(\"метка\", x, y, z)",
+        &[
+            arg("метка", Ty::Text),
+            arg("x", Ty::Number),
+            arg("y", Ty::Number),
+            arg("z", Ty::Number),
+        ],
+        Ty::Nothing,
+        "уровень 3D из блоков: метка (имя или буква) в клетку под точкой; соседние детали перестроятся сами",
+    ),
+    func(
+        "remove",
+        "Убрать блок",
+        "(x, y, z)",
+        &[
+            arg("x", Ty::Number),
+            arg("y", Ty::Number),
+            arg("z", Ty::Number),
+        ],
+        Ty::Nothing,
+        "уровень 3D из блоков: клетка под точкой пустеет, соседние детали перестроятся сами",
+    ),
     sheet(func(
         "shoot",
         "Выстрелить",

@@ -536,6 +536,16 @@ impl SpacePhysics {
                 }
                 SceneCommand::Show { id, shown } => self.set_hidden(id as usize, !shown),
                 SceneCommand::Spawn { .. } | SceneCommand::Shoot { .. } => {}
+                // Блоки (Кб.8): клетка меняет метку, сетка раскладывается заново.
+                SceneCommand::Block { at, label } => {
+                    let edit = reyvec_space::block_world::BlockEdit {
+                        at: at.map(|v| v as f32),
+                        label,
+                    };
+                    if let Err(e) = self.edit_blocks(&edit) {
+                        tracing::warn!("Скрипт 3D: блоки не перестроились: {e}");
+                    }
+                }
                 SceneCommand::Spawn3 { name, at, vel } => {
                     self.spawn(&name, at.map(|v| v as f32), vel.map(|v| v as f32));
                 }
