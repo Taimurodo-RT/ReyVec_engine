@@ -43,6 +43,7 @@ mod beams;
 mod blocks;
 mod debug;
 mod details;
+mod inspect;
 pub(crate) use details::bot_sight;
 mod draw;
 mod earth;
@@ -743,6 +744,8 @@ impl SceneWorld {
     pub fn debug(&mut self, command: &DebugCommand) -> Result<String, String> {
         match command {
             DebugCommand::Signals => return Ok(self.signals_text()),
+            DebugCommand::Inspect(Some(name)) => return inspect::one(&mut self.world, name),
+            DebugCommand::Inspect(None) => return Ok(inspect::all(&mut self.world, 16)),
             DebugCommand::Bot(None) => {
                 return match self.world.remove_resource::<crate::bots::Bot>() {
                     Some(_) => {
@@ -818,7 +821,8 @@ impl SceneWorld {
             DebugCommand::Signals
             | DebugCommand::Samples
             | DebugCommand::Spawn { .. }
-            | DebugCommand::Bot(_) => {
+            | DebugCommand::Bot(_)
+            | DebugCommand::Inspect(_) => {
                 unreachable!("ответ выше")
             }
             DebugCommand::Where => format!(

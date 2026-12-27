@@ -123,6 +123,10 @@ const HELP: &[(&str, &str)] = &[
         "бот [привычка] [зерно]",
         "героя ведёт бот: обычный, агрессор, исследователь, собиратель, спидраннер, ломатель; «бот выкл» — вернуть управление (bot)",
     ),
+    (
+        "осмотр [имя]",
+        "что с предметом и почему: здоровье, материал, печь, режиссёр, свойства, провода, сигналы; без имени — сводка мира (inspect)",
+    ),
     ("очистить", "очистить журнал (clear)"),
 ];
 
@@ -217,6 +221,9 @@ pub(crate) fn parse(line: &str) -> Result<Command, String> {
             _ => Err("запись — без слов, или «запись тест»".into()),
         },
         "бот" | "bot" => bot(&args),
+        "осмотр" | "inspect" => Ok(Command::World(DebugCommand::Inspect(
+            (!args.is_empty()).then(|| args.join(" ")),
+        ))),
         _ => Err(format!("нет команды «{name}». Список — «помощь»")),
     }
 }
@@ -719,6 +726,16 @@ mod tests {
         assert_eq!(
             parse("бот выкл"),
             Ok(Command::World(DebugCommand::Bot(None)))
+        );
+        assert_eq!(
+            parse("осмотр"),
+            Ok(Command::World(DebugCommand::Inspect(None)))
+        );
+        assert_eq!(
+            parse("осмотр старая печь"),
+            Ok(Command::World(DebugCommand::Inspect(Some(
+                "старая печь".into()
+            ))))
         );
         assert!(parse("бот лентяй").unwrap_err().contains("ломатель"));
         assert_eq!(parse("запись тест"), Ok(Command::Record(RecordTo::Tests)));
