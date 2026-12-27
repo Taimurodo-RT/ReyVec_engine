@@ -1292,7 +1292,20 @@ impl EditorUi {
                                 for name in reyvec_sdf::solid_material::matter_names() {
                                     if ui.selectable_label(now == name, name).clicked() {
                                         out.push((
-                                            space_edit::set_solid_matter(text, i, name),
+                                            space_edit::set_solid_kind(text, i, name, false),
+                                            true,
+                                        ));
+                                        ui.close();
+                                    }
+                                }
+                                // Почвы (Мт.5): земля слоями — дёрн, верхний слой, порода.
+                                ui.separator();
+                                ui.label(RichText::new("Почвы").color(MUTED).size(FONT_SMALL));
+                                for name in reyvec_sdf::solid_material::earth_names() {
+                                    let label = format!("{name} — {}", earth_label(name));
+                                    if ui.selectable_label(now == name, label).clicked() {
+                                        out.push((
+                                            space_edit::set_solid_kind(text, i, name, true),
                                             true,
                                         ));
                                         ui.close();
@@ -1309,11 +1322,25 @@ impl EditorUi {
                     });
                 });
                 if let Some(sm) = solid {
-                    for (field, name, v) in [
-                        ("burn", "Огонь", sm.burn),
-                        ("wet", "Вода", sm.wet),
-                        ("wear", "Износ", sm.wear),
-                    ] {
+                    let earth = sm.source == reyvec_sdf::solid_material::SolidSource::Earth;
+                    if earth {
+                        ui.label(
+                            RichText::new(
+                                "Почва: слои по глубине под нетронутой землёй сцены. Ставится \
+                                 слоем земли (layers / кисть «Покраска»)",
+                            )
+                            .color(MUTED)
+                            .size(FONT_SMALL),
+                        );
+                    }
+                    let first = if earth {
+                        ("cover", "Покров", sm.cover)
+                    } else {
+                        ("burn", "Огонь", sm.burn)
+                    };
+                    for (field, name, v) in
+                        [first, ("wet", "Вода", sm.wet), ("wear", "Износ", sm.wear)]
+                    {
                         ui.horizontal(|ui| {
                             ui.add_space(40.0);
                             prop(ui, name);
@@ -1582,6 +1609,19 @@ fn model_looks_card(ui: &mut Ui, root: &std::path::Path, file: &str) {
                 .size(FONT_SMALL),
         );
     });
+}
+
+/// Подпись почвы по-русски (Мт.5).
+fn earth_label(name: &str) -> &'static str {
+    match name {
+        "forest" => "лесная",
+        "loam" => "суглинок",
+        "garden" => "садовая",
+        "clay" => "глина",
+        "sandy" => "песчаная",
+        "chalk" => "меловая",
+        _ => "почва",
+    }
 }
 
 #[cfg(test)]
