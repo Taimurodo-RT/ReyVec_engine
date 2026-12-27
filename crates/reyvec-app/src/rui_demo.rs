@@ -337,6 +337,11 @@ pub(crate) struct LevelData {
     pub items: Vec<Thing>,
     /// Найденные умения героя (Жн.3, `game.abilities.*`): имена из `ABILITIES` и уровни.
     pub abilities: Vec<(&'static str, u32)>,
+    /// Уровень и опыт героя (Иг.6, `game.hero.level*`, `game.hero.xp*`): нет таблицы
+    /// уровней — `None`.
+    pub growth: Option<reyvec_scene::progression::Growth>,
+    /// Мана героя (Иг.2, `game.hero.mana*`): сейчас и всего; без маны — `None`.
+    pub mana: Option<(f64, f64)>,
     /// Карта мира (Жн.8).
     pub map: MapView,
     /// Уровень-задачка (Жн.11): ходы, за сколько — три звезды, звёзды сейчас.
@@ -497,6 +502,22 @@ fn show_abilities(s: &mut UiScreen, found: &[(&str, u32)]) {
     s.set_number("game.abilities.count", found.len() as f64);
 }
 
+/// Уровень героя в экраны (Иг.6): `game.hero.leveled` — в проекте есть таблица
+/// уровней; `game.hero.level`, `.level_name`, `.xp`, `.xp_next` (0 — уровень последний),
+/// `.xp_part` — доля пути до следующего уровня 0…1.
+fn show_growth(s: &mut UiScreen, g: Option<&reyvec_scene::progression::Growth>) {
+    let g = g.cloned().unwrap_or_default();
+    s.set_flag("game.hero.leveled", g.level > 0);
+    s.set_number("game.hero.level", g.level as f64);
+    s.set_text("game.hero.level_name", &g.name);
+    s.set_number("game.hero.xp", g.xp);
+    s.set_number("game.hero.xp_next", g.next.unwrap_or(0.0));
+    s.set_number(
+        "game.hero.xp_part",
+        if g.level > 0 { g.part() } else { 0.0 },
+    );
+}
+
 /// Итог игры (Дм.8х): монеты [взято, всего] и время пройденных уровней. В сохранение
 /// не пишется: после «Продолжить» итог считается с уровня, с которого продолжили.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -514,6 +535,9 @@ impl GameTotal {
         }
     }
 }
+
+/// Сколько секунд после подъёма уровня героя стоит `game.hero.level_up` (Иг.6).
+const LEVEL_UP_SHOWN: f32 = 2.5;
 
 /// Сколько секунд в начале уровня стоит `game.level.intro` (Дм.8ф).
 const LEVEL_INTRO: f64 = 2.5;
@@ -1080,6 +1104,9 @@ pub(crate) struct RuiDemo {
     project_ui: Option<PathBuf>,
     /// Нынешний уровень для `game.level.*` (Дм.5).
     level: LevelData,
+    /// Уровень героя в прошлом кадре и до какой секунды `started` стоит
+    /// `game.hero.level_up` (Иг.6).
+    growth_seen: (usize, f32),
     shown: bool,
     /// Меню F3 из `ui/demo.rui`, а у игры с проектом — главное меню из `ui/menu.rui`.
     demo: Page,
@@ -1214,6 +1241,7 @@ impl RuiDemo {
             space: Page::new("space.rui", 4),
             machines: None,
             started: crate::clock::now(),
+            growth_seen: (0, 0.0),
             ui_scale: 1.0,
             key_names: Default::default(),
             player_name: String::new(),
@@ -2805,6 +2833,21 @@ impl RuiDemo {
             }
             show_things(s, &self.level.items, &self.things_note);
             show_abilities(s, &self.level.abilities);
+            show_growth(s, self.level.growth.as_ref());
+            let (mana, mana_max) = self.level.mana.unwrap_or((0.0, 0.0));
+            s.set_flag("game.hero.mana_shown", mana_max > 0.0);
+            s.set_number("game.hero.mana", mana);
+            s.set_number("game.hero.mana_max", mana_max.max(1.0));
+            let now = self.started.elapsed().as_secs_f32();
+            if let Some(g) = &self.level.growth {
+                let (was, _) = self.growth_seen;
+                // С нуля (первый кадр игры, загрузка) — не подъём, а просто начало.
+                if was > 0 && g.level > was {
+                    self.growth_seen.1 = now + LEVEL_UP_SHOWN;
+                }
+                self.growth_seen.0 = g.level;
+            }
+            s.set_flag("game.hero.level_up", now < self.growth_seen.1);
             show_map(s, &self.level.map);
             let p = self.level.puzzle.unwrap_or_default();
             s.set_flag("game.puzzle.shown", self.level.puzzle.is_some());
@@ -2817,6 +2860,7 @@ impl RuiDemo {
         if let Some(s) = self.pause.host.as_mut().map(ScreenHost::ui_mut) {
             show_things(s, &self.level.items, &self.things_note);
             show_abilities(s, &self.level.abilities);
+            show_growth(s, self.level.growth.as_ref());
             show_map(s, &self.level.map);
         }
         let story_on = match self.talk.take() {
@@ -4631,6 +4675,8 @@ mod tests {
             hint: None,
             items: Vec::new(),
             abilities: Vec::new(),
+            growth: None,
+            mana: None,
             map: MapView::default(),
             puzzle: None,
             time: 65.4,
@@ -4732,6 +4778,53 @@ mod tests {
         demo.talk_open = true;
         assert!(!demo.hotkey(&names, false), "в разговоре тоже");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Иг.6: HUD демо показывает уровень героя и полоску опыта, только когда в проекте
+    /// есть таблица уровней; ключи `game.hero.xp*` считаются из лестницы.
+    #[test]
+    fn demo_hud_shows_the_hero_level() {
+        let quads = |growth: Option<reyvec_scene::progression::Growth>| {
+            let mut demo = RuiDemo::new();
+            demo.set_project(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../games/demo"));
+            demo.set_level(LevelData {
+                name: "Тренировка".into(),
+                growth,
+                ..LevelData::default()
+            });
+            let hero = HeroData {
+                hp: 3,
+                hp_max: 3,
+                coins: 0,
+                keys: 0,
+                hurt: false,
+                dead: false,
+            };
+            for _ in 0..3 {
+                demo.frame([1920.0, 1080.0], Some(hero), sound_now(), None);
+            }
+            assert!(demo.hud.own_dir.is_some(), "HUD — из games/demo/ui");
+            let s = demo.hud.host.as_mut().map(ScreenHost::ui_mut).unwrap();
+            assert!(s.problem().is_none(), "{:?}", s.problem());
+            let part = match s.data().get("game.hero.xp_part") {
+                Some(reyvec_ui::syntax::Value::Number(n)) => Some(f64::from(*n)),
+                _ => None,
+            };
+            (s.draw([1920.0, 1080.0]).quads.len(), part)
+        };
+        let (without, _) = quads(None);
+        let (with, part) = quads(Some(reyvec_scene::progression::Growth {
+            level: 2,
+            name: "Ученик".into(),
+            xp: 15.0,
+            from: 10.0,
+            next: Some(25.0),
+        }));
+        assert!(
+            with > without,
+            "ряд уровня рисуется: {with} против {without}"
+        );
+        assert!((part.unwrap() - 1.0 / 3.0).abs() < 1e-6, "{part:?}");
     }
 
     /// Главное меню демо (Дм.5): своё у проекта, читается без ошибок, кнопки со

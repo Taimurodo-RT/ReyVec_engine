@@ -10,7 +10,7 @@ use reyvec_tool_theme::theme::{
 use reyvec_tool_theme::widgets;
 
 use crate::mesh::MeshView;
-use crate::tools_ui::{piece_box, pivot_lines, undo_keys};
+use crate::tools_ui::{cut_boxes, piece_box, pivot_lines, pull_drag, pull_marks, undo_keys};
 use crate::ui::{Action, Info, Ui, bar_icon, move_camera, status_tail};
 use crate::view::Orbit;
 
@@ -92,7 +92,9 @@ impl Ui {
         egui::CentralPanel::no_frame().show(ui, |ui| {
             let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
             self.viewport = Some(rect);
-            move_camera(&resp, orbit);
+            if !pull_drag(m, &resp, &orbit.camera(), rect) {
+                move_camera(&resp, orbit);
+            }
             if resp.hovered() {
                 let wheel = ui.input(|i| i.smooth_scroll_delta.y);
                 if wheel != 0.0 {
@@ -108,6 +110,11 @@ impl Ui {
                 ui.painter_at(rect).extend(lines);
                 ui.painter_at(rect)
                     .extend(piece_box(m, &orbit.camera(), rect));
+                ui.painter_at(rect)
+                    .extend(cut_boxes(m, &orbit.camera(), rect));
+                let hover = resp.hover_pos();
+                ui.painter_at(rect)
+                    .extend(pull_marks(m, &orbit.camera(), rect, hover));
             }
         });
         self.open_window(ui.ctx(), &mut out);

@@ -173,7 +173,7 @@ pub(super) fn keys_and_locks(
     for mut p in &mut players {
         if let Some(id) = p.arm.take() {
             match items.0.get(&id).and_then(|i| i.weapon) {
-                Some(w) => p.take_weapon(w),
+                Some(w) => p.take_weapon(&id, w),
                 None => tracing::warn!("оружия «{id}» нет в таблице предметов"),
             }
         }
@@ -239,7 +239,7 @@ pub(super) fn keys_and_locks(
                     tracing::warn!("{e}");
                 }
                 if let Some(w) = items.0.get(&**id).and_then(|i| i.weapon) {
-                    p.take_weapon(w);
+                    p.take_weapon(id, w);
                 }
                 if let Some(ability) = items.0.get(&**id).map(|i| i.ability.as_str())
                     && let Some(ability) = reyvec_script::progress::ability_id(ability)

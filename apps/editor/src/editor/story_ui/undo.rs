@@ -155,6 +155,7 @@ mod tests {
             chats: Vec::new(),
             blocks: BTreeMap::new(),
             parts: Vec::new(),
+            gone: String::new(),
         }
     }
 

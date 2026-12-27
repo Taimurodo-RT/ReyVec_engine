@@ -66,6 +66,7 @@ mod scripts;
 mod sheet;
 pub(crate) mod shots;
 pub(crate) mod signals;
+pub(crate) mod skills;
 mod spawn;
 mod speak;
 mod sprites;
@@ -231,8 +232,9 @@ impl SceneWorld {
         let mut happenings = director::Happenings::default();
         let mut recipes = craft::Recipes::default();
         let mut levels = levelup::HeroLevels::default();
+        let mut skills = skills::Skills::default();
         if let Some(data_dir) = file.dir.as_deref().and_then(find_data_dir) {
-            (items, materials, happenings, recipes, levels) =
+            (items, materials, happenings, recipes, levels, skills) =
                 live::load_data(&mut scripts, &data_dir);
             live.data = Some(live::FolderWatch::new(
                 &data_dir,
@@ -245,6 +247,7 @@ impl SceneWorld {
         world.insert_resource(happenings);
         world.insert_resource(recipes);
         world.insert_resource(levels);
+        world.insert_resource(skills);
         world.init_resource::<matter::Swings>();
         world.insert_resource(ScriptRes {
             scripts,

@@ -24,6 +24,10 @@
 //   game.hint.shown, game.hint.text — герой у таблички с подсказкой (Дм.8с)
 //   game.items         — вещи игрока (Жн.6): .count, у каждой .name, .count, .held;
 //   game.hand.shown, game.hand.name — что в руке
+//   game.hero.leveled  — в проекте есть уровни героя (Иг.6): game.hero.level, .level_name,
+//                        .xp, .xp_next (0 — уровень последний), .xp_part — доля пути 0…1;
+//                        game.hero.level_up — 2,5 с после подъёма уровня
+//   game.hero.mana_shown — у героя есть мана (Иг.2): game.hero.mana, .mana_max
 //   game.finished      — игра пройдена: титры (Дм.5)
 //   game.travel        — герой переходит на другой уровень (Пр.2): экран темнеет
 //   game.targets       — цели и враги сцены (И.9): game.targets.count — сколько их,
@@ -73,6 +77,22 @@ overlay Hud {
                 if game.abilities.wall_jump { Icon("brick-wall").class(skill_icon) }
                 if game.abilities.wall_jump_level > 1 { Text("\(game.abilities.wall_jump_level)").class(counter) }
                 if game.abilities.ledge { Icon("hand-grab").class(skill_icon) }
+            }
+        }
+        // Уровень героя (Иг.6): номер и полоска опыта до следующего. Таблицы уровней в
+        // проекте нет — ряда нет. На последнем уровне полоска полная.
+        if game.hero.leveled {
+            Row(spacing: 8, align: center) {
+                Icon("trending-up").class(skill_icon)
+                Text("\(game.hero.level)").class(counter)
+                Bar(game.hero.xp_part).class(xp)
+            }
+        }
+        // Мана для способностей (Иг.2): синяя полоска, только у героя с маной.
+        if game.hero.mana_shown {
+            Row(spacing: 8, align: center) {
+                Icon("sparkles").class(skill_icon)
+                Bar(game.hero.mana / game.hero.mana_max).class(mana)
             }
         }
     }
@@ -178,6 +198,16 @@ overlay Hud {
     .opacity(0)
     .transition(opacity, 0.5)
     .when(game.level.intro) { .opacity(1) }
+
+    // Новый уровень героя (Иг.6): game.hero.level_up стоит 2,5 с после подъёма.
+    Column(spacing: 4, align: center) {
+        Text("Новый уровень: \(game.hero.level)").class(end_title)
+        Text("\(game.hero.level_name)").class(counter)
+    }
+    .anchor(top, margin: 190)
+    .opacity(0)
+    .transition(opacity, 0.3)
+    .when(game.hero.level_up) { .opacity(1) }
 
     // Затемнение перехода между уровнями (Пр.2): пока game.travel — да, чёрный
     // прямоугольник во весь экран плавно проявляется, потом так же уходит.

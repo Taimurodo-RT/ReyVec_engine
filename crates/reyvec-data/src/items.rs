@@ -64,6 +64,14 @@ pub struct Weapon {
     pub reach: f64,
     /// Скорость снаряда; 0 — оружие ближнего боя.
     pub shot: f64,
+    /// Бой таблицей (Иг.3): замах, удар и возврат, секунды (0 — как у героя).
+    pub windup: f64,
+    pub active: f64,
+    pub recover: f64,
+    /// Отброс цели вбок и вверх, скорость (0 — как у героя).
+    pub knockback: [f64; 2],
+    /// Стоп-кадр при попадании, секунды (`None` — как у героя; 0 — без стоп-кадра).
+    pub hit_stop: Option<f64>,
 }
 
 /// Запись памяти игры с предметом «в руке» (Жн.6): имя строки таблицы или пусто.
@@ -155,6 +163,14 @@ pub fn items(data: &Data) -> Vec<Item> {
                         damage: num("uron").unwrap_or(0.0).max(0.0) as u32,
                         reach: num("dlina").unwrap_or(0.0).max(0.0),
                         shot: num("vystrel").unwrap_or(0.0).max(0.0),
+                        windup: num("zamah").unwrap_or(0.0).max(0.0),
+                        active: num("udar").unwrap_or(0.0).max(0.0),
+                        recover: num("vozvrat").unwrap_or(0.0).max(0.0),
+                        knockback: [
+                            num("otbros").unwrap_or(0.0).max(0.0),
+                            num("podbros").unwrap_or(0.0).max(0.0),
+                        ],
+                        hit_stop: num("stop").map(|v| v.max(0.0)),
                     })
                 },
             }

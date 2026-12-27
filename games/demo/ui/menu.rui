@@ -138,6 +138,12 @@ screen Showcase {
             .class(menu_button)
         Text("Прокачка по таблице: чучела дают опыт, новый уровень — больше сердец и рывок")
             .class(corner)
+        Button("Огненный рывок: способности", icon: "flame") {
+            start_scene("scenes/vitrina/sposobnosti-1.rscene")
+        }
+            .class(menu_button)
+        Text("Способности из таблицы: огненный рывок, мороз и лечение, мана и перезарядка")
+            .class(corner)
         Button("Мастерская задачек", icon: "box") { open(Puzzles) }
             .class(menu_button)
         Text("Ящики по клеткам, плиты и рычаг: ходы, отмена хода, звёзды").class(corner)

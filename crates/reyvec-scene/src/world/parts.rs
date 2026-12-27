@@ -276,19 +276,49 @@ pub struct Player {
     pub shot: f64,
     /// Оружие, которое надо взять из таблицы предметов (с начала уровня).
     pub arm: Option<String>,
+    /// Какое оружие в руках (строка таблицы) и удар героя без оружия: правка таблицы
+    /// на лету (Иг.3) пересчитывает удар от него.
+    pub held: Option<(String, reyvec_game::combat::AttackTuning)>,
+    /// Способность просит рывок (Иг.2): в следующем шаге он будет, даже если умение
+    /// рывка закрыто.
+    pub force_dash: bool,
 }
 
 impl Player {
-    /// Взял оружие (Жн.16): урон, длина удара, выстрел.
-    pub(crate) fn take_weapon(&mut self, w: reyvec_data::items::Weapon) {
-        if w.damage > 0 {
-            self.attack.damage = w.damage;
-        }
-        if w.reach > 0.0 {
-            self.attack.reach[0] = w.reach;
-        }
+    /// Взял оружие (Жн.16): урон, длина удара, выстрел; с Иг.3 — замах, удар, возврат,
+    /// отброс и стоп-кадр из строки таблицы. Считается от удара без оружия.
+    pub(crate) fn take_weapon(&mut self, id: &str, w: reyvec_data::items::Weapon) {
+        let bare = self.held.as_ref().map_or(self.attack, |(_, a)| *a);
+        self.attack = armed(bare, &w);
         self.shot = w.shot;
+        self.held = Some((id.to_owned(), bare));
     }
+}
+
+/// Удар героя с оружием: заданное в строке заменяет, пустое (0) остаётся как было.
+pub(crate) fn armed(
+    bare: reyvec_game::combat::AttackTuning,
+    w: &reyvec_data::items::Weapon,
+) -> reyvec_game::combat::AttackTuning {
+    let mut a = bare;
+    let put = |to: &mut f64, v: f64| {
+        if v > 0.0 {
+            *to = v;
+        }
+    };
+    if w.damage > 0 {
+        a.damage = w.damage;
+    }
+    put(&mut a.reach[0], w.reach);
+    put(&mut a.windup, w.windup);
+    put(&mut a.active, w.active);
+    put(&mut a.recover, w.recover);
+    put(&mut a.knockback[0], w.knockback[0]);
+    put(&mut a.knockback[1], w.knockback[1]);
+    if let Some(t) = w.hit_stop {
+        a.hit_stop = t;
+    }
+    a
 }
 
 /// Предмет со скриптом (6.9): его таблица `me` в скрипте, прямоугольник касания героя

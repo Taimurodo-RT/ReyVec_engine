@@ -1899,6 +1899,10 @@ pub struct PlayerDesc {
     pub dodge: bool,
     /// Оружие в руках с начала (Жн.16): имя строки таблицы предметов (`predmety`).
     pub weapon: Option<String>,
+    /// Мана для способностей (Иг.2, таблица `sposobnosti`): сколько всего (0 — нет) и
+    /// сколько прибавляется в секунду.
+    pub mana: f64,
+    pub mana_regen: f64,
 }
 
 impl Default for PlayerDesc {
@@ -1930,6 +1934,8 @@ impl Default for PlayerDesc {
             view: HeroView::Side,
             dodge: false,
             weapon: None,
+            mana: 0.0,
+            mana_regen: 1.0,
         }
     }
 }
@@ -4096,6 +4102,11 @@ pub mod bots;
 pub use reyvec_data::crafting;
 pub use reyvec_data::economy;
 pub use reyvec_data::progression;
+/// Способности героя (Иг.2): таблица и записи памяти с маной.
+pub mod skills {
+    pub use crate::world::skills::{MANA, MANA_MAX};
+    pub use reyvec_data::skills::*;
+}
 pub mod floor;
 pub mod nav3d;
 pub mod passage;
@@ -4141,6 +4152,8 @@ mod tests_bridge;
 #[cfg(test)]
 mod tests_catalog;
 #[cfg(test)]
+mod tests_combat_table;
+#[cfg(test)]
 mod tests_craft;
 #[cfg(test)]
 mod tests_director;
@@ -4154,11 +4167,20 @@ mod tests_matter;
 mod tests_phys;
 #[cfg(test)]
 mod tests_saves;
+#[cfg(test)]
+mod tests_skills;
 
 /// Сочетания вещей проекта (Жн.6, таблица `sochetaniya`) для сцены в папке `scene_dir`.
 pub fn project_combos(scene_dir: &std::path::Path) -> Vec<reyvec_data::items::Combo> {
     world::find_data_dir(scene_dir)
         .map(|d| reyvec_data::items::combos(&reyvec_data::Data::load_dir(&d).0))
+        .unwrap_or_default()
+}
+
+/// Уровни героя проекта (Иг.6, таблица `urovni`) для полоски опыта на экране.
+pub fn project_levels(scene_dir: &std::path::Path) -> Vec<reyvec_data::progression::Level> {
+    world::find_data_dir(scene_dir)
+        .map(|d| reyvec_data::progression::levels(&reyvec_data::Data::load_dir(&d).0))
         .unwrap_or_default()
 }
 

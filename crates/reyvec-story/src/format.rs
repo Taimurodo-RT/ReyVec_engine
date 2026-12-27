@@ -165,6 +165,11 @@ pub struct Character {
     /// заполненное. Игра это поле не читает.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<String>,
+    /// Когда персонажа в сюжете уже нет (Сц.4): условие Luau (`marta_umerla`,
+    /// `glava >= 3 and not marta_zhiva`). Умная проверка ищет реплики персонажа, перед
+    /// которыми условие не проверяется. Пусто — персонаж есть всегда.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub gone: String,
 }
 
 /// Место (Сю.16): `story/places/<id>.ron`. Распорядок дня персонажей ссылается на место
