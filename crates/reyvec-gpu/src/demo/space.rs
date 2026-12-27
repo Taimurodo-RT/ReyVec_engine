@@ -306,7 +306,7 @@ impl Demo {
             for (k, t) in self.space3d.space.textures.iter().enumerate() {
                 let name = format!("текстура модели {}", k + 1);
                 let id = match res
-                    .create_texture_levels(ctx, t.width, t.height, &t.levels, true, &name)
+                    .create_texture_levels(ctx, t.width, t.height, &t.levels, !t.linear, &name)
                 {
                     Ok(id) => Some(id),
                     Err(e) => {

@@ -3150,6 +3150,89 @@ pub(crate) mod tests {
         assert_eq!(validation_error_count(), errors, "ошибки валидации");
     }
 
+    /// Мк.1: у куста из скрещённых листов сквозь дыры видно то, что за ним, у стенки —
+    /// рельеф по карте нормалей. Сцена рисуется с моделью как есть, без выреза и без карты
+    /// нормалей (те же файлы, у которых в тексте glTF вырез или карта затёрты пробелами):
+    /// кадры должны заметно отличаться, а ошибок валидации — не быть. В режиме
+    /// «треугольники» листья ещё и бросают тень по карте теней с вырезом.
+    #[test]
+    #[ignore = "нужен драйвер Vulkan"]
+    fn gpu_model_cutout_and_normal_maps() {
+        let options = GpuOptions {
+            validation: true,
+            gpu: None,
+        };
+        let errors = validation_error_count();
+        let scenes = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d");
+        let file = include_str!("../../../scenes/3d/foliage.rspace");
+        let glb = std::fs::read(format!("{scenes}/models/foliage.glb")).expect("foliage.glb");
+        // Копия модели, где кусок текста glTF затёрт пробелами (длина та же).
+        let without = |what: &str| -> String {
+            let at = glb
+                .windows(what.len())
+                .position(|w| w == what.as_bytes())
+                .unwrap_or_else(|| panic!("в foliage.glb нет «{what}»"));
+            let mut bytes = glb.clone();
+            bytes[at..at + what.len()].fill(b' ');
+            let dir = std::env::temp_dir().join(format!(
+                "reyvec-mk1-{}-{}",
+                std::process::id(),
+                what.len()
+            ));
+            std::fs::create_dir_all(dir.join("models")).expect("папка");
+            std::fs::write(dir.join("models/foliage.glb"), bytes).expect("модель");
+            dir.to_string_lossy().into_owned()
+        };
+        let shot = |dir: String| {
+            let scene = HeadlessScene {
+                width: 320,
+                height: 240,
+                time: 0.0,
+                shader_error: false,
+                scene: DemoScene::Space,
+                msaa: Msaa::X4,
+                perceptual_edges: false,
+                fill: crate::FillMode::default(),
+                zoom: false,
+                files: crate::UserFiles {
+                    space: Some(file.into()),
+                    space_dir: Some(dir.into()),
+                    ..Default::default()
+                },
+            };
+            render_headless(&options, &scene).expect("кадр").image
+        };
+        let differ = |a: &FrameImage, b: &FrameImage| {
+            a.rgba
+                .chunks_exact(4)
+                .zip(b.rgba.chunks_exact(4))
+                .filter(|(x, y)| x[..3].iter().zip(&y[..3]).any(|(p, q)| p.abs_diff(*q) > 8))
+                .count()
+        };
+        let dump = |name: &str, img: &FrameImage| {
+            if let Ok(dir) = std::env::var("REYVEC_DUMP_DIR") {
+                std::fs::write(format!("{dir}/{name}.rgba"), &img.rgba).expect("снимок");
+            }
+        };
+        let no_cut = without("\"alphaMode\": \"MASK\", \"alphaCutoff\": 0.5, ");
+        let no_relief = without("\"normalTexture\": {\"index\": 2}, ");
+        for triangles in [false, true] {
+            TRIANGLES.set(triangles);
+            let full = shot(scenes.into());
+            let solid = shot(no_cut.clone());
+            let flat = shot(no_relief.clone());
+            TRIANGLES.set(false);
+            dump(&format!("full-{triangles}"), &full);
+            dump(&format!("solid-{triangles}"), &solid);
+            dump(&format!("flat-{triangles}"), &flat);
+            let (holes, relief) = (differ(&full, &solid), differ(&full, &flat));
+            eprintln!("«треугольники» {triangles}: дыры в листьях {holes}, рельеф {relief}");
+            assert!(holes > 1500, "«треугольники» {triangles}: дыры {holes}");
+            assert!(relief > 300, "«треугольники» {triangles}: рельеф {relief}");
+        }
+        assert_eq!(validation_error_count(), errors, "ошибки валидации");
+    }
+
     /// Тени моделей от кирпичей поля (8.15) — почти те же, что от прежних заменителей из
     /// плоскостей граней: сцена моделей рисуется с кирпичами, с плоскостями и совсем без
     /// теней моделей. Кирпичи от плоскостей отличаются намного меньше, чем «без теней»

@@ -600,6 +600,7 @@ impl Materials {
                 rough: 0.0,
                 bulb: false,
                 solid: None,
+                maps: Default::default(),
             });
             self.list.len() as u32 - 1
         })
@@ -3889,6 +3890,7 @@ mod tests {
                 rough: 0.0,
                 bulb: false,
                 solid: None,
+                maps: Default::default(),
             };
             3
         ];

@@ -369,6 +369,7 @@ mod tests {
             rough: 0.0,
             bulb: false,
             solid: None,
+            maps: Default::default(),
         };
         let (dull, glossy) = (material(0.0), material(0.9));
         let behind = Vec3::new(0.5, 1.0, 6.0);

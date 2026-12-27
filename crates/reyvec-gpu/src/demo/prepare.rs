@@ -644,6 +644,9 @@ impl Demo {
                 .as_deref()
                 .or(level_materials.as_deref())
                 .unwrap_or(&self.space3d.space.materials);
+            // Материалы с вырезом по прозрачности (Мк.1): их части кусочки не отсеивают
+            // «спиной к камере».
+            let cut_materials: Vec<bool> = materials.iter().map(|m| m.maps.cutout > 0.0).collect();
             // Большой мир (в прошлом кадре у сетки отсева была мелкая сетка, 8.10б) по
             // взгляду не отсеивается: сетке всё равно, сколько предметов за кадром, а
             // готовое с прошлого кадра (программы форм, списки клеток) годится, только
@@ -898,11 +901,15 @@ impl Demo {
                             for (j, &n) in list.iter().enumerate() {
                                 let m = &frame.models[n];
                                 // Спиной не отбрасывать, если глаз может быть внутри
-                                // модели или поворот с зеркалом.
+                                // модели, поворот с зеркалом или у части вырез.
                                 let inside = m
                                     .part_sphere(*k)
                                     .is_none_or(|(c, r)| c.distance(space_camera.eye) <= r);
-                                let flag = if inside || m.rot.determinant() <= 0.0 {
+                                // Часть с вырезом (листья, Мк.1): сквозь дыры видна изнанка.
+                                let cut = m.parts.get(*k).is_some_and(|p| {
+                                    cut_materials.get(p.material as usize) == Some(&true)
+                                });
+                                let flag = if inside || cut || m.rot.determinant() <= 0.0 {
                                     crate::clusters::NO_CONE
                                 } else {
                                     0
