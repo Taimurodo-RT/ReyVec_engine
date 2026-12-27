@@ -3724,10 +3724,22 @@ mod tests {
         assert_eq!(count("блоки: нет правила"), 0, "все клетки нашли правило");
         // Столбы стены — сами на четырёх углах; проём и окна — тоже «стенка», поэтому
         // рядом с ними стена прямая. Опоры (P) — две внутри.
-        assert_eq!(count("блоки: опора "), 4);
+        // Четыре опоры внутри и две под мостиком (x = 15 и 18, Кб.7: каждая третья).
+        assert_eq!(count("блоки: опора "), 6);
+        let props: Vec<_> = scene
+            .objects
+            .iter()
+            .filter(|o| o.name.starts_with("блоки: опора ") && o.name.ends_with("·1·3"))
+            .collect();
+        assert_eq!(props.len(), 2, "опоры мостика");
+        assert!(
+            props.iter().all(|o| o.at[1].abs() < 1e-4),
+            "опора мостика стоит на земле"
+        );
         assert_eq!(count("блоки: стена-столб "), 8);
-        assert_eq!(count("блоки: перемычка "), 1);
-        assert_eq!(count("блоки: стекло "), 11);
+        // Проём внизу и проём на мостик на втором этаже.
+        assert_eq!(count("блоки: перемычка "), 2);
+        assert_eq!(count("блоки: стекло "), 10);
         // Лестницы — четыре клетки S, марш один на ряд, смотрит «вперёд» (−z), к полу
         // этажом выше: без поворота.
         let flights: Vec<&ObjectEntry> = scene
@@ -3758,7 +3770,8 @@ mod tests {
             .filter(|o| o.name.starts_with("блоки: стекло "))
             .map(|o| o.turn[1].rem_euclid(180.0))
             .collect();
-        assert_eq!(turns.iter().filter(|t| **t == 90.0).count(), 4, "{turns:?}");
+        // Боковых окон три: правое окно второго этажа стало проёмом на мостик.
+        assert_eq!(turns.iter().filter(|t| **t == 90.0).count(), 3, "{turns:?}");
         let light = count("блоки: плита ");
         let dark = count("блоки: плита-тёмная ");
         assert!(
@@ -3788,7 +3801,8 @@ mod tests {
         }
         assert!(rails.iter().any(|o| o.name.ends_with("8·2·2")));
         // Физика (Кб.2): детали — призраки, в мир столкновений идут слитые коробки и два
-        // пандуса. Коробок много меньше, чем деталей.
+        // пандуса. Коробок много меньше, чем деталей (с мостиком, Кб.7: 111 на 406 —
+        // решётка и перила мостика сливаются хуже пола).
         let ghosts = scene.objects.iter().filter(|o| o.ghost).count();
         let solids = scene.solids();
         let ramps = solids
@@ -3797,7 +3811,7 @@ mod tests {
             .count();
         assert_eq!(ramps, 2, "пандусы лестниц");
         assert!(
-            solids.len() * 4 < ghosts,
+            solids.len() * 3 < ghosts,
             "{} тел на {ghosts} деталей",
             solids.len()
         );

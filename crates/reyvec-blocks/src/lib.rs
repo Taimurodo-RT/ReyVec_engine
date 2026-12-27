@@ -127,6 +127,84 @@ pub struct Rule {
     /// для этой клетки и числа случайности уровня. Если есть, `place` не нужен.
     #[serde(default)]
     pub variants: Vec<Variant>,
+    /// Условия по месту клетки (Кб.7): этаж, каждая N-я клетка, край сетки.
+    #[serde(default)]
+    pub when: When,
+}
+
+/// Условия правила по месту клетки (Кб.7). Заданные — все сразу; пустое — всегда.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct When {
+    /// Этажи от и до, включительно: `levels: (1, 1)` — только первый.
+    #[serde(default)]
+    pub levels: Option<[i32; 2]>,
+    /// Каждая N-я клетка, считая от начала сетки: `every: (n: 3, along: X)`.
+    #[serde(default)]
+    pub every: Option<Every>,
+    /// `true` — только клетки на краю сетки (крайний ряд или столбец), `false` — только
+    /// внутри.
+    #[serde(default)]
+    pub edge: Option<bool>,
+}
+
+/// «Каждая N-я клетка»: номер клетки вдоль оси минус `offset` делится на `n`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Every {
+    pub n: u32,
+    #[serde(default)]
+    pub along: Along,
+    #[serde(default)]
+    pub offset: i32,
+}
+
+/// Вдоль какой оси считать «каждую N-ю».
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+pub enum Along {
+    /// По x (вправо).
+    X,
+    /// По z (вперёд).
+    Z,
+    /// По обеим: клетки сетки с шагом N в обе стороны.
+    #[default]
+    Both,
+}
+
+impl When {
+    /// Пустое условие (поле не пишется в файл).
+    pub fn is_empty(&self) -> bool {
+        *self == When::default()
+    }
+
+    /// Подходит ли клетка; `edges` — крайние x и z сетки: (min x, max x, min z, max z).
+    pub fn fits(&self, cell: [i32; 3], edges: [i32; 4]) -> bool {
+        if let Some([lo, hi]) = self.levels
+            && !(lo..=hi).contains(&cell[1])
+        {
+            return false;
+        }
+        if let Some(e) = self.every {
+            let n = e.n.max(1) as i32;
+            let ok = |v: i32| (v - e.offset).rem_euclid(n) == 0;
+            let fit = match e.along {
+                Along::X => ok(cell[0]),
+                Along::Z => ok(cell[2]),
+                Along::Both => ok(cell[0]) && ok(cell[2]),
+            };
+            if !fit {
+                return false;
+            }
+        }
+        if let Some(want) = self.edge {
+            let [x0, x1, z0, z1] = edges;
+            let on = cell[0] == x0 || cell[0] == x1 || cell[2] == z0 || cell[2] == z1;
+            if on != want {
+                return false;
+            }
+        }
+        true
+    }
 }
 
 /// Какие повороты образца пробует правило.
@@ -296,6 +374,7 @@ struct Compiled {
     all_turns: bool,
     keep_going: bool,
     variants: Vec<(f32, Vec<Put>)>,
+    when: When,
 }
 
 /// Набор, разобранный для раскладки: имена меток и деталей, правила.
@@ -418,6 +497,14 @@ impl<P, M> Kit<P, M> {
                     }
                 }
             }
+            if r.when.every.is_some_and(|e| e.n == 0) {
+                return Err(format!("{label}: every — n должно быть больше нуля"));
+            }
+            if let Some([lo, hi]) = r.when.levels
+                && lo > hi
+            {
+                return Err(format!("{label}: levels — первый этаж выше второго"));
+            }
             let variants_src: Vec<Variant> = if r.variants.is_empty() {
                 vec![Variant {
                     weight: 1.0,
@@ -447,6 +534,7 @@ impl<P, M> Kit<P, M> {
                 all_turns: r.all_turns,
                 keep_going: r.keep_going,
                 variants,
+                when: r.when.clone(),
             });
         }
         Ok(Rules {
@@ -545,6 +633,13 @@ impl Rules {
             pins.insert(p.cell, p);
         }
         let [cx, cy, cz] = self.cell;
+        let keys = || grid.cells.keys();
+        let edges = [
+            keys().map(|c| c[0]).min().unwrap_or(0),
+            keys().map(|c| c[0]).max().unwrap_or(0),
+            keys().map(|c| c[2]).min().unwrap_or(0),
+            keys().map(|c| c[2]).max().unwrap_or(0),
+        ];
         for (cell, label) in grid.cells() {
             let base = [
                 (cell[0] as f32 + 0.5) * cx,
@@ -571,7 +666,7 @@ impl Rules {
             }
             let mut matched = false;
             for (ri, r) in self.rules.iter().enumerate() {
-                if !r.on.contains(&label) {
+                if !r.on.contains(&label) || !r.when.fits(cell, edges) {
                     continue;
                 }
                 let mirrors: &[bool] = if r.turns == Turns::Mirror {
