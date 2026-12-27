@@ -1,0 +1,455 @@
+//! Правка треугольной модели (С.9ж): размер, поворот, точка опоры, материалы, меньше
+//! треугольников. Исходник остаётся в памяти, а на подставке стоит файл с правками,
+//! собранный в другом потоке, — тот самый, что запишет «Сохранить».
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use glam::{Quat, Vec3};
+use reyvec_files::import::{MeshSettings, Up};
+use reyvec_mesh_import::edit::{Edits, Material, MaterialEdit, Source, Texture};
+use reyvec_mesh_import::picture;
+use reyvec_sdf::model3d::from_bytes_turned;
+
+use crate::import::{Job, Temp};
+use crate::mesh::MeshView;
+
+/// Отмен храним не больше.
+const UNDO: usize = 200;
+
+/// Точка, за которую модель ставят в сцену.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Pivot {
+    #[default]
+    AsFile,
+    Bottom,
+    Center,
+}
+
+/// Правки, как их видит человек.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Edit {
+    pub scale: f32,
+    pub turn: Quat,
+    pub pivot: Pivot,
+    /// Доля треугольников, которая остаётся.
+    pub keep: f32,
+    /// Только то, что меняли; ключ — номер материала в файле.
+    pub materials: BTreeMap<Option<usize>, MaterialEdit>,
+}
+
+impl Default for Edit {
+    fn default() -> Self {
+        Self {
+            scale: 1.0,
+            turn: Quat::IDENTITY,
+            pivot: Pivot::AsFile,
+            keep: 1.0,
+            materials: BTreeMap::new(),
+        }
+    }
+}
+
+impl Edit {
+    pub fn material(&mut self, key: Option<usize>, change: impl FnOnce(&mut MaterialEdit)) {
+        let e = self.materials.entry(key).or_default();
+        change(e);
+        if *e == MaterialEdit::default() {
+            self.materials.remove(&key);
+        }
+    }
+}
+
+/// Исходник правок: из него и правок в любой момент собирается новый файл.
+pub struct Base {
+    bytes: Vec<u8>,
+    source: Source,
+    /// Записка импорта рядом с файлом: движок применит её после наших правок.
+    note: MeshSettings,
+    /// Вершины треугольников в настоящем размере.
+    points: Vec<Vec3>,
+    pub triangles: usize,
+    pub materials: Vec<Material>,
+}
+
+fn bounds(points: impl IntoIterator<Item = Vec3>) -> (Vec3, Vec3) {
+    points
+        .into_iter()
+        .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), p| {
+            (lo.min(p), hi.max(p))
+        })
+}
+
+impl Base {
+    pub fn new(bytes: Vec<u8>, note: MeshSettings, points: Vec<Vec3>) -> Result<Self, String> {
+        let source = Source::parse(&bytes)?;
+        Ok(Self {
+            materials: source.materials(),
+            triangles: points.len() / 3,
+            bytes,
+            source,
+            note,
+            points,
+        })
+    }
+
+    /// Ширина, высота и глубина после поворота, без нового размера.
+    pub fn turned_size(&self, turn: Quat) -> Vec3 {
+        let (lo, hi) = bounds(self.points.iter().map(|p| turn * *p));
+        hi - lo
+    }
+
+    /// Файл модели с правками.
+    pub fn build(&self, e: &Edit) -> Result<Vec<u8>, String> {
+        if *e == Edit::default() {
+            return Ok(self.bytes.clone());
+        }
+        let mut edits = Edits {
+            materials: e.materials.clone(),
+            keep: e.keep,
+            ..Default::default()
+        };
+        let mut shift = Vec3::ZERO;
+        if e.pivot != Pivot::AsFile {
+            let place = |p: Vec3| e.turn * p * e.scale;
+            let (lo, hi) = if e.materials.values().any(|m| m.remove) {
+                // Убранное в границы не входит.
+                let left = self.source.apply(&edits)?;
+                let up = self.note.up == Up::Z;
+                let m = from_bytes_turned(&left, None, self.note.scale, up)?;
+                let points = m.parts.iter().flat_map(|p| p.triangles.iter().flatten());
+                bounds(points.map(|p| place(*p)))
+            } else {
+                bounds(self.points.iter().map(|p| place(*p)))
+            };
+            shift = -(lo + hi) * 0.5;
+            if e.pivot == Pivot::Bottom {
+                shift.y = -lo.y;
+            }
+        }
+        // Правки человек делает на глаз, то есть после записки импорта, а в файл они
+        // ложатся до неё.
+        let note = match self.note.up {
+            Up::Y => Quat::IDENTITY,
+            Up::Z => Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2),
+        };
+        edits.scale = e.scale;
+        edits.turn = note.inverse() * e.turn * note;
+        edits.shift = note.inverse() * shift / self.note.scale;
+        if e.turn == Quat::IDENTITY {
+            edits.turn = Quat::IDENTITY;
+        }
+        self.source.apply(&edits)
+    }
+}
+
+pub struct Tools {
+    pub base: Arc<Base>,
+    pub edit: Edit,
+    /// Что стоит на подставке.
+    shown: Edit,
+    /// Что записано в файл; `None` — в файле другое или его ещё нет.
+    pub written: Option<Edit>,
+    /// С чем модель открылась: слишком подробная показана упрощённой.
+    pub auto: Edit,
+    /// Вернули исходный вид, но ещё не записали.
+    pub reverted: bool,
+    undo: Vec<Edit>,
+    redo: Vec<Edit>,
+    /// Последняя правка, попавшая в отмену (ползунок ведут — это одна правка).
+    settled: Edit,
+    job: Option<(Job<MeshView>, Edit)>,
+    /// Размер после поворота, посчитанный для этого поворота.
+    turned: (Quat, Vec3),
+    /// На сколько градусов поворачивают кнопки.
+    pub step: f32,
+}
+
+impl Tools {
+    pub fn new(base: Base, edit: Edit, written: Option<Edit>) -> Self {
+        Self {
+            turned: (edit.turn, base.turned_size(edit.turn)),
+            base: Arc::new(base),
+            shown: edit.clone(),
+            auto: edit.clone(),
+            settled: edit.clone(),
+            edit,
+            written,
+            reverted: false,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            job: None,
+            step: 90.0,
+        }
+    }
+
+    /// Есть ли что записывать.
+    pub fn unwritten(&self) -> bool {
+        self.written.as_ref() != Some(&self.edit)
+    }
+
+    /// Пропадёт ли работа, если закрыть без записи.
+    pub fn dirty(&self) -> bool {
+        self.unwritten() && (self.reverted || self.edit != self.auto)
+    }
+
+    /// Ширина, высота и глубина с правками.
+    pub fn size(&mut self) -> Vec3 {
+        if self.turned.0 != self.edit.turn {
+            self.turned = (self.edit.turn, self.base.turned_size(self.edit.turn));
+        }
+        self.turned.1 * self.edit.scale
+    }
+
+    /// Правку довели до конца (кнопку мыши отпустили): она становится одной отменой.
+    pub fn settle(&mut self) {
+        if self.edit != self.settled {
+            let old = std::mem::replace(&mut self.settled, self.edit.clone());
+            self.undo.push(old);
+            if self.undo.len() > UNDO {
+                self.undo.remove(0);
+            }
+            self.redo.clear();
+        }
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty() || self.edit != self.settled
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty() && self.edit == self.settled
+    }
+
+    pub fn undo(&mut self) {
+        self.settle();
+        if let Some(old) = self.undo.pop() {
+            self.redo.push(std::mem::replace(&mut self.edit, old));
+            self.settled = self.edit.clone();
+        }
+    }
+
+    pub fn redo(&mut self) {
+        if self.can_redo()
+            && let Some(new) = self.redo.pop()
+        {
+            self.undo.push(std::mem::replace(&mut self.edit, new));
+            self.settled = self.edit.clone();
+        }
+    }
+
+    pub fn turn(&mut self, axis: Vec3, degrees: f32) {
+        let q = Quat::from_axis_angle(axis, degrees.to_radians()) * self.edit.turn;
+        // Полный круг — ровно «без поворота», а не почти.
+        self.edit.turn = if q.dot(Quat::IDENTITY).abs() > 0.999_999 {
+            Quat::IDENTITY
+        } else {
+            q.normalize()
+        };
+    }
+
+    /// Картинка материала из файла.
+    pub fn paint(&mut self, key: Option<usize>, file: &Path) -> Result<(), String> {
+        let name = file.file_name().unwrap_or_default().to_string_lossy();
+        let fail = |e: String| format!("картинка «{name}»: {e}");
+        let bytes = std::fs::read(file).map_err(|e| fail(e.to_string()))?;
+        let (bytes, _) = picture::for_gltf(bytes).map_err(fail)?;
+        if picture::size(&bytes).is_none() {
+            return Err(fail("не читается".into()));
+        }
+        let new = Texture::New(Arc::new(bytes));
+        self.edit.material(key, |m| m.texture = new);
+        Ok(())
+    }
+
+    /// Собрать модель для подставки заново, если правки поменялись. Готовая модель
+    /// приходит ответом.
+    pub fn poll(&mut self) -> Option<Result<MeshView, String>> {
+        let ready = self.job.as_ref().and_then(|(j, _)| j.poll());
+        if ready.is_some()
+            && let Some((_, edit)) = self.job.take()
+        {
+            // И после ошибки: иначе она повторялась бы каждый кадр.
+            self.shown = edit;
+        }
+        if self.job.is_none() && self.edit != self.shown {
+            let (base, edit) = (self.base.clone(), self.edit.clone());
+            let work = move || look(&base, &edit);
+            self.job = Some((Job::start(work), self.edit.clone()));
+        }
+        ready
+    }
+
+    pub fn busy(&self) -> bool {
+        self.job.is_some()
+    }
+}
+
+/// Записать файл с правками во временную папку.
+pub fn temp_file(base: &Base, edit: &Edit) -> Result<(PathBuf, Temp), String> {
+    let glb = base.build(edit)?;
+    let fail = |e: std::io::Error| format!("временный файл модели: {e}");
+    let temp = Temp::new().map_err(fail)?;
+    let path = temp.path().join("model.glb");
+    std::fs::write(&path, glb).map_err(fail)?;
+    Ok((path, temp))
+}
+
+/// Модель с правками для подставки.
+pub fn look(base: &Base, edit: &Edit) -> Result<MeshView, String> {
+    let (path, temp) = temp_file(base, edit)?;
+    let mut m = MeshView::look(&path, base.note)?;
+    m.temp = Some(temp);
+    Ok(m)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::import::tests::dir;
+    use crate::mesh::tests::repo;
+
+    fn tools(m: &mut MeshView) -> &mut Tools {
+        m.tools.as_mut().unwrap()
+    }
+
+    /// Границы модели так, как её поставит в сцену движок.
+    fn placed(m: &MeshView, note: MeshSettings) -> (Vec3, Vec3) {
+        let bytes = std::fs::read(&m.path).unwrap();
+        let model = from_bytes_turned(&bytes, None, note.scale, note.up == Up::Z).unwrap();
+        let all = model
+            .parts
+            .iter()
+            .flat_map(|p| p.triangles.iter().flatten());
+        bounds(all.copied())
+    }
+
+    #[test]
+    fn slider_is_one_undo_and_a_full_turn_is_none() {
+        let mut m = MeshView::open(&repo("scenes/3d/models/crate.glb")).unwrap();
+        let t = tools(&mut m);
+        for k in 1..5 {
+            t.edit.scale = k as f32;
+        }
+        t.settle();
+        for _ in 0..4 {
+            t.turn(Vec3::Y, 90.0);
+        }
+        assert_eq!(t.edit.turn, Quat::IDENTITY);
+        t.turn(Vec3::X, 45.0);
+        t.undo();
+        assert_eq!((t.edit.turn, t.edit.scale), (Quat::IDENTITY, 4.0));
+        assert!(t.dirty() && t.can_redo());
+        t.undo();
+        assert!(!t.dirty() && !t.can_undo());
+        t.redo();
+        assert_eq!(t.edit.scale, 4.0);
+        m.finish().unwrap();
+        assert!((m.size.y / 4.0 - tools(&mut m).base.turned_size(Quat::IDENTITY).y).abs() < 1e-3);
+    }
+
+    /// Опора и поворот верны и у файла с запиской «вверх смотрит Z, размер 0,01».
+    #[test]
+    fn pivot_goes_where_asked_even_with_an_import_note() {
+        let dir = dir("pivot");
+        let file = dir.join("a.glb");
+        std::fs::copy(repo("scenes/3d/models/machine.glb"), &file).unwrap();
+        for note in [
+            MeshSettings::default(),
+            MeshSettings {
+                scale: 0.25,
+                up: Up::Z,
+            },
+        ] {
+            let settings = reyvec_files::import::ImportSettings::Mesh(note);
+            reyvec_files::import::write_settings(&file, &settings).unwrap();
+            let mut m = MeshView::open(&file).unwrap();
+            let before = tools(&mut m).size();
+            let t = tools(&mut m);
+            t.edit.scale = 3.0;
+            t.edit.pivot = Pivot::Bottom;
+            t.turn(Vec3::Y, 90.0);
+            m.finish().unwrap();
+            let (lo, hi) = placed(&m, note);
+            assert!(lo.y.abs() < 1e-3, "{lo}");
+            assert!((lo + hi).x.abs() < 1e-3 && (lo + hi).z.abs() < 1e-3);
+            let size = hi - lo;
+            let want = Vec3::new(before.z, before.y, before.x) * 3.0;
+            assert!(size.distance(want) < 1e-2, "{size} {want}");
+            tools(&mut m).edit.pivot = Pivot::Center;
+            m.finish().unwrap();
+            let (lo, hi) = placed(&m, note);
+            assert!((lo + hi).length() < 1e-3);
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Волнистый лист `n`×`n` клеток.
+    fn sheet(n: usize) -> String {
+        let mut t = String::new();
+        for y in 0..=n {
+            for x in 0..=n {
+                let (x, y) = (x as f32 / n as f32, y as f32 / n as f32);
+                t += &format!("v {x} {} {y}\n", (x * 9.0).sin() * 0.1);
+            }
+        }
+        for y in 0..n {
+            for x in 1..=n {
+                let a = y * (n + 1) + x;
+                t += &format!("f {} {} {} {}\n", a, a + n + 1, a + n + 2, a + 1);
+            }
+        }
+        t
+    }
+
+    #[test]
+    fn heavy_model_is_shown_simplified_and_saved_on_demand() {
+        let dir = dir("heavy");
+        let obj = dir.join("a.obj");
+        std::fs::write(&obj, sheet(120)).unwrap();
+        let file = dir.join("a.glb");
+        let made = reyvec_mesh_import::convert_file(&obj).unwrap();
+        std::fs::write(&file, made.glb).unwrap();
+        let mut m = MeshView::open(&file).unwrap();
+        assert_eq!(tools(&mut m).base.triangles, 28800);
+        assert!(m.triangle_count() <= reyvec_sdf::mesh3d::MAX_TRIANGLES);
+        assert!(m.triangle_count() > 12_000);
+        // Человек ничего не менял: закрыть можно без вопроса, но записать есть что.
+        assert!(!m.dirty() && tools(&mut m).unwritten());
+        m.write().unwrap();
+        let m = MeshView::open(&file).unwrap();
+        assert!(!m.tools.as_ref().unwrap().unwritten());
+        // Из чужого формата — так же.
+        assert!(crate::import::open_file(&obj).unwrap().tools.is_ok());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn picture_and_colour_reach_the_stand() {
+        let dir = dir("paint");
+        let mut m = MeshView::open(&repo("scenes/3d/models/crate.glb")).unwrap();
+        let t = tools(&mut m);
+        let key = t.base.materials[0].index;
+        let bad = dir.join("x.png");
+        std::fs::write(&bad, b"oops").unwrap();
+        assert!(t.paint(key, &bad).is_err());
+        assert!(!t.dirty());
+        // TGA 2×2 одного цвета.
+        let mut tga = vec![0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0, 24, 0];
+        tga.extend([30, 200, 10].repeat(4));
+        let good = dir.join("y.tga");
+        std::fs::write(&good, tga).unwrap();
+        t.paint(key, &good).unwrap();
+        t.edit.material(key, |e| e.color = Some([0.5, 0.5, 0.5]));
+        m.finish().unwrap();
+        assert!(m.materials.iter().any(|m| m.texture == Some([2, 2])));
+        let t = tools(&mut m);
+        t.edit.material(key, |e| {
+            e.color = None;
+            e.texture = Texture::Keep;
+        });
+        assert!(!t.dirty(), "вернули как было");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}

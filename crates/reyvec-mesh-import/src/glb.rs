@@ -77,34 +77,45 @@ impl Glb {
     }
 
     /// Готовый файл; `root` — остальной JSON (узлы, сетки, материалы…).
-    pub fn finish(mut self, mut root: Value) -> Result<Vec<u8>, String> {
-        while !self.data.len().is_multiple_of(4) {
-            self.data.push(0);
-        }
+    pub fn finish(self, mut root: Value) -> Result<Vec<u8>, String> {
         root["asset"] = json!({ "version": "2.0", "generator": "ReyVec IsoClay" });
-        root["buffers"] = json!([{ "byteLength": self.data.len() }]);
         root["bufferViews"] = Value::Array(self.views);
         root["accessors"] = Value::Array(self.accessors);
-        let mut text = serde_json::to_vec(&root).map_err(|e| e.to_string())?;
-        while !text.len().is_multiple_of(4) {
-            text.push(b' ');
-        }
-        let total = 12 + 8 + text.len() + 8 + self.data.len();
-        let size = |n: usize| {
-            u32::try_from(n)
-                .map(u32::to_le_bytes)
-                .map_err(|_| "модель больше 4 ГБ".to_string())
-        };
-        let mut out = Vec::with_capacity(total);
-        out.extend(b"glTF");
-        out.extend(2u32.to_le_bytes());
-        out.extend(size(total)?);
-        out.extend(size(text.len())?);
-        out.extend(b"JSON");
-        out.extend(text);
-        out.extend(size(self.data.len())?);
-        out.extend(b"BIN\0");
-        out.extend(self.data);
-        Ok(out)
+        pack_glb(root, self.data)
     }
+}
+
+/// Файл `.glb` из описания и двоичного раздела.
+pub fn pack_glb(mut root: Value, mut data: Vec<u8>) -> Result<Vec<u8>, String> {
+    while !data.len().is_multiple_of(4) {
+        data.push(0);
+    }
+    if data.is_empty() {
+        if let Some(root) = root.as_object_mut() {
+            root.remove("buffers");
+        }
+    } else {
+        root["buffers"] = json!([{ "byteLength": data.len() }]);
+    }
+    let mut text = serde_json::to_vec(&root).map_err(|e| e.to_string())?;
+    while !text.len().is_multiple_of(4) {
+        text.push(b' ');
+    }
+    let total = 12 + 8 + text.len() + 8 + data.len();
+    let size = |n: usize| {
+        u32::try_from(n)
+            .map(u32::to_le_bytes)
+            .map_err(|_| "модель больше 4 ГБ".to_string())
+    };
+    let mut out = Vec::with_capacity(total);
+    out.extend(b"glTF");
+    out.extend(2u32.to_le_bytes());
+    out.extend(size(total)?);
+    out.extend(size(text.len())?);
+    out.extend(b"JSON");
+    out.extend(text);
+    out.extend(size(data.len())?);
+    out.extend(b"BIN\0");
+    out.extend(data);
+    Ok(out)
 }

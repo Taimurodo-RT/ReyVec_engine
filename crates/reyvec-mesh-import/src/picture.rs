@@ -13,6 +13,13 @@ pub const EXTS: &[&str] = &[
 /// Больше этого по стороне движок всё равно уменьшит (`MAX_TEXTURE_SIZE`).
 const MAX_SIDE: u32 = 2048;
 
+/// Ширина и высота картинки PNG или JPEG.
+pub fn size(data: &[u8]) -> Option<[u32; 2]> {
+    let reader = image::ImageReader::new(std::io::Cursor::new(data));
+    let (w, h) = reader.with_guessed_format().ok()?.into_dimensions().ok()?;
+    Some([w, h])
+}
+
 /// Картинка для glTF: содержимое и его вид (`image/png` или `image/jpeg`).
 pub fn for_gltf(data: Vec<u8>) -> Result<(Vec<u8>, &'static str), String> {
     let picture = match image::guess_format(&data) {

@@ -12,6 +12,8 @@ publish.workspace = true
 flate2.workspace = true
 glam.workspace = true
 image = { workspace = true, features = ["png", "jpeg", "bmp", "tga", "tiff", "webp"] }
+# Упрощение: меньше треугольников, тот же вид (С.9ж).
+meshopt.workspace = true
 serde_json.workspace = true
 tar.workspace = true
 ufbx.workspace = true
