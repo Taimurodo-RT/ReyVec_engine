@@ -21,6 +21,8 @@ const FROM: &str = ".откуда";
 const DOUBLE_EXT: [&str; 1] = [super::ext::OLD_MODEL];
 /// Ссылка на модель пишется без окончания: `Use(model: "завод/конвейер")`.
 const MODEL_EXT: &str = super::ext::MODEL;
+/// Рецепт (Фб.1): ссылка `Use(model: "фабрика/забор")` ведёт и на `фабрика/забор.rrecipe`.
+const RECIPE_EXT: &str = reyvec_sdf::recipe::EXTENSION;
 
 /// Что сделано с файлами: по этому делается отмена.
 #[derive(Debug)]
@@ -335,7 +337,8 @@ fn resolve(s: &str, bases: &[((usize, bool), PathBuf)]) -> Option<((usize, bool)
         if looks_like_path(s) && full.exists() {
             return Some((*id, full, false));
         }
-        for ext in [MODEL_EXT, super::ext::OLD_MODEL] {
+        // Рецепт (Фб.1) ставится той же ссылкой `Use(model: …)`, что и модель.
+        for ext in [MODEL_EXT, super::ext::OLD_MODEL, RECIPE_EXT] {
             let model = normalize(&base.join(format!("{s}{ext}")));
             if model.is_file() {
                 return Some((*id, model, true));
@@ -429,6 +432,7 @@ pub(crate) fn plan_refs(project: &Path, moves: &[(PathBuf, PathBuf)]) -> Vec<Ref
                 && let Some(stripped) = rel
                     .strip_suffix(MODEL_EXT)
                     .or_else(|| rel.strip_suffix(super::ext::OLD_MODEL))
+                    .or_else(|| rel.strip_suffix(RECIPE_EXT))
             {
                 rel = stripped.to_owned();
             }
@@ -1020,7 +1024,11 @@ fn plan_retarget_with(
             let Some(mut path) = new(id == ENGINE_BASE, &target, dir) else {
                 continue;
             };
-            if model && let Some(stripped) = path.strip_suffix(MODEL_EXT) {
+            if model
+                && let Some(stripped) = path
+                    .strip_suffix(MODEL_EXT)
+                    .or_else(|| path.strip_suffix(RECIPE_EXT))
+            {
                 path = stripped.to_owned();
             }
             out.push_str(&text[last..a]);

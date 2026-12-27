@@ -30,6 +30,10 @@
 //! Ручки (М.6, [`crate::shape_param`]): `Use(model: "имя", params: {"длина": 2.4})`
 //! берёт копию дерева модели и сдвигает связанные с ручками числа. Копии с одинаковыми
 //! ручками раскрываются один раз.
+//!
+//! Рецепт (Фб.1, [`crate::recipe`]): если файла модели `имя.rshape` нет, а есть
+//! `имя.rrecipe`, ссылка строит форму генератором по рецепту; `params` у ссылки тогда
+//! заменяют ручки рецепта.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Component, Path, PathBuf};
@@ -157,8 +161,8 @@ pub struct Resolver<'a> {
     dir: PathBuf,
     materials: &'a mut Vec<MaterialEntry>,
     /// Модель → её дерево из файла (номера материалов уже сдвинуты, ссылки внутри не
-    /// раскрыты) и её ручки.
-    read: HashMap<String, (Shape3, Vec<ModelParam>)>,
+    /// раскрыты) и её ручки, или рецепт с номером первого своего материала в сцене.
+    read: HashMap<String, Source>,
     /// Модель с ручками → готовое дерево.
     done: HashMap<(String, Vec<(String, u32)>), Shape3>,
     /// Глина (М.9) по имени файла: один кирпич на файл, сколько бы копий ни было.
@@ -245,9 +249,21 @@ impl<'a> Resolver<'a> {
                 chain.join(" → ")
             ));
         }
-        let (mut shape, params) = self.read(name)?.clone();
-        crate::shape_param::apply(&mut shape, &params, values)
-            .map_err(|e| format!("модель «{name}»: {e}"))?;
+        let mut shape = match self.read(name)?.clone() {
+            Source::Model(mut shape, params) => {
+                crate::shape_param::apply(&mut shape, &params, values)
+                    .map_err(|e| format!("модель «{name}»: {e}"))?;
+                shape
+            }
+            Source::Recipe(recipe, base) => {
+                let mut shape = recipe
+                    .build_with(values)
+                    .map_err(|e| format!("рецепт «{name}»: {e}"))?
+                    .shape;
+                shift_paint(&mut shape, base);
+                shape
+            }
+        };
         chain.push(name.to_string());
         let walked = self.walk(&mut shape, chain);
         chain.pop();
@@ -274,9 +290,15 @@ impl<'a> Resolver<'a> {
 
     /// Файл модели: читается один раз, его материалы дописываются в список сцены. Пока
     /// модель правят в IsoClay, читается её живой черновик (С.3а, [`crate::model_live`]).
-    fn read(&mut self, name: &str) -> Result<&(Shape3, Vec<ModelParam>), String> {
+    fn read(&mut self, name: &str) -> Result<&Source, String> {
         if !self.read.contains_key(name) {
             let path = model_path(&self.dir, name)?;
+            let recipe = recipe_path(&self.dir, name)?;
+            if !path.is_file() && recipe.is_file() {
+                let source = self.read_recipe(name, recipe)?;
+                self.read.insert(name.to_string(), source);
+                return Ok(&self.read[name]);
+            }
             let text = crate::model_live::read_model_text(&path)
                 .map_err(|e| format!("модель «{name}»: не прочитать {}: {e}", path.display()))?;
             let file = ModelFile::parse(&text).map_err(|e| format!("модель «{name}»: {e}"))?;
@@ -289,10 +311,49 @@ impl<'a> Resolver<'a> {
             }
             let mut shape = file.shape;
             shift_paint(&mut shape, base);
-            self.read.insert(name.to_string(), (shape, file.params));
+            self.read
+                .insert(name.to_string(), Source::Model(shape, file.params));
         }
         Ok(&self.read[name])
     }
+
+    /// Рецепт: читается и проверяется один раз, материалы его генератора (по ручкам из
+    /// файла) дописываются в список сцены.
+    fn read_recipe(&mut self, name: &str, path: PathBuf) -> Result<Source, String> {
+        let text = std::fs::read_to_string(&path)
+            .map_err(|e| format!("рецепт «{name}»: не прочитать {}: {e}", path.display()))?;
+        let recipe =
+            crate::recipe::RecipeFile::parse(&text).map_err(|e| format!("рецепт «{name}»: {e}"))?;
+        let built = recipe
+            .build()
+            .map_err(|e| format!("рецепт «{name}»: {e}"))?;
+        self.files.push(path);
+        let base = self.materials.len() as u32;
+        for m in built.materials {
+            let mut m = m;
+            m.name = format!("{name}/{}", m.name);
+            self.materials.push(m);
+        }
+        Ok(Source::Recipe(recipe, base))
+    }
+}
+
+/// Откуда ссылка берёт форму.
+#[derive(Clone)]
+enum Source {
+    /// Файл модели: дерево и ручки.
+    Model(Shape3, Vec<ModelParam>),
+    /// Рецепт и номер его первого материала в списке сцены.
+    Recipe(crate::recipe::RecipeFile, u32),
+}
+
+/// Путь к файлу рецепта `name` (`models/<name>.rrecipe`) для сцены из папки `dir`.
+pub fn recipe_path(dir: &Path, name: &str) -> Result<PathBuf, String> {
+    // Та же проверка имени, что у модели (без «..» и корня).
+    model_path(dir, name)?;
+    Ok(dir
+        .join("models")
+        .join(format!("{name}{}", crate::recipe::EXTENSION)))
 }
 
 /// Сдвигает номера материалов всех `Paint` на `base`. Ссылки `Use` не трогает: их

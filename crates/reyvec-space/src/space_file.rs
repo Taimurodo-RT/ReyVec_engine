@@ -3423,6 +3423,33 @@ mod tests {
     }
 
     #[test]
+    fn recipes_scene_builds_fences_from_recipes() {
+        // Фб.1: заборы сцены «рецепты» строит генератор по файлам .rrecipe.
+        let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+        let text = include_str!("../../../scenes/3d/recipes.rspace");
+        let scene = SpaceScene::parse_in(text, Some(dir)).unwrap();
+        // Три рецепта, каждый читается один раз, хоть старый забор стоит трижды.
+        assert_eq!(scene.model_files.len(), 3);
+        // Земля и по 5 материалов на рецепт (столбы, поперечины, три оттенка досок).
+        assert_eq!(scene.material_names.len(), 1 + 3 * 5);
+        assert!(
+            scene
+                .material_names
+                .iter()
+                .any(|n| n == "фабрика/забор-сад/доски")
+        );
+        let frame = scene.frame(0.0);
+        // Земля и пять заборов; у трёх копий старого забора разное число случайности,
+        // поэтому все шесть форм разные.
+        assert_eq!(frame.shapes.len(), 6);
+        for (i, a) in frame.shapes.iter().enumerate() {
+            for b in &frame.shapes[i + 1..] {
+                assert_ne!(a, b);
+            }
+        }
+    }
+
+    #[test]
     fn models_scene_reads_gltf() {
         let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
         let text = include_str!("../../../scenes/3d/models.rspace");

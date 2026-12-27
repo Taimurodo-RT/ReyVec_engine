@@ -52,6 +52,7 @@
 | Визуальная новелла (Нв) | [roadmap/novella.md](roadmap/novella.md) |
 | Пять жанров: общий план и витрина в примере (Жн) | [roadmap/zhanry.md](roadmap/zhanry.md) |
 | Материалы из формул: Matsynth и другие источники (Мт) | [roadmap/materialy.md](roadmap/materialy.md) |
+| Фабрика ассетов: рецепты и генераторы (Фб) | [roadmap/fabrika.md](roadmap/fabrika.md) |
 | Камеры уровня и уровень-меню (Кам) | [roadmap/kamery.md](roadmap/kamery.md) |
 
 Новое направление — новый файл в `docs/roadmap/` и строка здесь. Этот файл правится только при смене статуса этапа в таблице выше.
