@@ -29,6 +29,8 @@ pub use reyvec_scene::replay;
 pub use reyvec_story::lore;
 /// Следы решений (Сц.3): где каждая переменная сюжета ставится и где читается.
 pub use reyvec_story::traces;
+/// Разговор при разных состояниях (Сц.7).
+pub use reyvec_story::{Story, sides};
 /// Ролики AV1 (Вд.1): открыть, распаковать, перемотать.
 pub use reyvec_video as video;
 mod gamepad;

@@ -35,6 +35,7 @@ pub mod portraits;
 pub mod quest;
 pub mod reach;
 pub mod rename;
+pub mod sides;
 pub mod staging;
 pub mod text;
 pub mod traces;

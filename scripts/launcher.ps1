@@ -70,6 +70,7 @@ $Actions = @(
     @{ Group = "misc"; Title = "Сохранение игры"; Hint = "Сохранение демо таблицей: уровень, герой, вещи и память игры"; Bat = "run.bat"; Args = "--save games\demo"; Needs = "reyvec-sandbox.exe"; Lock = $true },
     @{ Group = "misc"; Title = "Энциклопедия мира"; Hint = "Персонажи, места, вещи демо и где каждый упомянут"; Bat = "run.bat"; Args = "--lore games\demo"; Needs = "reyvec-sandbox.exe"; Lock = $true },
     @{ Group = "misc"; Title = "Следы решений"; Hint = "Где каждый флаг сюжета демо ставится и где читается"; Bat = "run.bat"; Args = "--decisions games\demo"; Needs = "reyvec-sandbox.exe"; Lock = $true },
+    @{ Group = "misc"; Title = "Разговор при разных решениях"; Hint = "Прощание мастера: ответ «вернусь» и «нет» рядом"; Bat = "run.bat"; Args = "--talk games\demo master.proshchanie vs pick=2"; Needs = "reyvec-sandbox.exe"; Lock = $true },
     @{ Group = "misc"; Title = "Собрать игру в архив"; Hint = "Демо в zip для другого ПК"; Bat = "tools\sobrat-igru.bat"; Args = ""; Needs = ""; Lock = $true },
     @{ Group = "misc"; Title = "Собрать витрину в архив"; Hint = "Приложение games\vitrina в zip"; Bat = "tools\sobrat-igru.bat"; Args = "-Game games\vitrina -ExeName vitrina"; Needs = ""; Lock = $true },
     @{ Group = "misc"; Title = "Модели из Unreal"; Hint = "Выбрать проект, модели появятся в IsoClay"; Bat = "tools\unreal.bat"; Args = ""; Needs = ""; Lock = $true },

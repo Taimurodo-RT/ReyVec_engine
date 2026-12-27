@@ -43,7 +43,7 @@ fn chosen_into<'a>(d: &'a Dialog, id: &str) -> Vec<&'a str> {
 }
 
 /// Значение для отчёта: текст в кавычках, чтобы было видно пустой.
-fn shown(v: &Value) -> String {
+pub(crate) fn shown(v: &Value) -> String {
     match v {
         Value::Text(t) => format!("«{t}»"),
         other => other.show(),
