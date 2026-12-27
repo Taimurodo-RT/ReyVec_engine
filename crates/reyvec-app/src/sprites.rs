@@ -45,6 +45,19 @@ pub struct SpriteItem {
 
 /// Готовит съёмку файла `source` (модель или сцена `.rspace`) с `sides` сторон.
 pub fn plan(source: &Path, sides: usize) -> Result<SpritePlan, String> {
+    plan_from(source, sides, 0.0)
+}
+
+/// Значки (Сп.4): каждый предмет один раз, на три четверти — повёрнут на
+/// [`ICON_TURN`] градусов, тот же свет и та же камера у всех значков игры.
+pub fn icons(source: &Path) -> Result<SpritePlan, String> {
+    plan_from(source, 1, ICON_TURN)
+}
+
+/// Поворот камеры значка от «спереди», градусы.
+pub const ICON_TURN: f32 = 35.0;
+
+fn plan_from(source: &Path, sides: usize, start: f32) -> Result<SpritePlan, String> {
     if !(1..=64).contains(&sides) {
         return Err(format!("сторон от 1 до 64, а не {sides}"));
     }
@@ -70,7 +83,7 @@ pub fn plan(source: &Path, sides: usize) -> Result<SpritePlan, String> {
         let text = ron::to_string(&shape).map_err(|e| e.to_string())?;
         let (scenes, empty) = (0..sides)
             .map(|i| {
-                let (eye, look, lamp) = camera(i, sides, bounds);
+                let (eye, look, lamp) = camera(i, sides, start, bounds);
                 (
                     scene_text(Some(&text), eye, look, lamp, bounds),
                     scene_text(None, eye, look, lamp, bounds),
@@ -121,13 +134,14 @@ fn scene_items(path: &Path) -> Result<(PathBuf, Vec<(String, Shape3)>), String> 
     Ok((dir, list))
 }
 
-/// Камера стороны `i` из `sides`: (глаз, куда смотрит, лампа). Все стороны с одного
-/// расстояния — масштаб кадров один; шар вокруг коробки влезает в квадратный кадр.
-fn camera(i: usize, sides: usize, (lo, hi): (Vec3, Vec3)) -> (Vec3, Vec3, Vec3) {
+/// Камера стороны `i` из `sides`, начиная с поворота `start` градусов: (глаз, куда
+/// смотрит, лампа). Все стороны с одного расстояния — масштаб кадров один; шар вокруг
+/// коробки влезает в квадратный кадр.
+fn camera(i: usize, sides: usize, start: f32, (lo, hi): (Vec3, Vec3)) -> (Vec3, Vec3, Vec3) {
     let c = (lo + hi) * 0.5;
     let r = ((hi - lo) * 0.5).length().max(0.05);
     let distance = r / 30f32.to_radians().sin() * 1.05;
-    let turn = i as f32 / sides as f32 * std::f32::consts::TAU;
+    let turn = i as f32 / sides as f32 * std::f32::consts::TAU + start.to_radians();
     let up = ELEVATION.to_radians();
     let dir = Vec3::new(turn.sin() * up.cos(), up.sin(), turn.cos() * up.cos());
     let eye = c + dir * distance;
@@ -272,22 +286,28 @@ mod tests {
         assert_eq!(p.items.len(), 1);
         assert_eq!(p.items[0].name, "шкаф");
         assert!(plan(&root().join("scenes/3d/models/мебель/шкаф.rshape"), 0).is_err());
+        let i = icons(&root().join("scenes/3d/states.rspace")).unwrap();
+        assert_eq!(i.sides, 1);
+        assert_eq!(i.items.len(), 8);
     }
 
     #[test]
     fn every_side_sees_the_model_from_the_same_distance() {
         let b = (Vec3::new(-0.5, 0.0, -0.3), Vec3::new(0.5, 2.0, 0.3));
         let c = (b.0 + b.1) * 0.5;
-        let d0 = (camera(0, 8, b).0 - c).length();
+        let d0 = (camera(0, 8, 0.0, b).0 - c).length();
         for i in 1..8 {
-            let (eye, look, _) = camera(i, 8, b);
+            let (eye, look, _) = camera(i, 8, 0.0, b);
             assert!(((eye - c).length() - d0).abs() < 1e-4);
             assert_eq!(look, c);
             assert!(eye.y > c.y, "сверху");
         }
         // Сторона 0 — спереди (+z), сторона 2 из 8 — справа (+x).
-        assert!(camera(0, 8, b).0.z > c.z + 1.0);
-        assert!(camera(2, 8, b).0.x > c.x + 1.0);
+        assert!(camera(0, 8, 0.0, b).0.z > c.z + 1.0);
+        assert!(camera(2, 8, 0.0, b).0.x > c.x + 1.0);
+        // Значок — на три четверти: и спереди, и справа.
+        let (eye, ..) = camera(0, 1, ICON_TURN, b);
+        assert!(eye.z > c.z + 0.5 && eye.x > c.x + 0.5);
     }
 
     #[test]
