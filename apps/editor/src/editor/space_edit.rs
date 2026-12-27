@@ -7,7 +7,9 @@
 
 use std::path::Path;
 
-use reyvec_space::space_file::{Arena3Entry, Color3, LampEntry, MaterialEntry, MeshEntry};
+use reyvec_space::space_file::{
+    Arena3Entry, Camera3Entry, Color3, LampEntry, MaterialEntry, MeshEntry,
+};
 
 use super::ron_edit::{
     EditError, fields, insert_item, insert_item_at, items, num, remove_item, remove_span,
@@ -354,6 +356,80 @@ pub(crate) fn remove_lamp(text: &str, i: usize) -> Result<String, EditError> {
     remove_item(text, &[], "lamps", i)
 }
 
+/// Камеры уровня по порядку (Кам.2; `None` — запись не читается).
+pub(crate) fn cameras(text: &str) -> Vec<Option<Camera3Entry>> {
+    list(text, "cameras").into_iter().map(read).collect()
+}
+
+/// Новая камера уровня с местом `eye` и взглядом на `look_at` (Кам.2): имя «Камера»,
+/// «Камера 2»… Ответ — текст и номер новой камеры.
+pub(crate) fn add_camera(
+    text: &str,
+    eye: [f64; 3],
+    look_at: [f64; 3],
+) -> Result<(String, usize), EditError> {
+    let all = cameras(text);
+    let taken: Vec<String> = all.iter().flatten().map(|c| c.name.clone()).collect();
+    let name = unique("Камера", &taken);
+    let t = insert_item(
+        text,
+        &[],
+        "cameras",
+        usize::MAX,
+        &format!(
+            "(name: {}, eye: {}, look_at: {})",
+            quoted(&name),
+            triple(eye),
+            triple(look_at)
+        ),
+    )?;
+    Ok((t, all.len()))
+}
+
+/// Поле `field` камеры `i` (значение уже текстом RON).
+pub(crate) fn set_camera(
+    text: &str,
+    i: usize,
+    field: &str,
+    value: &str,
+) -> Result<String, EditError> {
+    set_item_field(text, &[], "cameras", i, field, value)
+}
+
+/// Камеру `i` переносят целиком: глаз встаёт в `eye`, точка взгляда сдвигается так же —
+/// камера смотрит в ту же сторону.
+pub(crate) fn move_camera(text: &str, i: usize, eye: [f64; 3]) -> Result<String, EditError> {
+    let Some(Some(c)) = cameras(text).get(i).cloned() else {
+        return Err(EditError("камера не читается: правьте файл".into()));
+    };
+    let d: [f64; 3] = std::array::from_fn(|k| eye[k] - f64::from(c.eye[k]));
+    let look: [f64; 3] = std::array::from_fn(|k| f64::from(c.look_at[k]) + d[k]);
+    let t = set_camera(text, i, "eye", &triple(eye))?;
+    set_camera(&t, i, "look_at", &triple(rounded_f64(look)))
+}
+
+/// Зона камеры `i`: коробка с серединой `at` и размерами `size`; `None` — без зоны.
+pub(crate) fn set_camera_zone(
+    text: &str,
+    i: usize,
+    zone: Option<([f64; 3], [f64; 3])>,
+) -> Result<String, EditError> {
+    let value = match zone {
+        Some((at, size)) => format!("(at: {}, size: {})", triple(at), triple(size)),
+        None => "None".to_owned(),
+    };
+    set_camera(text, i, "zone", &value)
+}
+
+pub(crate) fn remove_camera(text: &str, i: usize) -> Result<String, EditError> {
+    remove_item(text, &[], "cameras", i)
+}
+
+/// Округлить до миллиметра, как места из окна ([`rounded`]).
+fn rounded_f64(v: [f64; 3]) -> [f64; 3] {
+    v.map(|x| (x * 1000.0).round() / 1000.0)
+}
+
 /// Новый материал с именем, которого ещё нет. Ответ — текст и имя.
 pub(crate) fn add_material(text: &str) -> Result<(String, String), EditError> {
     let taken: Vec<String> = materials(text)
@@ -690,6 +766,46 @@ pub(crate) fn names(text: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+
+    /// Кам.2: камера появляется с новым именем, переносится целиком (смотрит в ту же
+    /// сторону), зона ставится и убирается; файл после правок читается движком.
+    #[test]
+    fn cameras_are_added_moved_and_zoned() {
+        let scene = "(\n    format: \"reyvec-space\",\n    version: 1,\n    materials: [(name: \"м\", color: \"#808080\")],\n    objects: [],\n)\n";
+        let (t, i) = add_camera(scene, [0.0, 2.0, 5.0], [0.0, 1.0, 0.0]).unwrap();
+        assert_eq!(i, 0);
+        let (t, j) = add_camera(&t, [3.0, 2.0, 5.0], [0.0, 1.0, 0.0]).unwrap();
+        assert_eq!(j, 1);
+        let cams = cameras(&t);
+        assert_eq!(cams[0].as_ref().unwrap().name, "Камера");
+        assert_eq!(cams[1].as_ref().unwrap().name, "Камера 2");
+        let t = move_camera(&t, 0, [1.0, 3.0, 5.0]).unwrap();
+        let c = cameras(&t)[0].clone().unwrap();
+        assert_eq!(c.eye, [1.0, 3.0, 5.0]);
+        assert_eq!(
+            c.look_at,
+            [1.0, 2.0, 0.0],
+            "взгляд сдвинулся вместе с камерой"
+        );
+        let t = set_camera_zone(&t, 1, Some(([3.0, 1.0, 5.0], [4.0, 3.0, 4.0]))).unwrap();
+        assert!(
+            cameras(&t)[1]
+                .as_ref()
+                .unwrap()
+                .zone
+                .unwrap()
+                .contains([3.0, 0.5, 6.0])
+        );
+        let t = set_camera(&t, 1, "follow", "true").unwrap();
+        let space = reyvec_space::SpaceScene::parse(&t).unwrap();
+        assert_eq!(space.cameras.len(), 2);
+        assert!(space.cameras[1].follow);
+        let t = set_camera_zone(&t, 1, None).unwrap();
+        assert!(cameras(&t)[1].as_ref().unwrap().zone.is_none());
+        let t = remove_camera(&t, 0).unwrap();
+        assert_eq!(cameras(&t).len(), 1);
+        reyvec_space::SpaceScene::parse(&t).unwrap();
+    }
 
     #[test]
     fn solid_materials_are_read_and_set() {
