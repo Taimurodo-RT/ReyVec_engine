@@ -169,6 +169,10 @@ pub enum Shape3 {
         model: String,
         #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
         params: std::collections::BTreeMap<String, f32>,
+        /// Состояние модели (Сс.1, [`crate::shape_model::ModelState`]): «открыт»,
+        /// «пустой». Пусто — как нарисована. `params` ссылки сильнее ручек состояния.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        state: String,
     },
     /// Глина (М.9, [`crate::clay`]): сетка расстояний из файла `models/<file>`
     /// (`"кузница/заготовка.clay"`), которую мнут кистями в редакторе. Как `Use`,

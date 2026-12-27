@@ -2410,7 +2410,7 @@ impl SpaceScene {
             .objects
             .iter()
             .map(|o| match &o.shape {
-                Shape3::Use { model, params } => Some((model.clone(), params.clone())),
+                Shape3::Use { model, params, .. } => Some((model.clone(), params.clone())),
                 _ => None,
             })
             .collect();
@@ -4251,6 +4251,44 @@ mod tests {
         assert!((door.turn[1] + 35.0).abs() < 1e-3, "{:?}", door.turn);
         // Труба 2 поднята на 0.3 м от точки.
         assert!((get("труба 2").at[1] - (3.65 + 0.3)).abs() < 1e-3);
+    }
+
+    #[test]
+    fn one_cabinet_file_gives_four_states() {
+        // Сс.1: шкаф закрыт, «открыт» (ручка дверцы), «пустой» (банок нет),
+        // «заполненный» (на точках полок слитки) — из одного файла модели.
+        let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+        let text = include_str!("../../../scenes/3d/states.rspace");
+        let scene = SpaceScene::parse_in(text, Some(dir)).unwrap();
+        let d = |name: &str, p: [f32; 3]| {
+            let o = scene.objects().iter().find(|o| o.name == name).unwrap();
+            o.shape.distance(Vec3::from(p))
+        };
+        let door = [0.3, 1.3, 0.315];
+        let jar = [0.0, 0.15, 0.05];
+        let ingot = [-0.18, 1.035, 0.0];
+        assert!(d("шкаф закрыт", door) < 0.005, "дверца закрыта");
+        assert!(d("шкаф открыт", door) > 0.01, "дверца открыта");
+        assert!(d("шкаф закрыт", jar) < 0.0 && d("шкаф открыт", jar) < 0.0);
+        assert!(d("шкаф пустой", jar) > 0.03, "в пустом банок нет");
+        assert!(d("шкаф открыт", ingot) > 0.005, "без слитков");
+        assert!(d("шкаф заполненный", ingot) < 0.005, "слиток на полке");
+        assert!(d("шкаф заполненный", jar) < 0.0, "банки на месте");
+    }
+
+    #[test]
+    fn wrong_state_says_which_ones_exist() {
+        let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+        let e = SpaceScene::parse_in(
+            r#"(format: "reyvec-space", version: 1, materials: [(name: "м", color: (1, 1, 1))],
+                objects: [(material: "м", shape: Use(model: "мебель/шкаф", state: "сломан"))])"#,
+            Some(dir),
+        )
+        .unwrap_err();
+        assert!(
+            e.contains("нет состояния «сломан», есть: заполненный, открыт, пустой"),
+            "{e}"
+        );
     }
 
     #[test]

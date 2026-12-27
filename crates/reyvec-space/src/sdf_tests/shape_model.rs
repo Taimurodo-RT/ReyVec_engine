@@ -242,7 +242,44 @@ fn unresolved_use_does_not_compile() {
     let e = reyvec_sdf::shape3d::compile(&Shape3::Use {
         model: "станок".into(),
         params: BTreeMap::new(),
+        state: String::new(),
     })
     .unwrap_err();
     assert!(e.to_string().contains("станок"), "{e}");
+}
+
+#[test]
+fn state_errors_name_what_is_wrong() {
+    // Сс.1: состояние с точкой, которой нет, и деталь, которую не убрать.
+    let model = r#"(format: "reyvec-shape", version: 1,
+        sockets: {"верх": (at: (0, 1, 0), turn: (0, 0, 0))},
+        states: {
+            "мимо": (put: {"низ": "кубик"}),
+            "без всего": (hide: [[0, 3]]),
+            "пустой": (hide: [[1]]),
+        },
+        shape: Union(shapes: [Box(size: (1, 1, 1)), Move(at: (0, 1, 0), shape: Sphere(radius: 0.3))]))"#;
+    let cube = r#"(format: "reyvec-shape", version: 1, shape: Box(size: (0.2, 0.2, 0.2)))"#;
+    let tmp = TempScene::new("states", &[("ящик", model), ("кубик", cube)]);
+    let mat = r#"(name: "м", color: (1, 1, 1))"#;
+    let one = |state: &str| {
+        SpaceScene::parse_in(
+            &scene(
+                mat,
+                &format!(r#"(material: "м", shape: Use(model: "ящик", state: "{state}"))"#),
+            ),
+            Some(&tmp.0),
+        )
+    };
+    let e = one("мимо").unwrap_err();
+    assert!(e.contains("нет точки «низ» для «кубик», есть: верх"), "{e}");
+    let e = one("без всего").unwrap_err();
+    assert!(
+        e.contains("[0, 3]") && e.contains("не внутри объединения"),
+        "{e}"
+    );
+    let s = one("пустой").unwrap();
+    let shape = &s.objects()[0].shape;
+    assert!(shape.distance(Vec3::new(0.0, 1.0, 0.0)) > 0.1, "шар убран");
+    assert!(shape.distance(Vec3::ZERO) < 0.0, "куб на месте");
 }
