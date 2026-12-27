@@ -4093,6 +4093,7 @@ pub mod bots;
 /// Прогон экономики (Иг.5): рынок по таблицам «Данных» без графики.
 pub use reyvec_data::crafting;
 pub use reyvec_data::economy;
+pub use reyvec_data::progression;
 pub mod floor;
 pub mod nav3d;
 pub mod passage;
@@ -4141,6 +4142,8 @@ mod tests_catalog;
 mod tests_craft;
 #[cfg(test)]
 mod tests_director;
+#[cfg(test)]
+mod tests_levelup;
 #[cfg(test)]
 mod tests_logic;
 #[cfg(test)]

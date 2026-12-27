@@ -90,14 +90,34 @@ pub(super) fn work(world: &mut World, e: Entity) {
     }
     let shared = world.resource::<ScriptRes>().scripts.progress().clone();
     let mut memory = reyvec_script::lock_progress(&shared);
-    let fits = here.iter().find(|r| {
+    // Выбор рецепта: вещь в руке (пауза, «Вещи») выбирает рецепт, где она нужна;
+    // без неё — первый по таблице рецепт станции, для которого всего хватает.
+    let hand = match memory.game.get(reyvec_data::items::HAND) {
+        Some(reyvec_script::Value::Text(h)) => Some(h.clone()),
+        _ => None,
+    };
+    // Среди рецептов с вещью в руке сначала те, где входов меньше: слиток в руке —
+    // гвозди из одного слитка раньше меча из меча и слитка.
+    let wanted: Vec<&Recipe> = match &hand {
+        Some(h) if here.iter().any(|r| r.inputs.iter().any(|(i, _)| i == h)) => {
+            let mut w: Vec<&Recipe> = here
+                .iter()
+                .copied()
+                .filter(|r| r.inputs.iter().any(|(i, _)| i == h))
+                .collect();
+            w.sort_by_key(|r| r.inputs.len());
+            w
+        }
+        _ => here.clone(),
+    };
+    let fits = wanted.iter().find(|r| {
         r.inputs
             .iter()
             .all(|(i, n)| memory.number(&memory_key(i)) + 1e-9 >= *n)
     });
     let Some(r) = fits.copied() else {
-        // Чего не хватает первому рецепту станции.
-        let r = here[0];
+        // Чего не хватает первому из выбранных рецептов.
+        let r = wanted[0];
         let lack: Vec<(String, f64, f64)> = r
             .inputs
             .iter()
@@ -109,11 +129,21 @@ pub(super) fn work(world: &mut World, e: Entity) {
             .iter()
             .map(|(i, n, have)| format!("{n:.0} «{}» (есть {have:.0})", title(world, i)))
             .collect();
-        let text = format!(
+        let mut text = format!(
             "Не из чего. Для «{}» нужно: {}",
             title(world, &r.out),
             lack.join(", ")
         );
+        if here.len() > 1 {
+            let all: Vec<String> = here
+                .iter()
+                .map(|r| format!("«{}»", title(world, &r.out)))
+                .collect();
+            text += &format!(
+                ". Здесь варят: {}; что варить, выбирает вещь в руке",
+                all.join(", ")
+            );
+        }
         say(world, e, text, now);
         return;
     };
