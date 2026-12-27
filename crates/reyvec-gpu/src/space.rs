@@ -1865,6 +1865,79 @@ mod tests {
         assert_eq!(packed.overflow, None);
     }
 
+    /// Оболочки модели одной формой (2026-12-27, «растения»): пока предметов меньше
+    /// предела, программы те же, что у оболочек по отдельности (форма делится на детали);
+    /// сверх предела модель — один предмет, и ни одна не выпадает из кадра.
+    #[test]
+    fn grouped_shadow_hulls_split_back_and_fit_over_the_limit() {
+        let hulls = |n: usize| -> Vec<Shape3> {
+            (0..n)
+                .map(|i| {
+                    Shape3::Box {
+                        size: [0.2, 0.3 + 0.01 * i as f32, 0.2],
+                        round: 0.0,
+                    }
+                    .placed(
+                        [0.4 * i as f32, 0.5, 0.1 * i as f32],
+                        [0.0, 10.0 * i as f32, 0.0],
+                    )
+                })
+                .collect()
+        };
+        let frame = |models: usize, grouped: bool| {
+            let mut proxies = Vec::new();
+            for m in 0..models {
+                let at = [3.0 * (m % 40) as f32, 0.0, 3.0 * (m / 40) as f32];
+                let turn = [0.0, 25.0, 0.0];
+                if grouped {
+                    proxies.push(
+                        Shape3::Union {
+                            shapes: hulls(10),
+                            smooth: 0.0,
+                        }
+                        .placed(at, turn),
+                    );
+                } else {
+                    proxies.extend(hulls(10).into_iter().map(|h| h.placed(at, turn)));
+                }
+            }
+            SpaceFrame {
+                shapes: vec![Shape3::Sphere { radius: 0.5 }.placed([0.0, 3.0, 0.0], [0.0; 3])],
+                lamps: Vec::new(),
+                meshes: Vec::new(),
+                models: Vec::new(),
+                still: vec![true; 1 + proxies.len()],
+                proxies,
+                glows: Vec::new(),
+                terrain: None,
+                flow: None,
+            }
+        };
+        let apart = programs_with(&frame(3, false), true);
+        let grouped = programs(&frame(3, true));
+        assert_eq!(grouped.len(), apart.len());
+        assert!(grouped[1..].iter().all(|p| p.shadow_only && p.still));
+        for k in 0..400 {
+            let p = glam::Vec3::new(
+                (k % 20) as f32 * 0.4 - 1.0,
+                (k / 20 % 4) as f32 * 0.3,
+                (k / 80) as f32 * 0.6 - 0.5,
+            );
+            let (a, b) = (
+                reyvec_sdf::field3d::solid_distance(&apart, p, 1.0),
+                reyvec_sdf::field3d::solid_distance(&grouped, p, 1.0),
+            );
+            assert!(
+                (a - b).abs() < 1e-4,
+                "точка {p}: по отдельности {a}, одной формой {b}"
+            );
+        }
+        // 500 моделей по 10 оболочек: по отдельности 5001 предмет — 905 выпали бы.
+        let big = programs(&frame(500, true));
+        assert_eq!(big.len(), 501);
+        assert!(big.len() <= MAX_OBJECTS);
+    }
+
     /// Кэш солнца (опыт Р2): в неподвижное идут только неподвижные предметы, сравнение
     /// видит сдвиг одного из них, а карта накрывает их все, ближе к солнцу — больше глубина.
     #[test]

@@ -3638,6 +3638,19 @@ impl SpaceScene {
                 Some(brick) if !self.plane_shadows => {
                     proxies.push(brick.clone().placed(at.to_array(), turn));
                 }
+                // Много оболочек (листва, Bistro: до 32 на модель) — одной формой: пока
+                // предметов сцены меньше предела, сборка программ всё равно делит её на
+                // детали, как раньше, а сверх предела модель остаётся одним предметом,
+                // а не выпадает из кадра («растения»: 4834 из 4096, 2026-12-27).
+                _ if mesh.proxies.len() >= reyvec_sdf::shape3d::SPLIT_MIN_PARTS => {
+                    proxies.push(
+                        Shape3::Union {
+                            shapes: mesh.proxies.clone(),
+                            smooth: 0.0,
+                        }
+                        .placed(at.to_array(), turn),
+                    );
+                }
                 _ => proxies.extend(
                     mesh.proxies
                         .iter()
