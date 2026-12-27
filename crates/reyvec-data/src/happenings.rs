@@ -93,6 +93,43 @@ pub fn of_table(data: &Data, name: &str) -> Option<Vec<Happening>> {
     )
 }
 
+/// Проверка таблиц событий для «Проверить проект»: непонятное действие, пустое
+/// «кому», все веса ноль. Есть ли предмет «кому» на уровне, видно только уровню.
+pub fn check(data: &Data) -> Vec<crate::Problem> {
+    let mut out = Vec::new();
+    for (name, rows) in tables(data) {
+        let file = data.file(&name);
+        for h in &rows {
+            if !ACTIONS.contains(&h.action.as_str()) {
+                out.push(crate::Problem::error(
+                    &file,
+                    &format!("{}.delat", h.id),
+                    format!(
+                        "«{}» — непонятное действие; бывает: {}",
+                        h.action,
+                        ACTIONS.join(", ")
+                    ),
+                ));
+            }
+            if h.to.is_empty() {
+                out.push(crate::Problem::error(
+                    &file,
+                    &format!("{}.komu", h.id),
+                    "пусто — кому сделать?",
+                ));
+            }
+        }
+        if !rows.is_empty() && rows.iter().all(|h| h.weight <= 0.0) {
+            out.push(crate::Problem::warning(
+                &file,
+                "",
+                "у всех событий вес 0 — ни одно не случится",
+            ));
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -121,6 +158,7 @@ mod tests {
     fn rows_become_happenings_and_the_table_is_found_by_its_columns() {
         let (data, problems) = Data::from_texts(&[("sobytiya.rtable", TABLE)]);
         assert!(problems.is_empty(), "{problems:?}");
+        assert!(check(&data).is_empty(), "{:?}", check(&data));
         let all = tables(&data);
         let list = &all["sobytiya"];
         assert_eq!(list.len(), 2);
@@ -137,5 +175,27 @@ mod tests {
         assert_eq!(list[1].to, "#птицы");
         let (other, _) = Data::from_texts(&[("materialy.rtable", crate::materials::BUILTIN)]);
         assert!(tables(&other).is_empty(), "материалы — не события");
+    }
+
+    /// «Проверить проект»: непонятное действие и пустое «кому» — ошибки строк.
+    #[test]
+    fn the_check_names_a_bad_action_and_an_empty_target() {
+        let text = TABLE
+            .replace(
+                r#"kind: Choice(["show", "hide", "start", "stop"])"#,
+                "kind: Text",
+            )
+            .replace(r#""delat": "start""#, r#""delat": "vzorvat""#)
+            .replace(r##""komu": "#птицы""##, r#""komu": """#);
+        let (data, _) = Data::from_texts(&[("sobytiya.rtable", &text)]);
+        let found = check(&data);
+        assert!(
+            found
+                .iter()
+                .any(|p| !p.warning && p.place == "groza.delat" && p.text.contains("vzorvat")),
+            "{found:?}"
+        );
+        assert!(found.iter().any(|p| p.place == "vorona.komu"), "{found:?}");
+        assert!(data.check().iter().any(|p| p.text.contains("vzorvat")));
     }
 }

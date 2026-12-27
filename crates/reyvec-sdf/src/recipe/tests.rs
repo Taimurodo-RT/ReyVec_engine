@@ -219,3 +219,45 @@ fn tree_version_two_is_cheaper_and_version_one_stays() {
     let bare = tree_of(2, "\"порода\": \"дуб\", \"листва\": 0.0", 1);
     assert!(parts_of(&bare) > parts_of(&new) / 2);
 }
+
+#[test]
+fn tree_version_three_puts_leaves_into_meshes() {
+    use crate::mesh3d::{MAX_TRIANGLES, Mesh3};
+    // Фб.2в: в версии 3 купы — сетки (по оттенку), в поле расстояний только кора.
+    let v2 = tree_of(2, "\"порода\": \"дуб\"", 1);
+    let v3 = tree_of(3, "\"порода\": \"дуб\"", 1);
+    assert!(v2.meshes.is_empty() && v2.shadows.is_empty());
+    assert!(parts_of(&v3) < parts_of(&v2));
+    assert!(!v3.meshes.is_empty());
+    for m in &v3.meshes {
+        assert!(
+            (1..=3).contains(&m.material),
+            "материал листвы: {}",
+            m.material
+        );
+        // Вблизи (подробность 3) сетка не упирается в предел треугольников.
+        let (near, normals) = m.mesh.clumps_at(3).unwrap();
+        let Mesh3::Clumps { spheres, .. } = &m.mesh else {
+            panic!("не купы")
+        };
+        assert_eq!(near.len(), spheres.len() * 1280);
+        assert!(near.len() <= MAX_TRIANGLES);
+        assert_eq!(normals.len(), near.len());
+    }
+    // Тень кроны — невидимые шары; ручкой выключается.
+    assert!(!v3.shadows.is_empty());
+    let plain = tree_of(3, "\"порода\": \"дуб\", \"тень кроны\": false", 1);
+    assert!(plain.shadows.is_empty());
+    assert_eq!(plain.meshes, v3.meshes);
+    // Ель в версии 3 — ярусы хвои формами, как раньше.
+    let spruce = tree_of(3, "\"порода\": \"ель\"", 1);
+    assert!(spruce.meshes.is_empty());
+}
+
+#[test]
+fn clump_detail_grows_near_the_eye() {
+    use crate::mesh3d::Mesh3;
+    assert_eq!(Mesh3::clumps_detail_for(3.0), 3);
+    assert_eq!(Mesh3::clumps_detail_for(15.0), 2);
+    assert_eq!(Mesh3::clumps_detail_for(60.0), 1);
+}

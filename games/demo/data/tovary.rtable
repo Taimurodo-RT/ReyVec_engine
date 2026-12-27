@@ -1,0 +1,19 @@
+// Товары демо (Иг.5, docs/roadmap/posle-fabriki.md): что продаётся на рынке. Прогон
+// экономики (лаунчер → «Прогон экономики», run.bat --economy games\demo 100) берёт цену
+// и запас отсюда, а кто делает и ест — из таблицы uchastniki.
+(
+    format: "reyvec-table",
+    version: 1,
+    title: "Товары",
+    note: "Товары рынка для прогона экономики: начальная цена и запас на рынке.",
+    columns: [
+        (id: "name", title: "Название", kind: Text, required: true),
+        (id: "cena", title: "Цена", kind: Float(min: 0)),
+        (id: "zapas", title: "Запас на рынке", kind: Float(min: 0)),
+    ],
+    rows: [
+        (id: "zerno", values: {"name": "Зерно", "cena": 1.0, "zapas": 40.0}),
+        (id: "muka", values: {"name": "Мука", "cena": 2.5, "zapas": 20.0}),
+        (id: "hleb", values: {"name": "Хлеб", "cena": 3.0, "zapas": 30.0}),
+    ],
+)

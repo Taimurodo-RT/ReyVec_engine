@@ -474,6 +474,7 @@ impl Demo {
                 let time = self.space3d.path_ref.time(time);
                 self.space3d.space_time = Some(time);
                 let c = &self.space3d.space_camera;
+                self.space3d.space.set_view(c.eye);
                 self.space3d.space.set_hand(reyvec_space::Hand {
                     eye: c.eye,
                     turn: glam::Mat3::from_cols(c.right(), c.up(), -c.forward()),

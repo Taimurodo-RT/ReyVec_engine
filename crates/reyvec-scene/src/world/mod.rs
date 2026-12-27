@@ -49,6 +49,7 @@ mod earth;
 pub(crate) mod live;
 mod puzzle;
 pub use earth::ShapeMail;
+mod craft;
 pub(crate) mod director;
 mod lit;
 pub(crate) mod matter;
@@ -88,7 +89,8 @@ pub use props::Props;
 use props::{Hazard, hazards};
 pub use ragdoll::Ragdoll;
 pub use save::{
-    BodyState, HeroState, ItemState, SAVE_FORMAT, SAVE_VERSION, SaveId, SaveKey, SaveState,
+    BodyState, DirectorState, HeroState, ItemState, SAVE_FORMAT, SAVE_VERSION, SaveId, SaveKey,
+    SaveState,
 };
 use script_api::{script_commands, script_view};
 use scripts::*;
@@ -226,8 +228,9 @@ impl SceneWorld {
         let mut items = live::Items::default();
         let mut materials = matter::Materials::default();
         let mut happenings = director::Happenings::default();
+        let mut recipes = craft::Recipes::default();
         if let Some(data_dir) = file.dir.as_deref().and_then(find_data_dir) {
-            (items, materials, happenings) = live::load_data(&mut scripts, &data_dir);
+            (items, materials, happenings, recipes) = live::load_data(&mut scripts, &data_dir);
             live.data = Some(live::FolderWatch::new(
                 &data_dir,
                 reyvec_data::is_table_file,
@@ -237,6 +240,7 @@ impl SceneWorld {
         world.insert_resource(items);
         world.insert_resource(materials);
         world.insert_resource(happenings);
+        world.insert_resource(recipes);
         world.init_resource::<matter::Swings>();
         world.insert_resource(ScriptRes {
             scripts,
@@ -316,6 +320,7 @@ impl SceneWorld {
             material: None,
             emit: None,
             director: None,
+            craft: None,
             beam: None,
             mirror: None,
             lens: None,

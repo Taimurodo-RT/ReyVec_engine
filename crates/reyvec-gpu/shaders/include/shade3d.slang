@@ -199,8 +199,15 @@ SurfaceMaterial surface_material(float3 p, float3 dir, float mat, float3 n, floa
         // Лучи краёв и отражений: один расчёт без рельефа.
         SolidSurface solid = solid_surface_flat(pc.scene[m + 5], p, n, max(length(ax), length(ay)));
 #else
-        // Три пробы внутри пикселя: узор сглажен, а не рвётся «лесенкой».
-        SolidSurface solid = solid_surface_filtered(pc.scene[m + 5], p, n, dir, ax, ay);
+        SolidSurface solid;
+#ifdef REYVEC_SOLID_QUAD
+        // Освещение: материал пикселя уже посчитан в solid_quad_prepare.
+        if (primary && sub < 0 && solid_quad.ok && solid_quad.at == pc.scene[m + 5])
+            solid = solid_quad.surface;
+        else
+#endif
+            // Три пробы внутри пикселя: узор сглажен, а не рвётся «лесенкой».
+            solid = solid_surface_filtered(pc.scene[m + 5], p, n, dir, ax, ay);
 #endif
         albedo = solid.albedo;
         normal = solid.normal;
