@@ -4,6 +4,8 @@
 (
     name: "Лес и мастерская",
     first_scene: "scenes/les-1.rscene",
+    // Уровень-меню (Кам.3): живая «Лесная башня» за главным меню.
+    menu_scene: "scenes/menyu.rspace",
     engine: "0.1.0",
     // Пока идёт разговор, мир стоит: враги и снаряды ждут (Дм.8д).
     talk_pauses_world: true,

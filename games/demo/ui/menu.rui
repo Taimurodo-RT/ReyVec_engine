@@ -5,6 +5,8 @@
 //   continue_game() — вернуться в начатую игру или загрузить сохранение
 //   game.name, game.can_continue — имя игры и «есть что продолжить»
 // Вид: тёмный лес на весь экран, слева колонка с названием и кнопками со значками.
+// С уровнем-меню (Кам.3, `game.menu_scene`) леса нет: за меню виден живой уровень, а
+// колонку держит тёмная дымка слева.
 
 head {
     theme("themes/base")
@@ -12,7 +14,8 @@ head {
 }
 
 screen Main {
-    Rect().size(100%, 100%).class(backdrop)
+    Rect().size(100%, 100%).class(backdrop).visible(game.menu_scene == false)
+    Rect().size(100%, 100%).class(veil).visible(game.menu_scene)
 
     Column(align: stretch) {
         Text("\(game.name)").class(game_title)
@@ -33,7 +36,8 @@ screen Main {
 }.tier(menu)
 
 screen Settings {
-    Rect().size(100%, 100%).class(backdrop)
+    Rect().size(100%, 100%).class(backdrop).visible(game.menu_scene == false)
+    Rect().size(100%, 100%).class(veil).visible(game.menu_scene)
 
     Column(align: stretch) {
         Text(tr("settings.title")).class(window_title)
@@ -95,7 +99,8 @@ screen Settings {
 // движка, по одной на группу пунктов общего плана. Каждая плитка — новая игра со своей
 // сцены. Новые демо добавляются сюда по мере готовности пунктов.
 screen Showcase {
-    Rect().size(100%, 100%).class(backdrop)
+    Rect().size(100%, 100%).class(backdrop).visible(game.menu_scene == false)
+    Rect().size(100%, 100%).class(veil).visible(game.menu_scene)
 
     Column(align: stretch) {
         Text("Витрина").class(window_title)
@@ -171,7 +176,8 @@ screen Showcase {
 // open, puzzle, done. Следующая открывается, когда пройдена прошлая; звёзды — лучший
 // результат задачки. Строка без puzzle (глава, этаж) — галочка, когда пройдена.
 screen Puzzles {
-    Rect().size(100%, 100%).class(backdrop)
+    Rect().size(100%, 100%).class(backdrop).visible(game.menu_scene == false)
+    Rect().size(100%, 100%).class(veil).visible(game.menu_scene)
 
     Column(align: stretch) {
         Text("Мастерская задачек").class(window_title)
@@ -209,7 +215,8 @@ screen Puzzles {
 
 // Авторы — те же титры, что после последнего уровня (games/demo/ui/hud.rui).
 screen Credits {
-    Rect().size(100%, 100%).class(backdrop)
+    Rect().size(100%, 100%).class(backdrop).visible(game.menu_scene == false)
+    Rect().size(100%, 100%).class(veil).visible(game.menu_scene)
 
     Column(align: center) {
         Text("Лес и мастерская").class(game_title)

@@ -3925,10 +3925,10 @@ impl SceneWatcher {
                     models
                         && (p.extension().and_then(|e| e.to_str()).is_some_and(|e| {
                             ["glb", "gltf", "bin"].contains(&e.to_lowercase().as_str())
-                        }) || p
-                            .file_name()
-                            .and_then(|n| n.to_str())
-                            .is_some_and(reyvec_sdf::shape_model::is_model_file))
+                        }) || p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+                            reyvec_sdf::shape_model::is_model_file(n)
+                                || reyvec_sdf::recipe::is_recipe_file(n)
+                        }))
                 };
                 // Готовые детали (9.11б) из папки `parts` рядом со сценой.
                 let part = |p: &Path| {
