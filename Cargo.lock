@@ -5099,6 +5099,7 @@ dependencies = [
 name = "reyvec-video"
 version = "0.1.0"
 dependencies = [
+ "image",
  "libc",
  "matroska-demuxer",
  "rav1d",

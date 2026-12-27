@@ -3,7 +3,7 @@
     format: "reyvec-recipe",
     version: 1,
     generator: "дерево",
-    generator_version: 2,
+    generator_version: 3,
     seed: 1,
     params: {
         "порода": "дуб",

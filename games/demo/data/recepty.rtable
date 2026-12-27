@@ -1,0 +1,24 @@
+// Рецепты демо (Иг.4): из чего что делается, где и сколько секунд. Цепочка
+// руда → слиток → закалённый меч; варят её в витрине «Ремесло» (печь и кузня —
+// детали `craft`). «Цепочки крафта» в лаунчере рисуют её деревом.
+(
+    format: "reyvec-table",
+    version: 1,
+    title: "Рецепты",
+    note: "Строка — рецепт: что получается, из чего (список), где делают и сколько секунд. Сочетания вещей в руках — в таблице «Сочетания».",
+    columns: [
+        (id: "vyhod", title: "Что получается", kind: Ref("predmety"), required: true),
+        (id: "skolko", title: "Сколько за раз", kind: Int(min: 1)),
+        (id: "iz", title: "Из чего", kind: List([
+            (id: "chto", title: "Что", kind: Ref("predmety")),
+            (id: "skolko", title: "Сколько", kind: Int(min: 1)),
+        ])),
+        (id: "stanciya", title: "Где", kind: Text, note: "печь, кузня…; пусто — в руках"),
+        (id: "vremya", title: "Секунд", kind: Float(min: 0)),
+    ],
+    rows: [
+        (id: "slitok", values: {"vyhod": "slitok", "iz": [{"chto": "ruda", "skolko": 3}], "stanciya": "печь", "vremya": 5.0}),
+        (id: "zakalennyj_mech", values: {"vyhod": "zakalennyj_mech", "iz": [{"chto": "mech", "skolko": 1}, {"chto": "slitok", "skolko": 1}], "stanciya": "кузня", "vremya": 4.0}),
+        (id: "gvozdi", values: {"vyhod": "gvozdi", "skolko": 5, "iz": [{"chto": "slitok", "skolko": 1}], "stanciya": "кузня", "vremya": 2.0}),
+    ],
+)

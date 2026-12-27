@@ -336,7 +336,38 @@ impl Spawner<'_> {
                 name: st.name.trim().to_owned(),
             });
         }
-        if let Some(s) = n.spot.as_ref().or(station_spot.as_ref()) {
+        // Станция варки (Иг.4) — «Место» «варить».
+        let craft_spot = n.craft.as_ref().map(|c| crate::SpotDesc {
+            name: if n.name.trim().is_empty() {
+                c.station.trim().to_owned()
+            } else {
+                n.name.clone()
+            },
+            verb: "варить:".to_owned(),
+            ..crate::SpotDesc::default()
+        });
+        if let Some(c) = &n.craft {
+            if n.spot.is_some() || n.station.is_some() {
+                return Err(SceneError::new(format!(
+                    "{name}: craft — уже «Место» само, spot и station рядом не нужны"
+                )));
+            }
+            if c.station.trim().is_empty() {
+                return Err(SceneError::new(format!(
+                    "{name}: craft — нужно имя станции, как в столбце stanciya рецептов: craft: (station: \"печь\")"
+                )));
+            }
+            self.world.entity_mut(me).insert(super::craft::Workbench {
+                station: c.station.trim().to_owned(),
+                busy: None,
+            });
+        }
+        if let Some(s) = n
+            .spot
+            .as_ref()
+            .or(station_spot.as_ref())
+            .or(craft_spot.as_ref())
+        {
             let spot = super::signals::Spot::of(s, n, center, half);
             if s.turn != 0.0 {
                 self.world.entity_mut(me).insert(Dynamic);

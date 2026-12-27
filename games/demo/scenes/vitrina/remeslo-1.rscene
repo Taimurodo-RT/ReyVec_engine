@@ -1,0 +1,100 @@
+// Витрина (Иг.4, docs/roadmap/posle-fabriki.md), Ремесло: варка по рецептам.
+// Рецепты — таблица ../../data/recepty.rtable: слиток из трёх руд в печи, закалённый
+// меч из меча и слитка в кузне. Печь и кузня — предметы с деталью `craft: (station:
+// "печь")`: подойди и нажми «взять». Чего не хватает, печь скажет словами («Для
+// «Слиток» нужно: 3 «Руда» (есть 1)»); всего хватает — входы тратятся, через время
+// рецепта готовое лежит в «Вещах» (пауза). Скриптов здесь нет.
+// Запуск: главное меню демо → «Витрина» → «Ремесло: рецепты».
+(
+    format: "reyvec-scene",
+    version: 1,
+    title: "Ремесло: рецепты",
+    background: Plain,
+    ambient: "#40382f",
+    lights: [
+        Point(at: (0.0, 1.0), color: "#ffe2c0", power: 0.8, reach: 4.0, size: 0.08),
+    ],
+    nodes: [
+        (
+            name: "фон: стена",
+            depth: -6.0,
+            shadow: false,
+            shapes: [Rect(at: (0.0, 0.2), size: (7.6, 3.0), color: "#3a3028")],
+        ),
+        (
+            name: "стены",
+            solids: [
+                (at: (0.0, -1.08), size: (7.6, 0.6)),
+                (at: (-4.2, 0.0), size: (1.6, 3.0)),
+                (at: (4.2, 0.0), size: (1.6, 3.0)),
+            ],
+            shapes: [
+                Rect(at: (0.0, -1.08), size: (7.6, 0.6), color: "#2c241c"),
+                Rect(at: (0.0, -0.8), size: (7.6, 0.04), color: "#5a4a38"),
+                Rect(at: (-4.2, 0.0), size: (1.6, 3.0), color: "#1c1814"),
+                Rect(at: (4.2, 0.0), size: (1.6, 3.0), color: "#1c1814"),
+            ],
+        ),
+        (
+            name: "герой",
+            at: (-2.9, -0.64),
+            depth: 3,
+            shadow: true,
+            player: (size: (0.14, 0.28), speed: 1.6, jump: 0.5, jump_time: 0.34, air_jumps: 0, hp: 5,
+                sprite: "../../geroy/geroy.rsprite"),
+        ),
+        (
+            name: "табличка: мастерская",
+            at: (-2.5, -0.56),
+            depth: -1,
+            touch: (0.4, 0.6),
+            hint: "Собери руду, свари в печи слиток, возьми меч и закали его в кузне. Рецепты — в «Данных», таблица «Рецепты»",
+            shapes: [
+                Rect(at: (0.0, -0.12), size: (0.04, 0.22), color: "#4a4038"),
+                Rect(at: (0.0, 0.02), size: (0.3, 0.16), corner: 0.02, color: "#8a7a64"),
+            ],
+        ),
+        (name: "руда 1", at: (-2.1, -0.7), depth: 2, item: "ruda", touch: (0.14, 0.14),
+            shapes: [Circle(at: (0.0, 0.0), r: 0.06, color: "#7a5a4a"), Circle(at: (0.02, 0.02), r: 0.02, color: "#c09070")]),
+        (name: "руда 2", at: (-1.8, -0.7), depth: 2, item: "ruda", touch: (0.14, 0.14),
+            shapes: [Circle(at: (0.0, 0.0), r: 0.06, color: "#7a5a4a"), Circle(at: (-0.02, 0.01), r: 0.02, color: "#c09070")]),
+        (name: "руда 3", at: (-1.5, -0.7), depth: 2, item: "ruda", touch: (0.14, 0.14),
+            shapes: [Circle(at: (0.0, 0.0), r: 0.06, color: "#7a5a4a"), Circle(at: (0.01, -0.02), r: 0.02, color: "#c09070")]),
+        (
+            name: "печь",
+            at: (-0.5, -0.56),
+            depth: 1,
+            touch: (0.5, 0.5),
+            craft: (station: "печь"),
+            shapes: [
+                Rect(at: (0.0, 0.0), size: (0.44, 0.44), corner: 0.04, color: "#5a4a42"),
+                Rect(at: (0.0, -0.06), size: (0.2, 0.14), corner: 0.06, color: "#1a1210"),
+                Rect(at: (0.12, 0.3), size: (0.08, 0.2), color: "#4a3c36"),
+            ],
+            lights: [Point(at: (0.0, -0.06), color: "#ff8a40", power: 0.6, reach: 0.9, size: 0.03)],
+        ),
+        (name: "меч", at: (0.5, -0.66), depth: 2, item: "mech", touch: (0.16, 0.16),
+            shapes: [Rect(at: (0.0, 0.0), size: (0.04, 0.24), color: "#c8d0d8"), Rect(at: (0.0, -0.08), size: (0.12, 0.03), color: "#8a6a3a")]),
+        (
+            name: "кузня",
+            at: (1.5, -0.6),
+            depth: 1,
+            touch: (0.5, 0.45),
+            craft: (station: "кузня"),
+            shapes: [
+                Rect(at: (0.0, 0.08), size: (0.34, 0.08), corner: 0.02, color: "#5a5e66"),
+                Rect(at: (0.0, -0.06), size: (0.14, 0.2), color: "#4a4e56"),
+                Rect(at: (0.0, -0.17), size: (0.26, 0.06), color: "#3a3e46"),
+            ],
+        ),
+        (
+            name: "выход",
+            at: (3.05, -0.5),
+            exit: (finish: true, size: (0.3, 0.6)),
+            shapes: [
+                Rect(at: (0.0, 0.0), size: (0.34, 0.6), corner: 0.04, color: "#7a6a54"),
+                Rect(at: (0.0, -0.02), size: (0.26, 0.52), corner: 0.03, color: "#15120e"),
+            ],
+        ),
+    ],
+)

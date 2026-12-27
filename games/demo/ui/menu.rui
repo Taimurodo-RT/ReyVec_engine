@@ -126,6 +126,18 @@ screen Showcase {
             .class(menu_button)
         Text("Режиссёр событий: гроза, ворона, ветер и молния из таблицы с весами и паузами")
             .class(corner)
+        Button("Ремесло: рецепты", icon: "hammer") {
+            start_scene("scenes/vitrina/remeslo-1.rscene")
+        }
+            .class(menu_button)
+        Text("Варка по таблице рецептов: руда в печи — слиток, меч и слиток в кузне — закалённый меч")
+            .class(corner)
+        Button("Тренировка: уровни героя", icon: "trending-up") {
+            start_scene("scenes/vitrina/trenirovka-1.rscene")
+        }
+            .class(menu_button)
+        Text("Прокачка по таблице: чучела дают опыт, новый уровень — больше сердец и рывок")
+            .class(corner)
         Button("Мастерская задачек", icon: "box") { open(Puzzles) }
             .class(menu_button)
         Text("Ящики по клеткам, плиты и рычаг: ходы, отмена хода, звёзды").class(corner)
