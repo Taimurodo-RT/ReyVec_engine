@@ -998,6 +998,7 @@ impl EditorUi {
                 self.clay_card(ui, text, part, &path);
             }
             self.params_card(ui, shape);
+            self.states_card(ui, shape);
             self.cost_card(ui, shape);
         }
     }
@@ -2683,6 +2684,8 @@ pub(in crate::editor::ui) fn use_card(
                     .size(FONT_SMALL),
             );
         }
+        // Состояние модели (Сс.1, Пд.6): «открыт», «пустой»…
+        super::super::model_states::use_state_row(ui, text, part, file.as_deref(), send);
         for p in &params {
             ui.horizontal(|ui| {
                 prop(ui, &p.name);

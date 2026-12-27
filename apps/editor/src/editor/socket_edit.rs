@@ -31,6 +31,11 @@ struct Entry {
 
 /// Скобка `{` поля `sockets` у самой модели. `None` — поля нет.
 fn map_open(s: &[u8]) -> Result<Option<usize>, EditError> {
+    map_open_of(s, "sockets")
+}
+
+/// Скобка `{` поля-словаря `field` у самой модели (`sockets`, `states`). `None` — поля нет.
+fn map_open_of(s: &[u8], field: &str) -> Result<Option<usize>, EditError> {
     let root = skip_ws(s, 0);
     if s.get(root) != Some(&b'(') {
         return Err(EditError(
@@ -38,11 +43,9 @@ fn map_open(s: &[u8]) -> Result<Option<usize>, EditError> {
         ));
     }
     let f = fields(s, root).ok_or_else(|| EditError("не разобрать поля модели".into()))?;
-    match f.iter().find(|f| f.name == "sockets") {
+    match f.iter().find(|f| f.name == field) {
         Some(m) if s.get(m.value.start) == Some(&b'{') => Ok(Some(m.value.start)),
-        Some(_) => Err(EditError(
-            "точки (sockets) пишут в фигурных скобках { }".into(),
-        )),
+        Some(_) => Err(EditError(format!("{field} пишут в фигурных скобках {{ }}"))),
         None => Ok(None),
     }
 }
@@ -50,7 +53,7 @@ fn map_open(s: &[u8]) -> Result<Option<usize>, EditError> {
 /// Записи точек по порядку.
 fn entries(text: &str, open: usize) -> Result<Vec<Entry>, EditError> {
     let s = text.as_bytes();
-    let bad = || EditError("не разобрать точки (sockets)".into());
+    let bad = || EditError("не разобрать записи в фигурных скобках { }".into());
     let mut out = Vec::new();
     let mut i = open + 1;
     loop {
@@ -123,9 +126,19 @@ fn indent_at(s: &[u8], at: usize) -> String {
 /// Точка `name` с местом и поворотом `socket`: есть — меняется её запись, нет —
 /// добавляется в конец (поля `sockets` нет — оно появляется перед `shape`).
 pub(crate) fn set_socket(text: &str, name: &str, socket: &Socket) -> Result<String, EditError> {
+    set_entry(text, "sockets", name, &socket_text(socket))
+}
+
+/// Запись `name` словаря `field` модели со значением `value` (текст RON): есть — меняется
+/// её значение, нет — добавляется в конец (поля нет — оно появляется перед `shape`).
+pub(crate) fn set_entry(
+    text: &str,
+    field: &str,
+    name: &str,
+    value: &str,
+) -> Result<String, EditError> {
     let s = text.as_bytes();
-    let value = socket_text(socket);
-    let Some(open) = map_open(s)? else {
+    let Some(open) = map_open_of(s, field)? else {
         let root = skip_ws(s, 0);
         let f = fields(s, root).ok_or_else(|| EditError("не разобрать поля модели".into()))?;
         let shape = f
@@ -134,7 +147,7 @@ pub(crate) fn set_socket(text: &str, name: &str, socket: &Socket) -> Result<Stri
             .ok_or_else(|| EditError("в модели нет поля shape".into()))?;
         let indent = indent_at(s, shape.name_start);
         let entry = format!("{indent}    {}: {value},", quoted(name));
-        let block = format!("sockets: {{\n{entry}\n{indent}}},\n{indent}");
+        let block = format!("{field}: {{\n{entry}\n{indent}}},\n{indent}");
         let mut out = String::with_capacity(text.len() + block.len());
         out.push_str(&text[..shape.name_start]);
         out.push_str(&block);
@@ -200,17 +213,25 @@ pub(crate) fn rename_socket(text: &str, from: &str, to: &str) -> Result<String, 
 
 /// Убирает точку `name` вместе с её строкой. Последняя точка — уходит и поле `sockets`.
 pub(crate) fn remove_socket(text: &str, name: &str) -> Result<String, EditError> {
+    if !sockets(text).contains_key(name) {
+        return Err(EditError(format!("нет точки «{name}»")));
+    }
+    remove_entry(text, "sockets", name)
+}
+
+/// Убирает запись `name` словаря `field` вместе с её строкой. Последняя — уходит и поле.
+pub(crate) fn remove_entry(text: &str, field: &str, name: &str) -> Result<String, EditError> {
     let s = text.as_bytes();
-    let open = map_open(s)?.ok_or_else(|| EditError("в модели нет точек".into()))?;
+    let open = map_open_of(s, field)?.ok_or_else(|| EditError(format!("в модели нет {field}")))?;
     let list = entries(text, open)?;
     let e = list
         .iter()
         .find(|e| e.name == name)
-        .ok_or_else(|| EditError(format!("нет точки «{name}»")))?;
+        .ok_or_else(|| EditError(format!("нет «{name}»")))?;
     if list.len() == 1 {
         let root = skip_ws(s, 0);
         let f = fields(s, root).ok_or_else(|| EditError("не разобрать поля модели".into()))?;
-        let m = f.iter().find(|f| f.name == "sockets").expect("поле есть");
+        let m = f.iter().find(|f| f.name == field).expect("поле есть");
         let after = skip_ws(s, m.value.end);
         let end = if s.get(after) == Some(&b',') {
             after + 1
@@ -305,9 +326,15 @@ pub(crate) fn use_sockets(
     cached(path, params_key(params), || {
         let mut materials = Vec::new();
         let mut resolver = shape_model::Resolver::new(Some(dir), &mut materials);
-        let mut shape = reyvec_sdf::Shape3::Use {
-            model: model.to_owned(),
-            params: params.clone(),
+        // Ссылка текстом, как в файле: новые поля `Use` (состояние, износ) берут своё
+        // значение по умолчанию.
+        let text = format!(
+            "Use(model: {}, params: {})",
+            quoted(model),
+            ron::to_string(params).unwrap_or_else(|_| "{}".into())
+        );
+        let Ok(mut shape) = ron::from_str::<reyvec_sdf::Shape3>(&text) else {
+            return BTreeMap::new();
         };
         if resolver.resolve(&mut shape).is_err() {
             return BTreeMap::new();
@@ -359,7 +386,7 @@ pub(crate) fn scene_sockets(text: &str, dir: &Path) -> Vec<Placed> {
     let by_name: HashMap<&str, &ObjectEntry> =
         objects.iter().map(|o| (o.name.as_str(), o)).collect();
     let own = |o: &ObjectEntry| match &o.shape {
-        reyvec_sdf::Shape3::Use { model, params } => use_sockets(dir, model, params),
+        reyvec_sdf::Shape3::Use { model, params, .. } => use_sockets(dir, model, params),
         _ => BTreeMap::new(),
     };
     let mesh_sockets = |m: &reyvec_space::space_file::MeshEntry| match &m.mesh {

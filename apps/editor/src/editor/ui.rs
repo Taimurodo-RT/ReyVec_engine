@@ -48,6 +48,7 @@ mod docks;
 mod foliage;
 mod kit_window;
 mod level_parts;
+mod model_states;
 mod ortho;
 mod projects;
 mod sockets;
@@ -270,6 +271,8 @@ pub(crate) enum Action {
     ShapeSlice(Option<i32>),
     /// Ручки модели на подставке (М.6, «Посмотреть»): имя → значение, в файл не пишется.
     ShapePreview(std::collections::BTreeMap<String, f32>),
+    /// Состояние модели на подставке «Форм» (Пд.6); пусто — как нарисована.
+    ShapeState(String),
     /// Разрешение 3D-кадра (во «Формах» — меню «Качество»).
     SpaceScale(reyvec_gpu::SpaceScale),
     /// Режим показа 3D (Ур.8): меню «Вид» в полосе окна уровня и модели.
@@ -367,6 +370,8 @@ pub(crate) struct ShapeInfo<'a> {
     pub text: &'a str,
     /// Ручки модели на подставке не как в файле (М.6).
     pub preview: &'a std::collections::BTreeMap<String, f32>,
+    /// Состояние модели на подставке (Пд.6); пусто — как нарисована.
+    pub state: &'a str,
     /// Цена модели (М.7): `None` — ещё считается.
     pub cost: Option<Result<super::cost::ShapeCost, String>>,
     /// Открыта сцена 3D, а не модель (М.8): части первого уровня — её предметы.
@@ -4291,6 +4296,7 @@ mod tests {
             error: Some("нет такого файла"),
             text: "(format: \"reyvec-shape\", version: 1, shape: Union(shapes: [Sphere(radius: 0.3), Box(size: (0.2, 0.2, 0.2))]))",
             preview: &NO_PREVIEW,
+            state: "",
             cost: None,
             scene: false,
             root: std::path::Path::new("."),
@@ -4617,6 +4623,7 @@ mod tests {
             error: None,
             text: &text,
             preview: &NO_PREVIEW,
+            state: "",
             cost: None,
             scene: true,
             root: &root,
@@ -4869,6 +4876,7 @@ mod tests {
             error: None,
             text: &text,
             preview: &NO_PREVIEW,
+            state: "",
             cost: None,
             scene: true,
             root: &root,
@@ -4987,6 +4995,7 @@ mod tests {
             error: None,
             text: &pinned,
             preview: &NO_PREVIEW,
+            state: "",
             cost: None,
             scene: true,
             root: &root,
@@ -5047,6 +5056,7 @@ mod tests {
                    (name: \"пол\", shape: Box(size: (4, 0.1, 4))),\
                    (name: \"дверь 1\", shape: Box(size: (1, 2, 0.1)), door: (by: Slide))])",
             preview: &NO_PREVIEW,
+            state: "",
             cost: None,
             scene: true,
             root: &root,
@@ -5098,6 +5108,7 @@ mod tests {
             error: None,
             text: "(format: \"reyvec-shape\", version: 1, shape: Sphere(radius: 0.3))",
             preview: &NO_PREVIEW,
+            state: "",
             cost: None,
             scene: true,
             root: std::path::Path::new("."),
@@ -5168,6 +5179,7 @@ mod tests {
             error: None,
             text,
             preview: &NO_PREVIEW,
+            state: "",
             cost: None,
             scene: false,
             root: std::path::Path::new("."),
@@ -5250,6 +5262,7 @@ mod tests {
             error: None,
             text,
             preview: &NO_PREVIEW,
+            state: "",
             cost: None,
             scene,
             root,
@@ -5375,6 +5388,7 @@ mod tests {
             error: None,
             text,
             preview: &NO_PREVIEW,
+            state: "",
             cost: None,
             scene: false,
             root: std::path::Path::new("."),
@@ -5452,6 +5466,7 @@ mod tests {
             error: None,
             text,
             preview: &NO_PREVIEW,
+            state: "",
             cost: None,
             scene: true,
             root: std::path::Path::new("."),
@@ -5520,6 +5535,7 @@ mod tests {
             error: None,
             text,
             preview: &NO_PREVIEW,
+            state: "",
             cost: None,
             scene: false,
             root: std::path::Path::new("."),
@@ -5639,6 +5655,7 @@ mod tests {
             error: None,
             text,
             preview: &NO_PREVIEW,
+            state: "",
             cost: None,
             scene: false,
             root: std::path::Path::new("."),
@@ -5919,6 +5936,7 @@ mod tests {
             error: None,
             text,
             preview: &NO_PREVIEW,
+            state: "",
             cost: None,
             scene: true,
             root: std::path::Path::new("."),
@@ -5987,6 +6005,7 @@ mod tests {
             error: None,
             text,
             preview: &NO_PREVIEW,
+            state: "",
             cost: None,
             scene: true,
             root: std::path::Path::new("."),
@@ -6059,6 +6078,7 @@ mod tests {
             error: None,
             text: &text,
             preview: &NO_PREVIEW,
+            state: "",
             cost: None,
             scene: true,
             root: std::path::Path::new("."),
@@ -6232,6 +6252,7 @@ mod tests {
             error: None,
             text,
             preview: &NO_PREVIEW,
+            state: "",
             cost: None,
             scene: true,
             root: std::path::Path::new("."),
@@ -6379,6 +6400,7 @@ mod tests {
             error: None,
             text,
             preview: &NO_PREVIEW,
+            state: "",
             cost: None,
             scene: true,
             root: std::path::Path::new("."),
@@ -6434,6 +6456,7 @@ mod tests {
             error: None,
             text,
             preview: &NO_PREVIEW,
+            state: "",
             cost: None,
             scene: true,
             root: std::path::Path::new("."),
@@ -6498,6 +6521,7 @@ mod tests {
             error: None,
             text: &text,
             preview: &NO_PREVIEW,
+            state: "",
             cost: None,
             scene: true,
             root: std::path::Path::new("."),
@@ -7026,6 +7050,7 @@ mod tests {
                     error: None,
                     text: &rack,
                     preview: &NO_PREVIEW,
+                    state: "",
                     cost: Some(rack_cost.clone()),
                     scene: false,
                     root: std::path::Path::new("."),

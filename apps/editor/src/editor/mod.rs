@@ -68,6 +68,7 @@ mod luau_text;
 mod luau_tree;
 mod menu;
 mod model_params;
+mod model_states;
 mod node_canvas;
 mod notes;
 mod novel_template;
@@ -1616,6 +1617,12 @@ impl Editor {
                     r.set_space_file_in(&text, Some(shape.root.clone()));
                 }
             }
+            Action::ShapeState(state) => {
+                if let Some(shape) = self.shape.as_mut() {
+                    let text = shape.set_state(state);
+                    r.set_space_file_in(&text, Some(shape.root.clone()));
+                }
+            }
             Action::ShapePreview(values) => {
                 if let Some(shape) = self.shape.as_mut() {
                     let text = shape.set_preview(values);
@@ -2373,6 +2380,7 @@ impl Editor {
                 error: s.error.as_deref().or(shape_error.as_deref()),
                 text: &s.text,
                 preview: &s.preview,
+                state: &s.state,
                 cost: s.cost.result(),
                 scene: s.scene,
                 root: &s.root,
