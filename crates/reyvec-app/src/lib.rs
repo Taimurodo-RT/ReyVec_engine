@@ -30,6 +30,7 @@ pub use reyvec_scene::replay;
 pub use reyvec_scene::residents;
 pub use reyvec_scene::town_day;
 pub use reyvec_scene::town_life;
+pub use reyvec_scene::town_talk;
 /// Энциклопедия мира (Сц.1): карточки и где каждая упомянута.
 pub use reyvec_story::lore;
 /// Следы решений (Сц.3): где каждая переменная сюжета ставится и где читается.

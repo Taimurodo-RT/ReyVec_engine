@@ -796,6 +796,7 @@ pub mod residents;
 pub mod skills;
 pub mod town_day;
 pub mod town_life;
+pub mod town_talk;
 
 #[cfg(test)]
 mod tests {

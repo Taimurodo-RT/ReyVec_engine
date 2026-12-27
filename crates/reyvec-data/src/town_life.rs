@@ -39,6 +39,11 @@ pub struct Event {
     pub day: u32,
     pub kind: Kind,
     pub text: String,
+    /// Кто участвовал (номера жителей) и где было (район) — для слухов (Жм.5).
+    pub who: Vec<usize>,
+    pub place: String,
+    /// Как об этом рассказывают: «Фёдор Воронов подрался с Анной Ильиной».
+    pub tell: String,
 }
 
 /// Итог прогона.
@@ -112,11 +117,21 @@ pub fn live(rules: &Rules, mut town: Town, days: u32, seed: u64) -> Chronicle {
             if *m < 0.0 {
                 hungry_days[f] += 1;
                 if hungry_days[f] == 3 {
-                    let (name, _, _) = &town.families[f];
+                    let (name, place, _) = &town.families[f];
+                    let who = town
+                        .people
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, p)| p.family == f)
+                        .map(|(i, _)| i)
+                        .collect();
                     events.push(Event {
                         day,
                         kind: Kind::Hungry,
                         text: format!("{name} голодают третий день"),
+                        who,
+                        place: place.clone(),
+                        tell: format!("{name} совсем обеднели, сидят без хлеба"),
                     });
                 }
             } else {
@@ -155,6 +170,12 @@ pub fn live(rules: &Rules, mut town: Town, days: u32, seed: u64) -> Chronicle {
                         day,
                         kind: Kind::Closed,
                         text: format!("{}: работников не осталось — закрылась", rules.jobs[o].name),
+                        who: vec![i],
+                        place: rules.jobs[o].district.clone(),
+                        tell: format!(
+                            "последний {} ушёл — некому больше работать",
+                            rules.jobs[o].name.to_lowercase()
+                        ),
                     });
                 }
             }
@@ -163,6 +184,13 @@ pub fn live(rules: &Rules, mut town: Town, days: u32, seed: u64) -> Chronicle {
                     day,
                     kind: Kind::Opened,
                     text: format!("{}: снова есть работник — открылась", rules.jobs[j].name),
+                    who: vec![i],
+                    place: rules.jobs[j].district.clone(),
+                    tell: format!(
+                        "{} теперь {} — снова есть кому работать",
+                        town.people[i].name,
+                        rules.jobs[j].name.to_lowercase()
+                    ),
                 });
             }
             now[j] += 1;
@@ -178,6 +206,18 @@ pub fn live(rules: &Rules, mut town: Town, days: u32, seed: u64) -> Chronicle {
                     "{} ({}): {was} → {}",
                     town.people[i].name,
                     town.people[i].age,
+                    rules.jobs[j].name.to_lowercase()
+                ),
+                who: vec![i],
+                place: town.people[i].district.clone(),
+                tell: format!(
+                    "{} {} своё дело, теперь {}",
+                    town.people[i].name,
+                    if town.people[i].male {
+                        "бросил"
+                    } else {
+                        "бросила"
+                    },
                     rules.jobs[j].name.to_lowercase()
                 ),
             });
@@ -196,6 +236,9 @@ pub fn live(rules: &Rules, mut town: Town, days: u32, seed: u64) -> Chronicle {
                     day,
                     kind: Kind::Move,
                     text: format!("{} переехали: {from} → {to}", town.families[f].0),
+                    who: vec![i],
+                    place: from.clone(),
+                    tell: format!("{} перебрались на новое место — {to}", town.families[f].0),
                 });
             }
         }
@@ -234,12 +277,18 @@ pub fn live(rules: &Rules, mut town: Town, days: u32, seed: u64) -> Chronicle {
                         day,
                         kind: Kind::Fight,
                         text: format!("драка: {pa} и {pb} ({})", town.people[a].district),
+                        who: vec![a, b],
+                        place: town.people[a].district.clone(),
+                        tell: format!("{pa} и {pb} подрались прямо на улице"),
                     });
                 } else {
                     events.push(Event {
                         day,
                         kind: Kind::Quarrel,
                         text: format!("ссора: {pa} и {pb}"),
+                        who: vec![a, b],
+                        place: town.people[a].district.clone(),
+                        tell: format!("{pa} и {pb} разругались"),
                     });
                 }
             } else if rng.unit() < 0.3 {

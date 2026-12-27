@@ -4169,6 +4169,7 @@ pub use reyvec_data::progression;
 pub use reyvec_data::residents;
 pub use reyvec_data::town_day;
 pub use reyvec_data::town_life;
+pub use reyvec_data::town_talk;
 /// Способности героя (Иг.2): таблица и записи памяти с маной.
 pub mod skills {
     pub use crate::world::skills::{MANA, MANA_MAX};
