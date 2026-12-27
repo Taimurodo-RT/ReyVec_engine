@@ -264,6 +264,7 @@ pub fn run_with(
         story_lang: String::new(),
         extras_fresh: false,
         items: None,
+        hero_levels: None,
         world_map: None,
         floor: None,
         puzzle: None,
@@ -469,6 +470,8 @@ struct App {
     /// Предметы проекта (Жн.2) для окна «Вещи» (Жн.6): читаются при первой нужде и
     /// заново на «Новой игре».
     items: Option<Vec<reyvec_scene::reyvec_data_items::Item>>,
+    /// Уровни героя проекта (Иг.6) для полоски опыта; читаются раз на игру.
+    hero_levels: Option<Vec<reyvec_scene::progression::Level>>,
     /// Карта мира проекта (Жн.8): строится при первой нужде.
     world_map: Option<reyvec_scene::world_map::WorldMap>,
     /// Уровень-задачка (Жн.11): из поля `puzzle` открытого уровня.
@@ -1953,6 +1956,11 @@ impl App {
             } else {
                 Vec::new()
             },
+            growth: if in_game {
+                hero_growth(&self.game, &mut self.hero_levels, &self.config)
+            } else {
+                None
+            },
             items: if in_game {
                 things(&self.game, &mut self.items, &self.config)
             } else {
@@ -2523,6 +2531,7 @@ impl App {
     /// монеты считаются с нуля.
     fn start_new_game(&mut self) {
         self.items = None;
+        self.hero_levels = None;
         self.game_ui.set_coins(0);
         self.level_time = 0.0;
         self.game_total = crate::rui_demo::GameTotal::default();
@@ -4457,6 +4466,24 @@ fn things(
             })
         })
         .collect()
+}
+
+/// Уровень и опыт героя (Иг.6): опыт из памяти игры, лестница — таблица `urovni`.
+fn hero_growth(
+    game: &crate::GameHost,
+    levels: &mut Option<Vec<reyvec_scene::progression::Level>>,
+    config: &AppConfig,
+) -> Option<reyvec_scene::progression::Growth> {
+    let logic = game.logic()?;
+    let levels = levels.get_or_insert_with(|| {
+        config
+            .project_dir
+            .clone()
+            .or_else(|| config.scene_file.as_ref()?.parent().map(Into::into))
+            .map_or_else(Vec::new, |d| reyvec_scene::project_levels(&d))
+    });
+    let xp = reyvec_script::lock_progress(logic.progress()).number(reyvec_scene::progression::XP);
+    reyvec_scene::progression::growth(levels, xp)
 }
 
 /// Найденные умения героя (Жн.3): `ability.<имя>` — да в памяти игры.

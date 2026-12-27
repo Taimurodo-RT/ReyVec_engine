@@ -4160,6 +4160,13 @@ pub fn project_combos(scene_dir: &std::path::Path) -> Vec<reyvec_data::items::Co
         .unwrap_or_default()
 }
 
+/// Уровни героя проекта (Иг.6, таблица `urovni`) для полоски опыта на экране.
+pub fn project_levels(scene_dir: &std::path::Path) -> Vec<reyvec_data::progression::Level> {
+    world::find_data_dir(scene_dir)
+        .map(|d| reyvec_data::progression::levels(&reyvec_data::Data::load_dir(&d).0))
+        .unwrap_or_default()
+}
+
 /// Предметы проекта (Жн.2, таблица `predmety`) для сцены в папке `scene_dir`: та же
 /// папка `data/`, которую найдёт мир. Нет таблицы — пусто. Для окна «Вещи» (Жн.6).
 pub fn project_items(scene_dir: &std::path::Path) -> Vec<reyvec_data::items::Item> {
