@@ -775,6 +775,7 @@ pub const EXAMPLE: &[(&str, &str)] = &[
     ),
 ];
 
+pub mod happenings;
 pub mod items;
 pub mod materials;
 

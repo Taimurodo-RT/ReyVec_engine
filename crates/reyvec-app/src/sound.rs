@@ -23,6 +23,10 @@ pub(crate) fn sound_for(event: &GameEvent) -> Option<(Sound, f32, [f32; 2])> {
         }
         // Звук из файла (Зв.1) играет сама программа: ему нужен путь из снимка сцены.
         GameEvent::Sound { .. } => return None,
+        GameEvent::Matter { at, fx, .. } => match fx {
+            reyvec_frame::MatterFx::Chips => (Sound::Hit, -6.0, at),
+            _ => return None,
+        },
         // Отклик скрипта (9.10): звук того же события игры, если он его просит.
         GameEvent::Cue { sound: false, .. } => return None,
         GameEvent::Cue { .. } => return sound_for(&event.plain()),

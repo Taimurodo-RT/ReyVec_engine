@@ -456,6 +456,143 @@ fn dust(at: [f32; 2], vel: [f32; 2], r: &mut Rand) -> Particle {
     }
 }
 
+/// Частицы предмета из материала (Тв.4): точки рождения — по всему прямоугольнику
+/// предмета (`at` ± `half`).
+fn matter_burst(
+    at: [f32; 2],
+    half: [f32; 2],
+    fx: reyvec_frame::MatterFx,
+    r: &mut Rand,
+    out: &mut Vec<Particle>,
+) {
+    use reyvec_frame::MatterFx as F;
+    let spot = |r: &mut Rand, top: bool| {
+        let y = if top {
+            at[1] + half[1] * r.range(0.3, 1.0)
+        } else {
+            at[1] + half[1] * r.range(-1.0, 1.0)
+        };
+        [at[0] + half[0] * r.range(-1.0, 1.0), y]
+    };
+    let one = |pos, vel, life: f32, size, gravity, color, drag, flags| Particle {
+        pos,
+        vel,
+        life,
+        max_life: life,
+        size,
+        gravity,
+        color,
+        drag,
+        bounce: 0.2,
+        flags,
+    };
+    match fx {
+        F::Flame => {
+            // Язычки: тёплые светящиеся клочки вверх (сила тяжести против), пара искр.
+            for _ in 0..4 {
+                let life = r.range(0.25, 0.5);
+                let p = spot(r, true);
+                let v = [r.range(-0.15, 0.15), r.range(0.4, 0.9)];
+                let hot = r.range(0.7, 1.0);
+                out.push(one(
+                    p,
+                    v,
+                    life,
+                    r.range(0.03, 0.06),
+                    -0.3,
+                    [3.6 * hot, 1.3 * hot, 0.25, 0.9],
+                    2.0,
+                    PARTICLE_SHRINK | PARTICLE_GLOW,
+                ));
+            }
+            if r.range(0.0, 1.0) < 0.5 {
+                let life = r.range(0.4, 0.8);
+                let p = spot(r, true);
+                let v = [r.range(-0.4, 0.4), r.range(0.6, 1.4)];
+                out.push(one(
+                    p,
+                    v,
+                    life,
+                    r.range(0.01, 0.018),
+                    0.4,
+                    [4.0, 2.0, 0.5, 1.0],
+                    1.0,
+                    PARTICLE_SHRINK | PARTICLE_GLOW,
+                ));
+            }
+        }
+        F::Smoke | F::Steam => {
+            let (color, n) = if fx == F::Smoke {
+                ([0.22, 0.2, 0.2, 0.55], 18)
+            } else {
+                ([0.85, 0.88, 0.92, 0.45], 14)
+            };
+            for _ in 0..n {
+                let life = r.range(0.8, 1.6);
+                let p = spot(r, false);
+                let v = [r.range(-0.2, 0.2), r.range(0.2, 0.6)];
+                out.push(one(
+                    p,
+                    v,
+                    life,
+                    r.range(0.05, 0.1),
+                    -0.15,
+                    color,
+                    1.5,
+                    PARTICLE_SHRINK,
+                ));
+            }
+        }
+        F::Splash => {
+            for _ in 0..14 {
+                let life = r.range(0.3, 0.6);
+                let p = spot(r, true);
+                let v = [r.range(-0.8, 0.8), r.range(0.3, 1.2)];
+                out.push(one(
+                    p,
+                    v,
+                    life,
+                    r.range(0.012, 0.024),
+                    1.0,
+                    [0.45, 0.7, 1.0, 0.8],
+                    1.0,
+                    PARTICLE_COLLIDE | PARTICLE_SHRINK,
+                ));
+            }
+        }
+        F::Spark => {
+            for _ in 0..10 {
+                let life = r.range(0.1, 0.3);
+                let p = spot(r, false);
+                let angle = r.range(0.0, std::f32::consts::TAU);
+                let s = r.range(0.6, 1.6);
+                out.push(one(
+                    p,
+                    [s * angle.cos(), s * angle.sin()],
+                    life,
+                    r.range(0.008, 0.016),
+                    0.5,
+                    [1.2, 2.6, 4.0, 1.0],
+                    2.0,
+                    PARTICLE_SHRINK | PARTICLE_GLOW,
+                ));
+            }
+        }
+        F::Chips => {
+            for _ in 0..16 {
+                let p = spot(r, false);
+                let v = [r.range(-1.0, 1.0), r.range(0.2, 1.4)];
+                let mut d = dust(p, v, r);
+                d.color = [0.55, 0.38, 0.22, 0.9];
+                d.size = r.range(0.02, 0.04);
+                d.gravity = 1.0;
+                d.bounce = 0.3;
+                out.push(d);
+            }
+        }
+    }
+}
+
 /// Частицы события игры. `seed` делает их повторяемыми (номер шага и события).
 pub(crate) fn burst(event: &reyvec_frame::GameEvent, seed: u64) -> Vec<Particle> {
     use reyvec_frame::GameEvent as E;
@@ -495,6 +632,7 @@ pub(crate) fn burst(event: &reyvec_frame::GameEvent, seed: u64) -> Vec<Particle>
                 out.push(d);
             }
         }
+        E::Matter { at, half, fx } => matter_burst(at, half, fx, &mut r, &mut out),
         // Взмах слышно, но пыли он не поднимает; число урона рисует интерфейс.
         E::Swing { .. } | E::Damage { .. } | E::Zone { .. } | E::Sound { .. } => {}
         // Отклик скрипта (9.10): частицы того же события игры, если он их просит.
@@ -782,6 +920,32 @@ mod tests {
         let p = run(p, &[wall], 30);
         assert!(p.pos[0] < 1.0, "не прошла стену: {p:?}");
         assert!(p.vel[0] < 0.0, "отскочила назад: {p:?}");
+    }
+
+    /// Тв.4: у каждого вида частиц материала есть частицы, и рождаются они в пределах
+    /// предмета; язычки огня поднимаются (сила тяжести против).
+    #[test]
+    fn matter_bursts_start_inside_the_item() {
+        use reyvec_frame::{GameEvent, MatterFx as F};
+        for fx in [F::Flame, F::Smoke, F::Steam, F::Splash, F::Spark, F::Chips] {
+            let e = GameEvent::Matter {
+                at: [1.0, 2.0],
+                half: [0.2, 0.1],
+                fx,
+            };
+            let out = burst(&e, 7);
+            assert!(!out.is_empty(), "{fx:?}");
+            for p in &out {
+                assert!(
+                    (0.79..=1.21).contains(&p.pos[0]) && (1.89..=2.11).contains(&p.pos[1]),
+                    "{fx:?}: {:?}",
+                    p.pos
+                );
+            }
+            if fx == F::Flame {
+                assert!(out.iter().any(|p| p.gravity < 0.0 && p.vel[1] > 0.0));
+            }
+        }
     }
 
     #[test]

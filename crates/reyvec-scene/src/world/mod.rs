@@ -49,6 +49,7 @@ mod earth;
 pub(crate) mod live;
 mod puzzle;
 pub use earth::ShapeMail;
+pub(crate) mod director;
 mod lit;
 pub(crate) mod matter;
 mod parts;
@@ -224,8 +225,9 @@ impl SceneWorld {
         // Таблицы данных игры (Д.3): папка `data/` рядом со сценой или выше.
         let mut items = live::Items::default();
         let mut materials = matter::Materials::default();
+        let mut happenings = director::Happenings::default();
         if let Some(data_dir) = file.dir.as_deref().and_then(find_data_dir) {
-            (items, materials) = live::load_data(&mut scripts, &data_dir);
+            (items, materials, happenings) = live::load_data(&mut scripts, &data_dir);
             live.data = Some(live::FolderWatch::new(
                 &data_dir,
                 reyvec_data::is_table_file,
@@ -234,6 +236,7 @@ impl SceneWorld {
         world.insert_resource(live);
         world.insert_resource(items);
         world.insert_resource(materials);
+        world.insert_resource(happenings);
         world.init_resource::<matter::Swings>();
         world.insert_resource(ScriptRes {
             scripts,
@@ -312,6 +315,7 @@ impl SceneWorld {
             light_sensor: None,
             material: None,
             emit: None,
+            director: None,
             beam: None,
             mirror: None,
             lens: None,
@@ -386,6 +390,7 @@ impl SceneWorld {
         save::assign_keys(&mut world);
         // Провода (9.9) — когда все предметы уже есть.
         signals::resolve(&mut world)?;
+        director::resolve(&mut world)?;
         // Связи с сюжетом (9.14): сюжет есть, условия разбираются.
         signals::check_story_links(&mut world)?;
         signals::check_talkers(&mut world)?;
@@ -725,6 +730,28 @@ impl SceneWorld {
     pub fn debug(&mut self, command: &DebugCommand) -> Result<String, String> {
         match command {
             DebugCommand::Signals => return Ok(self.signals_text()),
+            DebugCommand::Bot(None) => {
+                return match self.world.remove_resource::<crate::bots::Bot>() {
+                    Some(_) => {
+                        // Последнее нажатие бота не держится дальше.
+                        self.world.resource_mut::<GameInput>().0 = Default::default();
+                        Ok("управление снова у игрока".into())
+                    }
+                    None => Err("бот и так не ведёт героя".into()),
+                };
+            }
+            &DebugCommand::Bot(Some((habit, seed))) => {
+                let mut q = self.world.query::<&Player>();
+                if q.iter(&self.world).next().is_none() {
+                    return Err("в сцене нет героя".into());
+                }
+                self.world
+                    .insert_resource(crate::bots::Bot::new(seed).with_habit(habit));
+                return Ok(format!(
+                    "героя ведёт бот «{}» (зерно {seed}); «бот выкл» — вернуть управление",
+                    habit.name()
+                ));
+            }
             DebugCommand::Samples => {
                 let names = self.world.resource::<PhysicsRes>().extra.spawners();
                 return if names.is_empty() {
@@ -775,7 +802,10 @@ impl SceneWorld {
                 p.health.restore();
                 "герой в начале уровня".into()
             }
-            DebugCommand::Signals | DebugCommand::Samples | DebugCommand::Spawn { .. } => {
+            DebugCommand::Signals
+            | DebugCommand::Samples
+            | DebugCommand::Spawn { .. }
+            | DebugCommand::Bot(_) => {
                 unreachable!("ответ выше")
             }
             DebugCommand::Where => format!(
@@ -829,6 +859,17 @@ impl SceneWorld {
     }
 
     /// Сам мир (для проверок и будущих систем логики).
+    /// Оружие из таблицы предметов проекта (Пв.3): имя строки и название, по порядку строк.
+    pub fn weapons(&self) -> Vec<(String, String)> {
+        let items = self.world.resource::<live::Items>();
+        let mut all: Vec<&reyvec_data::items::Item> =
+            items.0.values().filter(|i| i.weapon.is_some()).collect();
+        all.sort_by(|a, b| a.id.cmp(&b.id));
+        all.into_iter()
+            .map(|i| (i.id.clone(), i.name.clone()))
+            .collect()
+    }
+
     pub fn world_mut(&mut self) -> &mut World {
         &mut self.world
     }

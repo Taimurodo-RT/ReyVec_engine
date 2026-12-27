@@ -234,6 +234,8 @@ pub enum DebugCommand {
     Spawn { name: String, at: [f64; 2] },
     /// Какие образцы есть в сцене.
     Samples,
+    /// Отдать управление боту с привычкой и зерном (Пв.2); `None` — вернуть игроку.
+    Bot(Option<(crate::bots::Habit, u64)>),
 }
 
 #[derive(Component, Clone, Debug, PartialEq)]

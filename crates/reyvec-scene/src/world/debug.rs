@@ -150,6 +150,62 @@ impl SceneWorld {
             let state = if m.run { "едет" } else { "стоит" };
             labels.push((center(g), format!("{who}: {state}")));
         }
+        // Материалы (Тв.6): что за материал и его числа; источники — рамкой.
+        let mut q = self.world.query::<(
+            &super::matter::Matter,
+            &GlobalPlacement,
+            &TouchArea,
+            Option<&Name>,
+        )>();
+        for (m, g, t, name) in q.iter(&self.world) {
+            if g.hidden {
+                continue;
+            }
+            let who = name.map_or("предмет", Name::as_str);
+            rect(
+                &mut lines.lines,
+                super::props::area_in(g, t.0, t.1),
+                DebugKind::Sensor,
+            );
+            labels.push((center(g), format!("{who}: {}", m.describe())));
+        }
+        let mut q = self.world.query::<(
+            &super::matter::Emitter,
+            &GlobalPlacement,
+            &TouchArea,
+            Option<&Name>,
+        )>();
+        for (s, g, t, name) in q.iter(&self.world) {
+            if g.hidden {
+                continue;
+            }
+            let who = name.map_or("источник", Name::as_str);
+            rect(
+                &mut lines.lines,
+                super::props::area_in(g, t.0, s.half),
+                DebugKind::Sensor,
+            );
+            let what = match s.what {
+                reyvec_data::materials::Effect::Fire => "огонь",
+                reyvec_data::materials::Effect::Water => "вода",
+                reyvec_data::materials::Effect::Cold => "холод",
+                reyvec_data::materials::Effect::Power => "ток",
+            };
+            let on = if s.run {
+                "включён"
+            } else {
+                "выключен"
+            };
+            labels.push((center(g), format!("{who}: {what}, {on}")));
+        }
+        let now = self.world.resource::<SceneTime>().0;
+        let mut q = self
+            .world
+            .query::<(&super::director::Director, &GlobalPlacement, Option<&Name>)>();
+        for (d, g, name) in q.iter(&self.world) {
+            let who = name.map_or("режиссёр", Name::as_str);
+            labels.push((center(g), format!("{who}: {}", d.describe(now))));
+        }
         let mut q = self
             .world
             .query::<(&super::signals::Checkpoint, &GlobalPlacement, Option<&Name>)>();

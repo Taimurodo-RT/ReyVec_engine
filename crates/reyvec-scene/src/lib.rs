@@ -616,6 +616,30 @@ pub struct NodeDesc {
     /// `Stop` включают и выключают его.
     #[serde(default)]
     pub emit: Option<EmitDesc>,
+    /// Режиссёр событий (Сц.5): раз в `every` секунд (случайно от и до) выбирает событие
+    /// из таблицы `table` «Данных» — по весам, условиям и паузам — и делает его:
+    /// `director: (table: "sobytiya", every: (8.0, 15.0))`.
+    #[serde(default)]
+    pub director: Option<DirectorDesc>,
+}
+
+/// Режиссёр событий (Сц.5): какая таблица, как часто, с каким зерном случайности.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DirectorDesc {
+    pub table: String,
+    #[serde(default = "director_every")]
+    pub every: P,
+    #[serde(default = "director_seed")]
+    pub seed: u64,
+}
+
+fn director_every() -> P {
+    (10.0, 20.0)
+}
+
+fn director_seed() -> u64 {
+    1
 }
 
 /// Источник воздействия (Тв.2): что, где и работает ли с начала.
@@ -2041,6 +2065,7 @@ impl NodeDesc {
             light_sensor: None,
             material: None,
             emit: None,
+            director: None,
             beam: None,
             mirror: None,
             lens: None,
@@ -4096,6 +4121,8 @@ mod tests;
 mod tests_bridge;
 #[cfg(test)]
 mod tests_catalog;
+#[cfg(test)]
+mod tests_director;
 #[cfg(test)]
 mod tests_logic;
 #[cfg(test)]
