@@ -88,3 +88,53 @@ fn a_broken_row_spoils_only_its_list() {
     let p = ui.problem().map(|e| e.to_string()).unwrap_or_default();
     assert!(p.contains("Icon"), "{p}");
 }
+
+#[test]
+fn actions_after_modifiers_get_a_clear_hint() {
+    let e = UiScreen::parse(r#"screen S { Button("Да").id(yes) { open(S) } }"#)
+        .err()
+        .map(|e| e.to_string())
+        .unwrap_or_default();
+    assert!(
+        e.contains("действия кнопки") && e.contains("{ open(S) }.id"),
+        "{e}"
+    );
+}
+
+#[test]
+fn look_inside_when_follows_the_data() {
+    let mut ui = UiScreen::parse(
+        r#"screen S { Column { for p in screen.plans { Button("\(p.name)").look(outlined).when(p.best) { .look(filled) } } } }"#,
+    )
+    .unwrap();
+    ui.set_count("screen.plans", 2);
+    ui.set_text("screen.plans.0.name", "a");
+    ui.set_text("screen.plans.1.name", "b");
+    ui.set_flag("screen.plans.1.best", true);
+    ui.draw([1920.0, 1080.0]);
+    assert!(ui.problem().is_none(), "{:?}", ui.problem());
+    let classes = |ui: &UiScreen, i: usize| ui.element(&[0, i]).unwrap().classes.clone();
+    assert_eq!(classes(&ui, 0), ["outlined"]);
+    assert_eq!(classes(&ui, 1), ["filled"]);
+    ui.set_flag("screen.plans.1.best", false);
+    ui.set_flag("screen.plans.0.best", true);
+    ui.draw([1920.0, 1080.0]);
+    assert_eq!(classes(&ui, 0), ["filled"]);
+    assert_eq!(classes(&ui, 1), ["outlined"]);
+    let e = UiScreen::parse(r#"screen S { Button("a").when(hover) { .look(filled) } }"#)
+        .err()
+        .map(|e| e.to_string())
+        .unwrap_or_default();
+    assert!(e.contains("только по данным"), "{e}");
+}
+
+#[test]
+fn bar_fill_takes_a_gradient() {
+    let ui = UiScreen::parse(
+        "screen S { Bar().size(200, 20).value(0.5).fill(gradient(#FF0000, #0000FF, 90)) }",
+    )
+    .unwrap();
+    let look = &ui.element(&[0]).unwrap().look;
+    assert!(look.fill.is_some());
+    assert!(look.fill_gradient.is_some_and(|(_, a)| a == 90.0));
+}

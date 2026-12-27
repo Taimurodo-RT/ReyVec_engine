@@ -215,9 +215,8 @@ screen Home {
                             Text("\(p.lines)").text_size(18).line_height(1.8)
                         }
                         Spacer()
-                        // .look в .when нельзя: две кнопки, видна одна.
-                        Button("\(p.cta)").id(choose_plan).look(filled).visible(p.best)
-                        Button("\(p.cta)").id(choose_plan).look(outlined).visible(p.best == false)
+                        Button("\(p.cta)").id(choose_plan).look(outlined)
+                            .when(p.best) { .look(filled) }
                     }
                     .class(card)
                     .width(380)

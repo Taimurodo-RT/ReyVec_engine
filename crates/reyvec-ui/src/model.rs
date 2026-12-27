@@ -98,6 +98,8 @@ pub struct Look {
     pub opacity: f32,
     /// У `Bar`: цвет заполненной части и сколько заполнено, от 0 до 1.
     pub fill: Option<Color>,
+    /// `.fill(gradient(#от, #до, 90))`: заполнение перетекает от `fill` к этому цвету.
+    pub fill_gradient: Option<(Color, f32)>,
     pub value: f32,
     /// У `Slider` и `Toggle`: цвет кружка, который тянут.
     pub knob: Option<Color>,
@@ -265,6 +267,7 @@ impl Default for Look {
             transition_mask: 0,
             enter: None,
             gradient: None,
+            fill_gradient: None,
             shadow: None,
             glow: None,
             image: None,
@@ -1948,8 +1951,20 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
             count(1..=1)?;
             if name == "value" {
                 el.look.value = number(&m.args[0], &what)?.clamp(0.0, 1.0);
+            } else if let Value::Call(f, args) = &m.args[0].value
+                && f == "gradient"
+            {
+                let help =
+                    ".fill(gradient(#от, #до)) или .fill(gradient(#от, #до, 90)): угол в градусах";
+                if !(2..=3).contains(&args.len()) {
+                    return Err(meaning(m.args[0].pos, help));
+                }
+                el.look.fill = Some(color(&args[0], help)?);
+                let angle = args.get(2).map_or(Ok(0.0), |a| number(a, help))?;
+                el.look.fill_gradient = Some((color(&args[1], help)?, angle));
             } else {
                 el.look.fill = Some(color(&m.args[0], &what)?);
+                el.look.fill_gradient = None;
             }
         }
         "weight" => {
@@ -4607,7 +4622,7 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
         inner.states = states;
         inner.row = el.row;
         inner.ancestors.push(me);
-        el.children = children_of(&children, &inner)?;
+        el.children = children_of(children, &inner)?;
     }
     Ok(el)
 }

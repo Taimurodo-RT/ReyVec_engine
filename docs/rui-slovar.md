@@ -61,7 +61,7 @@
 | `Icon` | значок Lucide, Phosphor (`ph:имя`) или свой из `ui/icons`; имя можно взять из данных | `Icon("ph:heart").size(32)`, `Icon(tab.icon)` |
 | `Slider` | ползунок, связан с данными в обе стороны | `Slider($settings.audio.volume, from: 0, to: 1)` |
 | `Toggle` | переключатель да/нет | `Toggle($settings.video.vsync)` |
-| `TextField` | поле ввода текста; в `{ }` — что сделать по Enter | `TextField($game.hero.name) { save() }` |
+| `TextField` | поле ввода текста; в `{ }` — что сделать по Enter; скрипту шлёт `change` на каждую букву (живой поиск) и `submit` по Enter | `TextField($game.hero.name) { save() }` |
 | `Slot` | в `piece`: сюда встают блоки из `{ }` места вызова | `Slot()` |
 
 ## Модификаторы
@@ -81,7 +81,7 @@
 | `.margin` | отступ снаружи | `.margin(12)` |
 | `.spacing` | промежуток между детьми Column, Row, Grid, Scroll | `.spacing(12)` |
 | `.align` | место у родителя | `.align(top_left, margin: 24)` |
-| `.anchor` | прижать к краю окна | `.anchor(bottom_left, margin: 24)` |
+| `.anchor` | прижать к краю окна — даже внутри родителя (место внутри родителя — `align:` у родителя или `Stack`) | `.anchor(bottom_left, margin: 24)` |
 | `.free` | своё место внутри родителя, вне общей раскладки | `.free(40, 120)` |
 | `.offset` | сдвиг после раскладки, соседи не двигаются | `.offset(0, -4)` |
 | `.follow` | плашка над точкой мира | `.follow(game.boss.point, behind: hide)` |
@@ -101,7 +101,7 @@
 | `.scale` | увеличение | `.scale(1.1)` |
 | `.class` | классы для стилей | `.class(title, big)` |
 | `.var` | своя переменная для стилей внутри | `.var(accent: #F5A54A)` |
-| `.look` | вид элемента из темы | `.look(outlined)` |
+| `.look` | вид элемента из темы; по данным — в `.when` | `.look(outlined).when(p.best) { .look(filled) }` |
 | `.tone` | роль цвета темы | `.tone(error)` |
 | `.state_layer` | подсветка наведения и нажатия темы; `off` — без неё | `.state_layer(off)` |
 
@@ -134,7 +134,7 @@
 | слово | что делает | пример |
 |---|---|---|
 | `.value` | доля полоски 0…1 | `.value(0.3)` |
-| `.fill` | цвет заполненной части | `.fill(#7FD36B)` |
+| `.fill` | цвет заполненной части, можно перетекающий | `.fill(#7FD36B)`, `.fill(gradient(#E8C46A, #C0392B, 90))` |
 | `.knob` | цвет кружка ползунка и переключателя | `.knob(#FFFFFF)` |
 
 ### Движение
@@ -247,6 +247,14 @@
 
 Опечатку в имени `.id` или `ui.on_click` видно в панели F1 и в «Отладчике экрана»
 (ЛЭ.7).
+
+Что получает обработчик в скрипте: `ui.on_click("buy", function(row) … end)` — номер
+строки списка (с 1), если кнопка внутри `for`; `ui.on_change`, `ui.on_submit`,
+`ui.on_drop` — сначала значение, потом строку: `function(value, row) … end`.
+
+Действия кнопки в фигурных скобках пишутся сразу после её круглых скобок, до
+модификаторов: `Button("Да") { open(S) }.id(yes)`. Скобки после модификатора — это его
+состояние (`.hover { … }`), и движок подскажет, если перепутать.
 
 ### Значок: `Icon`, `{icon=…}`, `Button(icon:)`
 

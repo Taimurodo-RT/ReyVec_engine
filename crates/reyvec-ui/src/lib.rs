@@ -5208,7 +5208,9 @@ impl UiScreen {
                     radius: look.radius.min(w * look.value * 0.5) * scale,
                     border: 0.0,
                     border_color: [0.0; 4],
-                    gradient: None,
+                    gradient: look
+                        .fill_gradient
+                        .map(|(end, angle)| (faded(end, opacity), angle.to_radians())),
                 },
             });
         }

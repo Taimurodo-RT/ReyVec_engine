@@ -132,6 +132,7 @@ fn expand_into(
             }
             _ => {
                 let mut n = n.clone();
+                lift_looks(&mut n, data, deps)?;
                 if let Some(kids) = &n.children {
                     n.children = Some(expand_into(kids, data, deps)?);
                 }
@@ -140,6 +141,55 @@ fn expand_into(
         }
     }
     Ok(out)
+}
+
+/// `.when(p.best) { .look(filled) }` (Вт.16): вид из темы выбирается при сборке, как
+/// стиль по классу, поэтому `.look` из условия по данным поднимается к блоку здесь же, до
+/// сборки: условие верно — блок получает этот вид. Путь условия — в `deps`, как у `if`:
+/// данные сменились — экран собирается заново. Условия по состояниям (`.when(hover)`)
+/// и окну так не умеют — для них ошибка с подсказкой.
+fn lift_looks(n: &mut Node, data: &UiData, deps: &mut Vec<String>) -> Result<(), UiError> {
+    let mut chosen: Option<Modifier> = None;
+    for m in &mut n.modifiers {
+        if m.name != "when" {
+            continue;
+        }
+        let Some(inner) = &mut m.inner else { continue };
+        let Some(at) = inner.iter().position(|i| i.name == "look") else {
+            continue;
+        };
+        let by_data = !m.args.is_empty()
+            && m.args
+                .iter()
+                .all(|a| a.name.is_none() && crate::data::is_live(&a.value));
+        if !by_data {
+            return Err(UiError::Meaning {
+                pos: inner[at].pos,
+                message: ".look в .when — только по данным: .when(p.best) { .look(filled) }; для наведения и других состояний меняйте цвета: .hover { .background(…) }".into(),
+            });
+        }
+        let look = inner.remove(at);
+        let mut on = true;
+        for a in &m.args {
+            paths_in(&a.value, deps);
+            on &= compute(&a.value, a.pos, data)
+                .ok()
+                .map(|v| truth(&v, a.pos))
+                .transpose()?
+                .unwrap_or(false);
+        }
+        if on {
+            chosen = Some(look);
+        }
+    }
+    // Пустое после подъёма условие больше ничего не меняет.
+    n.modifiers
+        .retain(|m| !(m.name == "when" && m.inner.as_ref().is_some_and(Vec::is_empty)));
+    if let Some(look) = chosen {
+        n.modifiers.retain(|m| m.name != "look");
+        n.modifiers.push(look);
+    }
+    Ok(())
 }
 
 /// Откуда `for` берёт свои повторы.
