@@ -95,7 +95,7 @@ Write-Step "Пишу авторов и лицензии (CREDITS.txt)"
 $credits = New-Object System.Collections.Generic.List[string]
 foreach ($part in @("engine-content\CREDITS.txt", "engine-content\icons\game-icons\CREDITS.txt")) {
     $p = Join-Path $Root $part
-    if (-not (Test-Path $p)) { Stop-WithError "нет $part: без него нельзя назвать авторов." }
+    if (-not (Test-Path $p)) { Stop-WithError "нет ${part}: без него нельзя назвать авторов." }
     $credits.AddRange([System.IO.File]::ReadAllLines($p, [System.Text.Encoding]::UTF8))
     $credits.Add("")
 }
