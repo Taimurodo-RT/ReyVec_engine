@@ -1,0 +1,13 @@
+// Труба (Фб.4): деталь для точки «труба». Начало — середина низа (немного уходит в
+// крышу). Своя работа, CC0.
+(
+    format: "reyvec-shape",
+    version: 1,
+    materials: [
+        (name: "кирпич", color: "#7a3f2e"),
+    ],
+    shape: Paint(material: 0, shape: Union(shapes: [
+        Move(at: (0.0, 0.45, 0.0), shape: Box(size: (0.45, 1.2, 0.45), round: 0.02)),
+        Move(at: (0.0, 1.08, 0.0), shape: Box(size: (0.55, 0.1, 0.55), round: 0.02)),
+    ])),
+)

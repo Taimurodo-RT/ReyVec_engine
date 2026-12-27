@@ -100,6 +100,20 @@ const HELP: &str = "\
                          монеты, герой, память игры с названиями предметов; правки
                          hp=5, coins=40, item.mech=1, item.mech= (убрать) пишут файл
                          (старый остаётся рядом .bak); пример: --save games\\demo
+  --lore <проект> [имя]  без окна: энциклопедия мира — персонажи, места, задания, вещи,
+                         события и где каждый упомянут (диалоги, описания, сцены); с именем —
+                         одна карточка; весь список пишется в settings/entsiklopediya.md
+                         (пример: --lore games\\demo мастер)
+  --talk <проект> <диалог> [имя=значение …] [vs имя=значение …]  без окна: проиграть
+                         разговор с такими переменными; с vs — два раза, ответы столбцами,
+                         разница помечена ≠; выбор=2,1 — какие варианты выбирать
+                         (пример: --talk games\\demo master.proshchanie vs master.vybor=net)
+  --timeline <проект>    без окна: сутки мира по распорядкам персонажей — кто куда идёт по
+                         часам, кто с кем встречается и может поговорить, какие сцены в каком
+                         месте (пример: --timeline .)
+  --decisions <проект>   без окна: следы решений — у каждой переменной сюжета, где её
+                         ставят (выбор в диалоге, награда, скрипт) и где читают
+                         (пример: --decisions .)
   --craft <проект>       без окна: цепочки крафта — дерево рецептов до сырья, сколько
                          сырья на штуку, круги и где цепочка рвётся (пример: --craft games\\demo)
   --balance <сцена> [N]  без окна: лаборатория баланса — бот проходит уровень с каждым
@@ -203,6 +217,14 @@ struct Args {
     economy: Option<(String, u32)>,
     /// `--craft <проект>`: цепочки крафта без окна (Иг.4).
     craft: Option<String>,
+    /// `--talk <проект> <диалог> [правки] [vs правки]` (Сц.7).
+    talk: Option<(String, String, Vec<String>)>,
+    /// `--timeline <проект>`: сутки мира без окна (Сц.2).
+    timeline: Option<String>,
+    /// `--decisions <проект>`: следы решений без окна (Сц.3).
+    decisions: Option<String>,
+    /// `--lore <проект> [имя]`: энциклопедия мира без окна (Сц.1).
+    lore: Option<(String, Option<String>)>,
     /// `--levels <проект> [опыт]`: кривая уровней героя без окна (Иг.6).
     levels: Option<(String, f64)>,
     /// `--save <проект|файл> [правки]`: редактор сохранений без окна (Пв.4).
@@ -294,6 +316,29 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                     edits.push(e);
                 }
                 out.save = Some((target, edits));
+            }
+            "--talk" => {
+                let dir = it.next().ok_or("после --talk нужна папка проекта")?;
+                let dialog = it.next().ok_or("после --talk <проект> нужно имя диалога")?;
+                let mut rest = Vec::new();
+                while let Some(w) = it.next_if(|a| !a.starts_with("--")) {
+                    rest.push(w);
+                }
+                out.talk = Some((dir, dialog, rest));
+            }
+            "--timeline" => {
+                out.timeline = Some(it.next().ok_or("после --timeline нужна папка проекта")?);
+            }
+            "--decisions" => {
+                out.decisions = Some(it.next().ok_or("после --decisions нужна папка проекта")?);
+            }
+            "--lore" => {
+                let dir = it.next().ok_or("после --lore нужна папка проекта")?;
+                let mut name = Vec::new();
+                while let Some(w) = it.next_if(|a| !a.starts_with("--")) {
+                    name.push(w);
+                }
+                out.lore = Some((dir, (!name.is_empty()).then(|| name.join(" "))));
             }
             "--craft" => {
                 out.craft = Some(it.next().ok_or("после --craft нужна папка проекта")?);
@@ -544,6 +589,123 @@ fn data_root(dir: &str) -> Option<std::path::PathBuf> {
         project_file(&format!("{dir}/project.ron"))
             .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
     }
+}
+
+/// Энциклопедия мира (Сц.1): сводка или одна карточка; весь список — в Markdown.
+/// Разговор при разных состояниях (Сц.7): один или два прогона, столбцами.
+fn talk_sides(dir: &str, dialog: &str, rest: &[String]) -> ExitCode {
+    let Some(root) = story_root(dir) else {
+        println!("Не нашлась папка проекта {dir} с папкой story.");
+        return ExitCode::FAILURE;
+    };
+    let (mut story, _) = reyvec_app::Story::load_dir(&root.join("story"));
+    let mut sides: Vec<Vec<&str>> = vec![Vec::new()];
+    for w in rest {
+        if w == "vs" || w == "против" {
+            sides.push(Vec::new());
+        } else if let Some(last) = sides.last_mut() {
+            last.push(w);
+        }
+    }
+    let mut runs = Vec::new();
+    for words in &sides {
+        let mut sets = Vec::new();
+        let mut picks = Vec::new();
+        for w in words {
+            if let Some(list) = w.strip_prefix("выбор=").or_else(|| w.strip_prefix("pick=")) {
+                picks = list
+                    .split(',')
+                    .filter_map(|n| n.trim().parse().ok())
+                    .collect();
+                continue;
+            }
+            match reyvec_app::sides::parse_set(&story, w) {
+                Ok(s) => sets.push(s),
+                Err(e) => {
+                    println!("{e}");
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+        match reyvec_app::sides::play(&mut story, dialog, &sets, &picks) {
+            Ok(lines) => runs.push((words.join(" "), lines)),
+            Err(e) => {
+                let mut names: Vec<&str> = story.dialogs.keys().map(String::as_str).collect();
+                names.truncate(20);
+                println!("{e}. Диалоги: {}", names.join(", "));
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    let title = |w: &str| {
+        if w.is_empty() {
+            "как в начале игры".to_owned()
+        } else {
+            w.to_owned()
+        }
+    };
+    match runs.as_slice() {
+        [(w, lines)] => {
+            println!("Разговор {dialog} ({}):", title(w));
+            for l in lines {
+                println!("{l}");
+            }
+        }
+        [(wa, a), (wb, b), ..] => {
+            println!(
+                "Разговор {dialog}: слева {}, справа {}",
+                title(wa),
+                title(wb)
+            );
+            println!("{}", reyvec_app::sides::side_by_side(a, b, 56));
+        }
+        [] => {}
+    }
+    ExitCode::SUCCESS
+}
+
+/// Папка проекта с `story/`: сама папка или та, где лежит `project.ron`.
+fn story_root(dir: &str) -> Option<std::path::PathBuf> {
+    let given = std::path::PathBuf::from(dir);
+    if given.join("story").is_dir() {
+        Some(given)
+    } else {
+        project_file(&format!("{dir}/project.ron"))
+            .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
+    }
+}
+
+fn lore(dir: &str, name: Option<&str>) -> ExitCode {
+    let Some(root) = story_root(dir) else {
+        println!("Не нашлась папка проекта {dir} с папкой story (пример: --lore games\\demo).");
+        return ExitCode::FAILURE;
+    };
+    let lore = reyvec_app::lore::project(&root);
+    if let Some(name) = name {
+        return match lore.find(name) {
+            Ok(card) => {
+                println!("{}", lore.card_text(card));
+                ExitCode::SUCCESS
+            }
+            Err(near) if near.is_empty() => {
+                println!("Нет карточки «{name}».");
+                ExitCode::FAILURE
+            }
+            Err(near) => {
+                let names: Vec<&str> = near.iter().map(|c| c.name.as_str()).collect();
+                println!("«{name}» — несколько карточек: {}", names.join(", "));
+                ExitCode::FAILURE
+            }
+        };
+    }
+    println!("Энциклопедия мира: {} карточек.", lore.cards.len());
+    println!("{}", lore.summary());
+    let file = std::path::Path::new("settings").join("entsiklopediya.md");
+    match std::fs::create_dir_all("settings").and_then(|_| std::fs::write(&file, lore.markdown())) {
+        Ok(()) => println!("Весь список с обратными ссылками: {}", file.display()),
+        Err(e) => println!("Не записался {}: {e}", file.display()),
+    }
+    ExitCode::SUCCESS
 }
 
 /// Цепочки крафта (Иг.4): дерево рецептов, ошибки таблицы рецептов и где цепочка
@@ -1145,6 +1307,30 @@ pub(crate) fn run(player: bool) -> ExitCode {
     if let Some((target, edits)) = &args.save {
         return save_tool(target, edits);
     }
+    if let Some((dir, dialog, rest)) = &args.talk {
+        return talk_sides(dir, dialog, rest);
+    }
+    if let Some(dir) = &args.timeline {
+        let Some(root) = story_root(dir) else {
+            println!("Не нашлась папка проекта {dir} с папкой story (пример: --timeline .).");
+            return ExitCode::FAILURE;
+        };
+        let (story, _) = reyvec_app::Story::load_dir(&root.join("story"));
+        println!("{}", reyvec_app::timeline::report(&story));
+        return ExitCode::SUCCESS;
+    }
+    if let Some(dir) = &args.decisions {
+        let root = story_root(dir);
+        let Some(root) = root else {
+            println!("Не нашлась папка проекта {dir} с папкой story (пример: --decisions .).");
+            return ExitCode::FAILURE;
+        };
+        println!("Следы решений:\n{}", reyvec_app::traces::project(&root));
+        return ExitCode::SUCCESS;
+    }
+    if let Some((dir, name)) = &args.lore {
+        return lore(dir, name.as_deref());
+    }
     if let Some(dir) = &args.craft {
         return craft(dir);
     }
@@ -1626,6 +1812,27 @@ mod tests {
         let a = parse("--save games/demo --no-menu").unwrap();
         assert_eq!(a.save, Some(("games/demo".into(), Vec::new())));
         assert!(parse("--save").is_err());
+    }
+
+    #[test]
+    fn lore_flag() {
+        let a = parse("--lore games/demo старый мастер").unwrap();
+        assert_eq!(
+            a.lore,
+            Some(("games/demo".into(), Some("старый мастер".into())))
+        );
+        assert_eq!(parse("--lore .").unwrap().lore, Some((".".into(), None)));
+        assert!(parse("--lore").is_err());
+        assert_eq!(parse("--decisions .").unwrap().decisions, Some(".".into()));
+        assert!(parse("--decisions").is_err());
+        let t = parse("--talk . kuznec.privet a=1 vs a=2")
+            .unwrap()
+            .talk
+            .unwrap();
+        assert_eq!((t.0.as_str(), t.1.as_str()), (".", "kuznec.privet"));
+        assert_eq!(t.2, ["a=1", "vs", "a=2"]);
+        assert!(parse("--talk .").is_err());
+        assert_eq!(parse("--timeline .").unwrap().timeline, Some(".".into()));
     }
 
     #[test]

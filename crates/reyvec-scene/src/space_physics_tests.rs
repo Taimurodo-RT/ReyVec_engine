@@ -2026,3 +2026,60 @@ fn walker_climbs_block_stairs_to_the_roof() {
         "на крыше: {eye:?}"
     );
 }
+
+/// С.9п: модель из файла твёрдая — формами столкновений из файла, коробкой или сеткой;
+/// с `solid: None` ящик проходит её насквозь до пола.
+#[test]
+fn crate_lands_on_a_solid_file_model() {
+    let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+    let rest = |file: &str, solid: &str| -> (f32, SpacePhysicsStats) {
+        let text = format!(
+            r#"(format: "reyvec-space", version: 1,
+            materials: [(name: "м", color: (0.5, 0.5, 0.5))],
+            objects: [
+                (name: "пол", material: "м", shape: Plane(normal: (0.0, 1.0, 0.0), offset: 0.0)),
+                (name: "ящик", material: "м", at: (-0.5, 2.5, 0.0), shape: Box(size: (0.3, 0.3, 0.3)), body: ()),
+            ],
+            meshes: [(name: "станок", mesh: Model(file: "models/{file}"){solid})],
+        )"#
+        );
+        let s = SpaceScene::parse_in(&text, Some(dir)).unwrap();
+        let mut p = SpacePhysics::new(&s).unwrap().unwrap();
+        run(&mut p, 2.5);
+        (p.places()[0].at[1], p.stats())
+    };
+    // Корпус станка — до высоты 1.0; половина ящика 0.15.
+    let (y, st) = rest("machine-lod.glb", "");
+    assert!((y - 1.15).abs() < 0.05, "формы из файла: {y}");
+    assert_eq!(st.fixed, 1 + 6);
+    let (y, _) = rest("machine.glb", ", solid: Box");
+    assert!(
+        (y - 1.65).abs() < 0.05,
+        "коробка по краям, до верха дымохода: {y}"
+    );
+    let (y, st) = rest("machine.glb", ", solid: Mesh");
+    assert!((y - 1.15).abs() < 0.05, "сеткой: {y}");
+    assert_eq!(st.meshes, 1);
+    let (y, _) = rest("machine-lod.glb", ", solid: None");
+    assert!((y - 0.15).abs() < 0.05, "насквозь до пола: {y}");
+    let (y, _) = rest("machine.glb", "");
+    assert!(
+        (y - 0.15).abs() < 0.05,
+        "без форм в файле — не твёрдая: {y}"
+    );
+}
+
+/// Сцена «Модели: твёрдые и дальние» (С.9п): ящики ложатся на станки, а не падают сквозь.
+#[test]
+fn models_far_scene_crates_rest_on_machines() {
+    let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+    let text = std::fs::read_to_string(dir.join("models-far.rspace")).unwrap();
+    let s = SpaceScene::parse_in(&text, Some(dir)).unwrap();
+    assert!(s.notes.is_empty(), "{:?}", s.notes);
+    let mut p = SpacePhysics::new(&s).unwrap().unwrap();
+    run(&mut p, 3.0);
+    let heights: Vec<f32> = p.places().iter().map(|pl| pl.at[1]).collect();
+    // Корпус станка — до 1.0; коробка второго — до верха дымохода (1.5).
+    assert!(heights[0] > 1.0 && heights[1] > 1.0, "{heights:?}");
+    assert!((heights[2] - 1.65).abs() < 0.05, "{heights:?}");
+}
