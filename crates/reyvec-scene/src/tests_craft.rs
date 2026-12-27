@@ -153,3 +153,50 @@ fn a_station_needs_a_name_and_no_spot() {
     let e = parse(r#"(name: "печь", touch: (0.3, 0.3), craft: (station: "печь"), spot: ())"#);
     assert!(e.contains("уже «Место»"), "{e}");
 }
+
+/// Инспектор мира (Пв.5): «осмотр печь» говорит, что варится и сколько ждать; «осмотр
+/// герой» — здоровье; без имени — сводка, где есть и печь, и герой; чужое имя —
+/// ошибка с похожими.
+#[test]
+fn the_inspector_tells_what_is_with_a_thing() {
+    let mut w = remeslo();
+    let mut t = run(&mut w, 0.0, 0.3);
+    let free = w
+        .debug(&DebugCommand::Inspect(Some("печь".into())))
+        .unwrap();
+    assert!(free.contains("станция «печь»: свободна"), "{free}");
+    for x in [-2.1, -1.8, -1.5] {
+        w.set_player_body(reyvec_game::Body::new([x, -0.64]));
+        t = run(&mut w, t, 0.2);
+    }
+    t = use_at(&mut w, t, -0.5);
+    run(&mut w, t, 1.0);
+    let busy = w
+        .debug(&DebugCommand::Inspect(Some("печь".into())))
+        .unwrap();
+    assert!(
+        busy.contains("варит") && busy.contains("готово через"),
+        "{busy}"
+    );
+    let hero = w
+        .debug(&DebugCommand::Inspect(Some("герой".into())))
+        .unwrap();
+    assert!(
+        hero.contains("здоровье") && hero.contains("место ("),
+        "{hero}"
+    );
+    let all = w.debug(&DebugCommand::Inspect(None)).unwrap();
+    assert!(all.contains("«печь»") && all.contains("«герой»"), "{all}");
+    let err = w
+        .debug(&DebugCommand::Inspect(Some("руда".into())))
+        .unwrap_err();
+    assert!(err.contains("похожие") && err.contains("руда 1"), "{err}");
+    // Решения (Сц.3): в ремесле выборов нет — ответ, что решений ещё нет.
+    let said = match w.debug(&DebugCommand::Decisions) {
+        Ok(t) | Err(t) => t,
+    };
+    assert!(
+        said.contains("решений ещё нет") || said.contains("нет сюжета"),
+        "{said}"
+    );
+}

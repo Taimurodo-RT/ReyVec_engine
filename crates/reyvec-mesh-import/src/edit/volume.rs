@@ -80,8 +80,8 @@ pub(super) fn node_matrix(n: &Value) -> Mat4 {
 }
 
 /// Треугольники модели в осях сцены: где они, точки картинки, материал.
-struct Soup {
-    corners: Vec<[Vec3; 3]>,
+pub(super) struct Soup {
+    pub(super) corners: Vec<[Vec3; 3]>,
     uvs: Vec<Option<[Vec2; 3]>>,
     materials: Vec<Option<usize>>,
 }
@@ -290,7 +290,7 @@ fn tidy(raw: &[Vec3], error: f32) -> Result<Vec<[Vec3; 3]>, String> {
 
 impl Source {
     /// Все треугольники сцены в её осях. Модель со скелетом так не правится.
-    fn soup(&self) -> Result<Soup, String> {
+    pub(super) fn soup(&self) -> Result<Soup, String> {
         let mut stack: Vec<(usize, Mat4)> = self
             .shape_roots()
             .into_iter()

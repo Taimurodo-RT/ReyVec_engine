@@ -16,6 +16,9 @@ image = { workspace = true, features = ["png", "jpeg", "bmp", "tga", "tiff", "we
 meshopt.workspace = true
 # Ремеш, вырезать и прибавить, толщина (С.9л–н).
 baby_shark.workspace = true
+# Выпуклые оболочки и разбиение на выпуклые части для столкновений (С.9п): та же
+# геометрия Parry, что у физики движка (копия в third_party).
+parry3d.workspace = true
 serde_json.workspace = true
 tar.workspace = true
 ufbx.workspace = true

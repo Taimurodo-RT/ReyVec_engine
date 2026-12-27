@@ -1,0 +1,52 @@
+// Сцена «детали на точках» (Фб.4, docs/roadmap/fabrika.md): у модели домика в файле
+// записаны точки крепления (`sockets`: дверь, два окна, фонарь, труба), а дверь, окна,
+// фонарь и труба — отдельные модели из models/детали. Предмет с
+// `on: (object: "дом", socket: "дверь")` встаёт на точку: его `at` и `turn` — сдвиг от
+// точки. Запуск:
+//     .\run.bat --space-file scenes\3d\sockets.rspace
+//
+// Слева — домик прямо, справа — тот же домик, повёрнутый на 35°: детали повернулись
+// вместе с ним. У правого левое окно открыто наружу (поворот от точки), а труба выше.
+(
+    format: "reyvec-space",
+    version: 1,
+    camera: Some((eye: (0.5, 4.0, 14.0), look_at: (0.5, 2.0, 0.0))),
+
+    materials: [
+        (name: "трава", color: (0.16, 0.24, 0.09), grid: true),
+    ],
+
+    lamps: [
+        (at: (4.0, 10.0, 10.0), color: (1.0, 0.95, 0.85), power: 30.0, range: 40.0),
+    ],
+
+    objects: [
+        (name: "трава", material: "трава", shape: Plane(normal: (0.0, 1.0, 0.0), offset: 0.0)),
+
+        (name: "дом", material: "трава", at: (-3.2, 0.0, 0.0),
+            shape: Use(model: "детали/домик")),
+        (name: "дверь", material: "трава", on: (object: "дом", socket: "дверь"),
+            shape: Use(model: "детали/дверь")),
+        (name: "окно 1", material: "трава", on: (object: "дом", socket: "окно левое"),
+            shape: Use(model: "детали/окно")),
+        (name: "окно 2", material: "трава", on: (object: "дом", socket: "окно правое"),
+            shape: Use(model: "детали/окно")),
+        (name: "фонарь", material: "трава", on: (object: "дом", socket: "фонарь"),
+            shape: Use(model: "детали/фонарь")),
+        (name: "труба", material: "трава", on: (object: "дом", socket: "труба"),
+            shape: Use(model: "детали/труба")),
+
+        (name: "дом 2", material: "трава", at: (3.6, 0.0, -0.5), turn: (0.0, -35.0, 0.0),
+            shape: Use(model: "детали/домик")),
+        (name: "дверь 2", material: "трава", on: (object: "дом 2", socket: "дверь"),
+            shape: Use(model: "детали/дверь")),
+        // Створка открыта: повёрнута на 60° вокруг своей левой кромки.
+        (name: "окно 2.1", material: "трава", on: (object: "дом 2", socket: "окно левое"),
+            at: (-0.44, 0.0, 0.0), turn: (0.0, -60.0, 0.0),
+            shape: Move(at: (0.44, 0.0, 0.0), shape: Use(model: "детали/окно"))),
+        (name: "окно 2.2", material: "трава", on: (object: "дом 2", socket: "окно правое"),
+            shape: Use(model: "детали/окно")),
+        (name: "труба 2", material: "трава", on: (object: "дом 2", socket: "труба"),
+            at: (0.0, 0.3, 0.0), shape: Use(model: "детали/труба")),
+    ],
+)

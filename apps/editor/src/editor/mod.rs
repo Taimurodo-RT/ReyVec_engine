@@ -136,6 +136,7 @@ mod refs;
 mod ron_edit;
 mod shape_edit;
 mod shapes;
+mod socket_edit;
 mod space_edit;
 mod speech_ui;
 mod story_play;
