@@ -111,11 +111,11 @@ pub(super) fn copy_pack(folder: &Folder, to: &Path) -> Result<Taken, String> {
         match std::fs::read(&dest) {
             Ok(old) if old == bytes => taken.same += 1,
             Ok(_) => {
-                std::fs::write(&dest, &bytes).map_err(fail)?;
+                crate::editor::disk::write(&dest, &bytes).map_err(fail)?;
                 taken.updated += 1;
             }
             Err(_) => {
-                std::fs::write(&dest, &bytes).map_err(fail)?;
+                crate::editor::disk::write(&dest, &bytes).map_err(fail)?;
                 if !taken.made.iter().any(|m| dest.starts_with(m)) {
                     taken.made.push(dest);
                 }
@@ -126,7 +126,7 @@ pub(super) fn copy_pack(folder: &Folder, to: &Path) -> Result<Taken, String> {
     // в каком бы репозитории ни лежал проект (репозиторий движка открытый).
     let ignore = to.join(".gitignore");
     if to.exists() && !ignore.exists() {
-        std::fs::write(&ignore, NO_GIT)
+        crate::editor::disk::write(&ignore, NO_GIT)
             .map_err(|e| format!("Не записать {}: {e}", ignore.display()))?;
         if !taken.made.iter().any(|m| ignore.starts_with(m)) {
             taken.made.push(ignore);
