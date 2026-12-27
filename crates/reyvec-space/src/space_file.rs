@@ -1932,6 +1932,8 @@ fn world_screen(
         width: 1,
         height: 1,
         levels: vec![vec![6, 7, 9, 255]],
+        linear: false,
+        coverage: None,
     }));
     let texture = textures.len() as u32;
     screens.push(WorldScreen {
@@ -1961,6 +1963,7 @@ fn plain_material(color: [f32; 3], glow: f32, shine: f32, rough: f32) -> Materia
         rough,
         bulb: false,
         solid: None,
+        maps: Default::default(),
     }
 }
 
