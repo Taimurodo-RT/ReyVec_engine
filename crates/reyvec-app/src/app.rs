@@ -610,12 +610,14 @@ impl App {
             self.game.flat.name_level(&level_key(first));
         }
         // Первые файлы сцен читает игра, графика получает готовое (Д.7в). Окно, где
-        // сидит человек, открывается сразу, а большая сцена «3D» дочитывается в фоне;
-        // сценарий и замер (кадры, секунды) ждут её до первого кадра, как раньше.
+        // сидит человек, открывается сразу, а большая сцена «3D» дочитывается в фоне и
+        // уходит на видеокарту понемногу, не останавливая кадры; сценарий и замер (кадры,
+        // секунды) получают всё до первого кадра, как раньше.
         let measured = self.scenario.is_some()
             || self.config.hidden
             || self.config.max_frames.is_some()
             || self.config.max_seconds.is_some();
+        renderer.set_background_uploads(!measured);
         if measured {
             self.game.start(&mut renderer);
         } else {
