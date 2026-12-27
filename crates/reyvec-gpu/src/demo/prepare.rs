@@ -964,7 +964,7 @@ impl Demo {
                         .space3d
                         .world_screens
                         .iter()
-                        .find(|(n, _)| *n == screen.ui)
+                        .find(|(n, _)| *n == screen.key)
                         && let Some(at) = slots.get_mut(screen.texture as usize - 1)
                     {
                         *at = Some(*slot);

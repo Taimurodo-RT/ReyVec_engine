@@ -191,6 +191,23 @@ fn monitor_fields(
     {
         out = Some((space_edit::Monitor { stand, ..m.clone() }, true));
     }
+    let mut shared = m.shared;
+    if ui
+        .checkbox(&mut shared, "Общий с другими")
+        .on_hover_text(
+            "Без галочки у монитора свой экран: свои данные, прокрутка и нажатия. С галочкой \
+             все такие мониторы с этим экраном показывают одно и то же",
+        )
+        .changed()
+    {
+        out = Some((
+            space_edit::Monitor {
+                shared,
+                ..m.clone()
+            },
+            true,
+        ));
+    }
     out
 }
 

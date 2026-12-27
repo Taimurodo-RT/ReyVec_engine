@@ -2927,7 +2927,9 @@ impl RuiDemo {
             if !self.world.iter().any(|(n, _, _)| n == name) {
                 // Свой номер атласа у каждого экрана: после меню, полоски и паузы.
                 let slot = 6 + self.world.len() as u64;
-                let mut page = Page::new(&format!("{name}.rui"), slot)
+                // Свой экран у каждого монитора (`menu#2`), файл у них общий.
+                let file = reyvec_space::screen_file(name);
+                let mut page = Page::new(&format!("{file}.rui"), slot)
                     .with_project(self.project_ui.as_deref());
                 page.load(&self.dir, &self.choice);
                 self.world.push((name.clone(), *pixels, page));
@@ -3982,6 +3984,55 @@ mod tests {
         // Щелчок мимо отпускает фокус.
         assert!(!demo.world_button(true));
         assert!(!demo.world_key(UiKey::Next));
+    }
+
+    /// Два телефона с одним `ui/phone.rui` (`phone` и `phone#2`, как монитор у каждого
+    /// свой): звонок на одном второй не трогает.
+    #[test]
+    fn two_world_screens_from_one_file_live_apart() {
+        let wanted = vec![
+            ("phone".to_owned(), [540, 1170]),
+            ("phone#2".to_owned(), [540, 1170]),
+        ];
+        let mut demo = RuiDemo::new();
+        for _ in 0..3 {
+            demo.world_frame(&wanted);
+            for (_, _, page) in &mut demo.world {
+                page.host
+                    .as_mut()
+                    .map(ScreenHost::ui_mut)
+                    .unwrap()
+                    .advance(1.0);
+            }
+        }
+        let world = demo.world_frame(&wanted);
+        assert_eq!(world.len(), 2, "оба из ui/phone.rui");
+        let (_, _, (draw, _, _)) = &world[1];
+        let t = draw
+            .targets
+            .iter()
+            .find(|t| t.name == "Позвонить кузнецу")
+            .unwrap();
+        let at = [(t.rect[0] + t.rect[2]) * 0.5, (t.rect[1] + t.rect[3]) * 0.5];
+        demo.world_pointer(Some(("phone#2".to_owned(), at)));
+        assert!(demo.world_button(true));
+        assert!(demo.world_button(false));
+        let current = |demo: &RuiDemo, i: usize| {
+            demo.world[i]
+                .2
+                .host
+                .as_ref()
+                .map(ScreenHost::ui)
+                .unwrap()
+                .current()
+                .to_owned()
+        };
+        assert_eq!(current(&demo, 1), "Call");
+        assert_eq!(
+            current(&demo, 0),
+            "Phone",
+            "первый телефон живёт сам по себе"
+        );
     }
 
     fn sound_now() -> SoundSettings {
