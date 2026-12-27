@@ -59,7 +59,7 @@ glam = "0.30"
 # тел: уже в дереве у зависимостей, обход одинаков в каждом запуске.
 rustc-hash = "2"
 # Модели из файлов glTF (8.14): только разбор файла, без картинок и встроенных data:-данных.
-gltf = { version = "1.4", default-features = false, features = ["utils", "names"] }
+gltf = { version = "1.4", default-features = false, features = ["utils", "names", "KHR_materials_emissive_strength"] }
 # Чужие форматы моделей (С.9в): FBX и OBJ читает ufbx (код на C внутри, MIT OR Unlicense),
 # пак Unity — архив tar.gz.
 ufbx = "0.11.8"

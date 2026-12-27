@@ -2165,6 +2165,54 @@ pub struct Material3 {
     /// `color`; слово 5 записи — адрес его записи в буфере сцены.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub solid: Option<crate::solid_material::Solid3>,
+    /// Вырез и карта нормалей моделей из файлов (Мк.1). В файле сцены не пишется.
+    #[serde(skip)]
+    pub maps: MaterialMaps,
+}
+
+/// Вырез по прозрачности и карта нормалей материала модели из файла (Мк.1). В буфере
+/// сцены — старшие биты слова флагов ([`material_flags`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MaterialMaps {
+    /// Порог выреза по прозрачности текстуры цвета (0 — без выреза). Работает только
+    /// вместе с текстурой цвета.
+    pub cutout: f32,
+    /// Карта нормалей: номер в `SpaceScene::textures` плюс 1, 0 — без неё. Видеокарта
+    /// заменяет его номером картинки в общем списке текстур, как у `texture`.
+    pub normal: u32,
+}
+
+/// Порог выреза в слове флагов: биты 8–15 (Мк.1), порог × 255; 0 — без выреза.
+pub const MATERIAL_CUTOUT_SHIFT: u32 = 8;
+/// Номер карты нормалей в слове флагов: биты 16–31 (Мк.1); 0 — без неё.
+pub const MATERIAL_NORMAL_SHIFT: u32 = 16;
+
+/// Порог выреза в байт слова флагов (Мк.1): ненулевой порог не меньше 1, больше 1 — 255.
+pub fn cutout_byte(cutout: f32) -> u32 {
+    if cutout <= 0.0 || cutout.is_nan() {
+        return 0;
+    }
+    ((cutout * 255.0).round() as u32).clamp(1, 255)
+}
+
+/// Слово флагов записи материала (слово 3): сетка, текстура, лампа, сплошной; биты
+/// 8–15 — порог выреза, 16–31 — номер карты нормалей (Мк.1, только у материала с
+/// текстурой цвета или без сплошного). `solid` — сплошной материал включён.
+pub fn material_flags(m: &Material3, solid: bool) -> u32 {
+    let textured = m.texture != 0 && m.solid.is_none();
+    let maps = m.solid.is_none();
+    let cutout = if textured {
+        cutout_byte(m.maps.cutout)
+    } else {
+        0
+    };
+    let normal = if maps { m.maps.normal.min(0xffff) } else { 0 };
+    (u32::from(m.grid) * MATERIAL_GRID)
+        | (u32::from(textured) * MATERIAL_TEXTURED)
+        | (u32::from(m.bulb) * MATERIAL_BULB)
+        | (u32::from(solid) * MATERIAL_SOLID)
+        | (cutout << MATERIAL_CUTOUT_SHIFT)
+        | (normal << MATERIAL_NORMAL_SHIFT)
 }
 
 /// Флаг материала: сетка на поверхности.
@@ -2416,12 +2464,7 @@ pub fn pack_scene_cached(
     for m in materials {
         let solid = m.solid.is_some() && solids_on;
         out.extend(m.color.map(f32::to_bits));
-        out.push(
-            (u32::from(m.grid) * MATERIAL_GRID)
-                | (u32::from(m.texture != 0 && m.solid.is_none()) * MATERIAL_TEXTURED)
-                | (u32::from(m.bulb) * MATERIAL_BULB)
-                | (u32::from(solid) * MATERIAL_SOLID),
-        );
+        out.push(material_flags(m, solid));
         let fifth = if m.solid.is_some() {
             solid_at += SOLID_WORDS;
             (solid_at - SOLID_WORDS) as u32
@@ -3010,6 +3053,7 @@ mod tests {
             rough: 0.0,
             bulb: false,
             solid: None,
+            maps: Default::default(),
         }];
         let lamps = [Lamp3 {
             at: [1.0, 2.0, 3.0],

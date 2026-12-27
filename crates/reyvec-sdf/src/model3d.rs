@@ -41,9 +41,26 @@ pub struct ModelPart {
     pub normals: Vec<[Vec3; 3]>,
     /// Привязка к костям (Жн.25), если часть сидит на скелете.
     pub skin: Option<PartSkin>,
-    /// Точки текстуры вершин тех же треугольников (только у части с текстурой; если у
-    /// сетки их нет — нули).
+    /// Точки текстуры вершин тех же треугольников (только у части с текстурой или картой
+    /// нормалей; если у сетки их нет — нули).
     pub uvs: Vec<[Vec2; 3]>,
+    /// Вырез по прозрачности (Мк.1): точки, где прозрачность текстуры цвета ниже этого
+    /// порога, не рисуются и не бросают тень (листья, трава, решётки). Порог уже поделён
+    /// на прозрачность `baseColorFactor`. Ставится у `alphaMode` MASK (порог
+    /// `alphaCutoff`) и BLEND (порог 0,5: настоящей полупрозрачности у моделей пока нет),
+    /// только если у материала есть текстура цвета. `None` — часть сплошная.
+    pub cutout: Option<f32>,
+    /// Карта нормалей (Мк.1, `normalTexture`): номер в [`Model::textures`]. Мелкий рельеф
+    /// поверхности без лишних треугольников: нормаль точки наклоняется по картинке.
+    pub normal_map: Option<usize>,
+    /// Шероховатость (`roughnessFactor`, 0 — гладкая, 1 — матовая).
+    pub rough: f32,
+    /// Металличность (`metallicFactor`, 0 — не металл, 1 — металл).
+    pub metal: f32,
+    /// Свечение (`emissiveFactor`, умноженное на `KHR_materials_emissive_strength`),
+    /// линейный цвет. Нули — не светится. Свечение по картинке (`emissiveTexture`) пока
+    /// не читается: у такого материала здесь нули, а в [`Model::notes`] — запись.
+    pub emissive: [f32; 3],
 }
 
 /// Модель из файла: части по материалам.
@@ -60,6 +77,9 @@ pub struct Model {
     /// Простые формы столкновений (С.9п): точки каждой сетки узла с именем на `UCX_`
     /// (как у Unreal) — у каждой своя выпуклая оболочка. В [`Model::parts`] их нет.
     pub hulls: Vec<Vec<Vec3>>,
+    /// Что из материалов файла движок не взял (Мк.1), по одной строке на материал и
+    /// причину: показывается на панели сцены рядом с моделью.
+    pub notes: Vec<String>,
 }
 
 /// Что делает узел файла (С.9п): видимая модель, её упрощённая версия номер `k` (1…3)
@@ -333,6 +353,12 @@ pub struct ModelTexture {
     pub height: u32,
     /// Уровни от полного размера: `levels[k]` — `max(width >> k, 1)` × `max(height >> k, 1)`.
     pub levels: Vec<Vec<u8>>,
+    /// Числа картинки — не цвет, а данные (карта нормалей, Мк.1): читаются и уменьшаются
+    /// как есть, без перевода из sRGB.
+    pub linear: bool,
+    /// Порог выреза (Мк.1), под который подогнана прозрачность уменьшенных уровней
+    /// ([`keep_coverage`]): вдали листва не редеет.
+    pub coverage: Option<f32>,
 }
 
 /// Больше точек по стороне у текстуры модели не бывает: большие уменьшаются при чтении.
@@ -407,6 +433,7 @@ pub fn from_bytes_turned(
         buffers.push(bytes);
     }
     let mut textures: Vec<Arc<ModelTexture>> = Vec::new();
+    let mut notes: Vec<String> = Vec::new();
     let scene = gltf
         .document
         .default_scene()
@@ -528,50 +555,16 @@ pub fn from_bytes_turned(
             let at = match parts.iter().position(|(k, _)| *k == key) {
                 Some(at) => at,
                 None => {
-                    let pbr = material.pbr_metallic_roughness();
-                    let c = pbr.base_color_factor();
-                    let texture = match pbr.base_color_texture() {
-                        Some(info) => {
-                            let image = info.texture().source();
-                            match textures.iter().position(|t| t.image == image.index()) {
-                                Some(t) => Some(t),
-                                None => {
-                                    let t = read_texture(&image, &buffers, dir)?;
-                                    textures.push(Arc::new(t));
-                                    Some(textures.len() - 1)
-                                }
-                            }
-                        }
-                        None => None,
-                    };
-                    parts.push((
-                        key,
-                        ModelPart {
-                            material: material.name().map_or_else(
-                                || match key {
-                                    Some(i) => format!("материал {}", i + 1),
-                                    None => "без материала".into(),
-                                },
-                                str::to_owned,
-                            ),
-                            color: [c[0], c[1], c[2]],
-                            texture,
-                            triangles: Vec::new(),
-                            normals: Vec::new(),
-                            skin: None,
-                            uvs: Vec::new(),
-                        },
-                    ));
+                    let part = read_material(&material, &mut textures, &mut notes, &buffers, dir)?;
+                    parts.push((key, part));
                     parts.len() - 1
                 }
             };
             let part = &mut parts[at].1;
-            // Точки текстуры — из того набора, на который ссылается текстура материала.
-            let uvs: Option<Vec<Vec2>> = part.texture.and_then(|_| {
-                let set = material
-                    .pbr_metallic_roughness()
-                    .base_color_texture()
-                    .map_or(0, |i| i.tex_coord());
+            // Точки текстуры — из того набора, на который ссылается текстура цвета (или
+            // карта нормалей, если текстуры цвета нет).
+            let maps = part.texture.is_some() || part.normal_map.is_some();
+            let uvs: Option<Vec<Vec2>> = maps.then(|| uv_set(&material)).and_then(|set| {
                 reader
                     .read_tex_coords(set)
                     .map(|t| t.into_f32().map(Vec2::from).collect())
@@ -653,7 +646,7 @@ pub fn from_bytes_turned(
                         });
                     }
                 }
-                if part.texture.is_some() {
+                if maps {
                     let get = |i: u32| {
                         uvs.as_ref()
                             .and_then(|u| u.get(i as usize).copied())
@@ -673,6 +666,9 @@ pub fn from_bytes_turned(
             .collect()
     };
     let parts = clean(main_parts);
+    // У упрощённых версий те же материалы: запись о каждом — один раз.
+    let mut seen = std::collections::HashSet::new();
+    notes.retain(|n| seen.insert(n.clone()));
     if parts.is_empty() {
         return Err("в файле нет треугольников".into());
     }
@@ -686,6 +682,7 @@ pub fn from_bytes_turned(
             .filter(|l| !l.is_empty())
             .collect(),
         hulls,
+        notes,
     })
 }
 
@@ -777,10 +774,196 @@ fn read_skeleton(doc: &gltf::Document, buffers: &[Vec<u8>], root: Mat4) -> Optio
 
 /// Читает картинку `image` (PNG или JPEG: из двоичного раздела `.glb` или файлом рядом с
 /// моделью) и считает её уровни уменьшения.
+/// Имя материала для частей и записей.
+fn material_name(material: &gltf::Material) -> String {
+    material.name().map_or_else(
+        || match material.index() {
+            Some(i) => format!("материал {}", i + 1),
+            None => "без материала".into(),
+        },
+        str::to_owned,
+    )
+}
+
+/// Номер набора точек текстуры материала: у текстуры цвета, иначе у карты нормалей.
+fn uv_set(material: &gltf::Material) -> u32 {
+    match material.pbr_metallic_roughness().base_color_texture() {
+        Some(info) => info.tex_coord(),
+        None => material.normal_texture().map_or(0, |n| n.tex_coord()),
+    }
+}
+
+/// Номер картинки `image` в списке текстур модели: одна картинка читается один раз
+/// (цвет и данные — отдельно, Мк.1).
+fn texture_index(
+    image: &gltf::Image,
+    linear: bool,
+    textures: &mut Vec<Arc<ModelTexture>>,
+    buffers: &[Vec<u8>],
+    dir: Option<&Path>,
+) -> Result<usize, String> {
+    if let Some(at) = textures
+        .iter()
+        .position(|t| t.image == image.index() && t.linear == linear)
+    {
+        return Ok(at);
+    }
+    let t = read_texture(image, buffers, dir, linear)?;
+    textures.push(Arc::new(t));
+    Ok(textures.len() - 1)
+}
+
+/// Пустая часть материала `material` файла: цвет, текстуры, вырез, рельеф, шероховатость,
+/// металл и свечение (Мк.1). Чего движок не берёт — строкой в `notes`.
+fn read_material(
+    material: &gltf::Material,
+    textures: &mut Vec<Arc<ModelTexture>>,
+    notes: &mut Vec<String>,
+    buffers: &[Vec<u8>],
+    dir: Option<&Path>,
+) -> Result<ModelPart, String> {
+    let name = material_name(material);
+    let pbr = material.pbr_metallic_roughness();
+    let c = pbr.base_color_factor();
+    let texture = match pbr.base_color_texture() {
+        Some(info) => Some(texture_index(
+            &info.texture().source(),
+            false,
+            textures,
+            buffers,
+            dir,
+        )?),
+        None => None,
+    };
+    let threshold = match material.alpha_mode() {
+        gltf::material::AlphaMode::Opaque => None,
+        gltf::material::AlphaMode::Mask => Some(material.alpha_cutoff().unwrap_or(0.5)),
+        gltf::material::AlphaMode::Blend => {
+            notes.push(format!(
+                "материал «{name}»: полупрозрачность (BLEND) рисуется вырезом по половине прозрачности"
+            ));
+            Some(0.5)
+        }
+    };
+    let cutout = match (threshold, texture) {
+        (Some(cut), Some(t)) => {
+            let cut = cutout_threshold(cut, c[3]);
+            // Уменьшенные уровни — под порог: вдали вырез не редеет.
+            let tex = Arc::make_mut(&mut textures[t]);
+            if tex.coverage.is_none() {
+                keep_coverage(tex, cut);
+            }
+            Some(cut)
+        }
+        (Some(_), None) => {
+            notes.push(format!(
+                "материал «{name}»: прозрачность без текстуры цвета не вырезается, часть сплошная"
+            ));
+            None
+        }
+        (None, _) => None,
+    };
+    let normal_map = match material.normal_texture() {
+        Some(n) => Some(texture_index(
+            &n.texture().source(),
+            true,
+            textures,
+            buffers,
+            dir,
+        )?),
+        None => None,
+    };
+    if pbr.metallic_roughness_texture().is_some() {
+        notes.push(format!(
+            "материал «{name}»: картинка шероховатости и металла пока не читается, взяты числа материала"
+        ));
+    }
+    let mut emissive = material.emissive_factor();
+    // Сила свечения (KHR_materials_emissive_strength): свечение ярче 1.
+    if let Some(k) = material.emissive_strength() {
+        emissive = emissive.map(|e| e * k);
+    }
+    if material.emissive_texture().is_some() {
+        if emissive.iter().any(|e| *e > 0.0) {
+            notes.push(format!(
+                "материал «{name}»: свечение по картинке пока не читается, часть не светится"
+            ));
+        }
+        emissive = [0.0; 3];
+    }
+    Ok(ModelPart {
+        material: name,
+        color: [c[0], c[1], c[2]],
+        texture,
+        triangles: Vec::new(),
+        normals: Vec::new(),
+        skin: None,
+        uvs: Vec::new(),
+        cutout,
+        normal_map,
+        rough: pbr.roughness_factor().clamp(0.0, 1.0),
+        metal: pbr.metallic_factor().clamp(0.0, 1.0),
+        emissive,
+    })
+}
+
+/// Порог выреза для прозрачности текстуры (Мк.1): точка видна, если прозрачность
+/// материала `factor` × прозрачность текстуры не ниже `cutoff`. Совсем прозрачный
+/// материал — порог больше 1: не видно ничего.
+pub fn cutout_threshold(cutoff: f32, factor: f32) -> f32 {
+    if factor <= 0.0 {
+        return 2.0;
+    }
+    (cutoff / factor).max(0.0)
+}
+
+/// Доля точек уровня, видимых при пороге `cut` (прозрачность — 4-й байт).
+fn coverage_of(level: &[u8], cut: f32, scale: f32) -> f32 {
+    let n = level.len() / 4;
+    if n == 0 {
+        return 0.0;
+    }
+    let seen = level
+        .chunks_exact(4)
+        .filter(|p| (f32::from(p[3]) / 255.0 * scale).min(1.0) >= cut)
+        .count();
+    seen as f32 / n as f32
+}
+
+/// Подгоняет прозрачность уменьшенных уровней текстуры под порог выреза `cut` (Мк.1,
+/// как «alpha to coverage mip» у Кастаньо): у каждого уровня прозрачность умножается
+/// на такое число, чтобы видимая доля точек была как у полного размера. Без этого
+/// усреднение смешивает листья с дырами между ними, прозрачность падает ниже порога, и
+/// дерево вдали лысеет.
+pub fn keep_coverage(texture: &mut ModelTexture, cut: f32) {
+    texture.coverage = Some(cut);
+    if !(cut > 0.0 && cut <= 1.0) {
+        return;
+    }
+    let target = coverage_of(&texture.levels[0], cut, 1.0);
+    for level in texture.levels.iter_mut().skip(1) {
+        // Видимая доля растёт с множителем: ищем его делением пополам.
+        let (mut lo, mut hi) = (0.0f32, 1.0 / cut.max(1.0 / 255.0) * 4.0);
+        for _ in 0..20 {
+            let mid = 0.5 * (lo + hi);
+            if coverage_of(level, cut, mid) < target {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        let k = hi;
+        for p in level.chunks_exact_mut(4) {
+            p[3] = (f32::from(p[3]) * k).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+}
+
 fn read_texture(
     image: &gltf::Image,
     buffers: &[Vec<u8>],
     dir: Option<&Path>,
+    linear: bool,
 ) -> Result<ModelTexture, String> {
     let label = image.name().map_or_else(
         || format!("картинка {}", image.index() + 1),
@@ -812,7 +995,7 @@ fn read_texture(
         .to_rgba8();
     while picture.width().max(picture.height()) > MAX_TEXTURE_SIZE {
         let (w, h) = (picture.width(), picture.height());
-        let half = halve(&picture, w, h);
+        let half = halve(&picture, w, h, linear);
         picture = image::RgbaImage::from_raw((w / 2).max(1), (h / 2).max(1), half)
             .expect("размер уменьшенной картинки");
     }
@@ -820,7 +1003,7 @@ fn read_texture(
     let mut levels = vec![picture.into_raw()];
     let (mut w, mut h) = (width, height);
     while w > 1 || h > 1 {
-        let next = halve(levels.last().expect("есть уровень"), w, h);
+        let next = halve(levels.last().expect("есть уровень"), w, h, linear);
         w = (w / 2).max(1);
         h = (h / 2).max(1);
         levels.push(next);
@@ -830,24 +1013,31 @@ fn read_texture(
         width,
         height,
         levels,
+        linear,
+        coverage: None,
     })
 }
 
 /// Картинка RGBA (sRGB) `w`×`h`, уменьшенная вдвое (по стороне 1 — не меньше 1): каждая
 /// точка — среднее квадрата 2×2 (или пары у стороны 1). Цвет усредняется в линейном виде,
-/// иначе уменьшенная картинка темнеет.
-fn halve(pixels: &[u8], w: u32, h: u32) -> Vec<u8> {
+/// иначе уменьшенная картинка темнеет. `linear` — числа картинки не цвет (карта нормалей):
+/// усредняются как есть.
+fn halve(pixels: &[u8], w: u32, h: u32, linear: bool) -> Vec<u8> {
     let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
     let to_linear = |c: u8| {
         let c = f32::from(c) / 255.0;
-        if c <= 0.04045 {
+        if linear {
+            c
+        } else if c <= 0.04045 {
             c / 12.92
         } else {
             ((c + 0.055) / 1.055).powf(2.4)
         }
     };
     let to_srgb = |c: f32| {
-        let c = if c <= 0.003_130_8 {
+        let c = if linear {
+            c
+        } else if c <= 0.003_130_8 {
             c * 12.92
         } else {
             1.055 * c.powf(1.0 / 2.4) - 0.055
@@ -967,6 +1157,7 @@ pub fn convex_proxies(triangles: &[[Vec3; 3]]) -> (Vec<Shape3>, usize) {
 
 #[cfg(test)]
 mod tests {
+
     use super::*;
 
     fn machine() -> Model {
@@ -1099,10 +1290,86 @@ mod tests {
     }
 
     #[test]
+    fn foliage_reads_cutout_relief_metal_and_glow() {
+        let path = Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../scenes/3d/models/foliage.glb"
+        ));
+        let m = load(path, 1.0).unwrap();
+        assert!(m.notes.is_empty(), "{:?}", m.notes);
+        let part = |name: &str| m.parts.iter().find(|p| p.material == name).unwrap();
+        // Листья: вырез по половине прозрачности, текстура цвета (sRGB).
+        let leaves = part("листья");
+        assert_eq!(leaves.cutout, Some(0.5));
+        let t = &m.textures[leaves.texture.unwrap()];
+        assert!(!t.linear);
+        assert_eq!(t.coverage, Some(0.5));
+        assert_eq!(leaves.uvs.len(), leaves.triangles.len());
+        // Вдали листва не редеет: видимая доля уровня 16×16 — как у полного размера.
+        let full = coverage_of(&t.levels[0], 0.5, 1.0);
+        let far = coverage_of(&t.levels[3], 0.5, 1.0);
+        assert!(full > 0.2 && full < 0.8, "{full}");
+        assert!((far - full).abs() < 0.05, "{full} {far}");
+        // Кладка: карта нормалей читается как данные, точки текстуры есть.
+        let wall = part("кладка");
+        let n = &m.textures[wall.normal_map.unwrap()];
+        assert!(n.linear);
+        assert_eq!(wall.cutout, None);
+        assert_eq!(wall.uvs.len(), wall.triangles.len());
+        // Середина плоского кирпича — «прямо» (128, 128, 255).
+        let px = &n.levels[0][((8 * 128) + 16) * 4..((8 * 128) + 16) * 4 + 3];
+        assert!(
+            px[0].abs_diff(128) <= 2 && px[1].abs_diff(128) <= 2 && px[2] > 250,
+            "{px:?}"
+        );
+        // Лампа светится, сталь — гладкий металл.
+        assert_eq!(part("лампа").emissive, [1.0, 0.8, 0.45]);
+        let steel = part("сталь");
+        assert_eq!((steel.metal, steel.rough), (1.0, 0.15));
+        assert_eq!(steel.emissive, [0.0; 3]);
+    }
+
+    #[test]
+    fn coverage_keeps_far_levels_dense() {
+        // Шахматка 50 % прозрачности: среднее уровня 2×2 — 0,5, при пороге 0,6 без
+        // подгонки вдали не видно ничего.
+        let mut level = Vec::new();
+        for y in 0..4 {
+            for x in 0..4 {
+                let a = if (x + y) % 2 == 0 { 255 } else { 0 };
+                level.extend([10, 200, 10, a]);
+            }
+        }
+        let mut t = ModelTexture {
+            image: 0,
+            width: 4,
+            height: 4,
+            levels: vec![
+                level.clone(),
+                halve(&level, 4, 4, false),
+                vec![10, 200, 10, 128],
+            ],
+            linear: false,
+            coverage: None,
+        };
+        assert_eq!(coverage_of(&t.levels[1], 0.6, 1.0), 0.0);
+        keep_coverage(&mut t, 0.6);
+        assert_eq!(coverage_of(&t.levels[1], 0.6, 1.0), 1.0);
+        assert!(t.levels[2][3] >= 153, "{:?}", t.levels[2]);
+    }
+
+    #[test]
+    fn blend_and_factor_alpha_make_the_threshold() {
+        assert_eq!(cutout_threshold(0.5, 1.0), 0.5);
+        assert_eq!(cutout_threshold(0.5, 0.5), 1.0);
+        assert!(cutout_threshold(0.5, 0.0) > 1.0);
+    }
+
+    #[test]
     fn halving_averages_in_linear_light() {
         // Чёрное и белое пополам дают не 128, а 188: так середина не темнеет вдали.
         let pixels = [0u8, 0, 0, 255, 255, 255, 255, 255];
-        let half = halve(&pixels, 2, 1);
+        let half = halve(&pixels, 2, 1, false);
         assert_eq!(half.len(), 4);
         assert!((186..=190).contains(&half[0]), "{half:?}");
         assert_eq!(half[3], 255);

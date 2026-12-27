@@ -143,10 +143,15 @@ fn f16_bits(x: f32) -> u16 {
     sign | ((e as u16) << 10) | (rounded >> 13) as u16
 }
 
-/// Есть ли в буфере сцены `words` материал с текстурой (флаг MATERIAL_TEXTURED).
+/// Есть ли в буфере сцены `words` материал с текстурой (флаг MATERIAL_TEXTURED) или с
+/// картой нормалей (Мк.1): обоим нужен вариант прохода «полигоны 3D» с текстурами.
 pub(crate) fn has_textures(words: &[u32]) -> bool {
+    use reyvec_sdf::shape3d::{MATERIAL_NORMAL_SHIFT, MATERIAL_TEXTURED};
     let (at, count) = (words[2] as usize, words[3] as usize);
-    (0..count).any(|m| words[at + m * 8 + 3] & reyvec_sdf::shape3d::MATERIAL_TEXTURED != 0)
+    (0..count).any(|m| {
+        let flags = words[at + m * 8 + 3];
+        flags & MATERIAL_TEXTURED != 0 || flags >> MATERIAL_NORMAL_SHIFT != 0
+    })
 }
 
 /// Есть ли в буфере сцены `words` сплошной материал (0028, флаг MATERIAL_SOLID: его
@@ -159,21 +164,34 @@ pub(crate) fn has_solids(words: &[u32]) -> bool {
 /// Ставит в записи материалов буфера сцены `words` (pack_scene) вместо номера текстуры
 /// сцены (`Material3::texture`, слово 5) номер её картинки в общем списке текстур:
 /// `slots[k]` — у текстуры `k + 1`. Текстура без картинки (не загрузилась) снимает флаг
-/// MATERIAL_TEXTURED: материал рисуется своим цветом.
+/// MATERIAL_TEXTURED (и вырез, Мк.1): материал рисуется своим цветом. Так же — номер
+/// карты нормалей в битах 16–31 слова флагов (Мк.1): не загрузилась — без рельефа.
 pub(crate) fn set_texture_slots(words: &mut [u32], slots: &[Option<u32>]) {
+    use reyvec_sdf::shape3d::{MATERIAL_CUTOUT_SHIFT, MATERIAL_NORMAL_SHIFT, MATERIAL_TEXTURED};
     let (at, count) = (words[2] as usize, words[3] as usize);
+    let slot_of = |texture: usize| {
+        texture
+            .checked_sub(1)
+            .and_then(|k| slots.get(k).copied().flatten())
+    };
     for m in 0..count {
         let w = at + m * 8;
+        let normal = (words[w + 3] >> MATERIAL_NORMAL_SHIFT) as usize;
+        if normal != 0 {
+            let keep = words[w + 3] & ((1 << MATERIAL_NORMAL_SHIFT) - 1);
+            let slot = slot_of(normal).filter(|s| *s != 0 && *s <= 0xffff);
+            words[w + 3] = keep | (slot.unwrap_or(0) << MATERIAL_NORMAL_SHIFT);
+        }
         // Слово 5 — номер текстуры только у материалов с флагом текстуры: у сплошного
         // материала (0028) в нём адрес его записи.
         let texture = words[w + 5] as usize;
-        if texture == 0 || words[w + 3] & reyvec_sdf::shape3d::MATERIAL_TEXTURED == 0 {
+        if texture == 0 || words[w + 3] & MATERIAL_TEXTURED == 0 {
             continue;
         }
-        match slots.get(texture - 1).copied().flatten() {
+        match slot_of(texture) {
             Some(slot) => words[w + 5] = slot,
             None => {
-                words[w + 3] &= !reyvec_sdf::shape3d::MATERIAL_TEXTURED;
+                words[w + 3] &= !(MATERIAL_TEXTURED | (0xff << MATERIAL_CUTOUT_SHIFT));
                 words[w + 5] = 0;
             }
         }
@@ -1378,6 +1396,56 @@ mod tests {
         let before = words.clone();
         set_texture_slots(&mut words, &[Some(7)]);
         assert_eq!(words, before);
+    }
+
+    /// Мк.1: у куста — вырез и текстура цвета, у стенки — карта нормалей в старших битах
+    /// флагов. Номера текстур сцены меняются на номера картинок; не загрузилась текстура
+    /// цвета — снимается и вырез, не загрузилась карта — снимается рельеф.
+    #[test]
+    fn texture_slots_place_cutout_and_normal_maps() {
+        use reyvec_sdf::shape3d::{
+            MATERIAL_CUTOUT_SHIFT, MATERIAL_NORMAL_SHIFT, MATERIAL_TEXTURED,
+        };
+        let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+        let text = include_str!("../../../scenes/3d/foliage.rspace");
+        let scene = reyvec_space::SpaceScene::parse_in(text, Some(dir)).unwrap();
+        // Картинки: листья, кирпичи, рельеф кирпичей (одна модель двух размеров — те же).
+        assert_eq!(scene.textures.len(), 3);
+        let words = reyvec_sdf::shape3d::pack_scene(&[], &scene.materials, &[]);
+        assert!(has_textures(&words));
+        let (at, count) = (words[2] as usize, words[3] as usize);
+        let flags = |w: &[u32], m: usize| w[at + m * 8 + 3];
+        let leaves = (0..count)
+            .find(|&m| (flags(&words, m) >> MATERIAL_CUTOUT_SHIFT) & 0xff != 0)
+            .unwrap();
+        assert_eq!((flags(&words, leaves) >> MATERIAL_CUTOUT_SHIFT) & 0xff, 128);
+        assert_ne!(flags(&words, leaves) & MATERIAL_TEXTURED, 0);
+        let wall = (0..count)
+            .find(|&m| flags(&words, m) >> MATERIAL_NORMAL_SHIFT != 0)
+            .unwrap();
+        let normal = (flags(&words, wall) >> MATERIAL_NORMAL_SHIFT) as usize;
+        assert!(scene.textures[normal - 1].linear);
+
+        let mut placed = words.clone();
+        set_texture_slots(&mut placed, &[Some(40), Some(41), Some(42)]);
+        assert_eq!(placed[at + leaves * 8 + 5], 39 + words[at + leaves * 8 + 5]);
+        assert_eq!(
+            flags(&placed, wall) >> MATERIAL_NORMAL_SHIFT,
+            40 + normal as u32 - 1
+        );
+        assert_eq!(
+            (flags(&placed, leaves) >> MATERIAL_CUTOUT_SHIFT) & 0xff,
+            128
+        );
+
+        let mut lost = words.clone();
+        set_texture_slots(&mut lost, &[None, None, None]);
+        assert_eq!(
+            flags(&lost, leaves) & (MATERIAL_TEXTURED | 0xff << MATERIAL_CUTOUT_SHIFT),
+            0
+        );
+        assert_eq!(flags(&lost, wall) >> MATERIAL_NORMAL_SHIFT, 0);
+        assert!(!has_textures(&lost));
     }
 
     /// Сцена со сплошными материалами просит свой конвейер освещения, обычная — нет:

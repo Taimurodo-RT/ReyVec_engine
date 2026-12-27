@@ -118,6 +118,18 @@ static const uint SPACE_FLAG_MESH_COLOR = 128;
 static const uint MATERIAL_TEXTURED = 2;
 // Сплошной материал из формул (0028, shape3d::MATERIAL_SOLID): слово 5 — адрес его записи.
 static const uint MATERIAL_SOLID = 8;
+// Порог выреза по прозрачности (Мк.1, shape3d::MATERIAL_CUTOUT_SHIFT): биты 8–15 слова
+// флагов, порог × 255; 0 — без выреза. Номер карты нормалей — биты 16–31
+// (MATERIAL_NORMAL_SHIFT), 0 — без неё.
+static const uint MATERIAL_CUTOUT_SHIFT = 8;
+static const uint MATERIAL_NORMAL_SHIFT = 16;
+
+// Видна ли точка с прозрачностью текстуры `alpha` при пороге `cut_byte` (как cutout_keeps
+// в crates/reyvec-sdf/src/surface_maps.rs).
+bool cutout_keeps(float alpha, uint cut_byte)
+{
+    return cut_byte == 0 || alpha >= float(cut_byte) / 255.0;
+}
 // Флаг материала: шарик лампы (как shape3d::MATERIAL_BULB). Его свет — свет лампы.
 static const uint MATERIAL_BULB = 4;
 // Раздел полигонов (слово 7 заголовка сцены): число вершин, число карт теней, адрес

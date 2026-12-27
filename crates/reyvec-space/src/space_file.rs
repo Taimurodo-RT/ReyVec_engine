@@ -2583,6 +2583,7 @@ impl SpaceScene {
                     .map(|s| s.resolve())
                     .transpose()
                     .map_err(|e| format!("материал «{}»: {e}", m.name))?,
+                maps: Default::default(),
             });
         }
         let mut object_materials = Vec::new();
@@ -2628,7 +2629,7 @@ impl SpaceScene {
         let mut meshes = Vec::new();
         let mut notes = Vec::new();
         let mut textures = Vec::new();
-        let mut texture_keys: Vec<(std::path::PathBuf, usize)> = Vec::new();
+        let mut texture_keys: Vec<(std::path::PathBuf, usize, bool)> = Vec::new();
         let mut screens: Vec<WorldScreen> = Vec::new();
         let mut brick_keys: Vec<String> = Vec::new();
         let mut shared_keys: Vec<(String, SharedParts)> = Vec::new();
@@ -2680,6 +2681,7 @@ impl SpaceScene {
                     let z_up = note.up == reyvec_files::import::Up::Z;
                     let model = reyvec_sdf::model3d::load_turned(&full, *scale * note.scale, z_up)
                         .map_err(|e| format!("{label}: {e}"))?;
+                    notes.extend(model.notes.iter().map(|n| format!("{label}: {n}")));
                     if !m.play.is_empty() && model.skeleton.is_none() {
                         return Err(format!(
                             "{label}: в файле нет скелета, анимацию «{}» (play) играть нечем",
@@ -2707,9 +2709,9 @@ impl SpaceScene {
                     let mut frame = |part: reyvec_sdf::model3d::ModelPart| -> MeshFrame {
                         // Текстура: одна картинка одного файла — одна на сцену, сколько бы
                         // моделей её ни брали.
-                        let texture = part.texture.map(|t| {
+                        let mut scene_texture = |t: usize| {
                             let t = &model.textures[t];
-                            let key = (full.clone(), t.image);
+                            let key = (full.clone(), t.image, t.linear);
                             match texture_keys.iter().position(|k| *k == key) {
                                 Some(at) => at as u32 + 1,
                                 None => {
@@ -2718,26 +2720,22 @@ impl SpaceScene {
                                     textures.len() as u32
                                 }
                             }
-                        });
+                        };
+                        let texture = part.texture.map(&mut scene_texture);
+                        let normal_map = part.normal_map.map(&mut scene_texture);
                         let seen = made.iter().find(|(n, _)| *n == part.material).map(|m| m.1);
                         let index = match (material, seen) {
                             (Some(index), _) => index,
                             (None, Some(index)) => index,
                             (None, None) => {
-                                materials.push(Material3 {
-                                    color: part.color,
-                                    glow: 0.0,
-                                    grid: false,
-                                    texture: texture.unwrap_or(0),
-                                    shine: 0.0,
-                                    rough: 0.0,
-                                    bulb: false,
-                                    solid: None,
-                                });
+                                materials.push(model_material(&part, texture, normal_map));
                                 materials.len() as u32 - 1
                             }
                         };
-                        if part.texture.is_some() && material.is_some() && seen.is_none() {
+                        if (part.texture.is_some() || part.normal_map.is_some())
+                            && material.is_some()
+                            && seen.is_none()
+                        {
                             notes.push(format!(
                                 "{label}: у материала «{}» есть текстура, но задан свой материал — \
                                  текстура не рисуется",
@@ -2813,6 +2811,8 @@ impl SpaceScene {
                         width: 1,
                         height: 1,
                         levels: vec![vec![6, 7, 9, 255]],
+                        linear: false,
+                        coverage: None,
                     }));
                     let texture = textures.len() as u32;
                     screens.push(WorldScreen {
@@ -2831,6 +2831,7 @@ impl SpaceScene {
                         rough: 0.0,
                         bulb: false,
                         solid: None,
+                        maps: Default::default(),
                     });
                     (
                         vec![MeshFrame {
@@ -3012,6 +3013,7 @@ impl SpaceScene {
                     rough: 0.0,
                     bulb: true,
                     solid: None,
+                    maps: Default::default(),
                 });
                 materials.len() as u32 - 1
             }));
@@ -3843,6 +3845,41 @@ fn model_settings(file: &Path) -> Result<reyvec_files::import::MeshSettings, Str
         Some(ImportSettings::Mesh(m)) => m,
         _ => MeshSettings::default(),
     })
+}
+
+/// Материал части модели из файла (Мк.1): цвет, текстура цвета, вырез, карта нормалей,
+/// блеск и свечение. `texture` и `normal` — номера в `SpaceScene::textures` плюс 1.
+fn model_material(
+    part: &reyvec_sdf::model3d::ModelPart,
+    texture: Option<u32>,
+    normal: Option<u32>,
+) -> Material3 {
+    let [r, g, b] = part.emissive;
+    let [cr, cg, cb] = part.color;
+    let luma = |r: f32, g: f32, b: f32| 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    // Свечение у нас — доля своего цвета (цвет × glow): подбираем долю по яркости
+    // свечения из файла. Оттенок свечения берётся от цвета материала.
+    let glow = if luma(r, g, b) > 0.0 {
+        (luma(r, g, b) / luma(cr, cg, cb).max(0.02)).min(20.0)
+    } else {
+        0.0
+    };
+    Material3 {
+        color: part.color,
+        glow,
+        grid: false,
+        texture: texture.unwrap_or(0),
+        // Отражает только гладкий металл: у матового и неметалла отражение почти не
+        // видно, а проход отражений стоит времени кадра.
+        shine: part.metal * (1.0 - part.rough) * (1.0 - part.rough),
+        rough: part.rough,
+        bulb: false,
+        solid: None,
+        maps: reyvec_sdf::shape3d::MaterialMaps {
+            cutout: part.cutout.unwrap_or(0.0),
+            normal: normal.unwrap_or(0),
+        },
+    }
 }
 
 #[cfg(test)]
