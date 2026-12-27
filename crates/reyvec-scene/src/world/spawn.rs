@@ -728,8 +728,10 @@ impl Spawner<'_> {
                     shot: 0.0,
                     arm: p.weapon.clone(),
                     held: None,
+                    force_dash: false,
                 },
                 Dynamic,
+                skills::Caster::new(p.mana, p.mana_regen),
             ));
             if let Some(file) = &p.sprite {
                 let set = self

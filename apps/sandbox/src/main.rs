@@ -59,6 +59,9 @@
 //! - `--snapshot <файл.png>`: нарисовать кадр без окна и сохранить его в файл
 //!   (`--time <S>`: момент сцены, `--size <ШxВ>`: размер, по умолчанию 1280x720;
 //!   `--level-view sdf|field|triangles`: сцена из файла в 2.5D-виде, рисуется так);
+//! - `--model-views <модель>`: снять модель (`.rshape`, `.rrecipe`, `.clay` из папки
+//!   `models`) с четырёх сторон без окна и сложить листом 2×2 (Фб.3; `--out <папка>`,
+//!   `--size` — размер одного вида, по умолчанию 960x540);
 //! - `--version`: показать версию.
 
 use std::process::ExitCode;
@@ -93,6 +96,10 @@ const HELP: &str = "\
   --levels <проект> [опыт]  без окна: кривая уровней героя (таблица «Уровни героя»):
                          опыт, шаг, награды и сколько врагов разбить, если за врага
                          столько опыта (по умолчанию 5); пример: --levels games\\demo
+  --save <проект|файл> [запись=значение …]  без окна: сохранение игры таблицей — уровень,
+                         монеты, герой, память игры с названиями предметов; правки
+                         hp=5, coins=40, item.mech=1, item.mech= (убрать) пишут файл
+                         (старый остаётся рядом .bak); пример: --save games\\demo
   --craft <проект>       без окна: цепочки крафта — дерево рецептов до сырья, сколько
                          сырья на штуку, круги и где цепочка рвётся (пример: --craft games\\demo)
   --balance <сцена> [N]  без окна: лаборатория баланса — бот проходит уровень с каждым
@@ -171,6 +178,10 @@ const HELP: &str = "\
   --size <ШxВ>           для --snapshot: размер картинки (по умолчанию 1280x720)
   --level-view <как>     для --snapshot: сцена из файла в 2.5D-виде, рисуется sdf,
                          field (неподвижное запечено в поле) или triangles
+  --model-views <модель> без окна: снять модель (.rshape, .rrecipe, .clay из папки
+                         models) спереди, сбоку, сверху и вблизи, плюс лист 2×2
+                         (в папку --out, по умолчанию snapshots\\модели\\<имя>;
+                         --size — размер одного вида, по умолчанию 960x540)
   --version, -V          версия
   --help, -h             эта справка
 
@@ -194,6 +205,8 @@ struct Args {
     craft: Option<String>,
     /// `--levels <проект> [опыт]`: кривая уровней героя без окна (Иг.6).
     levels: Option<(String, f64)>,
+    /// `--save <проект|файл> [правки]`: редактор сохранений без окна (Пв.4).
+    save: Option<(String, Vec<String>)>,
     video: Option<String>,
     gpu: Option<String>,
     no_vsync: bool,
@@ -213,6 +226,7 @@ struct Args {
     hidden: bool,
     movie: Option<String>,
     snapshot: Option<String>,
+    model_views: Option<String>,
     time: Option<f32>,
     size: Option<(u32, u32)>,
     scene: Option<reyvec_app::DemoScene>,
@@ -270,6 +284,16 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                     .filter(|x| x.is_finite() && *x > 0.0)
                     .unwrap_or(5.0);
                 out.levels = Some((dir, xp));
+            }
+            "--save" => {
+                let target = it
+                    .next()
+                    .ok_or("после --save нужна папка проекта или файл")?;
+                let mut edits = Vec::new();
+                while let Some(e) = it.next_if(|a| !a.starts_with("--")) {
+                    edits.push(e);
+                }
+                out.save = Some((target, edits));
             }
             "--craft" => {
                 out.craft = Some(it.next().ok_or("после --craft нужна папка проекта")?);
@@ -409,6 +433,9 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             "--snapshot" => {
                 out.snapshot = Some(it.next().ok_or("после --snapshot нужно имя файла")?);
             }
+            "--model-views" => {
+                out.model_views = Some(it.next().ok_or("после --model-views нужен файл модели")?);
+            }
             "--time" => {
                 let n = it.next().ok_or("после --time нужно число")?;
                 out.time = Some(
@@ -543,6 +570,67 @@ fn craft(dir: &str) -> ExitCode {
     if calm {
         println!("Цепочки целы: всё сырьё лежит на уровнях.");
     }
+    ExitCode::SUCCESS
+}
+
+/// Редактор сохранений (Пв.4): сохранение игры таблицей и правки «запись=значение».
+fn save_tool(target: &str, edits: &[String]) -> ExitCode {
+    let given = std::path::Path::new(target);
+    let (path, data) = if given.is_dir() {
+        let project = match reyvec_app::Project::open(given) {
+            Ok(p) => p,
+            Err(e) => {
+                println!("Папка {target}: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
+        let data = data_root(target).map(|r| reyvec_app::crafting::load(&r.join("data")));
+        (reyvec_app::game_save_file(Some(&project.name)), data)
+    } else {
+        (given.to_path_buf(), None)
+    };
+    let text = match std::fs::read_to_string(&path) {
+        Ok(t) => t,
+        Err(e) => {
+            println!(
+                "Сохранения {} нет ({e}): сначала сохранись в игре (F5 или меню паузы).",
+                path.display()
+            );
+            return ExitCode::FAILURE;
+        }
+    };
+    let mut save = match reyvec_app::GameSave::parse(&text) {
+        Ok(s) => s,
+        Err(e) => {
+            println!("Сохранение {} не читается: {e}", path.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    println!("Сохранение: {}", path.display());
+    if !edits.is_empty() {
+        match reyvec_app::save_edit::apply(&mut save, edits) {
+            Ok(said) => {
+                let backup = path.with_extension("ron.bak");
+                if let Err(e) = std::fs::copy(&path, &backup)
+                    .and_then(|_| std::fs::write(&path, save.to_text()))
+                {
+                    println!("Не записалось: {e}");
+                    return ExitCode::FAILURE;
+                }
+                println!(
+                    "Поменял: {}. Старое — в {}.",
+                    said.join(", "),
+                    backup.display()
+                );
+                println!("В игре «Продолжить» начнёт с исправленного места.");
+            }
+            Err(e) => {
+                println!("Правка не подошла, файл не тронут: {e}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    print!("{}", reyvec_app::save_edit::describe(&save, data.as_ref()));
     ExitCode::SUCCESS
 }
 
@@ -815,6 +903,90 @@ fn repeat_check() -> ExitCode {
     }
 }
 
+/// Снимает модель с четырёх сторон без окна (Фб.3) и кладёт кадры и лист 2×2 в папку.
+fn model_views_headless(model: &str, args: &Args, validation: bool) -> ExitCode {
+    let (width, height) = args.size.unwrap_or((960, 540));
+    let aspect = width as f32 / height.max(1) as f32;
+    let plan = match reyvec_app::model_views::plan(std::path::Path::new(model), aspect) {
+        Ok(p) => p,
+        Err(e) => {
+            tracing::error!("Модель не снять: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let dir = args.out.as_ref().map_or_else(
+        || {
+            reyvec_app::snapshot::snapshot_dir()
+                .join("модели")
+                .join(plan.name.replace('/', "-"))
+        },
+        std::path::PathBuf::from,
+    );
+    let dir = std::path::absolute(&dir).unwrap_or(dir);
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        tracing::error!("Папка {} не создана: {e}", dir.display());
+        return ExitCode::FAILURE;
+    }
+    let options = reyvec_app::GpuOptions {
+        validation,
+        gpu: args.gpu.clone(),
+    };
+    let mut images = Vec::new();
+    for (view, text) in reyvec_app::model_views::VIEWS.iter().zip(&plan.scenes) {
+        let scene = reyvec_app::HeadlessScene {
+            width,
+            height,
+            time: args.time.unwrap_or(1.0),
+            shader_error: false,
+            scene: reyvec_app::DemoScene::Space,
+            msaa: args.msaa.unwrap_or_default(),
+            perceptual_edges: args.editor_edges,
+            fill: args.fill.unwrap_or_default(),
+            zoom: false,
+            files: reyvec_app::UserFiles {
+                space: Some(text.as_str().into()),
+                space_dir: Some(plan.space_dir.clone()),
+                ..Default::default()
+            },
+        };
+        let image = match reyvec_app::render_headless_world(&options, &scene, None, None) {
+            Ok(img) => img.image,
+            Err(e) => {
+                tracing::error!("Вид «{view}» не нарисован: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
+        let path = dir.join(format!("{view}.png"));
+        if let Err(e) = reyvec_app::snapshot::save_png(&path, &image) {
+            tracing::error!("Снимок не сохранён: {e}");
+            return ExitCode::FAILURE;
+        }
+        images.push(image);
+    }
+    let sheet = match reyvec_app::model_views::sheet(&images) {
+        Ok(s) => s,
+        Err(e) => {
+            tracing::error!("Лист не собран: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let path = dir.join("лист.png");
+    if let Err(e) = reyvec_app::snapshot::save_png(&path, &sheet) {
+        tracing::error!("Лист не сохранён: {e}");
+        return ExitCode::FAILURE;
+    }
+    let (lo, hi) = plan.bounds;
+    tracing::info!(
+        "Модель «{}» ({:.2}×{:.2}×{:.2} м) снята с четырёх сторон: {}",
+        plan.name,
+        hi.x - lo.x,
+        hi.y - lo.y,
+        hi.z - lo.z,
+        path.display()
+    );
+    ExitCode::SUCCESS
+}
+
 /// Рисует кадр без окна и сохраняет его в `path`.
 fn snapshot_headless(
     path: &str,
@@ -969,6 +1141,9 @@ pub(crate) fn run(player: bool) -> ExitCode {
     }
     if let Some((dir, xp)) = &args.levels {
         return hero_levels(dir, *xp);
+    }
+    if let Some((target, edits)) = &args.save {
+        return save_tool(target, edits);
     }
     if let Some(dir) = &args.craft {
         return craft(dir);
@@ -1154,6 +1329,9 @@ pub(crate) fn run(player: bool) -> ExitCode {
     }
     if let Some(path) = &args.snapshot {
         return snapshot_headless(path, &args, validation, files, world);
+    }
+    if let Some(model) = &args.model_views {
+        return model_views_headless(model, &args, validation);
     }
     // Для строки замера (Дм.0): что именно мерили.
     let report = args.report.clone();
@@ -1436,6 +1614,21 @@ mod tests {
     }
 
     #[test]
+    fn save_flag() {
+        let a = parse("--save games/demo hp=5 item.mech=1").unwrap();
+        assert_eq!(
+            a.save,
+            Some((
+                "games/demo".into(),
+                vec!["hp=5".to_string(), "item.mech=1".to_string()]
+            ))
+        );
+        let a = parse("--save games/demo --no-menu").unwrap();
+        assert_eq!(a.save, Some(("games/demo".into(), Vec::new())));
+        assert!(parse("--save").is_err());
+    }
+
+    #[test]
     fn craft_flag() {
         let a = parse("--craft games/demo").unwrap();
         assert_eq!(a.craft, Some("games/demo".into()));
@@ -1473,6 +1666,12 @@ mod tests {
             Some(reyvec_app::LevelRender::Field)
         );
         assert!(parse("--level-view 3d").is_err());
+        let a = parse("--model-views scenes/3d/models/фабрика/дуб.rrecipe --out листы").unwrap();
+        assert_eq!(
+            a.model_views.as_deref(),
+            Some("scenes/3d/models/фабрика/дуб.rrecipe")
+        );
+        assert!(parse("--model-views").is_err());
     }
 
     #[test]

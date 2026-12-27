@@ -351,6 +351,15 @@ fn weathering_and_rolling_round_the_stone_edges() {
     assert!(seam(&rolled) > seam(&fresh) * 4.0);
 }
 
+/// Номер материала части дерева (первая покраска внутри).
+fn part_material(s: &Shape3) -> Option<u32> {
+    match s {
+        Shape3::Paint { material, .. } => Some(*material),
+        Shape3::Move { shape, .. } => part_material(shape),
+        _ => None,
+    }
+}
+
 fn cliff(params: &str) -> Built {
     RecipeFile::parse(&format!(
         "(format: \"reyvec-recipe\", version: 1, generator: \"скала\", \
@@ -405,6 +414,63 @@ fn every_kind_and_rock_of_cliff_stands_on_the_ground() {
             assert!(d([0.0, 5.0, 0.0]) > 0.5, "{what}: над скалой");
             assert!(d([6.0, 1.0, 0.0]) > 0.5, "{what}: сбоку");
             assert!(d([0.0, -0.6, 0.0]) > 0.0, "{what}: под землёй пусто");
+        }
+    }
+}
+
+#[test]
+fn conifer_trunk_tip_stays_inside_the_crown() {
+    // Версия 4 (кадр с 5080, 2026-12-27): у ели голый конец ствола торчал над верхним
+    // ярусом и выходил сбоку (ствол изгибался, а ярусы стоят по прямой); у сосны и
+    // берёзы — над кроной, потому что на конце ствола нет веток с купами.
+    for seed in 1..6 {
+        let b = tree_of(
+            4,
+            "\"порода\": \"ель\", \"изгиб\": 1.0, \"высота\": 8.0",
+            seed,
+        );
+        let Shape3::Union { shapes, .. } = &b.shape else {
+            panic!("ель — не набор частей")
+        };
+        let (mut bark, mut needles) = (f32::MIN, f32::MIN);
+        let mut wide = 0.0f32;
+        for s in shapes {
+            let (lo, hi) = s.bounds_box().unwrap();
+            if part_material(s) == Some(0) {
+                bark = bark.max(hi.y);
+                wide = wide
+                    .max(lo.x.abs())
+                    .max(hi.x.abs())
+                    .max(lo.z.abs())
+                    .max(hi.z.abs());
+            } else {
+                needles = needles.max(hi.y);
+            }
+        }
+        assert!(
+            bark < needles - 0.3,
+            "ель {seed}: ствол {bark}, хвоя {needles}"
+        );
+        assert!(wide < 0.5, "ель {seed}: ствол уходит вбок на {wide}");
+    }
+    for sp in ["сосна", "берёза"] {
+        for seed in 1..6 {
+            let b = tree_of(4, &format!("\"порода\": \"{sp}\", \"высота\": 8.0"), seed);
+            let crown = b
+                .meshes
+                .iter()
+                .flat_map(|m| match &m.mesh {
+                    crate::mesh3d::Mesh3::Clumps { spheres, .. } => spheres.clone(),
+                    _ => Vec::new(),
+                })
+                .map(|s| s[1] + s[3])
+                .fold(f32::MIN, f32::max);
+            let (_, hi) = b.shape.bounds_box().unwrap();
+            assert!(
+                crown > hi.y,
+                "{sp} {seed}: крона до {crown}, ствол до {}",
+                hi.y
+            );
         }
     }
 }

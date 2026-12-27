@@ -1,0 +1,32 @@
+// Способности героя (Иг.2, docs/roadmap/posle-fabriki.md): строка — способность, собранная
+// из готовых эффектов. deystvie — своё действие уровня (actions в файле сцены, там же
+// клавиша), nuzhno — запись памяти игры, без которой нельзя (пусто — можно всегда),
+// mana — цена, pauza — перезарядка в секундах. effekty — по строке на эффект: chto
+// (uron, otbros, lechenie, ryvok, podzhech, zamorozit), skolko — сила, radius — на каком
+// расстоянии от героя. Пример — витрина «Огненный рывок: способности».
+(
+    format: "reyvec-table",
+    version: 1,
+    title: "Способности",
+    note: "Способность = условие, цена, перезарядка и эффекты из списка. Клавиша — в actions уровня.",
+    columns: [
+        (id: "name", title: "Название", kind: Text, required: true),
+        (id: "deystvie", title: "Действие", kind: Text, required: true, note: "имя своего действия уровня (actions)"),
+        (id: "nuzhno", title: "Нужно", kind: Text, note: "запись памяти игры больше нуля: ability.dash, item.ognivo; пусто — всегда"),
+        (id: "mana", title: "Мана", kind: Float(min: 0)),
+        (id: "pauza", title: "Перезарядка", kind: Float(min: 0), note: "секунды"),
+        (id: "effekty", title: "Эффекты", kind: List([
+            (id: "chto", title: "Что", kind: Choice(["uron", "otbros", "lechenie", "ryvok", "podzhech", "zamorozit"])),
+            (id: "skolko", title: "Сколько", kind: Float(min: 0)),
+            (id: "radius", title: "Радиус", kind: Float(min: 0)),
+        ])),
+    ],
+    rows: [
+        (id: "ognennyj_ryvok", values: {"name": "Огненный рывок", "deystvie": "ogon", "mana": 3.0, "pauza": 1.0,
+            "effekty": [{"chto": "ryvok"}, {"chto": "podzhech", "radius": 0.45}, {"chto": "uron", "skolko": 1.0, "radius": 0.45}]}),
+        (id: "moroz", values: {"name": "Мороз", "deystvie": "moroz", "mana": 2.0, "pauza": 2.0,
+            "effekty": [{"chto": "zamorozit", "radius": 0.6}, {"chto": "otbros", "skolko": 2.0, "radius": 0.6}]}),
+        (id: "lechenie", values: {"name": "Лечение", "deystvie": "lechit", "nuzhno": "item.trava", "mana": 4.0, "pauza": 3.0,
+            "effekty": [{"chto": "lechenie", "skolko": 1.0}]}),
+    ],
+)

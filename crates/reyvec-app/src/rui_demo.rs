@@ -340,6 +340,8 @@ pub(crate) struct LevelData {
     /// Уровень и опыт героя (Иг.6, `game.hero.level*`, `game.hero.xp*`): нет таблицы
     /// уровней — `None`.
     pub growth: Option<reyvec_scene::progression::Growth>,
+    /// Мана героя (Иг.2, `game.hero.mana*`): сейчас и всего; без маны — `None`.
+    pub mana: Option<(f64, f64)>,
     /// Карта мира (Жн.8).
     pub map: MapView,
     /// Уровень-задачка (Жн.11): ходы, за сколько — три звезды, звёзды сейчас.
@@ -2832,6 +2834,10 @@ impl RuiDemo {
             show_things(s, &self.level.items, &self.things_note);
             show_abilities(s, &self.level.abilities);
             show_growth(s, self.level.growth.as_ref());
+            let (mana, mana_max) = self.level.mana.unwrap_or((0.0, 0.0));
+            s.set_flag("game.hero.mana_shown", mana_max > 0.0);
+            s.set_number("game.hero.mana", mana);
+            s.set_number("game.hero.mana_max", mana_max.max(1.0));
             let now = self.started.elapsed().as_secs_f32();
             if let Some(g) = &self.level.growth {
                 let (was, _) = self.growth_seen;
@@ -4670,6 +4676,7 @@ mod tests {
             items: Vec::new(),
             abilities: Vec::new(),
             growth: None,
+            mana: None,
             map: MapView::default(),
             puzzle: None,
             time: 65.4,
