@@ -446,6 +446,9 @@ impl Demo {
             let mut baked_inline = std::time::Duration::ZERO;
             // Какие формы объёма убраны из кадра: спрятанное скриптом (С.6).
             let mut space_gone: Vec<bool> = Vec::new();
+            // Где предметы, за которыми едут эффекты (Эф.3б), и спрятан ли такой предмет.
+            let mut fx_poses: Vec<Option<(glam::Vec3, glam::Mat3)>> = Vec::new();
+            let mut fx_hidden: Vec<bool> = Vec::new();
             let (mut frame, level_materials) = if level {
                 let _zone = crate::cpu_zone!("уровень в объёме");
                 let center = [self.vector2d.camera.center.x, self.vector2d.camera.center.y];
@@ -510,6 +513,16 @@ impl Demo {
                         // Модели, которые ведёт мир (Жн.25: герой-модель).
                         self.space3d.space.set_mesh_places(&game.meshes);
                         let mut frame = self.space3d.space.frame_with(time, &game.places);
+                        if !self.space3d.space.effects.is_empty() {
+                            fx_poses = self.space3d.space.effect_poses(time, &game.places);
+                            fx_hidden = self
+                                .space3d
+                                .space
+                                .effects
+                                .iter()
+                                .map(|e| e.object.is_some_and(|o| game.hidden.contains(&o)))
+                                .collect();
+                        }
                         // Спрятанное скриптом (С.6) в кадр не идёт.
                         space_gone = frame.remove_objects(&game.hidden);
                         // Свет ламп дальних частей уровня (Ур.13б) — тоже.
@@ -518,7 +531,12 @@ impl Demo {
                         frame.flow = game.flow;
                         frame
                     }
-                    None => self.space3d.space.frame(time),
+                    None => {
+                        if !self.space3d.space.effects.is_empty() {
+                            fx_poses = self.space3d.space.effect_poses(time, &[]);
+                        }
+                        self.space3d.space.frame(time)
+                    }
                 };
                 self.space3d.space_marks = if self.space3d.space_marks_on && !world_view {
                     let _zone = crate::cpu_zone!("значки над моделями");
@@ -1136,6 +1154,7 @@ impl Demo {
                     ctx,
                     res,
                     &self.space3d.space.effects,
+                    (&fx_poses, &fx_hidden),
                     view_proj,
                     space_camera.eye,
                     SPACE_COLOR_FORMAT,

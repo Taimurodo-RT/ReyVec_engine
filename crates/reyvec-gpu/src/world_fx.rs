@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 
 use ash::vk;
-use glam::{Mat4, Vec3};
+use glam::{Mat3, Mat4, Vec3};
 use reyvec_space::effects::{EffectArg, SceneEffect};
 use reyvec_ui::effect::{EffectArgs, EffectSpec, NamedArg};
 
@@ -59,7 +59,9 @@ fn key(fx: &SceneEffect) -> (String, u64) {
 }
 
 impl WorldFx {
-    /// Эффекты кадра при камере `view_proj` с глазом `eye`. Программы новых файлов
+    /// Эффекты кадра при камере `view_proj` с глазом `eye`; `poses` — где предметы, за
+    /// которыми едут эффекты (`SpaceScene::effect_poses`), `hidden` — эффекты спрятанных
+    /// предметов (пусто — все видны). Программы новых файлов
     /// собираются сейчас (ждёт slangc — только при первом показе и правке файла).
     /// Эффект без программы (ошибка сборки, нет slangc) пропускается, ошибка — в журнал.
     pub fn prepare(
@@ -67,6 +69,7 @@ impl WorldFx {
         ctx: &GpuContext,
         res: &GpuResources,
         effects: &[SceneEffect],
+        (poses, hidden): (&[Option<(Vec3, Mat3)>], &[bool]),
         view_proj: Mat4,
         eye: Vec3,
         format: vk::Format,
@@ -78,7 +81,10 @@ impl WorldFx {
         out.words
             .extend(view_proj.to_cols_array().map(f32::to_bits));
         debug_assert_eq!(out.words.len(), HEADER);
-        for fx in effects.iter().take(MAX_EFFECTS) {
+        for (i, fx) in effects.iter().enumerate().take(MAX_EFFECTS) {
+            if hidden.get(i).copied().unwrap_or(false) {
+                continue;
+            }
             let k = key(fx);
             if !self.programs.contains_key(&k) {
                 let program = self.build(ctx, res, fx, format);
@@ -92,7 +98,8 @@ impl WorldFx {
             if !notes.is_empty() && self.warned.insert(format!("{}|{}", fx.path, k.1)) {
                 tracing::warn!("эффект {} в сцене: {}", fx.path, notes.join("; "));
             }
-            out.words.extend(effect_words(fx, eye, numbers, tint));
+            let quad = fx.quad_on(eye, poses.get(i).copied().flatten());
+            out.words.extend(effect_words(fx, quad, numbers, tint));
             out.pipelines.push(pipeline);
         }
         if out.pipelines.is_empty() {
@@ -160,8 +167,12 @@ fn resolve(spec: &EffectSpec, fx: &SceneEffect) -> ([f32; 6], [f32; 3], Vec<Stri
 /// Слова одного эффекта, как их читает `world_fx.slang`: середина и яркость, половина
 /// ширины и мягкий край, половина высоты и угасание краёв, шесть настроек, «пиксели»,
 /// цвет.
-fn effect_words(fx: &SceneEffect, eye: Vec3, numbers: [f32; 6], tint: [f32; 3]) -> [u32; WORDS] {
-    let q = fx.quad(eye);
+fn effect_words(
+    fx: &SceneEffect,
+    q: reyvec_space::effects::EffectQuad,
+    numbers: [f32; 6],
+    tint: [f32; 3],
+) -> [u32; WORDS] {
     let e = &fx.entry;
     let glow = if e.glow.is_finite() {
         e.glow.max(0.0)
@@ -242,6 +253,7 @@ float4 effect(float2 uv, float2 size, float time) { return 1; }
         SceneEffect {
             entry: EffectEntry {
                 name: String::new(),
+                on: String::new(),
                 fx: "fx/a.slang".into(),
                 at: [0.0, 1.0, 0.0],
                 size: [2.0, 1.0],
@@ -258,6 +270,7 @@ float4 effect(float2 uv, float2 size, float time) { return 1; }
             path: "fx/a.slang".into(),
             file: Default::default(),
             source: FILE.into(),
+            object: None,
         }
     }
 
@@ -286,9 +299,10 @@ float4 effect(float2 uv, float2 size, float time) { return 1; }
     /// настройки, «пиксели», цвет.
     #[test]
     fn words_follow_the_shader_layout() {
+        let f = fx(&[]);
         let w = effect_words(
-            &fx(&[]),
-            Vec3::new(0.0, 1.0, 5.0),
+            &f,
+            f.quad(Vec3::new(0.0, 1.0, 5.0)),
             [1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
             [0.5; 3],
         );
