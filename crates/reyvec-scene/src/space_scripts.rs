@@ -598,6 +598,34 @@ impl SpacePhysics {
                         Err(e) => tracing::warn!("Скрипт 3D: земля не перестроилась: {e}"),
                     }
                 }
+                // След на предмете (Мт.8/9): форма у физики та же, рисование кладёт след
+                // на свою копию предмета.
+                SceneCommand::Mark { id, at, size, mark } => {
+                    let kind = match mark {
+                        reyvec_script::Mark::Hole { cheap } => {
+                            reyvec_space::MarkKind::Hole { cheap }
+                        }
+                        reyvec_script::Mark::Stain { kind, amount } => {
+                            use reyvec_sdf::solid_material::StainKind;
+                            reyvec_space::MarkKind::Stain {
+                                kind: match kind.as_str() {
+                                    "dirt" => StainKind::Dirt,
+                                    "soot" => StainKind::Soot,
+                                    "water" => StainKind::Water,
+                                    "scorch" => StainKind::Scorch,
+                                    _ => StainKind::Blood,
+                                },
+                                amount: amount as f32,
+                            }
+                        }
+                    };
+                    self.marks.push(reyvec_space::SpaceMark {
+                        object: id as usize,
+                        at: at.map(|v| v as f32),
+                        size: size as f32,
+                        kind,
+                    });
+                }
             }
         }
         let ms = started.elapsed().as_secs_f64() * 1000.0;

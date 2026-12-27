@@ -163,6 +163,8 @@ pub struct SpacePhysics {
     terrain: Option<reyvec_terrain::HeightMap>,
     /// Правки земли из скриптов, ещё не отданные рисованию.
     terrain_edits: Vec<reyvec_terrain::TerrainEdit>,
+    /// Следы из скриптов (Мт.8/9), ещё не отданные рисованию.
+    marks: Vec<reyvec_space::SpaceMark>,
     /// Текущая вода над землёй (10.20) и её последняя карта для лучей.
     flow: Option<crate::space_flow::Flow>,
     flow_surface: Option<std::sync::Arc<reyvec_terrain::TerrainRays>>,
@@ -624,6 +626,7 @@ impl SpacePhysics {
             ground_keys: Vec::new(),
             terrain: None,
             terrain_edits: Vec::new(),
+            marks: Vec::new(),
             flow: None,
             flow_surface: None,
             flow_steps: 0,
@@ -1047,6 +1050,12 @@ impl SpacePhysics {
     /// своей карте.
     pub fn take_terrain_edits(&mut self) -> Vec<reyvec_terrain::TerrainEdit> {
         std::mem::take(&mut self.terrain_edits)
+    }
+
+    /// Следы на предметах (Мт.8/9) из скриптов с прошлого вопроса: форма у физики та же
+    /// (дырка мелкая), рисование кладёт их на свои предметы.
+    pub fn take_marks(&mut self) -> Vec<reyvec_space::SpaceMark> {
+        std::mem::take(&mut self.marks)
     }
 
     /// Высота земли над (x, z) по своей копии карты (`None` — земли нет).

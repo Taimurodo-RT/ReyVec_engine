@@ -639,12 +639,41 @@ pub struct SpaceMotion {
     /// Тряска камеры сейчас (С.6в, `scene.shake`): размах, м.
     pub shake: f32,
     pub terrain_edits: Vec<reyvec_terrain::TerrainEdit>,
+    /// Следы из скриптов с прошлого кадра (Мт.8/9, `scene.hole`, `scene.stain`):
+    /// графика кладёт их на предметы ([`SpaceScene::mark`]).
+    pub marks: Vec<SpaceMark>,
     pub flow: Option<std::sync::Arc<reyvec_terrain::TerrainRays>>,
     /// Модели, которые ведёт мир (Жн.25: герой-модель со скелетом): место и поза.
     pub meshes: Vec<MeshPlace>,
     /// Номера ламп файла, которых сейчас нет в игре (Ур.13б: их часть далеко от героя).
     pub hidden_lamps: Vec<usize>,
 }
+
+/// След на предмете из скрипта (Мт.8/9): дырка или пятно в точке мира `at` на предмете
+/// файла номер `object`, поперечником `size` (м).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpaceMark {
+    pub object: usize,
+    pub at: [f32; 3],
+    pub size: f32,
+    pub kind: MarkKind,
+}
+
+/// Что за след.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MarkKind {
+    /// Дырка от пули: выемка с подпалиной; `cheap` — только тёмный след.
+    Hole { cheap: bool },
+    /// Пятно: кровь, грязь, сажа, вода, подпалина; `amount` — густота 0…1.
+    Stain {
+        kind: reyvec_sdf::solid_material::StainKind,
+        amount: f32,
+    },
+}
+
+/// Сколько настоящих дырок (выемок) на ходу получает один предмет; дальше — дешёвые
+/// следы: каждая выемка — ещё одно вычитание в форме.
+pub const MAX_MARK_HOLES: usize = 24;
 
 /// Модель сцены, которую ведёт мир игры (Жн.25): где стоит (`at`), как повёрнута (`turn`,
 /// градусы, как [`ObjectPlace::turn`]), какая анимация (`clip`, номер в скелете модели;
@@ -2055,6 +2084,11 @@ pub struct SpaceScene {
     solids: Vec<crate::block_solids::Solid>,
     /// Где глаз для подробности куп листвы (Фб.2в); `None` — подробность из файла.
     view: Option<Vec3>,
+    /// Копии материалов, которые сделали следы на ходу ([`Self::mark`]): каждая — одной
+    /// детали, следующий след на ней меняет её на месте.
+    mark_copies: Vec<u32>,
+    /// Сколько выемок на ходу у каждого предмета (по номеру предмета).
+    mark_holes: Vec<usize>,
 }
 
 /// Камера и руки для моделей «в руке» (И.7г, [`MeshEntry::held`]).
@@ -3236,6 +3270,8 @@ impl SpaceScene {
             shadow_shapes,
             solids: std::mem::take(&mut file.block_solids),
             view: None,
+            mark_copies: Vec::new(),
+            mark_holes: Vec::new(),
         };
         scene.check_hero_model()?;
         Ok(scene)
@@ -3310,6 +3346,82 @@ impl SpaceScene {
         let dirty = t.map.take_dirty();
         std::sync::Arc::make_mut(&mut t.rays).update(&t.map, &dirty);
         true
+    }
+
+    /// След из скрипта (Мт.8/9) на предмет: точка мира — в оси предмета по его месту
+    /// сейчас (`places` — места тел и деталей кадра, иначе место из файла с движением на
+    /// время `time`), дальше как пятна и дырки файла ([`reyvec_sdf::stains`]). Новые копии
+    /// материалов запоминаются, следующий след на той же детали меняет копию на месте:
+    /// стрельба не плодит материалы. Больше [`MAX_MARK_HOLES`] выемок на предмете — след
+    /// дешёвый. Ошибка — понятным текстом (предмета нет, материал не сплошной).
+    pub fn mark(&mut self, m: &SpaceMark, time: f32, places: &[ObjectPlace]) -> Result<(), String> {
+        let Some(o) = self.objects.get(m.object) else {
+            return Err(format!("след: предмета номер {} нет", m.object));
+        };
+        if !(m.size.is_finite() && m.size > 0.0) || m.at.iter().any(|v| !v.is_finite()) {
+            return Err("след: место — числа, размер больше 0".into());
+        }
+        let (at, turn) = match places.iter().find(|p| p.object == m.object) {
+            Some(p) => (Vec3::from(p.at), p.turn),
+            None => (
+                Vec3::from(o.at) + motion_offset(&o.bob, &o.circle, time),
+                [0, 1, 2].map(|i| o.turn[i] + o.spin[i] * time),
+            ),
+        };
+        let local = (rotation(turn).transpose() * (Vec3::from(m.at) - at)).to_array();
+        let material = self.object_materials[m.object];
+        let before = self.materials.len();
+        let copies = &self.mark_copies;
+        let own = |k: u32| copies.contains(&k);
+        if self.mark_holes.len() < self.objects.len() {
+            self.mark_holes.resize(self.objects.len(), 0);
+        }
+        let (shape, _) = match m.kind {
+            MarkKind::Hole { cheap } => {
+                let cheap = cheap || self.mark_holes[m.object] >= MAX_MARK_HOLES;
+                let hole = reyvec_sdf::stains::HoleEntry {
+                    at: local,
+                    size: m.size,
+                    cheap,
+                    seed: (self.materials.len() as u32).wrapping_mul(0x9e37_79b1) ^ 7,
+                };
+                let r = reyvec_sdf::stains::place_holes_with(
+                    &o.shape,
+                    material,
+                    &mut self.materials,
+                    &[hole],
+                    &own,
+                )?;
+                if !cheap {
+                    self.mark_holes[m.object] += 1;
+                }
+                r
+            }
+            MarkKind::Stain { kind, amount } => {
+                let stain = reyvec_sdf::solid_material::StainEntry {
+                    at: local,
+                    size: m.size,
+                    kind,
+                    amount,
+                    seed: (self.materials.len() as u32).wrapping_mul(0x85eb_ca77) ^ 3,
+                };
+                reyvec_sdf::stains::place_stains_with(
+                    &o.shape,
+                    material,
+                    &mut self.materials,
+                    &[stain],
+                    &own,
+                )?
+            }
+        };
+        if self.materials.len() > MAX_MATERIALS {
+            self.materials.truncate(before);
+            return Err(format!("след: материалов больше {MAX_MATERIALS} не бывает"));
+        }
+        self.mark_copies
+            .extend((before..self.materials.len()).map(|k| k as u32));
+        self.objects[m.object].shape = shape;
+        Ok(())
     }
 
     /// Сколько предметов в сцене (без шариков ламп).

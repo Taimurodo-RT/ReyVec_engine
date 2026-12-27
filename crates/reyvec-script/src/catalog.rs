@@ -716,6 +716,37 @@ pub const SCENE: &[Cap] = &[
         Ty::Table,
         "луч: { x, y, nx, ny, dist, name, id } или nil; в 3D — scene.ray(x, y, z, dx, dy, dz, длина)",
     ),
+    func(
+        "hole",
+        "Дырка от пули",
+        "(предмет, x, y, z, размер [, дешёвая])",
+        &[
+            arg("предмет", Ty::Thing),
+            arg("x", Ty::Number),
+            arg("y", Ty::Number),
+            arg("z", Ty::Number),
+            arg("размер", Ty::Number),
+            opt("дешёвая", Ty::Bool),
+        ],
+        Ty::Nothing,
+        "дырка в предмете 3D со сплошным материалом в точке мира (обычно из scene.ray): выемка с подпалиной; дешёвая — только след",
+    ),
+    func(
+        "stain",
+        "Пятно",
+        "(предмет, x, y, z, размер [, \"blood\" [, густота]])",
+        &[
+            arg("предмет", Ty::Thing),
+            arg("x", Ty::Number),
+            arg("y", Ty::Number),
+            arg("z", Ty::Number),
+            arg("размер", Ty::Number),
+            opt("вид", Ty::Text),
+            opt("густота", Ty::Number),
+        ],
+        Ty::Nothing,
+        "пятно на предмете 3D со сплошным материалом: blood, dirt, soot, water, scorch; густота 0…1",
+    ),
 ];
 
 /// Функции `input` (9.13в): действия игрока.

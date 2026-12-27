@@ -284,6 +284,10 @@ fn command(world: &mut World, c: SceneCommand) {
                 .requests
                 .push(([at[0] as f32, at[1] as f32], r as f32, m));
         }
+        // Следы на предметах (Мт.8/9) — только в 3D.
+        SceneCommand::Mark { .. } => {
+            tracing::warn!("Скрипт: scene.hole и scene.stain работают только в сцене 3D");
+        }
         SceneCommand::Travel { level, point } => {
             let mut wish = world.resource_mut::<signals::TravelWish>();
             if wish.0.is_none() {
