@@ -85,6 +85,54 @@ pub(crate) fn fill(a: [i32; 2], b: [i32; 2], c: char) -> Vec<([i32; 2], char)> {
     room(a, b, c, c)
 }
 
+/// Прямая по клеткам от `a` до `b` (как в разборе «Line drawing on a grid» у Red Blob
+/// Games): шагов столько, сколько клеток по длинной оси, на каждом шаге — ближайшая
+/// клетка точки на отрезке. Получается непрерывная линия без двойных клеток на диагонали.
+pub(crate) fn line(a: [i32; 2], b: [i32; 2], c: char) -> Vec<([i32; 2], char)> {
+    let n = (b[0] - a[0]).abs().max((b[1] - a[1]).abs());
+    (0..=n)
+        .map(|i| {
+            let t = if n == 0 { 0.0 } else { i as f32 / n as f32 };
+            let x = a[0] as f32 + (b[0] - a[0]) as f32 * t;
+            let z = a[1] as f32 + (b[1] - a[1]) as f32 * t;
+            ([x.round() as i32, z.round() as i32], c)
+        })
+        .collect()
+}
+
+/// Круг по клеткам: середина — `center`, край проходит через клетку `edge`. Клетка
+/// внутри, если её середина ближе радиуса + ½ (так у маленьких кругов нет «шипов»);
+/// `filled: false` оставляет только кольцо — клетки, у которых хоть один сосед по
+/// стороне снаружи.
+pub(crate) fn circle(
+    center: [i32; 2],
+    edge: [i32; 2],
+    c: char,
+    filled: bool,
+) -> Vec<([i32; 2], char)> {
+    let (dx, dz) = ((edge[0] - center[0]) as f32, (edge[1] - center[1]) as f32);
+    let r = (dx * dx + dz * dz).sqrt() + 0.5;
+    let inside = |x: i32, z: i32| {
+        let (fx, fz) = ((x - center[0]) as f32, (z - center[1]) as f32);
+        fx * fx + fz * fz <= r * r
+    };
+    let k = r.ceil() as i32;
+    let mut out = Vec::new();
+    for z in center[1] - k..=center[1] + k {
+        for x in center[0] - k..=center[0] + k {
+            if !inside(x, z) {
+                continue;
+            }
+            let rim =
+                !(inside(x - 1, z) && inside(x + 1, z) && inside(x, z - 1) && inside(x, z + 1));
+            if filled || rim {
+                out.push(([x, z], c));
+            }
+        }
+    }
+    out
+}
+
 /// Отступ строки, в которой стоит байт `at`.
 fn indent(s: &[u8], at: usize) -> String {
     let start = s[..at]
@@ -486,6 +534,44 @@ mod tests {
                     "{c}"
                 );
             }
+        }
+    }
+
+    /// Линия и круг для стройки: линия непрерывна и без лишних клеток, круг ровный,
+    /// кольцо замкнуто.
+    #[test]
+    fn lines_and_circles_cover_cells_like_on_paper() {
+        let l: Vec<[i32; 2]> = line([0, 0], [5, 2], '#').iter().map(|c| c.0).collect();
+        assert_eq!(l.len(), 6);
+        assert_eq!((l[0], l[5]), ([0, 0], [5, 2]));
+        for w in l.windows(2) {
+            assert!((w[1][0] - w[0][0]).abs() <= 1 && (w[1][1] - w[0][1]).abs() <= 1);
+        }
+        assert_eq!(line([3, 3], [3, 3], '#').len(), 1);
+        // Круг радиусом 3: симметричен, середина и край внутри.
+        let disc: Vec<[i32; 2]> = circle([0, 0], [3, 0], '.', true)
+            .iter()
+            .map(|c| c.0)
+            .collect();
+        for &[x, z] in &disc {
+            for p in [[-x, z], [x, -z], [z, x]] {
+                assert!(disc.contains(&p), "{p:?}");
+            }
+        }
+        assert!(disc.contains(&[0, 0]) && disc.contains(&[3, 0]) && !disc.contains(&[4, 0]));
+        let ring: Vec<[i32; 2]> = circle([0, 0], [3, 0], '#', false)
+            .iter()
+            .map(|c| c.0)
+            .collect();
+        assert!(!ring.contains(&[0, 0]) && ring.contains(&[3, 0]) && ring.contains(&[0, -3]));
+        assert!(ring.len() < disc.len());
+        // Кольцо замкнуто: от каждой клетки кольца дойти до соседней по кольцу.
+        for &[x, z] in &ring {
+            let n = ring
+                .iter()
+                .filter(|&&[a, b]| (a - x).abs() <= 1 && (b - z).abs() <= 1 && [a, b] != [x, z])
+                .count();
+            assert!(n >= 2, "{x} {z}");
         }
     }
 }
