@@ -73,6 +73,7 @@ $Actions = @(
     @{ Group = "misc"; Title = "Сутки мира"; Hint = "Распорядок кузнеца и Петьки по часам: кто где, кто с кем встречается"; Bat = "run.bat"; Args = "--timeline ."; Needs = "reyvec-sandbox.exe"; Lock = $true },
     @{ Group = "misc"; Title = "Разговор при разных решениях"; Hint = "Прощание мастера: ответ «вернусь» и «нет» рядом"; Bat = "run.bat"; Args = "--talk games\demo master.proshchanie vs pick=2"; Needs = "reyvec-sandbox.exe"; Lock = $true },
     @{ Group = "misc"; Title = "Шкаф: четыре состояния"; Hint = "Один файл модели: закрыт, открыт, пустой, заполненный"; Bat = "run.bat"; Args = "--space-file scenes\3d\states.rspace"; Needs = "reyvec-sandbox.exe"; Lock = $true },
+    @{ Group = "misc"; Title = "200 жителей"; Hint = "Фабрика жителей: семьи, дома, работа по таблицам «Профессии» и «Имена»"; Bat = "run.bat"; Args = "--residents games\demo 200"; Needs = "reyvec-sandbox.exe"; Lock = $true },
     @{ Group = "misc"; Title = "Собрать игру в архив"; Hint = "Демо в zip для другого ПК"; Bat = "tools\sobrat-igru.bat"; Args = ""; Needs = ""; Lock = $true },
     @{ Group = "misc"; Title = "Собрать витрину в архив"; Hint = "Приложение games\vitrina в zip"; Bat = "tools\sobrat-igru.bat"; Args = "-Game games\vitrina -ExeName vitrina"; Needs = ""; Lock = $true },
     @{ Group = "misc"; Title = "Модели из Unreal"; Hint = "Выбрать проект, модели появятся в IsoClay"; Bat = "tools\unreal.bat"; Args = ""; Needs = ""; Lock = $true },

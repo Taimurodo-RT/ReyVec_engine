@@ -4165,6 +4165,7 @@ pub mod documents {
 pub use reyvec_data::crafting;
 pub use reyvec_data::economy;
 pub use reyvec_data::progression;
+pub use reyvec_data::residents;
 /// Способности героя (Иг.2): таблица и записи памяти с маной.
 pub mod skills {
     pub use crate::world::skills::{MANA, MANA_MAX};

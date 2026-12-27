@@ -26,6 +26,7 @@ pub use reyvec_scene::progression;
 /// Проверка повтора мира (Дт.1): для `--repeat-check` песочницы.
 pub use reyvec_scene::repeat;
 pub use reyvec_scene::replay;
+pub use reyvec_scene::residents;
 /// Энциклопедия мира (Сц.1): карточки и где каждая упомянута.
 pub use reyvec_story::lore;
 /// Следы решений (Сц.3): где каждая переменная сюжета ставится и где читается.

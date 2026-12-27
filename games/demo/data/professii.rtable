@@ -1,0 +1,27 @@
+// Профессии демо (Жм.1): правила фабрики жителей. Строка — профессия: с какого и до
+// какого возраста, как часто встречается (вес), в каком районе работа, доход в день.
+// Дом семьи — в районе работы главы. `run.bat --residents games\demo 200`.
+(
+    format: "reyvec-table",
+    version: 1,
+    title: "Профессии",
+    note: "Правила фабрики жителей: кто кем работает, где и за сколько.",
+    columns: [
+        (id: "name", title: "Название", kind: Text, required: true),
+        (id: "ot", title: "С возраста", kind: Int(min: 0)),
+        (id: "do", title: "До возраста", kind: Int(min: 0)),
+        (id: "ves", title: "Как часто", kind: Float(min: 0), note: "вес: 2 — вдвое чаще, чем 1"),
+        (id: "rajon", title: "Район", kind: Text),
+        (id: "dohod", title: "Доход в день", kind: Float(min: 0)),
+    ],
+    rows: [
+        (id: "fermer", values: {"name": "Фермер", "ot": 16.0, "do": 70.0, "ves": 3.0, "rajon": "поля", "dohod": 3.0}),
+        (id: "kuznec", values: {"name": "Кузнец", "ot": 20.0, "do": 60.0, "ves": 1.0, "rajon": "слобода", "dohod": 6.0}),
+        (id: "melnik", values: {"name": "Мельник", "ot": 25.0, "do": 65.0, "ves": 0.5, "rajon": "поля", "dohod": 5.0}),
+        (id: "pekar", values: {"name": "Пекарь", "ot": 18.0, "do": 65.0, "ves": 1.0, "rajon": "рынок", "dohod": 4.0}),
+        (id: "torgovec", values: {"name": "Торговец", "ot": 20.0, "do": 70.0, "ves": 1.5, "rajon": "рынок", "dohod": 5.0}),
+        (id: "strazh", values: {"name": "Стражник", "ot": 18.0, "do": 50.0, "ves": 1.0, "rajon": "центр", "dohod": 4.0}),
+        (id: "trakt", values: {"name": "Трактирщик", "ot": 25.0, "do": 70.0, "ves": 0.4, "rajon": "центр", "dohod": 6.0}),
+        (id: "uchenik", values: {"name": "Ученик", "ot": 12.0, "do": 17.0, "ves": 1.0, "rajon": "слобода", "dohod": 1.0}),
+    ],
+)

@@ -93,6 +93,10 @@ const HELP: &str = "\
   --economy <проект> [дни]  без окна: прогон экономики — рынок по таблицам «Товары» и
                          «Участники рынка» на столько игровых дней (по умолчанию 100):
                          цены, запасы, нехватки, кто разоряется (пример: --economy games\\demo)
+  --residents <проект> [сколько] [число]  без окна: фабрика жителей — по таблицам
+                         «Профессии» и «Имена» столько жителей (по умолчанию 200) из числа
+                         случайности (по умолчанию 1), семьями; пишет таблицу data/zhiteli
+                         и сводку (пример: --residents games\\demo 200)
   --levels <проект> [опыт]  без окна: кривая уровней героя (таблица «Уровни героя»):
                          опыт, шаг, награды и сколько врагов разбить, если за врага
                          столько опыта (по умолчанию 5); пример: --levels games\\demo
@@ -217,6 +221,7 @@ struct Args {
     balance: Option<(String, u64)>,
     /// Прогон экономики (Иг.5): папка проекта и сколько игровых дней.
     economy: Option<(String, u32)>,
+    residents: Option<(String, usize, u64)>,
     /// `--craft <проект>`: цепочки крафта без окна (Иг.4).
     craft: Option<String>,
     /// `--talk <проект> <диалог> [правки] [vs правки]` (Сц.7).
@@ -300,6 +305,18 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                     .and_then(|x| x.parse::<u32>().ok())
                     .map_or(100, |n| n.clamp(1, 100_000));
                 out.economy = Some((dir, days));
+            }
+            "--residents" => {
+                let dir = it.next().ok_or("после --residents нужна папка проекта")?;
+                let n = it
+                    .next_if(|x| x.parse::<usize>().is_ok())
+                    .and_then(|x| x.parse::<usize>().ok())
+                    .map_or(200, |n| n.clamp(1, reyvec_app::residents::MAX_RESIDENTS));
+                let seed = it
+                    .next_if(|x| x.parse::<u64>().is_ok())
+                    .and_then(|x| x.parse::<u64>().ok())
+                    .unwrap_or(1);
+                out.residents = Some((dir, n, seed));
             }
             "--levels" => {
                 let dir = it.next().ok_or("после --levels нужна папка проекта")?;
@@ -829,6 +846,36 @@ fn hero_levels(dir: &str, xp: f64) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// Фабрика жителей (Жм.1): таблица `zhiteli` в папке data проекта и сводка.
+fn residents(dir: &str, n: usize, seed: u64) -> ExitCode {
+    use reyvec_app::residents as rs;
+    let Some(root) = data_root(dir) else {
+        println!("Не нашлась папка проекта {dir} с папкой data (пример: --residents games\\demo).");
+        return ExitCode::FAILURE;
+    };
+    let data_dir = root.join("data");
+    let Some((rules, problems)) = rs::load(&data_dir) else {
+        println!("В папке data проекта нет таблицы {} (профессии).", rs::JOBS);
+        return ExitCode::FAILURE;
+    };
+    for p in &problems {
+        println!("Ошибка: {p}");
+    }
+    let town = rules.town(n, seed);
+    println!("Число случайности: {seed}");
+    println!("{}", town.report(&rules));
+    let file = data_dir.join(format!("{}.rtable", rs::RESIDENTS));
+    let text = town.table_text(&rules);
+    match std::fs::write(&file, text) {
+        Ok(()) => println!("Таблица «Жители» записана: {}", file.display()),
+        Err(e) => {
+            println!("Не записать {}: {e}", file.display());
+            return ExitCode::FAILURE;
+        }
+    }
+    ExitCode::SUCCESS
+}
+
 fn economy(dir: &str, days: u32) -> ExitCode {
     let Some(root) = data_root(dir) else {
         println!("Не нашлась папка проекта {dir} с папкой data (пример: --economy games\\demo).");
@@ -1346,6 +1393,9 @@ pub(crate) fn run(player: bool) -> ExitCode {
     if let Some((dir, days)) = &args.economy {
         return economy(dir, *days);
     }
+    if let Some((dir, n, seed)) = &args.residents {
+        return residents(dir, *n, *seed);
+    }
     if let Some((scene, n)) = &args.balance {
         return balance(scene, *n);
     }
@@ -1789,6 +1839,15 @@ mod tests {
             Some(("арена.rscene".into(), 100, "ломатель".into()))
         );
         assert!(parse("--bots").is_err());
+    }
+
+    #[test]
+    fn residents_flag() {
+        let a = parse("--residents games/demo 50 7").unwrap();
+        assert_eq!(a.residents, Some(("games/demo".into(), 50, 7)));
+        let a = parse("--residents games/demo").unwrap();
+        assert_eq!(a.residents, Some(("games/demo".into(), 200, 1)));
+        assert!(parse("--residents").is_err());
     }
 
     #[test]
