@@ -27,6 +27,14 @@ pub const KIT_FORMAT: &str = "reyvec-kit";
 /// у края пола первого этажа перила сами не встают.
 pub const GROUND: &str = "земля";
 
+/// Окончание файла набора.
+pub const KIT_EXTENSION: &str = ".rkit";
+
+/// Файл с таким именем — набор (по нему следят за правками).
+pub fn is_kit_file(name: &str) -> bool {
+    name.to_lowercase().ends_with(KIT_EXTENSION)
+}
+
 /// Набор (`.rkit`): размер клетки, метки, детали и правила по порядку.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
