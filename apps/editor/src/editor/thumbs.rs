@@ -143,7 +143,11 @@ fn load(path: &Path) -> Result<Loaded, String> {
         let dir = model_of(path).map_or_else(|| parent.to_path_buf(), |(root, _)| root);
         (f.shape, f.materials, dir)
     } else {
-        let f: SpaceFile = ron::from_str(&text).map_err(|e| e.to_string())?;
+        // Как движок: `Some(…)` можно не писать (камера, герой, тело).
+        let f: SpaceFile = ron::Options::default()
+            .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
+            .from_str(&text)
+            .map_err(|e| e.to_string())?;
         let materials = f.materials;
         let shapes = f
             .objects
@@ -712,6 +716,31 @@ mod tests {
             assert!(other > 2000, "{}: фигур не видно ({other})", f.display());
         }
         assert!(seen >= 4, "сцен 2D: {seen}");
+    }
+
+    /// Уровни 3D игры-примера снимаются: `Some(…)` у камеры и героя в файле не обязателен,
+    /// как и в движке (прежде миниатюра сцены без `Some` не снималась вовсе).
+    #[test]
+    fn every_3d_level_of_the_demo_gets_a_picture() {
+        fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+            for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                let f = e.path();
+                if f.is_dir() {
+                    walk(&f, out);
+                } else if std::fs::read_to_string(&f).is_ok_and(|t| t.contains("\"reyvec-space\""))
+                {
+                    out.push(f);
+                }
+            }
+        }
+        let mut levels = Vec::new();
+        walk(&project().join("games/demo/scenes"), &mut levels);
+        assert!(levels.len() >= 2, "уровней 3D: {levels:?}");
+        for f in &levels {
+            let (pic, _) = render(f).unwrap_or_else(|e| panic!("{}: {e}", f.display()));
+            let seen = pic.rgba.chunks_exact(4).filter(|c| c[3] > 0).count();
+            assert!(seen > 1000, "{}: пустой кадр ({seen})", f.display());
+        }
     }
 
     /// А.11: экраны `.rui` примера снимаются разложенными: блоки и буквы видны.
