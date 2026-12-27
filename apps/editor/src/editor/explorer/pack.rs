@@ -79,6 +79,9 @@ pub(super) struct Taken {
 
 /// Модели рабочей папки `folder` в папку `to`: подпапки те же, новые файлы — в `made`,
 /// изменившиеся заменяются.
+/// Содержимое `.gitignore` в папке пака.
+const NO_GIT: &str = "# Модели из купленного пака: в git не класть.\n*\n";
+
 pub(super) fn copy_pack(folder: &Folder, to: &Path) -> Result<Taken, String> {
     let mut taken = Taken::default();
     if !to.exists() {
@@ -117,6 +120,16 @@ pub(super) fn copy_pack(folder: &Folder, to: &Path) -> Result<Taken, String> {
                     taken.made.push(dest);
                 }
             }
+        }
+    }
+    // Модели паков куплены, раздавать их нельзя: папка сама просит git её не брать,
+    // в каком бы репозитории ни лежал проект (репозиторий движка открытый).
+    let ignore = to.join(".gitignore");
+    if to.exists() && !ignore.exists() {
+        std::fs::write(&ignore, NO_GIT)
+            .map_err(|e| format!("Не записать {}: {e}", ignore.display()))?;
+        if !taken.made.iter().any(|m| ignore.starts_with(m)) {
+            taken.made.push(ignore);
         }
     }
     Ok(taken)
@@ -230,7 +243,10 @@ mod tests {
         let root = temp("copy");
         let dir = pack(&root);
         assert!(is_pack(&dir));
-        assert_eq!(packs_in(std::slice::from_ref(&root)), [(dir.clone(), "Мебель".into())]);
+        assert_eq!(
+            packs_in(std::slice::from_ref(&root)),
+            [(dir.clone(), "Мебель".into())]
+        );
         let folder = Folder::open(&dir).unwrap();
         let to = root.join("проект/scenes/models/Мебель");
         let taken = copy_pack(&folder, &to).unwrap();
@@ -238,6 +254,10 @@ mod tests {
         assert_eq!(taken.made, std::slice::from_ref(&to));
         assert_eq!(std::fs::read(to.join("стулья/стул.glb")).unwrap(), b"stul");
         assert!(!to.join("стол.glb.bak").exists());
+        assert_eq!(
+            std::fs::read_to_string(to.join(".gitignore")).unwrap(),
+            NO_GIT
+        );
         // Стол поправили в IsoClay, добавили шкаф: стол заменён, шкаф новый, стул тот же.
         std::fs::write(dir.join("modeli/стол.glb"), b"stol 2").unwrap();
         std::fs::write(dir.join("modeli/шкаф.glb"), b"shkaf").unwrap();
