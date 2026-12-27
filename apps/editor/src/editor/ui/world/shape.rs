@@ -715,6 +715,11 @@ impl EditorUi {
             self.foliage_card(ui, shape);
             return;
         }
+        // Стройка (Кб.3): её карточка — блок, этаж, метки набора.
+        if scene && self.building(shape) {
+            self.build_card(ui, shape);
+            return;
+        }
         // Сплайны (Ур.12): их карточка.
         if scene && self.splining(shape) {
             self.spline_card(ui, shape);
@@ -1574,6 +1579,8 @@ impl EditorUi {
         let foliaging = !playing && !terraining && self.foliaging(shape);
         // Сплайны (Ур.12).
         let splining = !playing && !terraining && !foliaging && self.splining(shape);
+        // Стройка по клеткам (Кб.3).
+        let building = !playing && !terraining && !foliaging && !splining && self.building(shape);
         let has_ground = shape.scene && shape.terrain.is_some();
         // Режимы ручек детали — столбик значков у левого края окна.
         // Под ручками ещё «оси» и, в уровне, «на поверхность» (Ур.4).
@@ -1583,9 +1590,11 @@ impl EditorUi {
             3.0 * 28.0 + GAP_S
         } else if foliaging || splining {
             GAP_S
+        } else if building {
+            3.0 * 28.0 + GAP_S
         } else {
             GAP_S
-                + if shape.scene { 3.0 } else { 1.0 } * 28.0
+                + if shape.scene { 4.0 } else { 1.0 } * 28.0
                 + if has_ground { 2.0 * 28.0 } else { 0.0 }
         };
         let tools = Rect::from_min_size(
@@ -1633,6 +1642,17 @@ impl EditorUi {
                             .clicked()
                         {
                             self.world.spline.on = false;
+                        }
+                        return;
+                    }
+                    if building {
+                        self.build_tools(ui);
+                        ui.add_space(GAP_S);
+                        if icon_toggle(ui, "brick-wall", true)
+                            .on_hover_text("Стройка включена. Щелчок — назад к ручкам")
+                            .clicked()
+                        {
+                            self.world.build.on = false;
                         }
                         return;
                     }
@@ -1693,6 +1713,7 @@ impl EditorUi {
                         self.world.terrain.on = true;
                         self.world.foliage.on = false;
                         self.world.spline.on = false;
+                        self.world.build.on = false;
                     }
                     if has_ground
                         && icon_toggle(ui, "trees", false)
@@ -1705,6 +1726,7 @@ impl EditorUi {
                         self.world.foliage.on = true;
                         self.world.terrain.on = false;
                         self.world.spline.on = false;
+                        self.world.build.on = false;
                     }
                     if shape.scene
                         && icon_toggle(ui, "route", false)
@@ -1717,6 +1739,19 @@ impl EditorUi {
                         self.world.spline.on = true;
                         self.world.terrain.on = false;
                         self.world.foliage.on = false;
+                        self.world.build.on = false;
+                    }
+                    if shape.scene
+                        && icon_toggle(ui, "brick-wall", false)
+                            .on_hover_text(
+                                "Стройка (Кб.3): уровень из блоков по клеткам — стены, пол,                                  лестницы метками, детали ставят правила набора",
+                            )
+                            .clicked()
+                    {
+                        self.world.build.on = true;
+                        self.world.terrain.on = false;
+                        self.world.foliage.on = false;
+                        self.world.spline.on = false;
                     }
                 },
             );
@@ -1730,6 +1765,7 @@ impl EditorUi {
             && !terraining
             && !foliaging
             && !splining
+            && !building
             && !playing
         {
             self.shape_gizmo(ui, shape)
@@ -1752,7 +1788,15 @@ impl EditorUi {
         let ground_busy = !lamp_busy && !playing && self.terrain_pointer(ui, &response, shape);
         let plant_busy = !lamp_busy && !playing && self.foliage_pointer(ui, &response, shape);
         let spline_busy = !lamp_busy && !playing && self.spline_pointer(ui, &response, shape);
-        if !lamp_busy && !clay_busy && !ground_busy && !plant_busy && !spline_busy && !playing {
+        let build_busy = !lamp_busy && !playing && self.build_pointer(ui, &response, shape);
+        if !lamp_busy
+            && !clay_busy
+            && !ground_busy
+            && !plant_busy
+            && !spline_busy
+            && !build_busy
+            && !playing
+        {
             self.shape_pointer(ui, &response, shape, gizmo.as_ref());
         }
         if shape.scene && !playing {
@@ -1822,7 +1866,16 @@ impl EditorUi {
         }
         let painter = ui.painter_at(rect);
         // Подсказка по клавишам — значок «?»: при наведении сразу всплывает список.
-        let tools: &[(&str, &str)] = if splining {
+        let tools: &[(&str, &str)] = if building {
+            &[
+                ("Левая по клеткам", "ставить метку кисти"),
+                ("Ctrl", "убрать"),
+                ("«Комната»", "тянуть: стены по краю, пол внутри"),
+                ("Shift с «комнатой»", "весь прямоугольник одной меткой"),
+                ("Page Up / Page Down", "этаж выше / ниже"),
+                ("Значок «кирпичи»", "назад к ручкам"),
+            ]
+        } else if splining {
             &[
                 ("Щелчок по земле", "точка в конец сплайна"),
                 ("Тянуть точку", "сдвинуть её"),
@@ -1911,6 +1964,8 @@ impl EditorUi {
                                     "Лепка"
                                 } else if terraining {
                                     "Земля"
+                                } else if building {
+                                    "Стройка"
                                 } else if foliaging {
                                     "Растительность"
                                 } else if splining {

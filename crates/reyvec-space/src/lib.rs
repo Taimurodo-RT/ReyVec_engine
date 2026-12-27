@@ -16,6 +16,7 @@ pub fn is_space_file(path: &std::path::Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case(EXT) || e.eq_ignore_ascii_case(OLD_EXT))
 }
 
+pub mod block_solids;
 pub mod space_file;
 pub mod view3d;
 
