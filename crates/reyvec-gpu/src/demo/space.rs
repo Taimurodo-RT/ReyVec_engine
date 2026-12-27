@@ -788,7 +788,20 @@ impl Demo {
 
     /// Флаги шейдера растяжения (`raymarch_upscale.slang`) от настроек.
     pub(super) fn upscale_flags(&self) -> u32 {
-        u32::from(self.space3d.space_fsr1) * super::UPSCALE_FLAG_FSR1
+        if !self.space3d.space_fsr1 {
+            return 0;
+        }
+        super::UPSCALE_FLAG_FSR1 | (u32::from(self.space3d.space_rcas) * super::UPSCALE_FLAG_RCAS)
+    }
+
+    /// Резкость RCAS после растяжения FSR 1 (Гр.2): включена ли (панель).
+    pub fn space_rcas(&self) -> bool {
+        self.space3d.space_rcas
+    }
+
+    /// Резкость RCAS: работает только вместе с растяжением FSR 1.
+    pub fn set_space_rcas(&mut self, on: bool) {
+        self.space3d.space_rcas = on;
     }
 
     /// Отсев кусочков, закрытых другими (Кл.2): включён ли (панель).

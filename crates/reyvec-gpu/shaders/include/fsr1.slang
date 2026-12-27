@@ -128,3 +128,51 @@ float3 fsr_easu(Texture2D small, uint2 ip, uint2 src, uint2 dst)
     fsr_tap(sum, weight, float2(0.0, 2.0) - pp, dir, len2, lob, clp, n);
     return min(hi, max(lo, sum * (1.0 / weight)));
 }
+
+// Резкость RCAS (Гр.2) — перевод rcas, to_unit, from_unit и easu_rcas_pixel из
+// crates/reyvec-gpu/src/fsr1.rs (FsrRcasF в ffx_fsr1.h, без FSR_RCAS_DENOISE).
+static const float FSR_RCAS_LIMIT = 0.25 - 1.0 / 16.0;
+
+float fsr_rcp_med(float x)
+{
+    float b = asfloat(0x7ef19fffu - asuint(x));
+    return b * (-b * x + 2.0);
+}
+
+float3 fsr_to_unit(float3 c)
+{
+    c = max(c, 0.0);
+    return c / (1.0 + c);
+}
+
+float3 fsr_from_unit(float3 t)
+{
+    t = clamp(t, 0.0, 0.999);
+    return t / (1.0 - t);
+}
+
+float3 fsr_rcas(float3 b, float3 d, float3 e, float3 f, float3 h, float strength)
+{
+    float3 mn4 = min(min(b, d), min(f, h));
+    float3 mx4 = max(max(b, d), max(f, h));
+    float3 hit_min = min(mn4, e) * (1.0 / (4.0 * mx4));
+    float3 hit_max = (1.0 - max(mx4, e)) * (1.0 / (4.0 * mn4 - 4.0));
+    float3 l = max(-hit_min, hit_max);
+    float lobe = max(-FSR_RCAS_LIMIT, min(max(max(l.r, l.g), l.b), 0.0)) * strength;
+    float r = fsr_rcp_med(4.0 * lobe + 1.0);
+    return (lobe * b + lobe * d + lobe * h + lobe * f + e) * r;
+}
+
+// EASU и RCAS вместе: растянутый пиксель и четыре растянутых соседа (у края кадра — сам
+// пиксель), RCAS в цвете до белого.
+float3 fsr_easu_rcas(Texture2D small, uint2 ip, uint2 src, uint2 dst, float strength)
+{
+    int2 last = int2(dst) - 1;
+    int2 p = int2(ip);
+    float3 b = fsr_to_unit(fsr_easu(small, uint2(clamp(p + int2(0, -1), int2(0, 0), last)), src, dst));
+    float3 d = fsr_to_unit(fsr_easu(small, uint2(clamp(p + int2(-1, 0), int2(0, 0), last)), src, dst));
+    float3 e = fsr_to_unit(fsr_easu(small, ip, src, dst));
+    float3 f = fsr_to_unit(fsr_easu(small, uint2(clamp(p + int2(1, 0), int2(0, 0), last)), src, dst));
+    float3 h = fsr_to_unit(fsr_easu(small, uint2(clamp(p + int2(0, 1), int2(0, 0), last)), src, dst));
+    return fsr_from_unit(fsr_rcas(b, d, e, f, h, strength));
+}

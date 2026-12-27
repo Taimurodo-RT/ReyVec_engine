@@ -890,6 +890,10 @@ impl App {
                 r.settings_mut().space_fsr1 = on;
                 tracing::info!("Растяжение FSR 1 {}", if on { "вкл" } else { "выкл" });
             }
+            PanelAction::SpaceRcas(on) => {
+                r.settings_mut().space_rcas = on;
+                tracing::info!("Резкость RCAS {}", if on { "вкл" } else { "выкл" });
+            }
             PanelAction::ModelOcclusion(on) => {
                 r.settings_mut().model_occlusion = on;
                 tracing::info!("Отсев закрытых моделей {}", if on { "вкл" } else { "выкл" });
@@ -1704,6 +1708,7 @@ impl App {
                 model_clusters: renderer.model_clusters(),
                 model_occlusion: renderer.model_occlusion(),
                 space_fsr1: renderer.space_fsr1(),
+                space_rcas: renderer.space_rcas(),
                 reflections: renderer.reflections(),
                 glossy: renderer.glossy(),
                 path_ref: renderer.path_ref(),

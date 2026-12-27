@@ -1080,6 +1080,8 @@ pub(crate) struct Space3dPass {
     model_clusters: bool,
     /// Растяжение уменьшенной «3D» через FSR 1 (EASU) вместо кривой Катмулла — Рома.
     space_fsr1: bool,
+    /// С растяжением FSR 1 — ещё резкость RCAS (Гр.2).
+    space_rcas: bool,
     /// Список рисования кусков по кадрам в полёте и его размер в байтах.
     cluster_lists: Vec<Option<(BufferId, u64)>>,
     /// Куда копируется заголовок списка для панели (по кадрам в полёте).
@@ -1592,6 +1594,7 @@ impl Demo {
                 space_model_cull: vk::Pipeline::null(),
                 model_clusters: true,
                 space_fsr1: false,
+                space_rcas: true,
                 cluster_lists: vec![None; frames_in_flight],
                 cluster_counts: vec![None; frames_in_flight],
                 cluster_slots: vec![0; frames_in_flight],
@@ -2752,6 +2755,8 @@ const UPSCALE_FLAG_GLOW: u32 = 256;
 /// Растяжение FSR 1 (EASU, `include/fsr1.slang`; как UPSCALE_FLAG_FSR1 в
 /// raymarch_upscale.slang).
 const UPSCALE_FLAG_FSR1: u32 = 512;
+/// С FSR 1 ещё резкость RCAS (Гр.2, UPSCALE_FLAG_RCAS в raymarch_upscale.slang).
+const UPSCALE_FLAG_RCAS: u32 = 1024;
 /// Освещение умножает цвет материалов с текстурой на «цвет полигонов 3D» (8.14б2): её
 /// номер — старшие 16 бит `meshes` в константах.
 const SPACE_FLAG_MESH_COLOR: u32 = 128;
