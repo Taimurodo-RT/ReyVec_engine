@@ -1728,6 +1728,11 @@ pub struct MeshEntry {
     /// `UCX_…`), если они там есть. Твёрдой бывает только неподвижная модель без скелета.
     #[serde(default)]
     pub solid: MeshSolid,
+    /// Во сколько раз дальше модель держит подробную версию (С.9у): 2 — упрощённые
+    /// включаются вдвое дальше (важная модель, на неё смотрят), 0.5 — вдвое ближе
+    /// (мелочь вокруг). Работает, если в файле есть дальние версии.
+    #[serde(default = "one")]
+    pub far: f32,
 }
 
 /// Чем модель сталкивается (С.9п).
@@ -2456,6 +2461,7 @@ impl SpaceScene {
                     held: false,
                     play: String::new(),
                     solid: MeshSolid::None,
+                    far: 1.0,
                 });
             }
             if !e.shadows.is_empty() {
@@ -3331,7 +3337,11 @@ impl SpaceScene {
             // Упрощённая версия (С.9п) по видимому размеру модели; без глаза — полная.
             let level = match (&mesh.lods, self.view) {
                 (Some(l), Some(eye)) => {
-                    let k = lod_for(l.radius, eye.distance(at + r * l.center), l.levels.len());
+                    // Своя дальность модели: шар будто больше — версии дальше.
+                    let far = mesh.entry.far.clamp(0.01, 100.0);
+                    let far = if far.is_finite() { far } else { 1.0 };
+                    let distance = eye.distance(at + r * l.center);
+                    let k = lod_for(l.radius * far, distance, l.levels.len());
                     Some(l.levels[k])
                 }
                 (Some(l), None) => Some(l.levels[0]),
@@ -4667,6 +4677,35 @@ mod tests {
             scene.notes.iter().any(|n| n.contains("крутится")),
             "{:?}",
             scene.notes
+        );
+        // Своя дальность: «важный» станок держит подробную версию там, где обычный уже
+        // упрощён, «мелочь» упрощается раньше.
+        let text = r#"(format: "reyvec-space", version: 1,
+            meshes: [
+                (name: "обычный", mesh: Model(file: "models/machine-lod.glb")),
+                (name: "важный", far: 4.0, mesh: Model(file: "models/machine-lod.glb")),
+                (name: "мелочь", far: 0.25, mesh: Model(file: "models/machine-lod.glb")),
+            ],
+        )"#;
+        let mut three = SpaceScene::parse_in(text, Some(dir)).unwrap();
+        three.set_view(Vec3::new(0.0, 1.0, 16.0));
+        let f = three.frame(0.0);
+        let count = |k: usize| -> usize {
+            f.models
+                .iter()
+                .skip(k)
+                .take(1)
+                .flat_map(ModelPlace::world)
+                .map(|m| m.triangles.len())
+                .sum()
+        };
+        assert!(count(0) < 212, "обычный уже упрощён: {}", count(0));
+        assert_eq!(count(1), 212, "важный ещё полный");
+        assert!(
+            count(2) < count(0),
+            "мелочь проще: {} {}",
+            count(2),
+            count(0)
         );
         assert_eq!(lod_for(1.0, 5.0, 3), 0);
         assert_eq!(lod_for(1.0, 15.0, 3), 1);
