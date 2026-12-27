@@ -2,7 +2,7 @@
 // из формул Matsynth (include/matsynth/*.slang, лицензия MPL-2.0). Процессорный эталон —
 // crates/reyvec-sdf/src/solid_material.rs (look_world); запись — solid_words там же.
 // Источник материала — слово 10 записи (биты 12–15): сейчас один, Matsynth (0). Новый
-// источник — ещё одна ветка в solid_surface, сцены не меняются.
+// источник — ещё одна ветка в solid_raw (solid_look.slang), сцены не меняются.
 
 #ifndef REYVEC_SOLID_MATERIAL
 #define REYVEC_SOLID_MATERIAL
@@ -52,21 +52,104 @@ struct SolidQuad
 static SolidQuad solid_quad;
 #endif
 
-// Точка мира `p` с нормалью `n` (пиксель — `px` метров) в осях куска, чья запись
-// начинается со слова `at` буфера сцены (12 слов, solid_words). `along` — как лежит кусок.
-SolidAt solid_piece_at(uint at, float3 p, float3 n, float px, out uint along)
+// В чьих осях кусок (Мт.2): мир → кусок `r · p + shift` (строки r0, r1, r2 — поворот без
+// масштаба), полуразмер `half` в осях куска, случайное число `seed` (у детали смешано с
+// её номером).
+struct SolidFrame
+{
+    float3 r0;
+    float3 r1;
+    float3 r2;
+    float3 shift;
+    float3 half_;
+    uint seed;
+    uint along;
+};
+
+float3 solid_frame_vector(SolidFrame f, float3 v)
+{
+    return float3(dot(f.r0, v), dot(f.r1, v), dot(f.r2, v));
+}
+
+// Как solid_material::part_key.
+uint solid_part_key(uint object, uint word)
+{
+    return (object * 0x9e3779b1u) ^ (word * 0x85ebca77u);
+}
+
+// Оси куска записи `at` в точке мира `p` (на поверхности). `on: World` — мир: сдвиг на
+// середину. `on: Part` (бит 16 слова 10) — оси детали, которая дала материал в `p`:
+// предмет — scene_pick, деталь — sdf_part, её поворот, сдвиг и масштаб — из слов команды
+// (как shape3d::part_frame). Нулевой полуразмер записи — размер детали. Деталь не нашлась
+// (модель кирпичами, точка вдали) — мир.
+SolidFrame solid_frame(uint at, float3 p)
 {
     uint info = pc.scene[at + 10];
-    along = (info >> 10) & 3;
+    SolidFrame f;
+    f.along = (info >> 10) & 3;
     float3 center = float3(asfloat(pc.scene[at]), asfloat(pc.scene[at + 1]), asfloat(pc.scene[at + 2]));
+    f.r0 = float3(1.0, 0.0, 0.0);
+    f.r1 = float3(0.0, 1.0, 0.0);
+    f.r2 = float3(0.0, 0.0, 1.0);
+    f.shift = -center;
+    f.half_ = float3(asfloat(pc.scene[at + 3]), asfloat(pc.scene[at + 4]), asfloat(pc.scene[at + 5]));
+    f.seed = pc.scene[at + 11];
+    float3 part_half = float3(0.5);
+    if (((info >> 16) & 1) != 0)
+    {
+        uint winner;
+        float second;
+        scene_pick(p, 0.002, false, true, SCENE_ALL, winner, second);
+        uint w = pc.scene[1] + winner * OBJECT_WORDS;
+        if (winner < min(pc.scene[0], MAX_OBJECTS) && (pc.scene[w + 2] & OBJECT_BRICKS) == 0)
+        {
+            uint start = pc.scene[w];
+            uint i = sdf_part(pc.scene, start, min(pc.scene[w + 1], MAX_PROGRAM_WORDS), p);
+            if (i != 0xffffffffu)
+            {
+                float scale = asfloat(pc.scene[i + 14]);
+                f.r0 = float3(asfloat(pc.scene[i + 2]), asfloat(pc.scene[i + 3]), asfloat(pc.scene[i + 4])) * scale;
+                f.r1 = float3(asfloat(pc.scene[i + 6]), asfloat(pc.scene[i + 7]), asfloat(pc.scene[i + 8])) * scale;
+                f.r2 = float3(asfloat(pc.scene[i + 10]), asfloat(pc.scene[i + 11]), asfloat(pc.scene[i + 12])) * scale;
+                f.shift = float3(asfloat(pc.scene[i + 5]), asfloat(pc.scene[i + 9]), asfloat(pc.scene[i + 13])) * scale - center;
+                float4 a = float4(asfloat(pc.scene[i + 15]), asfloat(pc.scene[i + 16]), asfloat(pc.scene[i + 17]), asfloat(pc.scene[i + 18]));
+                uint kind = (pc.scene[i] >> 8) & 0xff;
+                if (kind == PRIM_SPHERE)
+                    part_half = a.xxx;
+                else if (kind == PRIM_BOX)
+                    part_half = a.xyz;
+                else if (kind == PRIM_CAPSULE)
+                    part_half = float3(a.y, a.x + a.y, a.y);
+                else if (kind == PRIM_CYLINDER)
+                    part_half = a.yxy;
+                else if (kind == PRIM_CONE)
+                    part_half = float3(max(a.y, a.z), a.x, max(a.y, a.z));
+                else if (kind == PRIM_TORUS)
+                    part_half = float3(a.x + a.y, a.y, a.x + a.y);
+                part_half *= scale;
+                f.seed ^= solid_part_key(winner, i - start);
+            }
+        }
+    }
+    if (all(f.half_ == float3(0.0)))
+        f.half_ = max(solid_to_piece(part_half, f.along), float3(1e-3));
+    return f;
+}
+
+// Точка мира `p` с нормалью `n` (пиксель — `px` метров) в осях куска `f` записи `at`
+// буфера сцены (12 слов, solid_words). `along` — как лежит кусок.
+SolidAt solid_piece_at(SolidFrame f, uint at, float3 p, float3 n, float px, out uint along)
+{
+    uint info = pc.scene[at + 10];
+    along = f.along;
     uint weather = pc.scene[at + 9];
     SolidAt a;
-    a.p = solid_to_piece(p - center, along);
-    a.n = solid_to_piece(n, along);
-    a.half_ = float3(asfloat(pc.scene[at + 3]), asfloat(pc.scene[at + 4]), asfloat(pc.scene[at + 5]));
+    a.p = solid_to_piece(solid_frame_vector(f, p) + f.shift, along);
+    a.n = solid_to_piece(normalize(solid_frame_vector(f, n)), along);
+    a.half_ = f.half_;
     a.tint = float3(asfloat(pc.scene[at + 6]), asfloat(pc.scene[at + 7]), asfloat(pc.scene[at + 8]));
     a.matter = info & 0xff;
-    a.seed = pc.scene[at + 11];
+    a.seed = f.seed;
     a.face = (info >> 8) & 3;
     a.px = px;
     a.burn = float(weather & 1023) / 1023.0;
@@ -75,28 +158,13 @@ SolidAt solid_piece_at(uint at, float3 p, float3 n, float px, out uint along)
     return a;
 }
 
-// Что видно в точке мира `p`: один расчёт, как solid::look библиотеки (рельеф — по двум
-// пробам рядом). Для лучей краёв: их несколько на пиксель, они сами сглаживают рисунок.
-SolidSurface solid_surface(uint at, float3 p, float3 n, float px)
-{
-    uint along;
-    SolidAt a = solid_piece_at(at, p, n, px, along);
-    SolidLook l = solid_look_once(a);
-    SolidSurface s;
-    s.albedo = l.albedo;
-    s.normal = solid_from_piece(l.normal, along);
-    s.rough = l.rough;
-    s.metal = l.metal;
-    return s;
-}
-
 // Один расчёт без рельефа: цвет и шероховатость в точке, нормаль — сама поверхность.
 // Для лучей краёв (их несколько на пиксель, рельеф на ребре не виден) и отражений
-// (отражение мягкое и мелкий рельеф в нём не разглядеть): втрое дешевле solid_surface.
+// (отражение мягкое и мелкий рельеф в нём не разглядеть): втрое дешевле solid_look.
 SolidSurface solid_surface_flat(uint at, float3 p, float3 n, float px)
 {
     uint along;
-    SolidAt a = solid_piece_at(at, p, n, px, along);
+    SolidAt a = solid_piece_at(solid_frame(at, p), at, p, n, px, along);
     SolidRaw r = solid_raw(a, a.p);
     SolidSurface s;
     s.albedo = clamp(r.c, float3(0.003), float3(0.92));
@@ -128,9 +196,10 @@ SolidSurface solid_surface_filtered(uint at, float3 p, float3 n, float3 dir, flo
     ay *= grow;
     // Каждая проба отвечает за треть пикселя: мелочь гаснет на полпикселе, а не на трёх.
     uint along;
-    SolidAt a = solid_piece_at(at, p, n, 0.5 * foot * grow, along);
-    float3 pax = solid_to_piece(ax, along);
-    float3 pay = solid_to_piece(ay, along);
+    SolidFrame f = solid_frame(at, p);
+    SolidAt a = solid_piece_at(f, at, p, n, 0.5 * foot * grow, along);
+    float3 pax = solid_to_piece(solid_frame_vector(f, ax), along);
+    float3 pay = solid_to_piece(solid_frame_vector(f, ay), along);
     float3 albedo = float3(0.0);
     float rough = 0.0;
     float gx = 0.0;
