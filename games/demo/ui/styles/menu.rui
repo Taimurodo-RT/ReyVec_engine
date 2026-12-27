@@ -14,6 +14,11 @@ style backdrop {
     .background(gradient(var(forest_top), var(forest_bottom)))
 }
 
+// Дымка за меню над уровнем-меню (Кам.3): слева тёмная, к середине сходит на нет.
+style veil {
+    .background(gradient(#0E1410E6, #0E141000, 90))
+}
+
 // Колонка меню слева: название, подпись, кнопки.
 style menu_column {
     .width(520)

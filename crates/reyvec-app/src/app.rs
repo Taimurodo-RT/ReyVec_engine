@@ -61,6 +61,11 @@ pub struct AppConfig {
     /// Главное меню (Пр.4): имя игры из проекта. Игра начинает с экрана `ui/menu.rui`, мир
     /// первой сцены стоит за ним до «Новой игры». `None` — сразу в сцену, как раньше.
     pub main_menu: Option<String>,
+    /// Уровень-меню (Кам.3): живой уровень за главным меню — мир идёт, герой стоит.
+    /// Выход в главное меню открывает его снова. `None` — меню над первой сценой.
+    pub menu_scene: Option<std::path::PathBuf>,
+    /// Первая сцена проекта для «Новой игры», когда игра начинает с уровня-меню.
+    pub first_scene: Option<std::path::PathBuf>,
     /// Папка проекта игры (Дм.1): её `ui` заменяет одноимённые экраны примера, а
     /// сохранение игры лежит в своей папке `settings/saves/<имя игры>`.
     pub project_dir: Option<std::path::PathBuf>,
@@ -151,6 +156,7 @@ pub fn run_with(
         game.set_world(world);
     }
     let main_menu = config.main_menu.clone();
+    let menu_live = config.menu_scene.is_some();
     let app_screen = config.app.as_ref().map(|a| {
         (
             a.screen.clone(),
@@ -220,6 +226,7 @@ pub fn run_with(
         sound_events: reyvec_frame::EventCursor::default(),
         voice_seen: 0,
         menu_seen: 0,
+        menu_was_shown: true,
         sound_notes: crate::sound::SoundNotes::default(),
         speech: reyvec_audio::speech::Speech::new(),
         scene_watcher: None,
@@ -280,6 +287,7 @@ pub fn run_with(
                 ui.set_app(screen, name);
             } else if let Some(name) = &main_menu {
                 ui.set_main_menu(name);
+                ui.set_menu_live(menu_live);
                 ui.set_saved(save_path.is_file());
                 if let Some(dir) = save_path.parent() {
                     ui.set_saves(crate::save_slots::read_all(dir));
@@ -395,6 +403,9 @@ struct App {
     voice_seen: u64,
     /// Просьбы главного меню из скриптов мира, которые уже исполнены (`scene.menu`, Нв.2).
     menu_seen: u32,
+    /// Главное меню было на экране в прошлом кадре: снова открылось — уровень-меню
+    /// (Кам.3) встаёт на место игры.
+    menu_was_shown: bool,
     /// Настройки импорта звуков (Зв.6): записки `.rset` рядом с файлами.
     sound_notes: crate::sound::SoundNotes,
     /// Голос озвучки текста (ТК.10).
@@ -1053,6 +1064,15 @@ impl App {
             self.hero_dead = false;
             self.game_finished = false;
         }
+        // Вышли в главное меню из игры (Кам.3): за ним снова уровень-меню.
+        let menu_now = self.rui_demo.main_menu_shown();
+        if menu_now
+            && !self.menu_was_shown
+            && let Some(menu) = self.config.menu_scene.clone()
+        {
+            self.open_menu_scene(&menu);
+        }
+        self.menu_was_shown = menu_now;
         self.travel_step();
         let (Some(window), Some(renderer)) = (&self.window, &mut self.renderer) else {
             return;
@@ -1103,7 +1123,16 @@ impl App {
                         glam::Vec3::new(f[0], f[1] + h, f[2])
                     });
                     let script = space.shot();
-                    let want = crate::shots::pick(space.cameras(), script.as_ref(), feet);
+                    let mut want = crate::shots::pick(space.cameras(), script.as_ref(), feet);
+                    // Уровень-меню 3D (Кам.3): за главным меню кадр держит первая камера
+                    // уровня, если скрипт и зоны не выбрали другую.
+                    if want.0.is_none()
+                        && self.config.menu_scene.is_some()
+                        && self.rui_demo.main_menu_shown()
+                        && !space.cameras().is_empty()
+                    {
+                        want = (Some(0), None);
+                    }
                     match self.shots.step(space.cameras(), want, camera, head, dt) {
                         Some(frame) => {
                             self.play_camera = Some(camera);
@@ -1145,8 +1174,10 @@ impl App {
         let in_file = renderer.scene() == DemoScene::File;
         let playing = in_file && !self.game_ui.menu_open() && !self.rui_demo.shown();
         let talk_pause = self.config.talk_pauses_world && talk_waits(&self.game);
+        // За главным меню мир стоит, а уровень-меню (Кам.3) живёт: герой стоит сам —
+        // клавиши игры меню не пропускает.
         let world_paused = self.game_ui.menu_open()
-            || self.rui_demo.main_menu_shown()
+            || (self.rui_demo.main_menu_shown() && self.config.menu_scene.is_none())
             || self.rui_demo.modal_open()
             || talk_pause
             || self.hero_dead
@@ -2138,6 +2169,11 @@ impl App {
     }
 
     fn space_event(&mut self, event: &WindowEvent, panel_took: bool) -> bool {
+        // За главным меню (уровень-меню 3D, Кам.3) клавиши и мышь — меню, не камере.
+        if self.rui_demo.main_menu_shown() {
+            self.fly.release();
+            return false;
+        }
         match event {
             WindowEvent::KeyboardInput {
                 event:
@@ -2434,14 +2470,43 @@ impl App {
             .new_scene
             .take()
             .and_then(|rel| Some(self.config.project_dir.as_ref()?.join(rel)));
-        match chosen.or_else(|| self.config.scene_file.clone()) {
+        // С уровня-меню (Кам.3) игра начинается с первой сцены проекта.
+        let first = chosen
+            .or_else(|| self.config.first_scene.clone())
+            .or_else(|| self.config.scene_file.clone());
+        match first {
             // Объём 3D из меню (Жн.23): «Лесная башня».
             Some(first) if first.extension().is_some_and(|e| e == "rspace") => {
                 self.open_space_file(&first);
             }
-            Some(first) => self.open_scene_file(first),
+            Some(first) => self.open_flat_scene(first),
             None => tracing::warn!("Новая игра: у проекта нет первой сцены 2D"),
         }
+    }
+
+    /// Лист 2D на экран: файл открывается, и кадр переходит на него, если показывал
+    /// объём 3D (уровень-меню или плитка «Витрины»).
+    fn open_flat_scene(&mut self, path: std::path::PathBuf) {
+        self.open_scene_file(path);
+        if let Some(r) = self.renderer.as_mut()
+            && r.scene() == DemoScene::Space
+        {
+            r.set_scene(DemoScene::File);
+        }
+    }
+
+    /// Уровень-меню (Кам.3) снова за главным меню: начатая игра кончилась, «Продолжить»
+    /// загрузит сохранение.
+    fn open_menu_scene(&mut self, path: &std::path::Path) {
+        tracing::info!("Уровень-меню: {}", path.display());
+        if path.extension().is_some_and(|e| e == "rspace") {
+            self.open_space_file(path);
+        } else {
+            self.open_flat_scene(path.to_path_buf());
+        }
+        self.shots = crate::shots::Shots::default();
+        self.play_camera = None;
+        self.rui_demo.forget_game();
     }
 
     /// Открывает файл сцены «3D» и показывает её; за файлом теперь и следим. `false` —
