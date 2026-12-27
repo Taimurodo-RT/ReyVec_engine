@@ -4164,6 +4164,7 @@ pub mod documents {
 }
 pub use reyvec_data::crafting;
 pub use reyvec_data::economy;
+pub use reyvec_data::factions;
 pub use reyvec_data::progression;
 pub use reyvec_data::residents;
 pub use reyvec_data::town_day;

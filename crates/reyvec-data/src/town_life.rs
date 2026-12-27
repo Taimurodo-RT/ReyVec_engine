@@ -259,7 +259,7 @@ pub fn live(rules: &Rules, mut town: Town, days: u32, seed: u64) -> Chronicle {
 }
 
 /// «1 драка», «3 драки», «5 драк».
-fn plural(n: usize, one: &str, few: &str, many: &str) -> String {
+pub(crate) fn plural(n: usize, one: &str, few: &str, many: &str) -> String {
     let word = match (n % 10, n % 100) {
         (_, 11..=14) => many,
         (1, _) => one,

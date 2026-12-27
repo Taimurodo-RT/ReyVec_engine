@@ -104,6 +104,10 @@ const HELP: &str = "\
   --town-day <проект> [число]  без окна: сутки города — где 200 жителей фабрики в каждый
                          час: сколько спят, сколько людей в каждом районе, кто на работе
                          в 10:00 (пример: --town-day games\\demo)
+  --factions <проект> [дни] [число]  без окна: фракции города по таблице «Фракции» —
+                         ход раз в день: сила от районов, стычки врагов, кто какой район
+                         отбил; карта в начале и в конце, журнал (пример: --factions
+                         games\\demo 30)
   --levels <проект> [опыт]  без окна: кривая уровней героя (таблица «Уровни героя»):
                          опыт, шаг, награды и сколько врагов разбить, если за врага
                          столько опыта (по умолчанию 5); пример: --levels games\\demo
@@ -231,6 +235,7 @@ struct Args {
     residents: Option<(String, usize, u64)>,
     town: Option<(String, u32, u64)>,
     town_day: Option<(String, u64)>,
+    factions: Option<(String, u32, u64)>,
     /// `--craft <проект>`: цепочки крафта без окна (Иг.4).
     craft: Option<String>,
     /// `--talk <проект> <диалог> [правки] [vs правки]` (Сц.7).
@@ -326,6 +331,18 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                     .and_then(|x| x.parse::<u64>().ok())
                     .unwrap_or(1);
                 out.residents = Some((dir, n, seed));
+            }
+            "--factions" => {
+                let dir = it.next().ok_or("после --factions нужна папка проекта")?;
+                let days = it
+                    .next_if(|x| x.parse::<u32>().is_ok())
+                    .and_then(|x| x.parse::<u32>().ok())
+                    .map_or(30, |n| n.clamp(1, 3650));
+                let seed = it
+                    .next_if(|x| x.parse::<u64>().is_ok())
+                    .and_then(|x| x.parse::<u64>().ok())
+                    .unwrap_or(1);
+                out.factions = Some((dir, days, seed));
             }
             "--town-day" => {
                 let dir = it.next().ok_or("после --town-day нужна папка проекта")?;
@@ -905,6 +922,28 @@ fn residents(dir: &str, n: usize, seed: u64) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// Фракции (Жм.4): ход раз в день на `days` дней.
+fn factions(dir: &str, days: u32, seed: u64) -> ExitCode {
+    use reyvec_app::factions as fs;
+    let Some(root) = data_root(dir) else {
+        println!("Не нашлась папка проекта {dir} с папкой data (пример: --factions games\\demo).");
+        return ExitCode::FAILURE;
+    };
+    let Some((world, problems)) = fs::load(&root.join("data")) else {
+        println!(
+            "В папке data проекта нет таблицы {} (фракции).",
+            fs::FACTIONS
+        );
+        return ExitCode::FAILURE;
+    };
+    for p in &problems {
+        println!("Ошибка: {p}");
+    }
+    println!("Число случайности: {seed}");
+    println!("{}", world.run(days, seed).report(60));
+    ExitCode::SUCCESS
+}
+
 /// Сутки города (Жм.2): где жители в каждый час.
 fn town_day(dir: &str, seed: u64) -> ExitCode {
     use reyvec_app::{residents as rs, town_day};
@@ -1466,6 +1505,9 @@ pub(crate) fn run(player: bool) -> ExitCode {
     if let Some((dir, n, seed)) = &args.residents {
         return residents(dir, *n, *seed);
     }
+    if let Some((dir, days, seed)) = &args.factions {
+        return factions(dir, *days, *seed);
+    }
     if let Some((dir, seed)) = &args.town_day {
         return town_day(dir, *seed);
     }
@@ -1915,6 +1957,13 @@ mod tests {
             Some(("арена.rscene".into(), 100, "ломатель".into()))
         );
         assert!(parse("--bots").is_err());
+    }
+
+    #[test]
+    fn factions_flag() {
+        let a = parse("--factions games/demo 90 2").unwrap();
+        assert_eq!(a.factions, Some(("games/demo".into(), 90, 2)));
+        assert!(parse("--factions").is_err());
     }
 
     #[test]
