@@ -309,6 +309,7 @@ fn cached(
 }
 
 /// Точки модели `model` сцены из папки `dir` (файл с диска, пока не поменялся — из памяти).
+#[cfg(test)]
 pub(crate) fn model_sockets(dir: &Path, model: &str) -> BTreeMap<String, Socket> {
     use_sockets(dir, model, &BTreeMap::new())
 }
@@ -377,6 +378,16 @@ pub(crate) struct Placed {
     pub rot: Mat3,
 }
 
+/// Точки предмета-родителя, его место и поворот.
+type Holder = (BTreeMap<String, Socket>, [f32; 3], [f32; 3]);
+/// Звено цепочки «деталь на точке»: имя, на чём стоит, сдвиг и поворот.
+type Link<'a> = (
+    &'a str,
+    Option<&'a reyvec_space::space_file::OnSocket>,
+    [f32; 3],
+    [f32; 3],
+);
+
 /// Все точки предметов сцены (первого уровня, с `Use` модели) и моделей glTF из `meshes`
 /// с узлами `SOCKET_`, уже в мире: предмет на чужой точке стоит там, куда она его ставит.
 pub(crate) fn scene_sockets(text: &str, dir: &Path) -> Vec<Placed> {
@@ -396,7 +407,7 @@ pub(crate) fn scene_sockets(text: &str, dir: &Path) -> Vec<Placed> {
         _ => BTreeMap::new(),
     };
     // Точки родителя по имени: предмет сцены или модель glTF; с местом и поворотом.
-    let parent = |name: &str| -> Option<(BTreeMap<String, Socket>, [f32; 3], [f32; 3])> {
+    let parent = |name: &str| -> Option<Holder> {
         if let Some(p) = by_name.get(name) {
             return Some((own(p), p.at, p.turn));
         }
@@ -405,12 +416,7 @@ pub(crate) fn scene_sockets(text: &str, dir: &Path) -> Vec<Placed> {
     };
     // Место и поворот предмета в мире: по цепочке точек, не глубже 8 шагов.
     let place = |o: &ObjectEntry| -> (Vec3, Mat3) {
-        let mut chain: Vec<(
-            &str,
-            Option<&reyvec_space::space_file::OnSocket>,
-            [f32; 3],
-            [f32; 3],
-        )> = vec![(o.name.as_str(), o.on.as_ref(), o.at, o.turn)];
+        let mut chain: Vec<Link<'_>> = vec![(o.name.as_str(), o.on.as_ref(), o.at, o.turn)];
         while let Some(on) = chain.last().expect("есть").1 {
             if chain.len() > 8 || chain.iter().any(|c| c.0 == on.object) {
                 break;
