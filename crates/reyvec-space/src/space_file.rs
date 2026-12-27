@@ -4129,6 +4129,16 @@ fn scaled(model: &reyvec_sdf::model3d::Model, s: f32) -> reyvec_sdf::model3d::Mo
             .iter()
             .map(|h| h.iter().map(|v| *v * s).collect())
             .collect(),
+        // Точки для деталей (SOCKET_): место растёт с размером, поворот тот же.
+        sockets: model
+            .sockets
+            .iter()
+            .map(|(name, socket)| {
+                let mut socket = *socket;
+                socket.at = socket.at.map(|x| x * s);
+                (name.clone(), socket)
+            })
+            .collect(),
         ..model.clone()
     }
 }
