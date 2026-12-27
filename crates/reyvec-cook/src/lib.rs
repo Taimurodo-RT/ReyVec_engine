@@ -112,6 +112,7 @@ fn resolve(
     let mut shape = Shape3::Use {
         model: name,
         params: Default::default(),
+        state: String::new(),
     };
     let mut materials = Vec::new();
     let files = {

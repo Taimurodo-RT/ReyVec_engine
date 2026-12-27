@@ -80,7 +80,85 @@ pub struct ModelFile {
     /// Предмет сцены с `on: (object: "дом", socket: "дверь")` встаёт на эту точку.
     #[serde(default)]
     pub sockets: BTreeMap<String, Socket>,
+    /// Состояния (Сс.1): `states: {"открыт": (params: {"дверца": 95}), "пустой": (hide:
+    /// [[2]])}`. Ссылка `Use(model: "шкаф", state: "открыт")` ставит такую модель.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub states: BTreeMap<String, ModelState>,
     pub shape: Shape3,
+}
+
+/// Состояние модели (Сс.1): вариант, который получается правилом, а не новой моделью.
+/// Ручки (М.6) двигают детали — дверца поворачивается, ящик выезжает; `hide` убирает
+/// детали из объединений — полки пустеют. Сначала ручки, потом убирание.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct ModelState {
+    /// Значения ручек модели в этом состоянии.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub params: BTreeMap<String, f32>,
+    /// Пути деталей, которых в этом состоянии нет (как `part` у связи ручки).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hide: Vec<Vec<usize>>,
+    /// Что ставится на точки крепления модели (Фб.4) в этом состоянии: `put: {"полка 1":
+    /// "кузница/слитки"}` — «заполненный». Деталь встаёт ровно на точку, её модель
+    /// раскрывается, как `Use`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub put: BTreeMap<String, String>,
+}
+
+impl ModelState {
+    /// Поставить состояние на дерево модели с ручками `params` и значениями ссылки
+    /// `values` (они сильнее ручек состояния).
+    pub fn apply(
+        &self,
+        shape: &mut Shape3,
+        params: &[ModelParam],
+        values: &BTreeMap<String, f32>,
+        sockets: &BTreeMap<String, Socket>,
+    ) -> Result<(), String> {
+        let mut all = self.params.clone();
+        all.extend(values.iter().map(|(k, v)| (k.clone(), *v)));
+        crate::shape_param::apply(shape, params, &all)?;
+        let mut hide = self.hide.clone();
+        // С конца: убранная деталь не сдвигает номера тех, что убираются после.
+        hide.sort();
+        hide.dedup();
+        for path in hide.iter().rev() {
+            crate::shape_param::remove_part(shape, path)?;
+        }
+        if self.put.is_empty() {
+            return Ok(());
+        }
+        let mut shapes = vec![std::mem::replace(shape, Shape3::Sphere { radius: 0.0 })];
+        for (socket, model) in &self.put {
+            let Some(at) = sockets.get(socket) else {
+                let known: Vec<&str> = sockets.keys().map(String::as_str).collect();
+                return Err(format!(
+                    "нет точки «{socket}» для «{model}», есть: {}",
+                    if known.is_empty() {
+                        "никаких".to_string()
+                    } else {
+                        known.join(", ")
+                    }
+                ));
+            };
+            shapes.push(Shape3::Move {
+                at: at.at,
+                turn: at.turn,
+                scale: 1.0,
+                shape: Box::new(Shape3::Use {
+                    model: model.clone(),
+                    params: BTreeMap::new(),
+                    state: String::new(),
+                }),
+            });
+        }
+        *shape = Shape3::Union {
+            shapes,
+            smooth: 0.0,
+        };
+        Ok(())
+    }
 }
 
 /// Точка крепления модели (Фб.4): место и поворот (градусы вокруг X, Y, Z, как у
@@ -272,9 +350,13 @@ impl<'a> Resolver<'a> {
 
     fn walk(&mut self, shape: &mut Shape3, chain: &mut Vec<String>) -> Result<(), String> {
         match shape {
-            Shape3::Use { model, params } => {
-                let (model, params) = (model.clone(), params.clone());
-                *shape = self.load(&model, &params, chain)?;
+            Shape3::Use {
+                model,
+                params,
+                state,
+            } => {
+                let (model, params, state) = (model.clone(), params.clone(), state.clone());
+                *shape = self.load(&model, &params, &state, chain)?;
                 Ok(())
             }
             Shape3::Clay { file } => {
@@ -305,9 +387,13 @@ impl<'a> Resolver<'a> {
         &mut self,
         name: &str,
         values: &BTreeMap<String, f32>,
+        state: &str,
         chain: &mut Vec<String>,
     ) -> Result<Shape3, String> {
-        let key = values_key(name, values);
+        let mut key = values_key(name, values);
+        if !state.is_empty() {
+            key.0 = format!("{}#{state}", key.0);
+        }
         if let Some(done) = self.done.get(&key) {
             return Ok(done.clone());
         }
@@ -324,12 +410,33 @@ impl<'a> Resolver<'a> {
             ));
         }
         let mut shape = match self.read(name)?.clone() {
-            Source::Model(mut shape, params) => {
-                crate::shape_param::apply(&mut shape, &params, values)
-                    .map_err(|e| format!("модель «{name}»: {e}"))?;
+            Source::Model(mut shape, params, states) => {
+                if state.is_empty() {
+                    crate::shape_param::apply(&mut shape, &params, values)
+                } else {
+                    let Some(s) = states.get(state) else {
+                        let known: Vec<&str> = states.keys().map(String::as_str).collect();
+                        return Err(if known.is_empty() {
+                            format!("у модели «{name}» нет состояний, а в сцене «{state}»")
+                        } else {
+                            format!(
+                                "у модели «{name}» нет состояния «{state}», есть: {}",
+                                known.join(", ")
+                            )
+                        });
+                    };
+                    let sockets = self.sockets.get(name).cloned().unwrap_or_default();
+                    s.apply(&mut shape, &params, values, &sockets)
+                }
+                .map_err(|e| format!("модель «{name}»: {e}"))?;
                 shape
             }
             Source::Recipe(recipe, base) => {
+                if !state.is_empty() {
+                    return Err(format!(
+                        "рецепт «{name}»: у рецептов состояний нет (Сс.1 — только у моделей)"
+                    ));
+                }
                 let built = recipe
                     .build_with(values)
                     .map_err(|e| format!("рецепт «{name}»: {e}"))?;
@@ -401,8 +508,10 @@ impl<'a> Resolver<'a> {
             let mut shape = file.shape;
             shift_paint(&mut shape, base);
             self.sockets.insert(name.to_string(), file.sockets);
-            self.read
-                .insert(name.to_string(), Source::Model(shape, file.params));
+            self.read.insert(
+                name.to_string(),
+                Source::Model(shape, file.params, file.states),
+            );
         }
         Ok(&self.read[name])
     }
@@ -431,8 +540,8 @@ impl<'a> Resolver<'a> {
 /// Откуда ссылка берёт форму.
 #[derive(Clone)]
 enum Source {
-    /// Файл модели: дерево и ручки.
-    Model(Shape3, Vec<ModelParam>),
+    /// Файл модели: дерево, ручки и состояния (Сс.1).
+    Model(Shape3, Vec<ModelParam>, BTreeMap<String, ModelState>),
     /// Рецепт и номер его первого материала в списке сцены.
     Recipe(crate::recipe::RecipeFile, u32),
 }
