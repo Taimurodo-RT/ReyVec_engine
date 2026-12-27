@@ -326,6 +326,18 @@ fn cases() -> Vec<Case> {
                 ..at(DemoScene::Space, 1.0, false)
             },
         },
+        // Кб.9: тот же уровень, набор «деревянная шахта».
+        Case {
+            name: "space-blocks-shakhta-1s",
+            scene: HeadlessScene {
+                files: reyvec_app::UserFiles {
+                    space: Some(include_str!("../../../scenes/3d/blocks-shakhta.rspace").into()),
+                    space_dir: Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d").into()),
+                    ..Default::default()
+                },
+                ..at(DemoScene::Space, 1.0, false)
+            },
+        },
         // Кб.10: уровень 2D из букв (`scenes/autotiles.rscene`), вид клеток — по правилам
         // набора `наборы-2d/травяной-склон.rkit`: трава поверху, кончики, обрез, камни.
         Case {

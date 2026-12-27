@@ -12,6 +12,7 @@
 pub mod acoustics;
 pub mod files;
 pub mod mixer;
+pub mod recipe;
 pub mod speech;
 pub mod stream;
 pub mod synth;
@@ -134,6 +135,8 @@ pub struct Audio {
     /// Звук для ролика (Рл.2): смеситель без звуковой карты, отсчёты забирает хозяин
     /// ([`Audio::render`]) по часам игры.
     offline: Option<Mixer>,
+    /// Когда в последний раз менялись файлы рецептов звука (Зф.3).
+    recipe_stamps: HashMap<PathBuf, Option<std::time::SystemTime>>,
     /// Гнездо эффектов места (Зф.1): через него служба меняет цепочку у смесителя.
     effects: Option<fundsp::slot::Slot>,
     /// Акустика, под которую собрана цепочка в гнезде (просимая может отличаться на
@@ -259,6 +262,7 @@ impl Audio {
             voice_until: None,
             settings: HashMap::new(),
             offline: None,
+            recipe_stamps: HashMap::new(),
             effects: None,
             built_acoustics: Acoustics::DRY,
         };
@@ -469,6 +473,19 @@ impl Audio {
                 }
             }
             return;
+        }
+        // Рецепт звука (Зф.3) правят, пока игра идёт: изменился файл — собрать заново.
+        if recipe::is_recipe(path) {
+            let stamp = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+            if self.recipe_stamps.get(path) != Some(&stamp) {
+                self.recipe_stamps.insert(path.to_owned(), stamp);
+                if matches!(
+                    self.files.get(path),
+                    Some(FileSound::Ready(_) | FileSound::Failed)
+                ) {
+                    self.files.remove(path);
+                }
+            }
         }
         match self.files.get_mut(path) {
             Some(FileSound::Ready(samples)) => {

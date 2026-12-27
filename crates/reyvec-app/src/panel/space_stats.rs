@@ -118,6 +118,17 @@ pub(super) fn space_stats_lines(ui: &mut egui::Ui, s: &reyvec_gpu::SpaceStats) {
              краем",
             c.total
         ));
+        if c.occlusion {
+            ui.label(mono(format!(
+                "  закрыто другими: {} ({:.0} % проверенных)",
+                c.hidden,
+                f64::from(c.hidden) * 100.0 / f64::from(c.checked.max(1))
+            )))
+            .on_hover_text(
+                "Кусочки в кадре, но целиком за уже нарисованными моделями: их не \
+                 рисовали (флажок «Отсев закрытых моделей»)",
+            );
+        }
     }
     if let Some((dirty, total)) = s.shadow_tiles {
         ui.label(mono(format!(

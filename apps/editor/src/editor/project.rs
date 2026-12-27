@@ -136,7 +136,7 @@ pub(crate) fn home_for(name: &str, folder: bool) -> &'static str {
         "ron" | "rscene" | "rspace" | "rlevel" => "scenes",
         "glb" | "gltf" | "clay" => "scenes/models",
         "png" | "jpg" | "jpeg" | "bmp" | "tga" | "gif" | "webp" | "svg" => "assets/pictures",
-        "wav" | "ogg" | "mp3" | "flac" => "assets/sounds",
+        "wav" | "ogg" | "mp3" | "flac" | "rsound" => "assets/sounds",
         "webm" | "mkv" | "mp4" | "m4v" | "mov" => "assets/video",
         "ttf" | "otf" => "assets/fonts",
         "rui" => "ui",

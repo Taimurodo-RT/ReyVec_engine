@@ -488,9 +488,13 @@ impl Physics {
                 self.last_angle.insert(*h, f64::from(b.rotation().angle()));
             }
         }
-        self.soft_last.clear();
+        // Прошлые места частиц пишутся в те же списки, что и шагом раньше.
+        let soft = &self.soft_bodies;
+        self.soft_last.retain(|h, _| soft.get(*h).is_some());
         for (h, s) in self.soft_bodies.iter() {
-            self.soft_last.insert(h, s.particle_positions().collect());
+            let last = self.soft_last.entry(h).or_default();
+            last.clear();
+            last.extend(s.particle_positions());
         }
         self.params.dt = dt.clamp(1e-4, 0.05) as f32;
         let dt = self.params.dt;

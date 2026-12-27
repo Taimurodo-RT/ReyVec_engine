@@ -337,6 +337,24 @@ impl Source {
     /// Точки картинки «кубом» у всех сеток материала `material`; `tile` — сторона одной
     /// картинки в единицах модели (над узлом `IsoClay`).
     pub(super) fn cube(&mut self, material: Option<usize>, tile: f32) -> Result<(), String> {
+        self.retexture(material, tile, Self::cubed)
+    }
+
+    /// Развёртка заново у всех сеток материала `material` (С.9р): поверхность режется
+    /// на куски по рёбрам и кривизне, каждый ложится плоско почти без растяжек
+    /// (библиотека uvunwrap, MIT, как xatlas). Картинка повторяется плиткой со стороной
+    /// `tile` в единицах модели, как у «кубом», но швы — по краям кусков, а не там, где
+    /// грань сменила сторону куба.
+    pub(super) fn unwrap(&mut self, material: Option<usize>, tile: f32) -> Result<(), String> {
+        self.retexture(material, tile, Self::unwrapped)
+    }
+
+    fn retexture(
+        &mut self,
+        material: Option<usize>,
+        tile: f32,
+        make: fn(&mut Self, &Value, f32) -> Result<Option<Value>, String>,
+    ) -> Result<(), String> {
         if !(tile.is_finite() && tile > 0.0) {
             return Ok(());
         }
@@ -348,21 +366,58 @@ impl Source {
                 if number(&old["material"]) != material {
                     continue;
                 }
-                if let Some(new) = self.cubed(&old, local)? {
+                if let Some(new) = make(self, &old, local)? {
                     self.root["meshes"][m]["primitives"][k] = new;
                 }
             }
         }
-        // Картинка материала должна читать именно эти точки.
+        // Все картинки материала (цвет, нормали, шероховатость, свечение) должны читать
+        // именно эти точки — TEXCOORD_0.
         if let Some(i) = material
-            && let Some(info) = self.root["materials"]
-                .get_mut(i)
-                .and_then(|m| m["pbrMetallicRoughness"].get_mut("baseColorTexture"))
-            && let Some(info) = info.as_object_mut()
+            && let Some(mat) = self.root["materials"].get_mut(i)
         {
-            info.remove("texCoord");
+            for name in ["normalTexture", "occlusionTexture", "emissiveTexture"] {
+                if let Some(info) = mat.get_mut(name).and_then(Value::as_object_mut) {
+                    info.remove("texCoord");
+                }
+            }
+            for name in ["baseColorTexture", "metallicRoughnessTexture"] {
+                if let Some(info) = mat["pbrMetallicRoughness"]
+                    .get_mut(name)
+                    .and_then(Value::as_object_mut)
+                {
+                    info.remove("texCoord");
+                }
+            }
         }
         Ok(())
+    }
+
+    fn unwrapped(&mut self, p: &Value, tile: f32) -> Result<Option<Value>, String> {
+        let Some((indices, points)) = self.shape_of(p) else {
+            return Ok(None);
+        };
+        let positions: Vec<[f32; 3]> = points.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
+        let input = uvunwrap::MeshInput::new(&positions, &indices);
+        // Плотность любая: точки картинки потом переводятся обратно в единицы модели.
+        let atlas = uvunwrap::generate(&[input], &uvunwrap::Options::default())
+            .map_err(|e| format!("модель не разворачивается: {e}"))?;
+        let Some(out) = atlas.meshes.first() else {
+            return Ok(None);
+        };
+        if atlas.texels_per_unit <= 0.0 || out.indices.len() != indices.len() {
+            return Ok(None);
+        }
+        // Точка атласа → место на развёрнутом куске в единицах модели → плитка.
+        let (w, h) = (atlas.width as f32, atlas.height as f32);
+        let k = atlas.texels_per_unit * tile;
+        let mut used = Vec::with_capacity(out.vertices.len());
+        let mut uvs = Vec::with_capacity(out.vertices.len() * 2);
+        for v in &out.vertices {
+            used.push(v.xref as usize);
+            uvs.extend_from_slice(&[v.uv[0] * w / k, v.uv[1] * h / k]);
+        }
+        Ok(Some(self.with_uvs(p, &used, &uvs, &out.indices)?))
     }
 
     fn cubed(&mut self, p: &Value, tile: f32) -> Result<Option<Value>, String> {
@@ -405,11 +460,37 @@ impl Source {
                 new_indices.push(at);
             }
         }
+        Ok(Some(self.with_uvs(p, &used, &uvs, &new_indices)?))
+    }
+
+    /// Та же сетка с новыми вершинами: `used` — откуда каждая (номер прежней вершины),
+    /// `uvs` — её точка картинки. Касательные уходят: они шли по прежним точкам
+    /// картинки, а движок строит рамку рельефа сам (Мк.1).
+    fn with_uvs(
+        &mut self,
+        p: &Value,
+        used: &[usize],
+        uvs: &[f32],
+        new_indices: &[u32],
+    ) -> Result<Value, String> {
         let mut new = p.clone();
+        if let Some(a) = new["attributes"].as_object_mut() {
+            a.remove("TANGENT");
+        }
+        for t in new
+            .get_mut("targets")
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(t) = t.as_object_mut() {
+                t.remove("TANGENT");
+            }
+        }
         let attributes = |s: &mut Self, set: &mut Value| -> Result<(), String> {
             for (name, a) in set.as_object_mut().into_iter().flatten() {
                 let a_old = number(a).ok_or("данные вершин модели не читаются")?;
-                *a = json!(s.picked(a_old, &used, name == "POSITION")?);
+                *a = json!(s.picked(a_old, used, name == "POSITION")?);
             }
             Ok(())
         };
@@ -422,13 +503,13 @@ impl Source {
         {
             attributes(self, t)?;
         }
-        new["attributes"]["TEXCOORD_0"] = json!(self.float_accessor(&uvs, 2));
+        new["attributes"]["TEXCOORD_0"] = json!(self.float_accessor(uvs, 2));
         let bytes: Vec<u8> = new_indices.iter().flat_map(|v| v.to_le_bytes()).collect();
         let view = self.append(&bytes);
         let accessor = json!({
             "bufferView": view, "componentType": 5125, "count": new_indices.len(), "type": "SCALAR",
         });
         new["indices"] = json!(push(&mut self.root, "accessors", accessor));
-        Ok(Some(new))
+        Ok(new)
     }
 }

@@ -11,14 +11,27 @@
 // моделей в сцене (SHAPE_INSTANCE_WORDS слов), задания в сцене по JOB_WORDS слов: место
 // плюс 1 (бит NO_CONE — спиной не отбрасывать), первый кусок, сколько кусков, первое окно.
 //
-// Список — pc.edges: 4 слова заголовка (видно кусков, видно треугольников, два
-// запасных), потом команды. Глаз — pc.eye, матрица камеры — MESH_VIEW_PROJ.
+// Список — pc.edges: CLUSTER_HEADER_WORDS слов заголовка (видно кусков и треугольников в
+// первом и во втором проходе, сколько окон отложено на второй), потом команды первого
+// прохода, команды второго и метки окон. Глаз — pc.eye, матрица камеры — MESH_VIEW_PROJ.
+//
+// Отсев закрытых другими (Кл.2), как в Nanite, в два прохода. pc.target = 0 — первый:
+// кусок в кадре проверяется по пирамиде глубины ПРОШЛОГО кадра (адрес — pc.gbuffer и
+// pc.shadows, 0 — без отсева) и, если закрыт, не рисуется, а получает метку LATE.
+// Потом «полигоны 3D» рисуют первый список, «пирамида глубины» строится по нарисованному,
+// и pc.target = 1 — второй проход: окна с меткой проверяются по новой пирамиде и
+// попадают во второй список. Отброшенное во втором проходе закрыто тем, что уже
+// нарисовано в этом кадре, — картинка та же.
 
 #include "include/space.slang"
 
 static const uint CLUSTER_WORDS = 12;
 static const uint JOB_WORDS = 4;
 static const uint NO_CONE = 0x80000000u;
+static const uint CLUSTER_HEADER_WORDS = 8;
+static const uint LATE = 1;
+static const uint HIZ_HEADER_WORDS = 64;
+static const uint HIZ_MAX_LEVELS = 16;
 // Запас шара куска (MARGIN в clusters.rs).
 static const float MARGIN = 1e-3;
 
@@ -68,6 +81,63 @@ bool job_of(uint jobs, uint count, uint slot, out uint place, out uint cluster, 
     return place > 0;
 }
 
+// Закрыт ли шар (center, r) глубиной пирамиды hiz — occluded в crates/reyvec-gpu/src/hiz.rs.
+bool occluded(uint* hiz, float3 center, float r)
+{
+    if (hiz[0] != 1)
+        return false;
+    uint count = min(hiz[1], HIZ_MAX_LEVELS);
+    uint w = hiz[2];
+    uint h = hiz[3];
+    if (count == 0 || w == 0 || h == 0)
+        return false;
+    float4 m0 = float4(asfloat(hiz[4]), asfloat(hiz[5]), asfloat(hiz[6]), asfloat(hiz[7]));
+    float4 m1 = float4(asfloat(hiz[8]), asfloat(hiz[9]), asfloat(hiz[10]), asfloat(hiz[11]));
+    float4 m2 = float4(asfloat(hiz[12]), asfloat(hiz[13]), asfloat(hiz[14]), asfloat(hiz[15]));
+    float4 m3 = float4(asfloat(hiz[16]), asfloat(hiz[17]), asfloat(hiz[18]), asfloat(hiz[19]));
+    float3 lo = float3(1e30, 1e30, 1e30);
+    float3 hi = float3(-1e30, -1e30, -1e30);
+    float near = 0.0;
+    for (uint k = 0; k < 8; k++)
+    {
+        float3 s = float3((k & 1) == 0 ? -r : r, (k & 2) == 0 ? -r : r, (k & 4) == 0 ? -r : r);
+        float3 p = center + s;
+        float4 c = m0 * p.x + m1 * p.y + m2 * p.z + m3;
+        if (c.w <= 1e-6)
+            return false;
+        float3 n = c.xyz / c.w;
+        if (n.z >= 1.0)
+            return false;
+        lo = min(lo, n);
+        hi = max(hi, n);
+        near = max(near, n.z);
+    }
+    if (hi.x < -1.0 || hi.y < -1.0 || lo.x > 1.0 || lo.y > 1.0)
+        return false;
+    float fw = float(w);
+    float fh = float(h);
+    uint x0 = uint(clamp(floor((lo.x * 0.5 + 0.5) * fw) - 1.0, 0.0, fw - 1.0));
+    uint x1 = uint(clamp(floor((hi.x * 0.5 + 0.5) * fw) + 1.0, 0.0, fw - 1.0));
+    uint y0 = uint(clamp(floor((lo.y * 0.5 + 0.5) * fh) - 1.0, 0.0, fh - 1.0));
+    uint y1 = uint(clamp(floor((hi.y * 0.5 + 0.5) * fh) + 1.0, 0.0, fh - 1.0));
+    uint level = 0;
+    while (level + 1 < count
+           && ((x1 >> (level + 1)) - (x0 >> (level + 1)) > 1
+               || (y1 >> (level + 1)) - (y0 >> (level + 1)) > 1))
+        level += 1;
+    uint at = hiz[20 + 2 * level];
+    uint dims = hiz[21 + 2 * level];
+    uint lw = dims & 0xffff;
+    uint lh = dims >> 16;
+    float far = 1e30;
+    for (uint ty = y0 >> (level + 1); ty <= min(y1 >> (level + 1), lh - 1); ty++)
+    {
+        for (uint tx = x0 >> (level + 1); tx <= min(x1 >> (level + 1), lw - 1); tx++)
+            far = min(far, asfloat(hiz[at + ty * lw + tx]));
+    }
+    return near < far;
+}
+
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void cs_main(uint3 id : SV_DispatchThreadID)
@@ -80,11 +150,19 @@ void cs_main(uint3 id : SV_DispatchThreadID)
     if (slot >= slots)
         return;
     uint* list = pc.edges;
-    uint cmd = 4 + slot * 4;
+    bool second = pc.target == 1;
+    uint2 hiz_address = uint2(pc.gbuffer, pc.shadows);
+    uint* hiz = bit_cast<uint*>(hiz_address);
+    uint mark = CLUSTER_HEADER_WORDS + 8 * slots + slot;
+    uint cmd = CLUSTER_HEADER_WORDS + (second ? slots + slot : slot) * 4;
     list[cmd] = 0;
     list[cmd + 1] = 0;
     list[cmd + 2] = 0;
     list[cmd + 3] = 0;
+    if (second && list[mark] != LATE)
+        return;
+    if (!second)
+        list[mark] = 0;
 
     uint place;
     uint cluster;
@@ -118,26 +196,42 @@ void cs_main(uint3 id : SV_DispatchThreadID)
     float4 r1 = view_row(at, 1);
     float4 r2 = view_row(at, 2);
     float4 r3 = view_row(at, 3);
-    float4 planes[6] = { unit_plane(r3 + r0), unit_plane(r3 - r0), unit_plane(r3 + r1),
-                         unit_plane(r3 - r1), unit_plane(r2), unit_plane(r3 - r2) };
-    for (uint k = 0; k < 6; k++)
+    if (second)
     {
-        if (dot(planes[k].xyz, world) + planes[k].w < -r)
+        // late_list в clusters.rs: в кадре кусок уже был, осталась только глубина.
+        if (occluded(hiz, world, r))
             return;
     }
-    if (cone)
+    else
     {
-        float3 d = world - pc.eye;
-        float3 turned = c0 * axis.x + c1 * axis.y + c2 * axis.z;
-        if (dot(d, turned) >= cutoff * length(d) + r)
+        float4 planes[6] = { unit_plane(r3 + r0), unit_plane(r3 - r0), unit_plane(r3 + r1),
+                             unit_plane(r3 - r1), unit_plane(r2), unit_plane(r3 - r2) };
+        for (uint k = 0; k < 6; k++)
+        {
+            if (dot(planes[k].xyz, world) + planes[k].w < -r)
+                return;
+        }
+        if (cone)
+        {
+            float3 d = world - pc.eye;
+            float3 turned = c0 * axis.x + c1 * axis.y + c2 * axis.z;
+            if (dot(d, turned) >= cutoff * length(d) + r)
+                return;
+        }
+        if (any(hiz_address != 0) && occluded(hiz, world, r))
+        {
+            list[mark] = LATE;
+            InterlockedAdd(pc.edges[4], 1u);
             return;
+        }
     }
     list[cmd] = vertices;
     list[cmd + 1] = 1;
     list[cmd + 2] = first;
     list[cmd + 3] = MODEL_INSTANCE | place;
-    InterlockedAdd(pc.edges[0], 1u);
-    InterlockedAdd(pc.edges[1], vertices / 3);
+    uint counter = second ? 2 : 0;
+    InterlockedAdd(pc.edges[counter], 1u);
+    InterlockedAdd(pc.edges[counter + 1], vertices / 3);
 }
 
 // Файл нужен только как вычислительный; пиксельный шейдер для пары рисования — пустой

@@ -84,6 +84,27 @@ impl SceneError {
     }
 }
 
+/// Акустика из `scene.acoustics(заготовка, {echo, room, time, muffle})` (Зф.1): `None`
+/// — без заготовки и чисел, то есть «как в файле уровня».
+pub(crate) fn script_acoustics(
+    like: Option<String>,
+    [echo, room, time, muffle]: [Option<f64>; 4],
+) -> Result<Option<reyvec_frame::Acoustics>, String> {
+    if like.is_none() && [echo, room, time, muffle].iter().all(Option::is_none) {
+        return Ok(None);
+    }
+    let f = |v: Option<f64>| v.map(|v| v as f32);
+    reyvec_frame::AcousticsDesc::Custom(reyvec_frame::AcousticsFields {
+        like,
+        echo: f(echo),
+        room: f(room),
+        time: f(time),
+        muffle: f(muffle),
+    })
+    .resolve()
+    .map(Some)
+}
+
 /// Цвет sRGB из строки `"#rgb"`, `"#rrggbb"` или `"#rrggbbaa"`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Hex(pub Color);
@@ -279,7 +300,10 @@ fn default_water_depth() -> f64 {
     1.0
 }
 
-pub use reyvec_frame::{EarthInfo, GameActionDesc, WaterInfo};
+pub use reyvec_frame::{
+    ACOUSTICS_PRESETS, Acoustics, AcousticsDesc, AcousticsFields, EarthInfo, GameActionDesc,
+    WaterInfo,
+};
 
 fn default_ambient() -> Hex {
     // Как у сцен этапа 4 (линейный 0,06 / 0,065 / 0,08).
@@ -1093,14 +1117,16 @@ fn check_props(props: &BTreeMap<String, Prop>, tags: &[String]) -> Result<(), St
 
 /// Зона: `size` — ширина и высота, `wind` — скорость ветра или течения (x, y), `gravity`
 /// — во сколько раз тяжесть (1 — как везде, 0 — невесомость), `magnet` — с какой силой
-/// тянет железо к середине.
-#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+/// тянет железо к середине, `acoustics` (Зф.2) — акустика, пока герой внутри зоны
+/// (`acoustics: "cave"` или `(like: "hall", echo: 0.5)`, как у сцены).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct ZoneDesc {
     pub size: P,
     pub wind: P,
     pub gravity: f64,
     pub magnet: f64,
+    pub acoustics: Option<reyvec_frame::AcousticsDesc>,
 }
 
 impl Default for ZoneDesc {
@@ -1110,6 +1136,7 @@ impl Default for ZoneDesc {
             wind: (0.0, 0.0),
             gravity: 1.0,
             magnet: 0.0,
+            acoustics: None,
         }
     }
 }
@@ -3200,6 +3227,19 @@ impl SceneFile {
         self.check_actions().map_err(SceneError::new)?;
         self.acoustics()
             .map_err(|e| SceneError::new(format!("acoustics: {e}")))?;
+        // Зоны с акустикой (Зф.2): имена заготовок известны.
+        fn zone_sounds(nodes: &[NodeDesc]) -> Result<(), SceneError> {
+            for n in nodes {
+                if let Some(a) = n.zone.as_ref().and_then(|z| z.acoustics.as_ref()) {
+                    a.resolve().map_err(|e| {
+                        SceneError::new(format!("предмет «{}», zone.acoustics: {e}", n.name))
+                    })?;
+                }
+                zone_sounds(&n.children)?;
+            }
+            Ok(())
+        }
+        zone_sounds(&self.nodes)?;
         if self.format != FORMAT {
             return Err(SceneError::new(format!(
                 "format: «{}», а нужно \"{FORMAT}\"",

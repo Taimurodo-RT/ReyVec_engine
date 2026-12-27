@@ -1252,6 +1252,79 @@ function update(me, hero, dt) end
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Зф.2: `scene.acoustics` в скрипте 3D меняет акустику сцены, без заготовки —
+/// обратно к файлу; ошибка в имени не ломает скрипт и не меняет акустику.
+#[test]
+fn a_script_sets_the_acoustics_in_3d() {
+    use reyvec_frame::Acoustics;
+    let dir = std::env::temp_dir().join(format!("reyvec-zf2-3d-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("bell.luau"),
+        r#"
+function on_signal(me, name, from)
+    if name == "зал" then scene.acoustics("hall", { echo = 0.6 }) end
+    if name == "опечатка" then scene.acoustics("болото") end
+    if name == "назад" then scene.acoustics() end
+end
+function update(me, hero, dt) end
+"#,
+    )
+    .unwrap();
+    let text = r#"(format: "reyvec-space", version: 1, acoustics: "room",
+        materials: [(name: "м", color: (0.5, 0.5, 0.5))],
+        objects: [
+            (name: "пол", material: "м", shape: Plane(normal: (0.0, 1.0, 0.0), offset: 0.0)),
+            (name: "колокол", material: "м", at: (2.0, 1.0, 0.0), shape: Sphere(radius: 0.1), script: "bell.luau"),
+        ])"#;
+    let s = SpaceScene::parse_in(text, Some(&dir)).unwrap();
+    assert_eq!(s.acoustics, Acoustics::ROOM);
+    let mut p = SpacePhysics::new(&s).unwrap().unwrap();
+    run(&mut p, 0.1);
+    assert_eq!(p.script_acoustics(), None);
+    let hall = Acoustics {
+        echo: 0.6,
+        ..Acoustics::HALL
+    };
+    for (signal, want) in [
+        ("зал", Some(hall)),
+        ("опечатка", Some(hall)),
+        ("назад", None),
+    ] {
+        let sys = p.scripts.as_mut().unwrap();
+        let k = sys.by_name("колокол").unwrap();
+        sys.send(k, signal, "проверка");
+        p.advance(1.0 / 60.0);
+        assert!(p.script_errors().is_empty(), "{:?}", p.script_errors());
+        assert_eq!(p.script_acoustics(), want, "после «{signal}»");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Зф.2: в сцене «3D» уши под водой с волнами — глухо, в зоне — её акустика, снаружи —
+/// акустика файла.
+#[test]
+fn underwater_and_zones_in_3d() {
+    use reyvec_frame::Acoustics;
+    let mut g = crate::Game3d::new();
+    let scene = g.load(
+        r#"(format: "reyvec-space", version: 1, acoustics: "hall",
+            materials: [(name: "м", color: (0.5, 0.5, 0.5)), (name: "вода", color: (0.1, 0.3, 0.4))],
+            terrain: (
+                land: (chunks: (1, 1), shape: Flat(height: 0.0)),
+                layers: [(material: "м")],
+                water: (level: 3.0, material: "вода", height: 0.05, length: 6.0),
+            ),
+            sound_zones: [(at: (20.0, 6.0, 0.0), size: (4.0, 4.0, 4.0), acoustics: "cave")],
+        )"#,
+        None,
+    );
+    assert!(scene.is_some(), "{:?}", g.error());
+    assert_eq!(g.acoustics([0.0, 1.0, 0.0], 0.0), Acoustics::UNDERWATER);
+    assert_eq!(g.acoustics([0.0, 8.0, 0.0], 0.0), Acoustics::HALL);
+    assert_eq!(g.acoustics([20.0, 6.0, 0.0], 0.0), Acoustics::CAVE);
+}
+
 /// С.6г: `scene.spawn` в скриптах 3D — образец в мире не виден, скрипт бросает его копии;
 /// запас кончился — берётся самая старая, через `life` секунд копия исчезает.
 #[test]
@@ -2082,4 +2155,109 @@ fn models_far_scene_crates_rest_on_machines() {
     // Корпус станка — до 1.0; коробка второго — до верха дымохода (1.5).
     assert!(heights[0] > 1.0 && heights[1] > 1.0, "{heights:?}");
     assert!((heights[2] - 1.65).abs() < 0.05, "{heights:?}");
+}
+
+/// Кб.8: скрипт ставит и убирает блоки — твёрдые тела сетки перестраиваются в потоке
+/// физики, рисованию уходят правки, и у него сетка раскладывается так же.
+#[test]
+fn scripts_place_and_remove_blocks() {
+    let dir = std::env::temp_dir().join(format!("reyvec-blocks8-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("stroi.luau"),
+        "local done = false\nlocal t = 0\nfunction update(me, hero, dt)\n  t = t + dt\n  if t > 0.3 and not done then\n    scene.place(\"стена\", 1.5, 0.5, 0.5)\n    scene.remove(3.5, 0.5, 1.5)\n    done = true\n  end\nend\n",
+    )
+    .unwrap();
+    let kit = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../scenes/3d/наборы/бетонный-склад.rkit"
+    );
+    let text = format!(
+        r#"(format: "reyvec-space", version: 1,
+        materials: [(name: "м", color: (0.5, 0.5, 0.5))],
+        objects: [
+            (name: "строитель", material: "м", at: (0.0, 6.0, 0.0),
+             shape: Sphere(radius: 0.2), script: "stroi.luau"),
+            (name: "мяч", material: "м", at: (30.0, 3.0, 0.0), shape: Sphere(radius: 0.3),
+             body: ()),
+        ],
+        blocks: [(kit: "{kit}", floors: [(level: 0, rows: ["....", "...."])])])"#
+    );
+    let s = SpaceScene::parse_in(&text, Some(&dir)).unwrap();
+    let mut p = SpacePhysics::build(&s).unwrap();
+    let top = |p: &SpacePhysics, x: f32, z: f32| {
+        p.world()
+            .cast_ray([x, 10.0, z], [0.0, -1.0, 0.0], 20.0)
+            .map(|(_, t)| 10.0 - t)
+    };
+    run(&mut p, 0.1);
+    assert!(p.take_block_edits().is_empty());
+    let slab = top(&p, 3.5, 1.5).expect("плита пола");
+    assert!(slab < 0.5, "{slab}");
+    assert!(top(&p, 1.5, 0.5).unwrap() < 0.5);
+    run(&mut p, 0.4);
+    assert!(p.script_errors().is_empty(), "{:?}", p.script_errors());
+    let edits = p.take_block_edits();
+    assert_eq!(edits.len(), 2, "{edits:?}");
+    // Стена встала (столб выше человека), убранной плиты нет.
+    assert!(top(&p, 1.5, 0.5).unwrap() > 3.0, "{:?}", top(&p, 1.5, 0.5));
+    assert!(
+        top(&p, 3.5, 1.5).is_none_or(|h| h < -1.0),
+        "{:?}",
+        top(&p, 3.5, 1.5)
+    );
+    // Рисование повторяет правки: номера предметов до сеток те же, деталь стены есть,
+    // плиты в убранной клетке нет.
+    let mut r = s.clone();
+    for e in &edits {
+        assert_eq!(r.edit_blocks(e), Ok(true));
+    }
+    assert_eq!(r.objects()[..2], s.objects()[..2]);
+    let names: Vec<&str> = r.objects().iter().map(|o| o.name.as_str()).collect();
+    assert!(
+        names
+            .iter()
+            .any(|n| n.starts_with("блоки: стена-") && n.ends_with(" 1·0·0")),
+        "{names:?}"
+    );
+    assert!(!names.iter().any(|n| n.ends_with(" 3·0·1")), "{names:?}");
+    // Та же правка ещё раз ничего не меняет; метки, которой нет в наборе, — ошибка.
+    assert_eq!(r.edit_blocks(&edits[0]), Ok(false));
+    let bad = reyvec_space::block_world::BlockEdit {
+        at: [0.5, 0.5, 0.5],
+        label: Some("пушка".into()),
+    };
+    assert!(r.edit_blocks(&bad).unwrap_err().contains("пушка"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Кб.8 в складе: садовник через 3 с растит газон по клетке за 1,5 с, рисование
+/// повторяет правки — бордюр обходит новую клетку.
+#[test]
+fn gardener_grows_the_warehouse_lawn() {
+    let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+    let text = include_str!("../../../scenes/3d/blocks.rspace");
+    let s = SpaceScene::parse_in(text, Some(dir)).unwrap();
+    let mut p = SpacePhysics::build(&s).unwrap();
+    run(&mut p, 2.9);
+    assert!(
+        p.take_block_edits().is_empty(),
+        "первые 3 секунды газон как в файле"
+    );
+    run(&mut p, 1.7);
+    assert!(p.script_errors().is_empty(), "{:?}", p.script_errors());
+    let edits = p.take_block_edits();
+    assert_eq!(edits.len(), 2, "{edits:?}");
+    let mut r = s.clone();
+    for e in &edits {
+        assert_eq!(r.edit_blocks(e), Ok(true));
+    }
+    let count = |sc: &SpaceScene, p: &str| {
+        sc.objects()
+            .iter()
+            .filter(|o| o.name.starts_with(p))
+            .count()
+    };
+    assert!(count(&r, "блоки: газон-") > count(&s, "блоки: газон-"));
+    assert_eq!(count(&r, "блоки: нет правила"), 0);
 }

@@ -99,6 +99,7 @@ impl Explorer {
         self.media_fact(ui, item);
         self.import_settings(ui, item);
         self.recipe_knobs(ui, item);
+        self.sound_knobs(ui, item);
         if let Some(rel) = self.rel(&item.path) {
             fact(ui, "Где", &rel);
         }

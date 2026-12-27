@@ -211,6 +211,8 @@ pub struct Solid {
     pub form: Option<std::sync::Arc<reyvec_game::Form>>,
     /// Собранная форма и растяжение, при котором она собрана.
     pub built: Option<([f64; 2], reyvec_game::SharedShape)>,
+    /// Собранный прямоугольник или склон без своей формы: тот же, пока размер прежний.
+    pub rect_shape: Option<reyvec_game::space::ShapeMemo>,
     /// Слой и маска столкновений (9.6а); ставит сборка мира по предмету.
     pub layer: Option<(u32, u32)>,
 }
@@ -225,6 +227,7 @@ impl Solid {
             slope,
             form: None,
             built: None,
+            rect_shape: None,
             layer: None,
         }
     }
@@ -642,9 +645,12 @@ pub(super) struct Music(pub(super) Option<Arc<str>>);
 pub(super) struct LevelAcoustics {
     pub(super) file: reyvec_frame::Acoustics,
     pub(super) script: Option<reyvec_frame::Acoustics>,
+    /// Там, где сейчас уши героя (Зф.2): под водой, в зоне или как у уровня.
+    pub(super) here: reyvec_frame::Acoustics,
 }
 
 impl LevelAcoustics {
+    /// Акустика уровня без зон: выбор скрипта или файл.
     pub(super) fn now(&self) -> reyvec_frame::Acoustics {
         self.script.unwrap_or(self.file)
     }

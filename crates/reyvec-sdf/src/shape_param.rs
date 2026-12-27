@@ -97,6 +97,29 @@ pub fn number_mut<'a>(root: &'a mut Shape3, path: &[usize], field: &str) -> Opti
     part_number(node, field)
 }
 
+/// Убрать деталь по пути `path` из объединения, где она лежит (состояние модели «пустой»,
+/// Сс.1). Убрать можно только деталь внутри `Union`: у остальных деталей вложенные
+/// нужны целиком.
+pub fn remove_part(root: &mut Shape3, path: &[usize]) -> Result<(), String> {
+    let Some((&last, up)) = path.split_last() else {
+        return Err("убрать всю модель нельзя: путь пустой".into());
+    };
+    let mut node = root;
+    for &i in up {
+        node = child_mut(unwrap_mut(node), i).ok_or_else(|| format!("нет детали {path:?}"))?;
+    }
+    match unwrap_mut(node) {
+        Shape3::Union { shapes, .. } if last < shapes.len() && shapes.len() > 1 => {
+            shapes.remove(last);
+            Ok(())
+        }
+        Shape3::Union { .. } => Err(format!("нет детали {path:?} (или она в объединении одна)")),
+        _ => Err(format!(
+            "деталь {path:?} не внутри объединения: убрать можно только деталь объединения"
+        )),
+    }
+}
+
 /// Все числа модели, которые можно связать с ручкой: путь детали, поле и значение. У
 /// детали без сдвига поля сдвига есть тоже (0 и масштаб 1).
 pub fn numbers(shape: &Shape3) -> Vec<(Vec<usize>, &'static str, f32)> {

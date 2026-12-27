@@ -218,6 +218,8 @@ fn command(world: &mut World, c: SceneCommand) {
         }
         // Образцы объёма (С.6г) листу не приходят: его скрипты шлют `Spawn`.
         SceneCommand::Spawn3 { .. } => {}
+        // Блоки (Кб.8) — только у сцен 3D.
+        SceneCommand::Block { .. } => {}
         // Камеры уровня (Кам.1) пока только у сцен 3D; у листа своя камера с зонами.
         SceneCommand::Camera { .. } => {}
         SceneCommand::Cue {
@@ -306,25 +308,10 @@ fn command(world: &mut World, c: SceneCommand) {
             room,
             time,
             muffle,
-        } => {
-            let mut level = world.resource_mut::<LevelAcoustics>();
-            let any = like.is_some() || [echo, room, time, muffle].iter().any(Option::is_some);
-            if !any {
-                level.script = None;
-                return;
-            }
-            let fields = reyvec_frame::AcousticsFields {
-                like,
-                echo: echo.map(|v| v as f32),
-                room: room.map(|v| v as f32),
-                time: time.map(|v| v as f32),
-                muffle: muffle.map(|v| v as f32),
-            };
-            match reyvec_frame::AcousticsDesc::Custom(fields).resolve() {
-                Ok(a) => level.script = Some(a),
-                Err(e) => tracing::warn!("Скрипт: scene.acoustics: {e}"),
-            }
-        }
+        } => match crate::script_acoustics(like, [echo, room, time, muffle]) {
+            Ok(a) => world.resource_mut::<LevelAcoustics>().script = a,
+            Err(e) => tracing::warn!("Скрипт: scene.acoustics: {e}"),
+        },
         SceneCommand::Menu => {
             let mut wish = world.resource_mut::<signals::MenuWish>();
             wish.0 = wish.0.wrapping_add(1);

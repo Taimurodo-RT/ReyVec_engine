@@ -493,6 +493,13 @@ impl Demo {
                         for edit in &game.terrain_edits {
                             self.space3d.space.edit_terrain(edit);
                         }
+                        // Правки сеток блоков (Кб.8): поток уже перестроил свои твёрдые
+                        // тела, рисование раскладывает детали у себя так же.
+                        for edit in &game.block_edits {
+                            if let Err(e) = self.space3d.space.edit_blocks(edit) {
+                                tracing::warn!("Блоки не перестроились: {e}");
+                            }
+                        }
                         // Модели, которые ведёт мир (Жн.25: герой-модель).
                         self.space3d.space.set_mesh_places(&game.meshes);
                         let mut frame = self.space3d.space.frame_with(time, &game.places);
@@ -644,6 +651,9 @@ impl Demo {
                 .as_deref()
                 .or(level_materials.as_deref())
                 .unwrap_or(&self.space3d.space.materials);
+            // Материалы с вырезом по прозрачности (Мк.1): их части кусочки не отсеивают
+            // «спиной к камере».
+            let cut_materials: Vec<bool> = materials.iter().map(|m| m.maps.cutout > 0.0).collect();
             // Большой мир (в прошлом кадре у сетки отсева была мелкая сетка, 8.10б) по
             // взгляду не отсеивается: сетке всё равно, сколько предметов за кадром, а
             // готовое с прошлого кадра (программы форм, списки клеток) годится, только
@@ -898,11 +908,15 @@ impl Demo {
                             for (j, &n) in list.iter().enumerate() {
                                 let m = &frame.models[n];
                                 // Спиной не отбрасывать, если глаз может быть внутри
-                                // модели или поворот с зеркалом.
+                                // модели, поворот с зеркалом или у части вырез.
                                 let inside = m
                                     .part_sphere(*k)
                                     .is_none_or(|(c, r)| c.distance(space_camera.eye) <= r);
-                                let flag = if inside || m.rot.determinant() <= 0.0 {
+                                // Часть с вырезом (листья, Мк.1): сквозь дыры видна изнанка.
+                                let cut = m.parts.get(*k).is_some_and(|p| {
+                                    cut_materials.get(p.material as usize) == Some(&true)
+                                });
+                                let flag = if inside || cut || m.rot.determinant() <= 0.0 {
                                     crate::clusters::NO_CONE
                                 } else {
                                     0
@@ -950,7 +964,7 @@ impl Demo {
                                 cluster_at,
                             )
                         {
-                            space_clusters = self.cluster_list(ctx, res, slot, slots);
+                            space_clusters = self.cluster_list(ctx, res, slot, slots, ray_extent);
                         }
                     }
                 }

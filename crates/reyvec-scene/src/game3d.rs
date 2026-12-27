@@ -83,6 +83,11 @@ pub struct Game3d {
     zone_cam: Option<(f32, f32)>,
     /// Ведомые часы (Бп.1): кадр ждёт, пока физика догонит его время.
     lockstep: bool,
+    /// Акустика последней принятой сцены и её зоны (Зф.2).
+    acoustics: reyvec_frame::Acoustics,
+    sound_zones: Vec<reyvec_space::SoundZone3>,
+    /// Вода с волнами сцены (10.19): под ней звуки глухие (Зф.2).
+    sea: Option<reyvec_terrain::Sea>,
 }
 
 impl Game3d {
@@ -149,6 +154,9 @@ impl Game3d {
         self.hero = space.hero.clone();
         self.cameras = space.cameras.clone();
         self.title = space.title.clone();
+        self.acoustics = space.acoustics;
+        self.sound_zones = space.sound_zones.clone();
+        self.sea = space.terrain_rays().and_then(|r| r.sea());
         self.boom_len = None;
         self.error = None;
         true
@@ -222,6 +230,7 @@ impl Game3d {
         }
         Some(SpaceMotion {
             terrain_edits: logic.take_terrain_edits(),
+            block_edits: logic.take_block_edits(),
             places: logic.places(f64::from(time)),
             hidden: logic.hidden(),
             hidden_lamps: logic.hidden_lamps(),
@@ -282,6 +291,22 @@ impl Game3d {
         let cam = ease_zone(self.zone_cam, h.camera_at(feet), dt);
         self.zone_cam = Some(cam);
         Some(cam)
+    }
+
+    /// Что слышно там, где уши `ear` во время сцены `time` (Зф.2): уши под водой с
+    /// волнами — глухо; иначе самая маленькая зона акустики, где они; вне зон —
+    /// акустика сцены (выбор скрипта `scene.acoustics` или файл).
+    pub fn acoustics(&self, ear: [f32; 3], time: f32) -> reyvec_frame::Acoustics {
+        let wet = self
+            .sea
+            .as_ref()
+            .is_some_and(|sea| ear[1] < sea.height(ear[0], ear[2], time, 0.0));
+        if wet {
+            return reyvec_frame::Acoustics::UNDERWATER;
+        }
+        let script = self.logic.as_ref().and_then(SpaceLogic::script_acoustics);
+        let base = script.unwrap_or(self.acoustics);
+        reyvec_space::SoundZone3::pick(&self.sound_zones, ear, base)
     }
 
     /// Название сцены для игрока (`title` файла).

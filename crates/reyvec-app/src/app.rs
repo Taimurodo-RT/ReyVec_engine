@@ -886,6 +886,14 @@ impl App {
                 r.settings_mut().model_clusters = on;
                 tracing::info!("Кусочки моделей {}", if on { "вкл" } else { "выкл" });
             }
+            PanelAction::SpaceFsr1(on) => {
+                r.settings_mut().space_fsr1 = on;
+                tracing::info!("Растяжение FSR 1 {}", if on { "вкл" } else { "выкл" });
+            }
+            PanelAction::ModelOcclusion(on) => {
+                r.settings_mut().model_occlusion = on;
+                tracing::info!("Отсев закрытых моделей {}", if on { "вкл" } else { "выкл" });
+            }
             PanelAction::ObjectBoxes(on) => {
                 r.settings_mut().space_object_boxes = on;
                 tracing::info!(
@@ -1345,12 +1353,21 @@ impl App {
         let music = (renderer.scene() == DemoScene::File)
             .then(|| self.game.flat.scene().music.clone())
             .flatten();
-        // Акустика места (Зф.1): эхо и глухота звуков игры — из сцены с героем; в других
-        // сценах звуки звучат как есть.
-        let acoustics = if renderer.scene() == DemoScene::File {
-            self.game.flat.scene().acoustics
-        } else {
-            reyvec_frame::Acoustics::OPEN
+        // Акустика места (Зф.1, Зф.2): эхо и глухота звуков игры — из сцены с героем и
+        // сцены «3D»; в других сценах звуки звучат как есть.
+        let acoustics = match renderer.scene() {
+            DemoScene::File => self.game.flat.scene().acoustics,
+            // Сцена «3D» (Зф.2): уши — глаза человечка, без него — камера.
+            DemoScene::Space => {
+                let ear = self
+                    .game
+                    .space_walker_eye(renderer)
+                    .unwrap_or_else(|| renderer.space_camera().eye.to_array());
+                self.game
+                    .space
+                    .acoustics(ear, renderer.space_time().unwrap_or(0.0))
+            }
+            _ => reyvec_frame::Acoustics::OPEN,
         };
         self.audio.set_acoustics(crate::sound::acoustics(acoustics));
         // Скрипт мира попросил главное меню (`scene.menu`, Нв.2): новый мир считает с нуля.
@@ -1685,6 +1702,8 @@ impl App {
                 brick_lists: reyvec_sdf::brick_lists::brick_lists(),
                 object_boxes: renderer.space_object_boxes(),
                 model_clusters: renderer.model_clusters(),
+                model_occlusion: renderer.model_occlusion(),
+                space_fsr1: renderer.space_fsr1(),
                 reflections: renderer.reflections(),
                 glossy: renderer.glossy(),
                 path_ref: renderer.path_ref(),

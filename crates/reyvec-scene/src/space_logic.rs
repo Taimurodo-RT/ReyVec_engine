@@ -61,6 +61,8 @@ struct Snapshot {
     /// Камера уровня от скрипта (Кам.1).
     shot: Option<(String, Option<f32>)>,
     eye: Option<[f32; 3]>,
+    /// Акустика от скрипта (Зф.2).
+    acoustics: Option<reyvec_frame::Acoustics>,
     stats: SpacePhysicsStats,
     /// Карта верха текущей воды (10.20) для лучей.
     flow: Option<Arc<reyvec_terrain::TerrainRays>>,
@@ -82,6 +84,7 @@ struct Shared {
     cues: Mutex<Vec<crate::GameEvent>>,
     /// Правки земли из скриптов (10.17), ещё не взятые рисованием.
     terrain_edits: Mutex<Vec<reyvec_terrain::TerrainEdit>>,
+    block_edits: Mutex<Vec<reyvec_space::block_world::BlockEdit>>,
     /// Отладочный показ (9.19): откуда смотреть и как далеко; `None` — выключен.
     debug_from: Mutex<Option<([f32; 3], f32)>>,
     debug: Mutex<Option<SpaceDebug>>,
@@ -118,6 +121,7 @@ impl SpaceLogic {
             events: Mutex::new(Vec::new()),
             cues: Mutex::new(Vec::new()),
             terrain_edits: Mutex::new(Vec::new()),
+            block_edits: Mutex::new(Vec::new()),
             debug_from: Mutex::new(None),
             debug: Mutex::new(None),
             boom_ask: Mutex::new(None),
@@ -242,6 +246,11 @@ impl SpaceLogic {
         Some(Vec3::from(a).lerp(Vec3::from(b), t).to_array())
     }
 
+    /// Акустика, которую выбрал скрипт на последнем шаге (Зф.2); `None` — как в файле.
+    pub fn script_acoustics(&self) -> Option<reyvec_frame::Acoustics> {
+        lock(&self.shared.snaps).1.acoustics
+    }
+
     /// Ходит ли человечек.
     pub fn walking(&self) -> bool {
         self.shared.walking.load(Ordering::Acquire)
@@ -291,6 +300,11 @@ impl SpaceLogic {
     /// Правки земли из скриптов с прошлого вызова: рисование повторяет их у себя.
     pub fn take_terrain_edits(&self) -> Vec<reyvec_terrain::TerrainEdit> {
         std::mem::take(&mut *lock(&self.shared.terrain_edits))
+    }
+
+    /// Правки сеток блоков из скриптов (Кб.8) с прошлого вызова: рисование повторяет их.
+    pub fn take_block_edits(&self) -> Vec<reyvec_space::block_world::BlockEdit> {
+        std::mem::take(&mut *lock(&self.shared.block_edits))
     }
 
     /// E: нажать кнопку, на которую смотрят глаза. Имя нажатой кнопки.
@@ -461,6 +475,7 @@ fn snapshot(p: &SpacePhysics, time: f64) -> Snapshot {
         shake: p.shake(),
         shot: p.shot(),
         eye: p.walker_eye().map(|(eye, _)| eye),
+        acoustics: p.script_acoustics(),
         stats: p.stats(),
         flow: p.flow_surface(),
         meshes: p.mesh_places(),
@@ -597,6 +612,10 @@ fn run(mut physics: SpacePhysics, commands: &Receiver<Command>, shared: &Shared)
         let edits = physics.take_terrain_edits();
         if !edits.is_empty() {
             lock(&shared.terrain_edits).extend(edits);
+        }
+        let edits = physics.take_block_edits();
+        if !edits.is_empty() {
+            lock(&shared.block_edits).extend(edits);
         }
         let from = *lock(&shared.debug_from);
         if let Some((eye, radius)) = from

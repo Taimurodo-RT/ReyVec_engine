@@ -478,6 +478,8 @@ fn render(
             #[cfg(test)]
             demo.set_space_scale(tests::SPACE_SCALE.get());
             #[cfg(test)]
+            demo.set_space_fsr1(tests::SPACE_FSR1.get());
+            #[cfg(test)]
             demo.set_level_view(tests::LEVEL_VIEW.get());
             demo.set_level_render(crate::LevelRender::Sdf);
             #[cfg(test)]
@@ -659,6 +661,7 @@ fn render(
             demo.set_plane_shadows(tests::PLANE_SHADOWS.get());
             demo.set_models_per_frame(tests::MODELS_PER_FRAME.get());
             demo.set_model_clusters(tests::MODEL_CLUSTERS.get());
+            demo.set_model_occlusion(tests::MODEL_OCCLUSION.get());
             demo.set_space_rt(tests::SPACE_RT.get());
             demo.set_sun_cache(tests::SUN_CACHE.get());
             demo.set_shadow_reuse(tests::SHADOW_REUSE.get());
@@ -707,6 +710,7 @@ fn render(
             tests::PATH_FRAMES
                 .get()
                 .max(tests::LIVE_FRAMES.get())
+                .max(tests::FRAMES.get())
                 .saturating_sub(1)
         };
         #[cfg(test)]
@@ -1179,6 +1183,10 @@ pub(crate) mod tests {
         pub(super) static MODELS_PER_FRAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         /// Кусочки моделей (Кл.1); по умолчанию, как в песочнице, включены.
         pub(super) static MODEL_CLUSTERS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+        /// Отсев закрытых кусочков моделей (Кл.2); по умолчанию, как в песочнице, включён.
+        pub(super) static MODEL_OCCLUSION: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+        /// Растяжение FSR 1 уменьшенной «3D»; по умолчанию, как в песочнице, выключено.
+        pub(super) static SPACE_FSR1: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         /// Тени через RT-ядра (опыт Р1); по умолчанию, как в песочнице, выключены.
         pub(super) static SPACE_RT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         /// Кэш солнца (опыт Р2); по умолчанию выключен. В тестах карта меньше и печётся
@@ -1195,6 +1203,9 @@ pub(crate) mod tests {
         pub(super) static PATH_FRAMES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
         /// Режим «качество»: сколько кадров снимать (снимается последний); 0 — выключен.
         pub(super) static LIVE_FRAMES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+        /// Сколько кадров рисовать подряд и снять последний (0 и 1 — один; Кл.2: второму
+        /// кадру есть пирамида глубины прошлого).
+        pub(super) static FRAMES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
         /// Отскоки путей эталона и режима «качество».
         pub(super) static PATH_BOUNCES: std::cell::Cell<u32> =
             const { std::cell::Cell::new(crate::path_ref::PATH_BOUNCES) };
@@ -3003,26 +3014,87 @@ pub(crate) mod tests {
         assert!(tensor_err < 1e-3, "тензорные ядра считают не то");
     }
 
-    /// Кусочки моделей (Кл.1): с ними кадр тот же до пикселя, что и без них (видеокарта
-    /// выбросила только куски, которые не дали бы ни одного пикселя), а счётчики видимых
-    /// кусков прочитаны с видеокарты. Сам выбор кусков сверен с перебором в тестах
-    /// `clusters.rs`.
+    /// Кусочки моделей (Кл.1) и отсев закрытых (Кл.2): с ними кадр тот же до пикселя, что
+    /// и без них (видеокарта выбросила только куски, которые не дали бы ни одного
+    /// пикселя), а счётчики видимых кусков прочитаны с видеокарты. Сам выбор кусков сверен
+    /// с перебором в тестах `clusters.rs` и `hiz.rs`.
     #[test]
     #[ignore = "нужен драйвер Vulkan"]
     fn gpu_model_clusters_keep_the_frame() {
         // Модели из файлов (станки, ящик) и деревья фабрики (листва — треугольниками,
         // тысячи кусков: тут отсев виден).
+        let models = include_str!("../../../scenes/3d/models.rspace");
         for (file, tries) in [
-            (include_str!("../../../scenes/3d/models.rspace"), 2),
+            (models, 2),
             (include_str!("../../../scenes/3d/trees.rspace"), 1),
         ] {
-            clusters_keep_the_frame(file, tries);
+            clusters_keep_the_frame(file, tries, false);
         }
+        // Кл.2: стена между камерой и станками — их куски закрыты, отсев должен сработать.
+        let wall = "    meshes: [\n        (name: \"стена\", material: \"синий\", \
+                    at: (1.4, 1.2, 1.9), turn: (0.0, 36.0, 0.0), \
+                    mesh: Block(size: (2.6, 2.4, 0.2))),\n";
+        let walled = models.replacen("    meshes: [\n", wall, 1);
+        assert_ne!(walled, models, "стена добавлена");
+        clusters_keep_the_frame(&walled, 1, true);
+    }
+
+    /// Растяжение FSR 1: сцена «модели» в разрешении 3D 50 % с FSR 1 и с прежней кривой
+    /// сравнивается с кадром в полном разрешении. FSR 1 даёт другой кадр, но не дальше от
+    /// полного, чем прежний способ (с запасом), и без ошибок валидации.
+    #[test]
+    #[ignore = "нужен драйвер Vulkan"]
+    fn gpu_fsr1_upscale_stays_close_to_full_resolution() {
+        let options = GpuOptions {
+            validation: true,
+            gpu: None,
+        };
+        let errors = validation_error_count();
+        let scene = HeadlessScene {
+            width: 320,
+            height: 240,
+            time: 0.7,
+            shader_error: false,
+            scene: DemoScene::Space,
+            msaa: Msaa::X4,
+            perceptual_edges: false,
+            fill: crate::FillMode::default(),
+            zoom: false,
+            files: crate::UserFiles {
+                space: Some(include_str!("../../../scenes/3d/models.rspace").into()),
+                space_dir: Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d").into()),
+                ..Default::default()
+            },
+        };
+        let full = render_headless(&options, &scene).expect("кадр");
+        SPACE_SCALE.set(crate::SpaceScale::Half);
+        let old = render_headless(&options, &scene).expect("кадр");
+        SPACE_FSR1.set(true);
+        let fsr = render_headless(&options, &scene).expect("кадр");
+        SPACE_FSR1.set(false);
+        SPACE_SCALE.set(crate::SpaceScale::Full);
+        let mean = |a: &[u8], b: &[u8]| {
+            let sum: u64 = a
+                .chunks_exact(4)
+                .zip(b.chunks_exact(4))
+                .map(|(x, y)| (0..3).map(|k| u64::from(x[k].abs_diff(y[k]))).sum::<u64>())
+                .sum();
+            sum as f64 / (a.len() / 4 * 3) as f64
+        };
+        let (to_old, to_fsr) = (
+            mean(&full.image.rgba, &old.image.rgba),
+            mean(&full.image.rgba, &fsr.image.rgba),
+        );
+        let between = mean(&old.image.rgba, &fsr.image.rgba);
+        eprintln!("от полного: прежний {to_old:.2}, FSR 1 {to_fsr:.2}; между ними {between:.2}");
+        assert!(between > 0.0, "FSR 1 не включился");
+        assert!(to_fsr < to_old * 1.3 + 0.5, "FSR 1 дальше от полного кадра");
+        assert_eq!(validation_error_count(), errors, "ошибки валидации");
     }
 
     /// Кадр сцены `file` с кусочками и без (в режимах «как обычно» и, при `tries` 2,
-    /// «треугольники»).
-    fn clusters_keep_the_frame(file: &str, tries: usize) {
+    /// «треугольники»). `hidden` — кадр должен отбросить закрытые другими куски.
+    fn clusters_keep_the_frame(file: &str, tries: usize, hidden: bool) {
         let options = GpuOptions {
             validation: true,
             gpu: None,
@@ -3044,12 +3116,20 @@ pub(crate) mod tests {
                 ..Default::default()
             },
         };
-        for triangles in [false, true].into_iter().take(tries) {
+        for (triangles, occlusion) in [(false, false), (false, true), (true, true)]
+            .into_iter()
+            .filter(|&(t, _)| !t || tries > 1)
+        {
             TRIANGLES.set(triangles);
+            MODEL_OCCLUSION.set(occlusion);
+            // Два кадра: первому пирамиды прошлого кадра нет, второй отсеивает по ней.
+            FRAMES.set(2);
             let with = render_headless(&options, &scene).expect("кадр");
             MODEL_CLUSTERS.set(false);
             let without = render_headless(&options, &scene).expect("кадр");
+            FRAMES.set(0);
             MODEL_CLUSTERS.set(true);
+            MODEL_OCCLUSION.set(true);
             TRIANGLES.set(false);
             let differ = with
                 .image
@@ -3062,8 +3142,15 @@ pub(crate) mod tests {
                 .space_stats
                 .and_then(|s| s.model_clusters)
                 .expect("кадр шёл с кусочками");
-            eprintln!("«треугольники» {triangles}: {clusters:?}, пикселей отличается {differ}");
-            assert!(clusters.seen > 0 && clusters.seen <= clusters.checked);
+            eprintln!(
+                "«треугольники» {triangles}, отсев закрытых {occlusion}: {clusters:?}, \
+                 пикселей отличается {differ}"
+            );
+            assert_eq!(clusters.occlusion, occlusion);
+            if hidden && occlusion {
+                assert!(clusters.hidden > 0, "закрытые стеной куски нарисованы");
+            }
+            assert!(clusters.seen > 0 && clusters.seen + clusters.hidden <= clusters.checked);
             assert!(clusters.checked > 0 && clusters.total > 0);
             assert!(
                 without.space_stats.and_then(|s| s.model_clusters).is_none(),
@@ -3146,6 +3233,89 @@ pub(crate) mod tests {
             );
             assert!(models > 5000, "модели в кадре: {models}");
             assert!(differ < 40, "«треугольники» {triangles}: {differ} пикселей");
+        }
+        assert_eq!(validation_error_count(), errors, "ошибки валидации");
+    }
+
+    /// Мк.1: у куста из скрещённых листов сквозь дыры видно то, что за ним, у стенки —
+    /// рельеф по карте нормалей. Сцена рисуется с моделью как есть, без выреза и без карты
+    /// нормалей (те же файлы, у которых в тексте glTF вырез или карта затёрты пробелами):
+    /// кадры должны заметно отличаться, а ошибок валидации — не быть. В режиме
+    /// «треугольники» листья ещё и бросают тень по карте теней с вырезом.
+    #[test]
+    #[ignore = "нужен драйвер Vulkan"]
+    fn gpu_model_cutout_and_normal_maps() {
+        let options = GpuOptions {
+            validation: true,
+            gpu: None,
+        };
+        let errors = validation_error_count();
+        let scenes = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d");
+        let file = include_str!("../../../scenes/3d/foliage.rspace");
+        let glb = std::fs::read(format!("{scenes}/models/foliage.glb")).expect("foliage.glb");
+        // Копия модели, где кусок текста glTF затёрт пробелами (длина та же).
+        let without = |what: &str| -> String {
+            let at = glb
+                .windows(what.len())
+                .position(|w| w == what.as_bytes())
+                .unwrap_or_else(|| panic!("в foliage.glb нет «{what}»"));
+            let mut bytes = glb.clone();
+            bytes[at..at + what.len()].fill(b' ');
+            let dir = std::env::temp_dir().join(format!(
+                "reyvec-mk1-{}-{}",
+                std::process::id(),
+                what.len()
+            ));
+            std::fs::create_dir_all(dir.join("models")).expect("папка");
+            std::fs::write(dir.join("models/foliage.glb"), bytes).expect("модель");
+            dir.to_string_lossy().into_owned()
+        };
+        let shot = |dir: String| {
+            let scene = HeadlessScene {
+                width: 320,
+                height: 240,
+                time: 0.0,
+                shader_error: false,
+                scene: DemoScene::Space,
+                msaa: Msaa::X4,
+                perceptual_edges: false,
+                fill: crate::FillMode::default(),
+                zoom: false,
+                files: crate::UserFiles {
+                    space: Some(file.into()),
+                    space_dir: Some(dir.into()),
+                    ..Default::default()
+                },
+            };
+            render_headless(&options, &scene).expect("кадр").image
+        };
+        let differ = |a: &FrameImage, b: &FrameImage| {
+            a.rgba
+                .chunks_exact(4)
+                .zip(b.rgba.chunks_exact(4))
+                .filter(|(x, y)| x[..3].iter().zip(&y[..3]).any(|(p, q)| p.abs_diff(*q) > 8))
+                .count()
+        };
+        let dump = |name: &str, img: &FrameImage| {
+            if let Ok(dir) = std::env::var("REYVEC_DUMP_DIR") {
+                std::fs::write(format!("{dir}/{name}.rgba"), &img.rgba).expect("снимок");
+            }
+        };
+        let no_cut = without("\"alphaMode\": \"MASK\", \"alphaCutoff\": 0.5, ");
+        let no_relief = without("\"normalTexture\": {\"index\": 2}, ");
+        for triangles in [false, true] {
+            TRIANGLES.set(triangles);
+            let full = shot(scenes.into());
+            let solid = shot(no_cut.clone());
+            let flat = shot(no_relief.clone());
+            TRIANGLES.set(false);
+            dump(&format!("full-{triangles}"), &full);
+            dump(&format!("solid-{triangles}"), &solid);
+            dump(&format!("flat-{triangles}"), &flat);
+            let (holes, relief) = (differ(&full, &solid), differ(&full, &flat));
+            eprintln!("«треугольники» {triangles}: дыры в листьях {holes}, рельеф {relief}");
+            assert!(holes > 1500, "«треугольники» {triangles}: дыры {holes}");
+            assert!(relief > 300, "«треугольники» {triangles}: рельеф {relief}");
         }
         assert_eq!(validation_error_count(), errors, "ошибки валидации");
     }

@@ -13,6 +13,9 @@ cpal = "0.18"
 # Эффекты звука (Зф.1): эхо помещения и глухой звук. Без «files»: чтение файлов там
 # через symphonia (MPL-2.0, нет в deny.toml), файлы читаем сами (hound, vorbis_rs).
 fundsp = { version = "0.23", default-features = false, features = ["std"] }
+# Рецепты звука `.rsound` (Зф.3): файл RON.
+ron.workspace = true
+serde.workspace = true
 # Звуки из файлов (Зв.1): те же библиотеки, что читают звук в редакторе.
 hound = "3.5"
 vorbis_rs = { version = "0.5", default-features = false }

@@ -409,24 +409,54 @@ pub(crate) unsafe fn begin_depth_pass_targets(
     extent: vk::Extent2D,
     clear: [f32; 4],
 ) {
+    // SAFETY: условие функции.
+    unsafe { begin_depth_rendering(device, cmd, views, depth_view, extent, Some(clear), false) }
+}
+
+/// Проход рисования с глубиной в несколько целей (Кл.2). `clear` — очистить цели этим
+/// цветом, а глубину нулём; `None` — продолжить рисовать поверх того, что в них уже есть.
+/// `keep_depth` — сохранить глубину после прохода (её прочитает следующий проход).
+///
+/// # Safety
+/// Как у [`begin_depth_pass`].
+pub(crate) unsafe fn begin_depth_rendering(
+    device: &ash::Device,
+    cmd: vk::CommandBuffer,
+    views: &[vk::ImageView],
+    depth_view: vk::ImageView,
+    extent: vk::Extent2D,
+    clear: Option<[f32; 4]>,
+    keep_depth: bool,
+) {
+    let load = if clear.is_some() {
+        vk::AttachmentLoadOp::CLEAR
+    } else {
+        vk::AttachmentLoadOp::LOAD
+    };
     let colors: Vec<vk::RenderingAttachmentInfo> = views
         .iter()
         .map(|&view| {
             vk::RenderingAttachmentInfo::default()
                 .image_view(view)
                 .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
-                .load_op(vk::AttachmentLoadOp::CLEAR)
+                .load_op(load)
                 .store_op(vk::AttachmentStoreOp::STORE)
                 .clear_value(vk::ClearValue {
-                    color: vk::ClearColorValue { float32: clear },
+                    color: vk::ClearColorValue {
+                        float32: clear.unwrap_or_default(),
+                    },
                 })
         })
         .collect();
     let depth = vk::RenderingAttachmentInfo::default()
         .image_view(depth_view)
         .image_layout(vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
-        .load_op(vk::AttachmentLoadOp::CLEAR)
-        .store_op(vk::AttachmentStoreOp::DONT_CARE)
+        .load_op(load)
+        .store_op(if keep_depth {
+            vk::AttachmentStoreOp::STORE
+        } else {
+            vk::AttachmentStoreOp::DONT_CARE
+        })
         .clear_value(vk::ClearValue {
             depth_stencil: vk::ClearDepthStencilValue {
                 depth: 0.0,

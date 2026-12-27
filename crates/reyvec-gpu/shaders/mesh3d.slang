@@ -20,6 +20,10 @@
 // номер картинки — слово 5 записи материала), у остальных белый. Освещение умножает на
 // него цвет материала (shade3d.slang, mesh_tint). Без текстур в кадре движок берёт этот
 // файл как есть: лишней картинки нет.
+//
+// Мк.1: в том же варианте — вырез по прозрачности текстуры цвета (порог — биты 8–15
+// слова флагов материала) и карта нормалей (номер картинки — биты 16–31). Эталон —
+// crates/reyvec-sdf/src/surface_maps.rs.
 
 #define SPACE_OWN_VERTEX
 #include "include/space.slang"
@@ -147,28 +151,46 @@ MeshOut vs_main(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstan
     return o;
 }
 
-// Точка — упакованной (pack_mesh, 7.18е2). Без затенения по образцам: при MSAA все
-// накрытые образцы пикселя получают одно и то же — расстояние луча середины пикселя до
-// плоскости грани; лучи краёв пересчитывают его для своей точки (march.slang).
-uint4 mesh_point(MeshOut input)
+// Точка полигона до упаковки: расстояние вдоль луча пикселя, лицевая нормаль (`front`:
+// нормаль вершин, а без неё — грань, повёрнутая к камере) и нормаль для света (`n`, к
+// камере).
+struct MeshSurface
+{
+    float t;
+    float3 front;
+    float3 n;
+};
+
+MeshSurface mesh_surface(MeshOut input)
 {
     // Луч этого пикселя — как у «реймарчинга»: расстояние считается от его начала.
     float2 size = float2(round(pc.aspect * pc.height), pc.height);
     float2 s = float2(input.position.x / size.x * 2.0 - 1.0, 1.0 - input.position.y / size.y * 2.0);
     Ray ray = screen_ray(s);
-    float t = dot(input.world - ray.origin, ray.dir);
+    MeshSurface o;
+    o.t = dot(input.world - ray.origin, ray.dir);
     // Сторона треугольника, обращённая к камере.
     float3 face = normalize(cross(ddx(input.world), ddy(input.world)));
     if (dot(face, ray.dir) > 0.0)
         face = -face;
-    float3 n = dot(input.normal, input.normal) > 1e-8 ? normalize(input.normal) : face;
+    o.front = dot(input.normal, input.normal) > 1e-8 ? normalize(input.normal) : face;
+    o.n = o.front;
     // Нормаль переворачивается, только если она с другой стороны треугольника (модель,
     // видимая с изнанки). До 8.20к сравнивали с лучом: на гранях, видных вскользь,
     // нормаль угла, наклонённая к скруглению, смотрела чуть от камеры — и переворачивалась
     // внутрь формы. Чёрные клинья на ящиках, ползущие при полёте камеры.
-    if (dot(n, face) < 0.0)
-        n = -n;
-    return uint4(pack_mesh(t, input.material, n), 0, 0);
+    if (dot(o.n, face) < 0.0)
+        o.n = -o.n;
+    return o;
+}
+
+// Точка — упакованной (pack_mesh, 7.18е2). Без затенения по образцам: при MSAA все
+// накрытые образцы пикселя получают одно и то же — расстояние луча середины пикселя до
+// плоскости грани; лучи краёв пересчитывают его для своей точки (march.slang).
+uint4 mesh_point(MeshOut input)
+{
+    MeshSurface s = mesh_surface(input);
+    return uint4(pack_mesh(s.t, input.material, s.n), 0, 0);
 }
 
 #ifdef MESH_COLOR
@@ -178,25 +200,59 @@ struct MeshTargets
     float4 color : SV_Target1;
 };
 
+// Нормаль точки с картой нормалей (Мк.1): рамка по производным места и точки текстуры,
+// без касательных из файла. Как bumped_normal в crates/reyvec-sdf/src/surface_maps.rs.
+float3 bumped_normal(float3 front, float3 n, float3 dp1, float3 dp2, float2 duv1, float2 duv2,
+                     float3 texel)
+{
+    float3 t = texel * 2.0 - 1.0;
+    float3 dp2perp = cross(dp2, front);
+    float3 dp1perp = cross(front, dp1);
+    float3 tangent = dp2perp * duv1.x + dp1perp * duv2.x;
+    float3 bitangent = dp2perp * duv1.y + dp1perp * duv2.y;
+    float len = max(dot(tangent, tangent), dot(bitangent, bitangent));
+    if (!(len > 1e-30))
+        return n;
+    float det = dot(front, cross(dp1, dp2));
+    float inv = rsqrt(len) * (det < 0.0 ? -1.0 : 1.0);
+    float3 o = tangent * (inv * t.x) - bitangent * (inv * t.y) + n * t.z;
+    float l = dot(o, o);
+    return l > 0.0 ? o * rsqrt(l) : n;
+}
+
 // Цвет текстуры точки (белый у материала без текстуры). Сглаживающий сэмплер с повтором
 // (тот же, что у слоёв поля, binding 4) и уровни уменьшения текстуры: вдали не рябит.
+// Мк.1: точка, прозрачная ниже порога выреза материала, не рисуется (листья); карта
+// нормалей наклоняет нормаль точки (мелкий рельеф).
 [shader("fragment")]
 MeshTargets fs_main(MeshOut input)
 {
     MeshTargets o;
-    o.mesh = mesh_point(input);
     uint material = min(input.material, max(pc.scene[3], 1) - 1);
     uint m = pc.scene[2] + material * 8;
-    // Наклон точки текстуры к соседним пикселям — до ветвления: внутри него соседние
-    // пиксели могут не считаться, и уровень текстуры вышел бы любым.
+    // Наклон точки текстуры и места к соседним пикселям — до ветвления: внутри него
+    // соседние пиксели могут не считаться, и уровень текстуры вышел бы любым.
     float2 dx = ddx(input.uv), dy = ddy(input.uv);
+    float3 px = ddx(input.world), py = ddy(input.world);
+    MeshSurface s = mesh_surface(input);
+    uint flags = pc.scene[m + 3];
     o.color = float4(1.0, 1.0, 1.0, 1.0);
-    if ((pc.scene[m + 3] & MATERIAL_TEXTURED) != 0)
+    if ((flags & MATERIAL_TEXTURED) != 0)
     {
         // У соседних треугольников бывают разные текстуры: номер не общий для группы.
         uint slot = NonUniformResourceIndex(pc.scene[m + 5]);
-        o.color = float4(textures[slot].SampleGrad(field_sampler, input.uv, dx, dy).rgb, 1.0);
+        float4 c = textures[slot].SampleGrad(field_sampler, input.uv, dx, dy);
+        if (!cutout_keeps(c.a, (flags >> MATERIAL_CUTOUT_SHIFT) & 0xffu))
+            discard;
+        o.color = float4(c.rgb, 1.0);
     }
+    uint normal_slot = flags >> MATERIAL_NORMAL_SHIFT;
+    if (normal_slot != 0)
+    {
+        float3 texel = textures[NonUniformResourceIndex(normal_slot)].SampleGrad(field_sampler, input.uv, dx, dy).rgb;
+        s.n = bumped_normal(s.front, s.n, px, py, dx, dy, texel);
+    }
+    o.mesh = uint4(pack_mesh(s.t, input.material, s.n), 0, 0);
     return o;
 }
 #else

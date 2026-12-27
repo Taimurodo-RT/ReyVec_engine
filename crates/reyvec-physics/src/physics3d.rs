@@ -405,6 +405,32 @@ impl Physics3D {
         Ok(BodyId3(h))
     }
 
+    /// Убрать неподвижную часть насовсем (Кб.8: сетка блоков перестроилась). Подвижные
+    /// тела будятся — вдруг они на ней лежали.
+    pub fn remove_fixed(&mut self, id: BodyId3) {
+        if self
+            .bodies
+            .remove(
+                id.0,
+                &mut self.islands,
+                &mut self.colliders,
+                &mut self.impulse_joints,
+                &mut self.multibody_joints,
+                &mut self.soft_bodies,
+                true,
+            )
+            .is_none()
+        {
+            return;
+        }
+        self.still_version += 1;
+        for &h in &self.moving {
+            if let Some(b) = self.bodies.get_mut(h) {
+                b.wake_up(true);
+            }
+        }
+    }
+
     /// Убрать тело или неподвижную часть из мира (`on` — нет) или вернуть (С.6:
     /// `scene.hide` и `scene.show` скриптов). Убранное ни с чем не сталкивается, луч и
     /// сечение листом его не видят; подвижные тела будятся — вдруг они на нём лежали.

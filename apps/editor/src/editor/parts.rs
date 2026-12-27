@@ -609,6 +609,23 @@ pub(crate) fn scene_settings(
                     );
                 });
                 ui.end_row();
+                // Зф.4: эхо и глухота всего уровня.
+                prop(ui, "Акустика");
+                if let Some(super::acoustics_ui::Picked::Set(a, commit)) =
+                    super::acoustics_ui::field(ui, "сцена", file.acoustics.as_ref(), None, editing)
+                {
+                    actions.push(Action::Edit {
+                        edit: Edit {
+                            path: Vec::new(),
+                            change: Change::Scene {
+                                field: "acoustics",
+                                value: a.text(),
+                            },
+                        },
+                        commit,
+                    });
+                }
+                ui.end_row();
                 prop(ui, "Предметов");
                 ui.label(super::outline::count(file).to_string());
                 ui.end_row();
