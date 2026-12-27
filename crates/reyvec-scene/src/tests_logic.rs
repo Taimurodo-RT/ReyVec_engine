@@ -1492,6 +1492,61 @@ fn example_levels_have_their_own_music() {
     assert_ne!(names[0], names[1]);
 }
 
+/// Зф.1: акустика уровня из файла попадает в снимок (во дворе открыто, в погребе
+/// гулко), скрипт `scene.acoustics` меняет её, а без заготовки возвращает файловую.
+#[test]
+fn acoustics_come_from_the_level_file_and_scripts() {
+    use reyvec_frame::Acoustics;
+    let mut yard = example_level("level-yard.rscene");
+    run(&mut yard, 0.0, 0.1);
+    assert_eq!(yard.snapshot().acoustics, Acoustics::OPEN);
+    let mut cellar = example_level("level-cellar.rscene");
+    run(&mut cellar, 0.0, 0.1);
+    assert_eq!(cellar.snapshot().acoustics, Acoustics::CAVE);
+
+    let dir = std::env::temp_dir().join(format!("reyvec-zf1-{}", std::process::id()));
+    let script = r#"
+        function update(me)
+            me.t = (me.t or 0) + 1
+            if me.t == 2 then scene.acoustics("hall", { echo = 0.6 }) end
+            if me.t == 4 then scene.acoustics("болото") end
+            if me.t == 6 then scene.acoustics() end
+        end
+    "#;
+    let mut w = scene_in(
+        &dir,
+        r#"(name: "эхо", at: (0.0, 0.0), script: "echo.luau")"#,
+        &[("echo.luau", script)],
+    );
+    let mut seen = Vec::new();
+    let mut t = 0.0;
+    for _ in 0..8 {
+        t = run(&mut w, t, 1.0 / 60.0);
+        seen.push(w.snapshot().acoustics);
+    }
+    let hall = Acoustics {
+        echo: 0.6,
+        ..Acoustics::HALL
+    };
+    assert!(seen.contains(&hall), "{seen:?}");
+    // Неизвестное имя не ломает игру: акустика остаётся прежней.
+    let after_typo = seen.iter().position(|a| *a == hall).unwrap();
+    assert_eq!(*seen.last().unwrap(), Acoustics::OPEN, "{seen:?}");
+    assert!(
+        seen[after_typo..]
+            .iter()
+            .all(|a| *a == hall || *a == Acoustics::OPEN)
+    );
+
+    let bad =
+        SceneFile::parse(r#"(format: "reyvec-scene", version: 1, acoustics: "болото", nodes: [])"#)
+            .unwrap_err();
+    assert!(
+        bad.message.contains("acoustics") && bad.message.contains("cave"),
+        "{bad}"
+    );
+}
+
 fn two_heroes() -> SceneWorld {
     let path = std::path::Path::new(EXAMPLE_DIR).join("two-heroes.rscene");
     let text = std::fs::read_to_string(&path).unwrap();

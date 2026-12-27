@@ -566,6 +566,7 @@ impl SpacePhysics {
                 }
                 SceneCommand::Travel { .. } => sys.warn_once("scene.travel"),
                 SceneCommand::Music { .. } => sys.warn_once("scene.music"),
+                SceneCommand::Acoustics { .. } => sys.warn_once("scene.acoustics"),
                 SceneCommand::Menu => sys.warn_once("scene.menu"),
                 SceneCommand::Shake { power, time } => {
                     if time > 0.0 && power > 0.0 {
