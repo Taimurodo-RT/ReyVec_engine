@@ -115,6 +115,10 @@ pub struct ObjectEntry {
     /// Метки предмета (С.2д): `me.tags.метка`, `scene.tagged("метка")`.
     #[serde(default)]
     pub tags: Vec<String>,
+    /// Деталь уровня из блоков (Кб.2): видна, но в мире столкновений её нет — там
+    /// слитые коробки [`SpaceScene::solids`]. В файле не пишется.
+    #[serde(skip)]
+    pub ghost: bool,
     /// Образец для скриптов (С.6г): `scene.spawn("имя", x, y, z, vx, vy, vz)` бросает в
     /// мир новое такое же тело. Нужны `name` и `body`. Сам образец в мире не виден.
     #[serde(default)]
@@ -690,6 +694,9 @@ pub struct SpaceFile {
     /// Файлы наборов, прочитанные для `blocks` (за ними следят, как за моделями).
     #[serde(skip)]
     pub kit_files: Vec<std::path::PathBuf>,
+    /// Твёрдые тела уровня из блоков (Кб.2): слитые коробки и пандусы вместо деталей.
+    #[serde(skip)]
+    pub block_solids: Vec<crate::block_solids::Solid>,
     /// Части с подгрузкой (Ур.13б): где лежат их предметы и лампы, заполняет
     /// [`SpaceFile::expand_parts`].
     #[serde(skip)]
@@ -896,9 +903,23 @@ impl SpaceFile {
             }
             let sample = sample_object()?;
             let origin = Vec3::from(b.at);
+            // Физика (Кб.2): детали, что раскладываются на коробки вдоль осей, сливаются;
+            // остальные (пандус лестницы) идут как есть.
+            let mut boxes: Vec<(Vec3, Vec3)> = Vec::new();
             for p in &layout.placed {
                 let piece = &kit.pieces[p.piece];
+                let at = origin + Vec3::from(p.at);
+                let turn = [0.0, p.turn, 0.0];
+                let solid = piece.solid.as_ref().unwrap_or(&piece.shape);
+                if !crate::block_solids::boxes(solid, at, turn, &mut boxes) {
+                    self.block_solids.push(crate::block_solids::Solid {
+                        at: at.to_array(),
+                        turn,
+                        shape: solid.clone(),
+                    });
+                }
                 let mut o = sample.clone();
+                o.ghost = true;
                 o.name = format!(
                     "блоки: {} {}·{}·{}",
                     piece.name, p.cell[0], p.cell[1], p.cell[2]
@@ -909,6 +930,11 @@ impl SpaceFile {
                 o.shape = piece.shape.clone();
                 self.objects.push(o);
             }
+            self.block_solids.extend(
+                crate::block_solids::merge(boxes)
+                    .into_iter()
+                    .map(|(lo, hi)| crate::block_solids::Solid::aabb(lo, hi)),
+            );
             if !layout.missing.is_empty() {
                 if !self.materials.iter().any(|m| m.name == NO_RULE) {
                     let mut m: MaterialEntry =
@@ -993,6 +1019,11 @@ impl SpaceFile {
             for mut l in part.lamps {
                 l.at = place(l.at);
                 self.lamps.push(l);
+            }
+            for mut sd in part.block_solids {
+                sd.at = place(sd.at);
+                sd.turn[1] += p.turn;
+                self.block_solids.push(sd);
             }
             if p.stream > 0.0 && p.stream.is_finite() {
                 self.streams.push(StreamPart {
@@ -1791,6 +1822,8 @@ pub struct SpaceScene {
     /// Невидимые формы только для тени (Фб.2в: тень кроны дерева из рецепта): номер
     /// предмета, за которым они ездят, и форма в его координатах.
     shadow_shapes: Vec<(usize, Shape3)>,
+    /// Твёрдые тела уровня из блоков (Кб.2): их детали — предметы с `ghost`.
+    solids: Vec<crate::block_solids::Solid>,
     /// Где глаз для подробности куп листвы (Фб.2в); `None` — подробность из файла.
     view: Option<Vec3>,
 }
@@ -2690,6 +2723,7 @@ impl SpaceScene {
             terrain,
             mesh_places: Vec::new(),
             shadow_shapes,
+            solids: std::mem::take(&mut file.block_solids),
             view: None,
         };
         scene.check_hero_model()?;
@@ -2819,6 +2853,12 @@ impl SpaceScene {
     /// Предметы сцены, как в файле (формы моделей раскрыты).
     pub fn objects(&self) -> &[ObjectEntry] {
         &self.objects
+    }
+
+    /// Твёрдые тела уровня из блоков (Кб.2): слитые коробки и пандусы. Детали, за
+    /// которых они стоят, — предметы с `ghost`: физика их пропускает.
+    pub fn solids(&self) -> &[crate::block_solids::Solid] {
+        &self.solids
     }
 
     /// Запасы тел образцов (С.6г): копии образцов в конце списка предметов.
@@ -3826,36 +3866,50 @@ mod tests {
         assert_eq!(count("блоки: нет правила"), 0, "все клетки нашли правило");
         // Столбы стены — сами на четырёх углах; проём и окна — тоже «стенка», поэтому
         // рядом с ними стена прямая. Опоры (P) — две внутри.
-        assert_eq!(count("блоки: опора "), 2);
-        assert_eq!(count("блоки: стена-столб "), 4);
+        assert_eq!(count("блоки: опора "), 4);
+        assert_eq!(count("блоки: стена-столб "), 8);
         assert_eq!(count("блоки: перемычка "), 1);
-        assert_eq!(count("блоки: стекло "), 4);
-        assert_eq!(count("блоки: лестница "), 1);
-        // Лестница смотрит «вперёд» (−z), к полу второго этажа над ней: без поворота.
-        let stairs = scene
+        assert_eq!(count("блоки: стекло "), 11);
+        // Лестницы — четыре клетки S, марш один на ряд, смотрит «вперёд» (−z), к полу
+        // этажом выше: без поворота.
+        let flights: Vec<&ObjectEntry> = scene
             .objects
             .iter()
-            .find(|o| o.name.starts_with("блоки: лестница "))
-            .unwrap();
-        assert_eq!(stairs.turn[1].rem_euclid(360.0), 0.0);
-        // Окна в боковых стенах повёрнуты вдоль z, в нижней — вдоль x.
+            .filter(|o| o.name.starts_with("блоки: марш "))
+            .collect();
+        assert_eq!(flights.len(), 2);
+        assert!(flights.iter().all(|o| o.turn[1].rem_euclid(360.0) == 0.0));
+        assert!(flights.iter().any(|o| o.name.ends_with(" 6·0·3")));
+        assert!(flights.iter().any(|o| o.name.ends_with(" 9·1·3")));
+        // Под лестницей второго этажа плиты есть, под лестницей первого — нет (земля).
+        for z in 3..7 {
+            assert!(
+                names.contains(&format!("блоки: плита 9·1·{z}").as_str())
+                    || names.contains(&format!("блоки: плита-тёмная 9·1·{z}").as_str())
+            );
+        }
+        assert!(
+            !names
+                .iter()
+                .any(|n| n.ends_with(" 6·0·5") && n.contains("плита"))
+        );
+        // Окна в боковых стенах повёрнуты вдоль z, в передней и задней — вдоль x.
         let turns: Vec<f32> = scene
             .objects
             .iter()
             .filter(|o| o.name.starts_with("блоки: стекло "))
             .map(|o| o.turn[1].rem_euclid(180.0))
             .collect();
-        assert_eq!(turns.iter().filter(|t| **t == 90.0).count(), 2, "{turns:?}");
-        // Плиты: 7·9 клеток первого этажа без опор и лестницы + 12 второго, часть тёмные.
+        assert_eq!(turns.iter().filter(|t| **t == 90.0).count(), 4, "{turns:?}");
         let light = count("блоки: плита ");
         let dark = count("блоки: плита-тёмная ");
-        assert_eq!(light + dark, 5 * 9 - 3 + 12);
         assert!(
             dark > 0 && dark < light,
             "{dark} тёмных из {}",
             light + dark
         );
-        // Перила: по краям второго этажа и мостика, но не над лестницей.
+        // Перила: по краям крыши и у дыры над лестницей, но не у выхода лестниц и не
+        // на первом этаже.
         let rails: Vec<&ObjectEntry> = scene
             .objects
             .iter()
@@ -3863,16 +3917,37 @@ mod tests {
             .collect();
         assert!(!rails.is_empty());
         assert!(
-            rails
-                .iter()
-                .all(|o| !o.name.ends_with(" 0·0") && o.name.contains("·1·")),
-            "перила только на втором этаже"
+            rails.iter().all(|o| !o.name.contains("·0·")),
+            "на первом этаже перил нет"
+        );
+        for exit in ["6·1·2", "9·2·2"] {
+            assert!(
+                !rails
+                    .iter()
+                    .any(|o| o.name.ends_with(exit) && o.turn[1].rem_euclid(360.0) == 180.0),
+                "у выхода лестницы {exit} перил нет"
+            );
+        }
+        assert!(rails.iter().any(|o| o.name.ends_with("8·2·2")));
+        // Физика (Кб.2): детали — призраки, в мир столкновений идут слитые коробки и два
+        // пандуса. Коробок много меньше, чем деталей.
+        let ghosts = scene.objects.iter().filter(|o| o.ghost).count();
+        let solids = scene.solids();
+        let ramps = solids
+            .iter()
+            .filter(|s| !matches!(s.shape, Shape3::Box { .. }))
+            .count();
+        assert_eq!(ramps, 2, "пандусы лестниц");
+        assert!(
+            solids.len() * 4 < ghosts,
+            "{} тел на {ghosts} деталей",
+            solids.len()
         );
         assert!(
-            !rails
+            !scene
+                .objects
                 .iter()
-                .any(|o| o.name.ends_with("4·1·2") && o.turn[1].rem_euclid(360.0) == 180.0),
-            "у выхода лестницы перил нет"
+                .any(|o| o.ghost && !o.name.starts_with("блоки: "))
         );
         // Набор — следимый файл, как модели: правка правил перестраивает склад.
         assert!(
@@ -3887,8 +3962,11 @@ mod tests {
     #[test]
     fn blocks_without_a_rule_show_a_red_cube() {
         let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
-        let text = include_str!("../../../scenes/3d/blocks.rspace")
-            .replace("\"W...S.....W\"", "\"W...S.D...W\"");
+        let text = include_str!("../../../scenes/3d/blocks.rspace").replacen(
+            "\"#...........#\"",
+            "\"#....D......#\"",
+            1,
+        );
         let scene = SpaceScene::parse_in(&text, Some(dir)).unwrap();
         let red: Vec<&ObjectEntry> = scene
             .objects
@@ -3900,7 +3978,7 @@ mod tests {
             1,
             "проём посреди пола, без стен по бокам — правила нет"
         );
-        assert_eq!(red[0].name, "блоки: нет правила 6·0·3");
+        assert_eq!(red[0].name, "блоки: нет правила 5·0·1");
     }
 
     #[test]

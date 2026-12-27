@@ -70,6 +70,14 @@ pub struct PieceEntry<P> {
     #[serde(default)]
     pub material: String,
     pub shape: P,
+    /// Форма для физики вместо `shape` (Кб.2): пандус у лестницы, одна коробка у
+    /// резной стены. Нет — физика берёт саму деталь.
+    #[serde(default = "none")]
+    pub solid: Option<P>,
+}
+
+fn none<P>() -> Option<P> {
+    None
 }
 
 /// Правило подстановки.
