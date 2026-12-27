@@ -7,8 +7,30 @@ use serde_json::{Value, json};
 use super::volume::node_matrix;
 use super::{Source, list, number};
 
-/// Как согнуть модель. Оси — подставки: высота Y; `to_space` переводит из осей сетки в них.
+/// Потянуть мышью: точки ближе `radius` к `at` сдвигаются на `by`, у края — меньше
+/// (оси и размер подставки).
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pull {
+    pub at: Vec3,
+    pub radius: f32,
+    pub by: Vec3,
+}
+
+impl Pull {
+    /// Сколько сдвига достаётся точке `p`: 1 в середине, плавно до 0 на краю.
+    pub fn weight(&self, p: Vec3) -> f32 {
+        let x = p.distance(self.at) / self.radius.max(1e-9);
+        if x >= 1.0 {
+            0.0
+        } else {
+            let k = 1.0 - x * x;
+            k * k
+        }
+    }
+}
+
+/// Как согнуть модель. Оси — подставки: высота Y; `to_space` переводит из осей сетки в них.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Deform {
     pub to_space: Mat4,
     /// Скрутка вокруг вертикали от низа к верху, градусы.
@@ -17,6 +39,8 @@ pub struct Deform {
     pub bend: f32,
     /// Во сколько раз верх уже низа (1 — без сужения).
     pub taper: f32,
+    /// Потянули мышью, по порядку.
+    pub pulls: Vec<Pull>,
 }
 
 impl Default for Deform {
@@ -26,13 +50,14 @@ impl Default for Deform {
             twist: 0.0,
             bend: 0.0,
             taper: 1.0,
+            pulls: Vec::new(),
         }
     }
 }
 
 impl Deform {
     pub fn is_empty(&self) -> bool {
-        self.twist == 0.0 && self.bend == 0.0 && self.taper == 1.0
+        self.twist == 0.0 && self.bend == 0.0 && self.taper == 1.0 && self.pulls.is_empty()
     }
 
     /// Точка в осях подставки; `lo`–`hi` — границы модели там же.
@@ -56,7 +81,12 @@ impl Deform {
             q.x = r - (r - x) * c;
             q.y = lo.y + (r - x) * s;
         }
-        q + Vec3::new(mid.x, 0.0, mid.z)
+        let mut q = q + Vec3::new(mid.x, 0.0, mid.z);
+        // Потянутое — после изгиба: тянут ту модель, что видна.
+        for pull in &self.pulls {
+            q += pull.by * pull.weight(q);
+        }
+        q
     }
 }
 

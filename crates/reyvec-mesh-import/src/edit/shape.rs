@@ -298,3 +298,133 @@ impl Source {
         Ok(Some(new))
     }
 }
+
+impl Source {
+    /// Во сколько раз узлы над каждой сеткой её увеличивают (первая встреча сетки).
+    fn mesh_scales(&self) -> HashMap<usize, f32> {
+        let mut out = HashMap::new();
+        let mut stack: Vec<(usize, glam::Mat4)> = self
+            .shape_roots()
+            .into_iter()
+            .map(|n| (n, glam::Mat4::IDENTITY))
+            .collect();
+        let mut seen = 0;
+        while let Some((n, parent)) = stack.pop() {
+            seen += 1;
+            if seen > 100_000 {
+                break;
+            }
+            let node = &self.root["nodes"][n];
+            let world = parent * super::volume::node_matrix(node);
+            stack.extend(
+                list(node, "children")
+                    .iter()
+                    .filter_map(number)
+                    .map(|c| (c, world)),
+            );
+            if let Some(m) = number(&node["mesh"]) {
+                let k = world.determinant().abs().cbrt();
+                out.entry(m).or_insert(if k > 0.0 { k } else { 1.0 });
+            }
+        }
+        out
+    }
+
+    /// Точки картинки «кубом» у всех сеток материала `material`; `tile` — сторона одной
+    /// картинки в единицах модели (над узлом `IsoClay`).
+    pub(super) fn cube(&mut self, material: Option<usize>, tile: f32) -> Result<(), String> {
+        if !(tile.is_finite() && tile > 0.0) {
+            return Ok(());
+        }
+        let scales = self.mesh_scales();
+        for m in 0..list(&self.root, "meshes").len() {
+            let local = tile / scales.get(&m).copied().unwrap_or(1.0);
+            for k in 0..list(&self.root["meshes"][m], "primitives").len() {
+                let old = self.root["meshes"][m]["primitives"][k].clone();
+                if number(&old["material"]) != material {
+                    continue;
+                }
+                if let Some(new) = self.cubed(&old, local)? {
+                    self.root["meshes"][m]["primitives"][k] = new;
+                }
+            }
+        }
+        // Картинка материала должна читать именно эти точки.
+        if let Some(i) = material
+            && let Some(info) = self.root["materials"]
+                .get_mut(i)
+                .and_then(|m| m["pbrMetallicRoughness"].get_mut("baseColorTexture"))
+            && let Some(info) = info.as_object_mut()
+        {
+            info.remove("texCoord");
+        }
+        Ok(())
+    }
+
+    fn cubed(&mut self, p: &Value, tile: f32) -> Result<Option<Value>, String> {
+        let Some((indices, points)) = self.shape_of(p) else {
+            return Ok(None);
+        };
+        let mut used: Vec<usize> = Vec::new();
+        let mut uvs: Vec<f32> = Vec::new();
+        let mut same: HashMap<(u32, u8), u32> = HashMap::new();
+        let mut new_indices = Vec::with_capacity(indices.len());
+        for t in indices.chunks_exact(3) {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|i| corner(&points, i));
+            let n = (b - a).cross(c - a);
+            let m = n.abs();
+            // Сторона куба: ось, вдоль которой грань смотрит сильнее всего, и знак.
+            let (axis, plus) = if m.x >= m.y && m.x >= m.z {
+                (0u8, n.x > 0.0)
+            } else if m.y >= m.z {
+                (1, n.y > 0.0)
+            } else {
+                (2, n.z > 0.0)
+            };
+            let side = axis * 2 + u8::from(plus);
+            for v in t {
+                let at = *same.entry((*v, side)).or_insert_with(|| {
+                    let q = corner(&points, *v) / tile;
+                    // Картинка не зеркалится: с обратной стороны ось u идёт обратно.
+                    let uv = match (axis, plus) {
+                        (0, true) => [-q.z, -q.y],
+                        (0, false) => [q.z, -q.y],
+                        (1, true) => [q.x, q.z],
+                        (1, false) => [q.x, -q.z],
+                        (_, true) => [q.x, -q.y],
+                        (_, false) => [-q.x, -q.y],
+                    };
+                    used.push(*v as usize);
+                    uvs.extend_from_slice(&uv);
+                    (used.len() - 1) as u32
+                });
+                new_indices.push(at);
+            }
+        }
+        let mut new = p.clone();
+        let attributes = |s: &mut Self, set: &mut Value| -> Result<(), String> {
+            for (name, a) in set.as_object_mut().into_iter().flatten() {
+                let a_old = number(a).ok_or("данные вершин модели не читаются")?;
+                *a = json!(s.picked(a_old, &used, name == "POSITION")?);
+            }
+            Ok(())
+        };
+        attributes(self, &mut new["attributes"])?;
+        for t in new
+            .get_mut("targets")
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            attributes(self, t)?;
+        }
+        new["attributes"]["TEXCOORD_0"] = json!(self.float_accessor(&uvs, 2));
+        let bytes: Vec<u8> = new_indices.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let view = self.append(&bytes);
+        let accessor = json!({
+            "bufferView": view, "componentType": 5125, "count": new_indices.len(), "type": "SCALAR",
+        });
+        new["indices"] = json!(push(&mut self.root, "accessors", accessor));
+        Ok(Some(new))
+    }
+}

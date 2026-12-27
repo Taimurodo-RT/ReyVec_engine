@@ -238,7 +238,8 @@ fn figure(cut: &Cut, voxel: f32) -> Volume {
 }
 
 /// Сетка из кубиков частая и на ровных местах: склеить вершины и убрать лишние
-/// треугольники, пока форма отходит меньше чем на `error` от размера модели.
+/// треугольники, пока форма отходит меньше чем на `error` от размера модели (0 — не
+/// упрощать).
 fn tidy(raw: &[Vec3], error: f32) -> Result<Vec<[Vec3; 3]>, String> {
     let mut index: HashMap<[u32; 3], u32> = HashMap::new();
     let mut points: Vec<f32> = Vec::new();
@@ -263,14 +264,18 @@ fn tidy(raw: &[Vec3], error: f32) -> Result<Vec<[Vec3; 3]>, String> {
     }
     let bytes: Vec<u8> = points.iter().flat_map(|v| v.to_ne_bytes()).collect();
     let vertices = meshopt::VertexDataAdapter::new(&bytes, 12, 0).map_err(|e| e.to_string())?;
-    let small = meshopt::simplify(
-        &indices,
-        &vertices,
-        0,
-        error,
-        meshopt::SimplifyOptions::None,
-        None,
-    );
+    let small = if error <= 0.0 {
+        Vec::new()
+    } else {
+        meshopt::simplify(
+            &indices,
+            &vertices,
+            0,
+            error,
+            meshopt::SimplifyOptions::None,
+            None,
+        )
+    };
     let small = if small.is_empty() { indices } else { small };
     let at = |i: u32| {
         let i = i as usize * 3;
@@ -429,7 +434,10 @@ impl Source {
         .map_err(|_| "объём модели не построился".to_string())?
         .ok_or("модель не превращается в объём")?;
         let raw: Vec<Vec3> = out.iter().map(|p| Vec3::new(p.x, p.y, p.z)).collect();
-        let triangles = tidy(&raw, 0.1 / detail as f32)?;
+        // «Выровнять сетку» просили ради частых ровных треугольников (их потом гнут и
+        // тянут): тогда ровные места не упрощаются.
+        let error = if r.remesh { 0.0 } else { 0.1 / detail as f32 };
+        let triangles = tidy(&raw, error)?;
         self.replace_meshes(&soup, &triangles, voxel)
     }
 

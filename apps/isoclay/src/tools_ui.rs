@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use egui::{Color32, DragValue, Key, Modifiers};
 use glam::Vec3;
-use reyvec_mesh_import::edit::{Figure, MAX_DETAIL, Normals, Texture};
+use reyvec_mesh_import::edit::{Figure, MAX_DETAIL, Normals, Pull, Texture};
 use reyvec_mesh_import::folder::Item;
 use reyvec_tool_theme::theme::{GAP_M, MUTED};
 use reyvec_tool_theme::{icons, widgets};
@@ -16,6 +16,8 @@ use crate::tools::{Pivot, StandCut, Tools};
 use crate::ui::{Action, Ui};
 
 const ROW_ICON: f32 = 22.0;
+/// Сторона картинки «кубом», когда её включают, метры.
+const CUBE_TILE: f32 = 0.5;
 /// Меньше доли треугольников ползунок не оставляет.
 const KEEP_MIN: f32 = 0.01;
 
@@ -131,6 +133,9 @@ impl Ui {
         });
         widgets::card(ui, "tools-form", "Форма", |ui| form(ui, t, shown));
         widgets::card(ui, "tools-bend", "Изгиб", |ui| bend(ui, t));
+        widgets::card(ui, "tools-pull", "Тянуть мышью", |ui| {
+            pull(ui, t)
+        });
         widgets::card(ui, "tools-normals", "Сглаживание", |ui| {
             normals(ui, t)
         });
@@ -198,6 +203,27 @@ impl Ui {
                         let changed = now != Default::default();
                         if changed && ui.add(widgets::mini("Как было")).clicked() {
                             t.edit.materials.remove(&m.index);
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        let mut on = now.cube.is_some();
+                        let hint = "Наложить картинку заново: каждая грань берёт её с ближайшей \
+                                    стороны куба. Годится для повторяющихся картинок — доски, \
+                                    камень, ткань — и для моделей без своей развёртки";
+                        if ui.checkbox(&mut on, "Кубом").on_hover_text(hint).changed() {
+                            t.edit
+                                .material(m.index, |e| e.cube = on.then_some(CUBE_TILE));
+                        }
+                        if let Some(mut tile) = now.cube {
+                            let field = DragValue::new(&mut tile)
+                                .speed(0.01)
+                                .range(0.01..=100.0)
+                                .max_decimals(2)
+                                .suffix(" м");
+                            let r = ui.add(field).on_hover_text("Сторона одной картинки");
+                            if r.changed() {
+                                t.edit.material(m.index, |e| e.cube = Some(tile));
+                            }
                         }
                     });
                     let picture = match (&now.texture, m.texture) {
@@ -413,6 +439,160 @@ fn turn(ui: &mut egui::Ui, t: &mut Tools) {
     {
         t.edit.turn = glam::Quat::IDENTITY;
     }
+}
+
+fn pull(ui: &mut egui::Ui, t: &mut Tools) {
+    let hint = "Левой кнопкой взяться за модель и тянуть: место под кругом поедет за мышью. \
+                Мимо модели левая кнопка, как обычно, вращает камеру";
+    ui.toggle_value(&mut t.pull_mode, "Тянуть левой кнопкой")
+        .on_hover_text(hint);
+    ui.horizontal(|ui| {
+        widgets::prop(ui, "Круг");
+        let slider = egui::Slider::new(&mut t.pull_size, 0.02..=0.6)
+            .logarithmic(true)
+            .custom_formatter(|v, _| format!("{:.0} %", v * 100.0));
+        ui.add(slider)
+            .on_hover_text("Какая доля модели тянется за мышью");
+    });
+    if !t.edit.pulls.is_empty() {
+        ui.horizontal(|ui| {
+            note(ui, format!("Потянуто раз: {}", t.edit.pulls.len()));
+            if ui.add(widgets::mini("Вернуть форму")).clicked() {
+                t.edit.pulls.clear();
+            }
+        });
+    }
+    note(
+        ui,
+        "Тянется в плоскости экрана. Ctrl+Z отменяет по одному движению. Модель из крупных граней \
+         тянется гранями: сначала «Выровнять сетку»",
+    );
+}
+
+/// Левая кнопка в режиме «тянуть»: взяться за модель и вести. `true` — мышь занята этим,
+/// камеру не двигать.
+pub fn pull_drag(
+    m: &mut MeshView,
+    resp: &egui::Response,
+    camera: &reyvec_sdf::Camera3D,
+    rect: egui::Rect,
+) -> bool {
+    let (view_scale, shift) = (m.view_scale, m.at.shift);
+    let aspect = rect.width() / rect.height().max(1.0);
+    let ray = |pos: egui::Pos2| {
+        let x = (pos.x - rect.min.x) / rect.width() * 2.0 - 1.0;
+        let y = 1.0 - (pos.y - rect.min.y) / rect.height() * 2.0;
+        camera.ray([x, y], aspect)
+    };
+    let (lo, hi) = m.real_bounds();
+    let hit = |m: &MeshView, pos| {
+        let (o, d) = ray(pos);
+        m.pick(o, d)
+    };
+    let pointer = resp.interact_pointer_pos().or(resp.hover_pos());
+    let start = match (&m.tools, pointer) {
+        (Ok(t), Some(pos)) if t.pull_mode && resp.drag_started_by(egui::PointerButton::Primary) => {
+            hit(m, pos)
+        }
+        _ => None,
+    };
+    let Ok(t) = &mut m.tools else {
+        return false;
+    };
+    if !t.pull_mode {
+        t.dragging = None;
+        return false;
+    }
+    if let Some(at) = start {
+        let radius = (hi - lo).max_element() * t.pull_size;
+        t.edit.pulls.push(Pull {
+            at: (at - shift) / view_scale,
+            radius,
+            by: Vec3::ZERO,
+        });
+        t.dragging = Some(at);
+        return true;
+    }
+    let Some(from) = t.dragging else {
+        return false;
+    };
+    if resp.drag_stopped() || !resp.dragged() {
+        t.dragging = None;
+        return true;
+    }
+    if let Some(pos) = pointer {
+        // Плоскость через точку, за которую взялись, лицом к камере.
+        let (_, facing) = camera.ray([0.0, 0.0], aspect);
+        let (o, d) = ray(pos);
+        let along = d.dot(facing);
+        if along.abs() > 1e-6 {
+            let k = (from - o).dot(facing) / along;
+            let to = o + d * k;
+            if let Some(p) = t.edit.pulls.last_mut() {
+                p.by = (to - from) / view_scale;
+            }
+        }
+    }
+    true
+}
+
+/// Круг «тянуть» под мышью и стрелка того, что тянут сейчас.
+pub fn pull_marks(
+    m: &MeshView,
+    camera: &reyvec_sdf::Camera3D,
+    rect: egui::Rect,
+    hover: Option<egui::Pos2>,
+) -> Vec<egui::Shape> {
+    let Ok(t) = &m.tools else {
+        return Vec::new();
+    };
+    if !t.pull_mode {
+        return Vec::new();
+    }
+    let aspect = rect.width() / rect.height().max(1.0);
+    let matrix = camera.view_proj(aspect);
+    let screen = |p: Vec3| {
+        let c = matrix * p.extend(1.0);
+        (c.w > camera.near).then(|| {
+            let at = egui::vec2((c.x / c.w + 1.0) * 0.5, (1.0 - c.y / c.w) * 0.5);
+            rect.min + at * rect.size()
+        })
+    };
+    let color = Color32::from_rgb(250, 200, 60);
+    let mut out = Vec::new();
+    let (lo, hi) = m.real_bounds();
+    let radius = (hi - lo).max_element() * t.pull_size * m.view_scale;
+    let centre = match (t.dragging, hover) {
+        (Some(at), _) => Some(at),
+        (None, Some(pos)) if rect.contains(pos) => {
+            let x = (pos.x - rect.min.x) / rect.width() * 2.0 - 1.0;
+            let y = 1.0 - (pos.y - rect.min.y) / rect.height() * 2.0;
+            let (o, d) = camera.ray([x, y], aspect);
+            m.pick(o, d)
+        }
+        _ => None,
+    };
+    let Some(c) = centre else {
+        return out;
+    };
+    let (_, facing) = camera.ray([0.0, 0.0], aspect);
+    let side = facing.any_orthonormal_vector();
+    let up = facing.cross(side);
+    let ring: Vec<egui::Pos2> = (0..=32)
+        .filter_map(|k| {
+            let a = k as f32 / 32.0 * std::f32::consts::TAU;
+            screen(c + (side * a.cos() + up * a.sin()) * radius)
+        })
+        .collect();
+    out.push(egui::Shape::line(ring, (1.5, color)));
+    if let (Some(_), Some(p)) = (t.dragging, t.edit.pulls.last()) {
+        let to = c + p.by * m.view_scale;
+        if let (Some(a), Some(b)) = (screen(c), screen(to)) {
+            out.push(egui::Shape::line_segment([a, b], (2.0, color)));
+            out.push(egui::Shape::circle_filled(b, 3.5, color));
+        }
+    }
+    out
 }
 
 fn bend(ui: &mut egui::Ui, t: &mut Tools) {

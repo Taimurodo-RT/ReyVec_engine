@@ -402,6 +402,36 @@ impl MeshView {
             .unwrap_or_default()
     }
 
+    /// Где луч (оси подставки, как у камеры) впервые задевает модель.
+    pub fn pick(&self, origin: Vec3, dir: Vec3) -> Option<Vec3> {
+        let mut best = f32::INFINITY;
+        for t in self.posed() {
+            // Мёллер — Трумбор.
+            let (e1, e2) = (t[1] - t[0], t[2] - t[0]);
+            let p = dir.cross(e2);
+            let det = e1.dot(p);
+            if det.abs() < 1e-12 {
+                continue;
+            }
+            let inv = 1.0 / det;
+            let s = origin - t[0];
+            let u = s.dot(p) * inv;
+            if !(0.0..=1.0).contains(&u) {
+                continue;
+            }
+            let q = s.cross(e1);
+            let v = dir.dot(q) * inv;
+            if v < 0.0 || u + v > 1.0 {
+                continue;
+            }
+            let d = e2.dot(q) * inv;
+            if d > 0.0 && d < best {
+                best = d;
+            }
+        }
+        best.is_finite().then(|| origin + dir * best)
+    }
+
     /// Границы модели на подставке в настоящем размере (без сдвига на подставку).
     pub fn real_bounds(&self) -> (Vec3, Vec3) {
         let (lo, hi) = bounds(&self.model);

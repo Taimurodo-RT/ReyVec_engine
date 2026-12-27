@@ -14,7 +14,7 @@ mod deform;
 mod shape;
 mod volume;
 
-pub use deform::Deform;
+pub use deform::{Deform, Pull};
 pub use shape::{Normals, Piece, PieceKey};
 pub use volume::{Cut, DETAIL, Figure, MAX_DETAIL, Reshape, figure_distance};
 
@@ -42,6 +42,9 @@ pub struct MaterialEdit {
     pub texture: Texture,
     /// Убрать всё, что покрашено этим материалом.
     pub remove: bool,
+    /// Наложить картинку заново «кубом»: каждая грань берёт её с ближайшей стороны
+    /// куба; число — сторона одной картинки в единицах файла.
+    pub cube: Option<f32>,
 }
 
 /// Что сделать с моделью.
@@ -245,6 +248,11 @@ impl Source {
         out.deform(&edits.deform)?;
         if edits.keep < 1.0 {
             out.reduce(edits.keep.max(0.0))?;
+        }
+        for (index, e) in &edits.materials {
+            if let (Some(tile), false) = (e.cube, e.remove) {
+                out.cube(*index, tile)?;
+            }
         }
         if let Normals::Angle(angle) = edits.normals {
             out.renormal(angle)?;
@@ -916,6 +924,7 @@ mod tests {
                 color: Some([0.5, 0.25, 1.0]),
                 texture: Texture::New(picture.clone().into()),
                 remove: false,
+                cube: None,
             },
         );
         let hide = MaterialEdit {
@@ -1146,8 +1155,8 @@ mod tests {
         );
         assert_eq!(m.parts.len(), 1);
         assert!(m.triangle_count() > 24);
-        // Лицевая сторона снаружи, а ровные грани не из тысяч треугольников.
-        assert!(m.triangle_count() < 3000, "{}", m.triangle_count());
+        // Ровная частая сетка (её потом гнут и тянут), лицевая сторона снаружи.
+        assert!(m.triangle_count() > 2000, "{}", m.triangle_count());
         for t in &m.parts[0].triangles {
             let middle = (t[0] + t[1] + t[2]) / 3.0;
             let centre = Vec3::new(if middle.x > 2.0 { 3.5 } else { 0.5 }, 0.5, 0.5);
@@ -1192,8 +1201,11 @@ mod tests {
             cuts: vec![tower],
             ..Default::default()
         };
-        let (_, hi) = edge(&reshaped(&glb, r));
+        let tower = reshaped(&glb, r);
+        let (_, hi) = edge(&tower);
         assert!((hi.y - 2.5).abs() < 0.1, "{hi}");
+        // Без «выровнять» ровные места упрощаются: грани кубиков не из тысяч треугольников.
+        assert!(tower.triangle_count() < 3000, "{}", tower.triangle_count());
         let r = Reshape {
             detail: 64,
             grow: 0.25,
@@ -1326,6 +1338,63 @@ mod tests {
                 (n[0] + n[1] + n[2]).normalize().dot(face) > 0.8,
                 "{n:?} {face}"
             );
+        }
+    }
+
+    #[test]
+    fn pull_moves_only_the_touched_area() {
+        let glb = two_cubes();
+        let e = Edits {
+            deform: Deform {
+                pulls: vec![Pull {
+                    at: Vec3::new(1.0, 1.0, 1.0),
+                    radius: 0.5,
+                    by: Vec3::Y * 0.4,
+                }],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let m = load(&Source::parse(&glb).unwrap().apply(&e).unwrap());
+        let all: Vec<Vec3> = m
+            .parts
+            .iter()
+            .flat_map(|p| p.triangles.iter().flatten().copied())
+            .collect();
+        // Угол поднялся, соседний угол и второй кубик на месте.
+        assert!(
+            all.iter()
+                .any(|p| p.distance(Vec3::new(1.0, 1.4, 1.0)) < 1e-4)
+        );
+        assert!(
+            all.iter()
+                .any(|p| p.distance(Vec3::new(0.0, 1.0, 1.0)) < 1e-4)
+        );
+        assert!(all.iter().all(|p| p.y <= 1.0 + 1e-4 || p.x < 1.5));
+    }
+
+    #[test]
+    fn cube_puts_the_picture_on_any_model() {
+        // Кубики без точек картинки: после «кубом» картинка ложится, по метру на картинку.
+        let glb = two_cubes();
+        let s = Source::parse(&glb).unwrap();
+        let mut e = Edits::default();
+        e.materials.insert(
+            s.materials()[0].index,
+            MaterialEdit {
+                texture: Texture::New(png(8).into()),
+                cube: Some(0.5),
+                ..Default::default()
+            },
+        );
+        let m = load(&s.apply(&e).unwrap());
+        let part = &m.parts[0];
+        assert!(part.texture.is_some());
+        assert_eq!(part.uvs.len(), part.triangles.len());
+        // На каждой грани картинка не растянута: шаг точек картинки — вдвое шире шага места.
+        for (t, uv) in part.triangles.iter().zip(&part.uvs) {
+            let (dp, du) = ((t[1] - t[0]).length(), (uv[1] - uv[0]).length());
+            assert!((du - dp * 2.0).abs() < 1e-3, "{dp} {du}");
         }
     }
 
