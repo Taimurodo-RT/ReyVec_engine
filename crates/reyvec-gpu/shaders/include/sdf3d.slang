@@ -513,6 +513,80 @@ float2 sdf_program(uint* code, SdfWalk walk, float3 p)
     return top > 0 ? stack[0] : float2(1e9, 0.0);
 }
 
+#ifdef REYVEC_SOLID
+// Какая деталь (примитив) программы из `len` слов с `start` дала материал в точке `p`
+// (Мт.2, сплошной материал в осях детали): адрес первого слова её команды, 0xffffffff —
+// ответ дала граница пропущенной части. Тот же обход, что у sdf_program, и то же правило,
+// что у материала: у объединения — ближайшей части, иначе — основы. Зеркало
+// shape3d::Program::part_at. Только в вариантах со сплошными материалами.
+uint sdf_part(uint* code, uint start, uint len, float3 p)
+{
+    float dist[SDF_STACK];
+    uint part[SDF_STACK];
+    int top = 0;
+    uint i = start;
+    uint end = start + len;
+    while (i < end)
+    {
+        uint word = code[i];
+        uint op = word & 0xff;
+        if (op == OP_PRIM)
+        {
+            float2 s = sdf_primitive(code, i, p);
+            if (top < int(SDF_STACK))
+            {
+                dist[top] = s.x;
+                part[top] = i;
+            }
+            top++;
+            i += PRIM_WORDS + (word >> 16);
+        }
+        else if (op == OP_SKIP)
+        {
+            int count = int((word >> 8) & 0xff);
+            float d = 0.0;
+            bool skip = false;
+            if (count > 0 && top >= count && top < int(SDF_STACK))
+            {
+                float near = dist[top - 1];
+                for (int k = 2; k <= count; k++)
+                    near = min(near, dist[top - k]);
+                skip = skip_part(code, i, p, near, d);
+            }
+            i += SKIP_WORDS;
+            if (skip)
+            {
+                dist[top] = d;
+                part[top] = 0xffffffffu;
+                top++;
+                i += word >> 16;
+            }
+        }
+        else
+        {
+            if (op < OP_UNION || op > OP_INTERSECT)
+                break;
+            float k = asfloat(code[i + 1]);
+            top--;
+            int b = max(top, 0);
+            int a = max(top - 1, 0);
+            float d;
+            if (op == OP_UNION)
+                d = op3_union(dist[a], dist[b], k);
+            else if (op == OP_SUBTRACT)
+                d = op3_subtract(dist[a], dist[b], k);
+            else
+                d = op3_intersect(dist[a], dist[b], k);
+            uint winner = (op == OP_UNION && dist[b] < dist[a]) ? part[b] : part[a];
+            dist[a] = d;
+            part[a] = winner;
+            i += OP_WORDS;
+        }
+    }
+    return top > 0 ? part[0] : 0xffffffffu;
+}
+#endif
+
 // То же для программы, где ждёт операции не больше одной формы (7.6т): цепочка «форма,
 // форма, операция, форма, операция…» — объединение и пересечение списком, вырезание.
 // Таких почти все. Стек машины видеокарта держит в медленной памяти, а здесь он не нужен:

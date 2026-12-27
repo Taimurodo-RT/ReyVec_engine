@@ -3382,7 +3382,8 @@ mod tests {
     }
 
     /// Сцена «материалы» (0028, `scenes/3d/materials.rspace`): у каждого предмета свой
-    /// сплошной материал, кусок совпадает с предметом; ошибка в имени — понятный текст.
+    /// сплошной материал в осях детали (Мт.2: размер — размер детали); ошибка в имени —
+    /// понятный текст.
     #[test]
     fn materials_example_reads_solids() {
         let text = include_str!("../../../scenes/3d/materials.rspace");
@@ -3390,8 +3391,9 @@ mod tests {
         let solids = scene.materials.iter().filter(|m| m.solid.is_some()).count();
         assert_eq!(solids, scene.materials.len());
         let board = scene.materials[1].solid.unwrap();
-        assert_eq!(board.center, [-1.65, 0.1, 0.4]);
-        assert_eq!(board.half, [0.45, 0.15, 0.1]);
+        assert_eq!(board.on, reyvec_sdf::solid_material::SolidOn::Part);
+        assert_eq!(board.center, [0.0; 3]);
+        assert_eq!(board.half, [0.0; 3]);
         let bad = text.replace("\"oak\"", "\"дубок\"");
         let err = SpaceScene::parse(&bad).unwrap_err().to_string();
         assert!(err.contains("дуб") && err.contains("дубок"), "{err}");
