@@ -1,0 +1,44 @@
+// Сцена «кисти мира» (Кс.2, Кс.3, Кс.7, docs/roadmap/posle-fabriki.md). Расстановку
+// вещей здесь никто не писал руками: у сцены есть зоны (`zones`), у каждой — файл кисти
+// с правилами (что вдоль стен, что в углах, что по полу) и число случайности. Запуск:
+//     .\run.bat --space-file scenes\3d\brushes.rspace
+//
+// Слева склад «новый» (years: 0), справа тот же склад «через 30 лет» (years: 30): та же
+// кисть и то же число, но всё побито и мусора по полу больше. Впереди посередине — след
+// события «пожар» (кисть brushes/pozhar.rbrush в круге вокруг якоря). Поменяй seed —
+// вещи встанут по-другому; поправь файл кисти и сохрани — зоны перезаполнятся.
+(
+    format: "reyvec-space",
+    version: 1,
+    camera: Some((eye: (0.0, 13.0, 10.5), look_at: (0.0, 0.0, 0.2))),
+
+    materials: [
+        (name: "пол", color: (0.32, 0.30, 0.27), grid: true),
+        (name: "разметка", color: (0.75, 0.62, 0.20)),
+    ],
+
+    lamps: [
+        (at: (-5.0, 7.0, 6.0), color: (1.0, 0.95, 0.85), power: 60.0, range: 40.0),
+        (at: (6.0, 7.0, 6.0), color: (1.0, 0.95, 0.85), power: 60.0, range: 40.0),
+    ],
+
+    objects: [
+        (name: "пол", material: "пол", shape: Plane(normal: (0.0, 1.0, 0.0), offset: 0.0)),
+        // Разметка зон на полу — только чтобы было видно, где они.
+        (name: "разметка слева", material: "разметка", at: (-5.0, 0.005, -1.0),
+            shape: Subtract(base: Box(size: (8.1, 0.01, 6.1)), cut: [Box(size: (7.9, 0.1, 5.9))])),
+        (name: "разметка справа", material: "разметка", at: (5.0, 0.005, -1.0),
+            shape: Subtract(base: Box(size: (8.1, 0.01, 6.1)), cut: [Box(size: (7.9, 0.1, 5.9))])),
+        (name: "разметка пожара", material: "разметка", at: (0.0, 0.005, 5.0),
+            shape: Subtract(base: Cylinder(height: 0.01, radius: 2.05), cut: [Cylinder(height: 0.1, radius: 1.95)])),
+    ],
+
+    zones: [
+        (name: "склад", brush: "brushes/sklad.rbrush", seed: 3, years: 0.0,
+            points: [(-9.0, -4.0), (-1.0, -4.0), (-1.0, 2.0), (-9.0, 2.0)]),
+        (name: "склад через 30 лет", brush: "brushes/sklad.rbrush", seed: 3, years: 30.0,
+            points: [(1.0, -4.0), (9.0, -4.0), (9.0, 2.0), (1.0, 2.0)]),
+        (name: "пожар", brush: "brushes/pozhar.rbrush", seed: 5,
+            around: (at: (0.0, 5.0), radius: 2.0)),
+    ],
+)

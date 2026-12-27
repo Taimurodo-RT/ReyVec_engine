@@ -738,6 +738,11 @@ pub struct SpaceFile {
     /// встаёт предметом в конец списка, после растительности и сплайнов.
     #[serde(default)]
     pub blocks: Vec<reyvec_blocks::BlocksEntry>,
+    /// Зоны с кистями (Кс.2, Кс.3, Кс.7): `zones: [(name, brush, points | around, seed,
+    /// years)]` — движок заполняет зону вещами по правилам файла кисти `.rbrush`. При
+    /// чтении каждая вещь встаёт предметом «<зона> · <номер>» в конец списка.
+    #[serde(default)]
+    pub zones: Vec<crate::brush::ZoneEntry>,
     /// Файлы наборов, прочитанные для `blocks` (за ними следят, как за моделями).
     #[serde(skip)]
     pub kit_files: Vec<std::path::PathBuf>,
@@ -906,8 +911,50 @@ pub(crate) fn sample_object() -> Result<ObjectEntry, String> {
 }
 
 impl SpaceFile {
-    /// Копии растительности и всё вдоль сплайнов — предметы в конце списка (номера
-    /// предметов из файла не сдвигаются). `ground` — земля для сплайнов «по земле».
+    /// Зоны с кистями (Кс.2): вещи кисти — предметы в конце списка. Файл кисти — от
+    /// папки сцены; за ним следят, как за набором блоков.
+    fn expand_zones(&mut self, dir: Option<&Path>) -> Result<(), String> {
+        let zones = std::mem::take(&mut self.zones);
+        for (zi, z) in zones.iter().enumerate() {
+            let label = format!("зона {} («{}»)", zi + 1, z.name);
+            let path = match dir {
+                Some(d) => d.join(&z.brush),
+                None => std::path::PathBuf::from(&z.brush),
+            };
+            let text = std::fs::read_to_string(&path).map_err(|e| format!("{label}: {e}"))?;
+            let brush: crate::brush::BrushFile = ron::Options::default()
+                .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
+                .from_str(&text)
+                .map_err(|e| format!("{label}: {}: {e}", z.brush))?;
+            let placed = crate::brush::place(&brush, z).map_err(|e| format!("{label}: {e}"))?;
+            self.kit_files.push(path);
+            for m in brush.materials {
+                if !self.materials.iter().any(|h| h.name == m.name) {
+                    self.materials.push(m);
+                }
+            }
+            let sample = sample_object()?;
+            for (k, p) in placed.into_iter().enumerate() {
+                let mut o = sample.clone();
+                o.name = format!("{} · {}", z.name, k + 1);
+                // Модели красятся своими материалами: предмету хватит первого материала сцены.
+                o.material = if p.material.is_empty() {
+                    self.materials
+                        .first()
+                        .map(|m| m.name.clone())
+                        .unwrap_or_default()
+                } else {
+                    p.material
+                };
+                o.at = p.at;
+                o.turn = [0.0, p.turn, 0.0];
+                o.shape = p.shape;
+                self.objects.push(o);
+            }
+        }
+        Ok(())
+    }
+
     /// Переходы состояний (Сс.4): предмет с `states` и его копии в каждом состоянии,
     /// связанные проводами по кругу — `Used` прячет этот и показывает следующий.
     fn expand_states(&mut self) -> Result<(), String> {
@@ -971,6 +1018,8 @@ impl SpaceFile {
         Ok(())
     }
 
+    /// Копии растительности и всё вдоль сплайнов — предметы в конце списка (номера
+    /// предметов из файла не сдвигаются). `ground` — земля для сплайнов «по земле».
     fn expand_copies(&mut self, ground: Option<&reyvec_terrain::HeightMap>) -> Result<(), String> {
         if self.foliage.is_empty() && self.splines.is_empty() {
             return Ok(());
@@ -2599,6 +2648,7 @@ impl SpaceScene {
         file.expand_copies(terrain.as_ref().map(|t| &t.map))?;
         file.expand_blocks(dir, true)?;
         file.expand_parts(dir, &mut Vec::new())?;
+        file.expand_zones(dir)?;
         file.expand_states()?;
         let streams = std::mem::take(&mut file.streams);
         // Модели (М.0): ссылки Use раскрываются в деревья, их материалы ложатся в конец
@@ -4809,6 +4859,36 @@ mod tests {
         .unwrap();
         // 25 деталей рядами, 24 плитки пола и ряд из 6 стен.
         assert_eq!(dungeon.mesh_count(), 25 + 24 + 6);
+    }
+
+    #[test]
+    fn zones_are_filled_by_their_brushes() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/3d");
+        let text = std::fs::read_to_string(dir.join("brushes.rspace")).unwrap();
+        let scene = SpaceScene::parse_in(&text, Some(&dir)).unwrap();
+        let count = |zone: &str| {
+            let head = format!("{zone} · ");
+            scene
+                .objects()
+                .iter()
+                .filter(|o| o.name.starts_with(&head))
+                .count()
+        };
+        let (new, old, fire) = (count("склад"), count("склад через 30 лет"), count("пожар"));
+        assert!(new >= 14, "стеллажи и шкафы: {new}");
+        assert!(old > new, "через 30 лет мусора больше: {old} против {new}");
+        assert!(fire > 3, "{fire}");
+        // Кисть — файл, за которым следят.
+        assert!(
+            scene
+                .model_files
+                .iter()
+                .any(|f| f.ends_with("brushes/sklad.rbrush"))
+        );
+        // Неизвестная кисть — ошибка с именем зоны.
+        let bad = text.replace("brushes/pozhar.rbrush", "brushes/net.rbrush");
+        let e = SpaceScene::parse_in(&bad, Some(&dir)).unwrap_err();
+        assert!(e.contains("«пожар»"), "{e}");
     }
 
     #[test]

@@ -4030,6 +4030,8 @@ impl SceneWatcher {
                                 || reyvec_sdf::recipe::is_recipe_file(n)
                                 // Набор блоков (Кб.4): правка правил перестраивает уровень.
                                 || reyvec_space::space_file::is_kit_file(n)
+                                // Кисть мира (Кс.2): правка правил перезаполняет зоны.
+                                || reyvec_space::brush::is_brush_file(n)
                         }))
                 };
                 // Готовые детали (9.11б) из папки `parts` рядом со сценой.
