@@ -518,6 +518,7 @@ impl Spawner<'_> {
                 what: d.what,
                 half: [d.size.0 * 0.5, d.size.1 * 0.5],
                 run: d.run,
+                start: d.run,
             });
         }
         if let Some(d) = n.light_sensor {

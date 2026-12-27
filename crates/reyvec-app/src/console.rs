@@ -406,7 +406,16 @@ impl Console {
 
     /// Событие игры: в журнал, если включено «события».
     pub(crate) fn on_event(&mut self, event: &GameEvent) {
-        if self.events && !matches!(event, GameEvent::Run { .. }) {
+        if self.events
+            && !matches!(
+                event,
+                GameEvent::Run { .. }
+                    | GameEvent::Matter {
+                        fx: reyvec_frame::MatterFx::Flame,
+                        ..
+                    }
+            )
+        {
             self.print(Kind::Event, &format!("{event:?}"));
         }
     }
