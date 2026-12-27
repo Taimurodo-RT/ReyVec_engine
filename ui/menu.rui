@@ -28,8 +28,9 @@ head {
 }
 
 screen Main {
-    // Непрозрачный фон: мир за меню не виден.
-    Rect().size(100%, 100%).background(#10141C)
+    // Непрозрачный фон: мир за меню не виден. С уровнем-меню (Кам.3) — дымка над ним.
+    Rect().size(100%, 100%).background(#10141C).visible(game.menu_scene == false)
+    Rect().size(100%, 100%).background(gradient(#10141CE6, #10141C40, 90)).visible(game.menu_scene)
 
     Column(align: stretch) {
         Text("\(game.name)").class(title)
@@ -45,7 +46,8 @@ screen Main {
 }.tier(menu)
 
 screen Settings {
-    Rect().size(100%, 100%).background(#10141C)
+    Rect().size(100%, 100%).background(#10141C).visible(game.menu_scene == false)
+    Rect().size(100%, 100%).background(gradient(#10141CE6, #10141C40, 90)).visible(game.menu_scene)
 
     Column(align: stretch) {
         Text(tr("settings.title")).class(title)
@@ -121,7 +123,8 @@ screen Settings {
 
 // Загрузка ячейки сохранения (Нв.3в): картинка кадра, строка и когда.
 screen Load {
-    Rect().size(100%, 100%).background(#10141C)
+    Rect().size(100%, 100%).background(#10141C).visible(game.menu_scene == false)
+    Rect().size(100%, 100%).background(gradient(#10141CE6, #10141C40, 90)).visible(game.menu_scene)
 
     Column(align: stretch) {
         Text(tr("saves.load_title")).class(title)
@@ -153,7 +156,8 @@ screen Load {
 // «Дополнительно» (Нв.5): что игрок открыл за все свои игры. Закрытое видно знаком
 // вопроса: что оно есть, игрок знает, что там — нет.
 screen Extras {
-    Rect().size(100%, 100%).background(#10141C)
+    Rect().size(100%, 100%).background(#10141C).visible(game.menu_scene == false)
+    Rect().size(100%, 100%).background(gradient(#10141CE6, #10141C40, 90)).visible(game.menu_scene)
 
     Column(align: stretch) {
         Text(tr("extras.title")).class(title)
@@ -168,7 +172,8 @@ screen Extras {
 }.tier(menu)
 
 screen Gallery {
-    Rect().size(100%, 100%).background(#10141C)
+    Rect().size(100%, 100%).background(#10141C).visible(game.menu_scene == false)
+    Rect().size(100%, 100%).background(gradient(#10141CE6, #10141C40, 90)).visible(game.menu_scene)
 
     Column(align: stretch) {
         Text(tr("extras.gallery")).class(title)
@@ -209,7 +214,8 @@ screen Picture {
 }.tier(menu)
 
 screen Endings {
-    Rect().size(100%, 100%).background(#10141C)
+    Rect().size(100%, 100%).background(#10141C).visible(game.menu_scene == false)
+    Rect().size(100%, 100%).background(gradient(#10141CE6, #10141C40, 90)).visible(game.menu_scene)
 
     Column(align: stretch) {
         Text(tr("extras.endings")).class(title)
@@ -231,7 +237,8 @@ screen Endings {
 }.tier(menu)
 
 screen Chapters {
-    Rect().size(100%, 100%).background(#10141C)
+    Rect().size(100%, 100%).background(#10141C).visible(game.menu_scene == false)
+    Rect().size(100%, 100%).background(gradient(#10141CE6, #10141C40, 90)).visible(game.menu_scene)
 
     Column(align: stretch) {
         Text(tr("extras.chapters")).class(title)
@@ -253,7 +260,8 @@ screen Chapters {
 }.tier(menu)
 
 screen Music {
-    Rect().size(100%, 100%).background(#10141C)
+    Rect().size(100%, 100%).background(#10141C).visible(game.menu_scene == false)
+    Rect().size(100%, 100%).background(gradient(#10141CE6, #10141C40, 90)).visible(game.menu_scene)
 
     Column(align: stretch) {
         Text(tr("extras.music")).class(title)

@@ -751,6 +751,8 @@ pub(crate) fn run(player: bool) -> ExitCode {
     };
     // Проект игры (Пр.1): его первая сцена открывается как свой файл, если флагами не
     // назвали другой; имя игры идёт в заголовок окна.
+    let mut menu_scene = None;
+    let mut first_scene = None;
     let project = match &args.project {
         None => None,
         Some(dir) => match reyvec_app::Project::open(std::path::Path::new(dir)) {
@@ -772,10 +774,35 @@ pub(crate) fn run(player: bool) -> ExitCode {
                     }
                     (None, None) => {}
                 }
-                if let Some((path, kind)) = &project.first
-                    && args.scene_file.is_none()
+                let own = args.scene_file.is_none()
                     && args.space_file.is_none()
-                    && args.world_file.is_none()
+                    && args.world_file.is_none();
+                // Уровень-меню (Кам.3): игра начинает с него, первая сцена — по «Новой
+                // игре». Первая сцена уровнем (`.rlevel`) так не начинается: меню над ней.
+                let menu = project.menu.as_ref().filter(|_| {
+                    own && !args.no_menu
+                        && project
+                            .first
+                            .as_ref()
+                            .is_some_and(|(_, k)| *k != reyvec_app::SceneKind::Level)
+                });
+                if let Some((path, kind)) = menu {
+                    tracing::info!("Проект «{}»: уровень-меню {}", project.name, path.display());
+                    let file = Some(path.to_string_lossy().into_owned());
+                    match kind {
+                        reyvec_app::SceneKind::Volume => args.space_file = file,
+                        _ => args.scene_file = file,
+                    }
+                    menu_scene = Some(path.clone());
+                    first_scene = project.first.as_ref().map(|(p, _)| p.clone());
+                    // Лист первой сцены под объёмом-меню: мир 2D готов к «Новой игре».
+                    if let Some((p, reyvec_app::SceneKind::Sheet)) = &project.first
+                        && args.scene_file.is_none()
+                    {
+                        args.scene_file = Some(p.to_string_lossy().into_owned());
+                    }
+                } else if let Some((path, kind)) = &project.first
+                    && own
                 {
                     let file = Some(path.to_string_lossy().into_owned());
                     match kind {
@@ -906,8 +933,14 @@ pub(crate) fn run(player: bool) -> ExitCode {
         // У приложения вместо меню свой экран.
         main_menu: project
             .as_ref()
-            .filter(|p| p.app.is_none() && !args.no_menu && args.scene_file.is_some())
+            .filter(|p| {
+                p.app.is_none()
+                    && !args.no_menu
+                    && (args.scene_file.is_some() || menu_scene.is_some())
+            })
             .map(|p| p.name.clone()),
+        menu_scene,
+        first_scene,
         project_dir: project.as_ref().map(|p| p.dir.clone()),
         game_name: project.as_ref().map(|p| p.name.clone()),
         max_frames: args.frames,

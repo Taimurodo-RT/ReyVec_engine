@@ -3011,6 +3011,19 @@ mod tests {
 
     /// Жн.15 в 3D: в зоне камера на своём расстоянии, в зоне внутри зоны — на меньшей
     /// зоны, вне зон — как у героя.
+    /// Кам.3: уровень-меню демо читается, и у него есть камера для кадра за меню.
+    #[test]
+    fn demo_menu_level_reads_with_a_camera() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../games/demo/scenes/menyu.rspace"
+        );
+        let text = std::fs::read_to_string(path).unwrap();
+        let scene = SpaceScene::parse_in(&text, Path::new(path).parent()).unwrap();
+        assert!(scene.hero.is_none(), "за меню героя нет");
+        assert_eq!(scene.cameras.first().map(|c| c.name.as_str()), Some("меню"));
+    }
+
     #[test]
     fn level_cameras_are_read_and_checked() {
         let scene = SpaceScene::parse(

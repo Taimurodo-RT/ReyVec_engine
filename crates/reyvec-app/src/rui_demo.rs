@@ -1089,6 +1089,9 @@ pub(crate) struct RuiDemo {
     app: bool,
     /// «Новая игра» уже нажата: меню можно закрыть и вернуться в игру.
     game_started: bool,
+    /// За главным меню живой уровень-меню (Кам.3): ключ `game.menu_scene`, фон меню
+    /// прозрачный.
+    menu_live: bool,
     /// Есть файл сохранения игры (Пр.5): «Продолжить» видна и до начала игры.
     game_saved: bool,
     /// Ячейки сохранений (Нв.3в) для ключей `game.saves`.
@@ -1182,6 +1185,7 @@ impl RuiDemo {
             main_menu: None,
             app: false,
             game_started: false,
+            menu_live: false,
             game_saved: false,
             saves: Vec::new(),
             puzzles: Vec::new(),
@@ -1461,6 +1465,17 @@ impl RuiDemo {
             while s.back() {}
         }
         true
+    }
+
+    /// За главным меню живой уровень-меню (Кам.3): экран меню видит `game.menu_scene`.
+    pub(crate) fn set_menu_live(&mut self, on: bool) {
+        self.menu_live = on;
+    }
+
+    /// Начатой игры больше нет (Кам.3: за меню снова уровень-меню): «Продолжить» — только
+    /// с сохранения, меню не спрятать.
+    pub(crate) fn forget_game(&mut self) {
+        self.game_started = false;
     }
 
     /// Сюжет новеллы кончился (Нв.6): главное меню, «Продолжить» — только с сохранения.
@@ -2707,6 +2722,7 @@ impl RuiDemo {
             if let Some(name) = &self.main_menu {
                 s.set_text("game.name", name);
                 s.set_flag("game.started", self.game_started);
+                s.set_flag("game.menu_scene", self.menu_live);
                 s.set_flag("game.saved", self.game_saved);
                 s.set_flag("game.can_continue", self.game_started || self.game_saved);
                 show_saves(s, &self.saves);
