@@ -83,7 +83,7 @@ void solid_quad_prepare(float2 screen, float4 g)
         {
             // Середина, затем две пробы: вместе треугольник вокруг точки чуть ниже середины.
             float2 o = i == 0 ? float2(0.0) : float2(i == 1 ? 0.45 : -0.45, -0.26);
-            SolidRaw r = solid_raw(a, a.p + pax * o.x + pay * o.y);
+            SolidRaw r = solid_any_raw(a, a.p + pax * o.x + pay * o.y);
             albedo += clamp(r.c, float3(0.003), float3(0.92));
             rough += clamp(r.r, 0.04, 1.0);
             count += 1;
@@ -136,7 +136,7 @@ void solid_quad_prepare(float2 screen, float4 g)
     s.albedo = albedo / float(count) * frame.stain_color;
     s.normal = normalize(n - grad);
     s.rough = min(rough / float(count) + frame.stain_rough, 1.0);
-    s.metal = solid_metalness(a);
+    s.metal = solid_any_metalness(a);
     solid_quad.ok = true;
     solid_quad.at = at;
     solid_quad.surface = s;

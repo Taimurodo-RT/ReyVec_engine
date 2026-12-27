@@ -82,8 +82,62 @@ impl Card {
     }
 }
 
+/// Земля (Мт.5): точки как в tests/earth.rs Matsynth.
+fn earth(card: &Card) {
+    use matsynth::earth::{Earth, Here, look};
+    let mut bad = Vec::new();
+    for &e in Earth::ALL {
+        let mut r = Rng::new(e.id() as u64 + 11);
+        let at: Vec<Here> = (0..N)
+            .map(|i| {
+                let n = [[0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.6, 0.8, 0.0]][i % 4];
+                Here {
+                    p: [r.range(-40.0, 40.0), r.range(-1.0, 1.0), r.range(-40.0, 40.0)],
+                    n,
+                    deep: r.range(-0.2, 1.0),
+                    px: r.range(0.0002, 0.02),
+                    loose: r.range(-20.0, 40.0).max(0.0),
+                    sat: r.f(),
+                    film: r.range(-0.02, 0.02).max(0.0),
+                    wear: r.f(),
+                    cover: r.f(),
+                }
+            })
+            .collect();
+        let mut bytes: Vec<u8> = Vec::with_capacity(N * 64);
+        for a in &at {
+            let f = |v: f32| v.to_ne_bytes();
+            a.p.iter().chain(&[a.deep]).chain(&a.n).chain(&[a.px]).for_each(|v| bytes.extend(f(*v)));
+            bytes.extend(e.id().to_ne_bytes());
+            for v in [a.loose, a.sat, a.film, a.wear, a.cover, 0.0, 0.0] {
+                bytes.extend(f(v));
+            }
+        }
+        assert_eq!(bytes.len(), N * 64);
+        // vec3 albedo, rough, vec3 normal, height -> 32 bytes
+        let v = card.run(&bytes, (N * 32) as u64);
+        let (mut mean, mut off, mut tilt) = (0.0f64, 0usize, 0usize);
+        for (a, g) in at.iter().zip(v.chunks_exact(8)) {
+            let c = look(e, a);
+            let d = (0..3).map(|k| (c.albedo[k] - g[k]).abs()).fold((c.rough - g[3]).abs(), f32::max);
+            let dn = (0..3).map(|k| (c.normal[k] - g[4 + k]).abs()).fold(0.0, f32::max);
+            mean += f64::from(d) / N as f64;
+            off += usize::from(!(d < 0.002));
+            tilt += usize::from(!(dn < 0.02));
+        }
+        eprintln!("{:8} mean difference {mean:.5}, colour off at {off} of {N}, normal off at {tilt}", e.name());
+        if off > N / 100 || tilt > N / 50 {
+            bad.push(e.name());
+        }
+    }
+    assert!(bad.is_empty(), "the shader and the Rust disagree on {bad:?}");
+}
+
 fn main() {
     let spv = std::fs::read(std::env::args().nth(1).unwrap()).unwrap(); let a = std::env::args().nth(1).unwrap(); let card = Card::new(&spv, a.ends_with(".wgsl")); eprintln!("start");
+    if std::env::args().nth(2).as_deref() == Some("earth") {
+        return earth(&card);
+    }
     let mut bad = Vec::new();
     for &m in Matter::ALL {
         let at = points(m);
