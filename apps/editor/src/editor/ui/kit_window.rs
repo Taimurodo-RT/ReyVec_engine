@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use egui::{RichText, Ui};
 use reyvec_blocks::{Place, Rule, Turns, Variant};
 
-use super::super::blocks_cases::{self, Case, Why};
+use super::super::blocks_cases::{self, Case, Lesson, Why};
 use super::super::blocks_edit::{self, SceneKit};
 use super::super::kit_edit::{self, Pattern};
 use super::super::theme::*;
@@ -55,6 +55,14 @@ impl KitWindow {
     }
 }
 
+/// Правка уровня из окна набора (Кб.6).
+pub(super) enum LevelEdit {
+    /// Закрепить в клетке деталь с поворотом (пустое имя — ничего) или снять (`None`).
+    Pin([i32; 3], Option<(String, f32)>),
+    /// Закреплённые клетки — в правила, закрепления снять.
+    Teach(Vec<([i32; 3], Lesson)>),
+}
+
 /// Правка, которую окно сделало в этом кадре.
 pub(super) enum Edit {
     Field(&'static str, String),
@@ -64,6 +72,8 @@ pub(super) enum Edit {
     Add(String),
     /// Новое правило в конец: метка и образец этого этажа (Кб.5, из случая).
     NewRule(String, Pattern),
+    /// Уроки по примеру (Кб.6): правила в начало набора, по порядку.
+    Teach(Vec<Lesson>),
     Undo,
 }
 
@@ -91,8 +101,19 @@ impl EditorUi {
             .and_then(|k| k.rules().map(|_| ()));
         let mut open = true;
         let mut edit: Option<Edit> = None;
-        let why = self.world.build.why.clone();
+        let block = self.world.build.block;
+        let entry = blocks_edit::entries(shape.text).into_iter().nth(block);
+        let why = match (self.world.build.why, &kit, &entry) {
+            (Some(cell), Ok(k), Some(e)) => Some(blocks_cases::why(k, e, cell)),
+            _ => None,
+        };
+        let lessons = match (&kit, &entry) {
+            (Ok(k), Some(e)) => blocks_cases::lessons(k, e),
+            _ => Vec::new(),
+        };
         let mut close_why = false;
+        // Правка уровня из окна: закрепить клетку, снять, научить.
+        let mut level_edit: Option<LevelEdit> = None;
         let title = match &kit {
             Ok(k) => format!("Набор «{}»", k.name),
             Err(_) => "Набор".to_owned(),
@@ -110,10 +131,31 @@ impl EditorUi {
                 }
                 let Ok(kit) = &kit else { return };
                 if let Some(why) = &why {
-                    let (e, close) = why_panel(ui, &mut w, kit, why);
+                    let (e, l, close) = why_panel(ui, &mut w, kit, why);
                     edit = edit.take().or(e);
+                    level_edit = level_edit.take().or(l);
                     close_why |= close;
                     ui.separator();
+                }
+                if !lessons.is_empty() {
+                    ui.horizontal(|ui| {
+                        if ui
+                            .button(format!("Научить по примеру ({})", lessons.len()))
+                            .on_hover_text(
+                                "Каждая закреплённая клетка становится правилом в начале набора: \
+                                 её метка, соседи по сторонам и закреплённая деталь. Закрепления \
+                                 снимаются — детали остаются, теперь их ставит правило",
+                            )
+                            .clicked()
+                        {
+                            level_edit = Some(LevelEdit::Teach(lessons.clone()));
+                        }
+                        ui.label(
+                            RichText::new("закреплённые клетки → правила")
+                                .color(MUTED)
+                                .size(FONT_SMALL),
+                        );
+                    });
                 }
                 ui.horizontal(|ui| {
                     if ui.selectable_label(!w.cases, "Правила").clicked() {
@@ -158,13 +200,54 @@ impl EditorUi {
         if let Some(e) = edit {
             self.kit_apply(&mut w, e);
         }
+        if let Some(l) = level_edit {
+            self.level_apply(&mut w, shape, block, l);
+        }
         if open {
             self.world.build.kit_window = Some(w);
         }
     }
 
-    /// Правка окна — в текст набора, на диск, и уровень перечитывается.
-    pub(super) fn kit_apply(&mut self, w: &mut KitWindow, e: Edit) {
+    /// Правка уровня из окна набора: шаг истории уровня; урок ещё и правит набор.
+    pub(super) fn level_apply(
+        &mut self,
+        w: &mut KitWindow,
+        shape: &ShapeInfo,
+        block: usize,
+        l: LevelEdit,
+    ) {
+        let (text, label) = match l {
+            LevelEdit::Pin(cell, pin) => {
+                let label = if pin.is_some() {
+                    "закрепить клетку"
+                } else {
+                    "снять закрепление"
+                };
+                let pin = pin.as_ref().map(|(p, t)| (p.as_str(), *t));
+                (blocks_edit::set_pin(shape.text, block, cell, pin), label)
+            }
+            LevelEdit::Teach(lessons) => {
+                if !self.kit_apply(
+                    w,
+                    Edit::Teach(lessons.iter().map(|(_, l)| l.clone()).collect()),
+                ) {
+                    return;
+                }
+                let mut t = Ok(shape.text.to_owned());
+                for (cell, _) in &lessons {
+                    t = t.and_then(|t| blocks_edit::set_pin(&t, block, *cell, None));
+                }
+                (t, "научить по примеру")
+            }
+        };
+        match text {
+            Ok(text) => self.actions.push(Action::ShapeText { text, commit: true }),
+            Err(e) => tracing::warn!("Уровень не изменён ({label}): {e}"),
+        }
+    }
+
+    /// Правка окна — в текст набора, на диск, и уровень перечитывается. Ответ — вышло ли.
+    pub(super) fn kit_apply(&mut self, w: &mut KitWindow, e: Edit) -> bool {
         let t = &w.text;
         let r = w.rule;
         let done: Result<(String, usize), String> = match e {
@@ -187,13 +270,40 @@ impl EditorUi {
                 )?;
                 Ok((t, i))
             }),
+            Edit::Teach(lessons) => {
+                let mut t = Ok(t.clone());
+                for (i, l) in lessons.iter().enumerate() {
+                    t = t.and_then(|t| {
+                        let (t, i) = kit_edit::add_rule_at(&t, i, &l.on)?;
+                        let t = kit_edit::set_rule_field(
+                            &t,
+                            i,
+                            "near",
+                            &kit_edit::pattern_value(&l.near, true),
+                        )?;
+                        let t = kit_edit::set_rule_field(
+                            &t,
+                            i,
+                            "place",
+                            &kit_edit::place_value(&l.place),
+                        )?;
+                        kit_edit::set_rule_field(
+                            &t,
+                            i,
+                            "name",
+                            &super::super::ron_edit::string(&l.name),
+                        )
+                    });
+                }
+                t.map(|t| (t, 0))
+            }
             Edit::Undo => match w.undo.pop() {
                 Some(prev) => {
                     w.text = prev.clone();
                     self.kit_save(w);
-                    return;
+                    return true;
                 }
-                None => return,
+                None => return false,
             },
         };
         match done {
@@ -201,8 +311,12 @@ impl EditorUi {
                 w.undo.push(std::mem::replace(&mut w.text, text));
                 w.rule = rule;
                 self.kit_save(w);
+                true
             }
-            Err(e) => tracing::warn!("Набор не изменён: {e}"),
+            Err(e) => {
+                tracing::warn!("Набор не изменён: {e}");
+                false
+            }
         }
     }
 
@@ -793,8 +907,9 @@ fn why_panel(
     w: &mut KitWindow,
     kit: &SceneKit,
     why: &Result<Why, String>,
-) -> (Option<Edit>, bool) {
+) -> (Option<Edit>, Option<LevelEdit>, bool) {
     let mut edit = None;
+    let mut level = None;
     let mut close = false;
     ui.horizontal(|ui| {
         ui.label(RichText::new("Почему тут это?").color(TEXT));
@@ -806,7 +921,7 @@ fn why_panel(
         Ok(w) => w,
         Err(e) => {
             ui.label(RichText::new(e).color(BAD).size(FONT_SMALL));
-            return (None, close);
+            return (None, None, close);
         }
     };
     let [x, y, z] = why.cell;
@@ -843,11 +958,18 @@ fn why_panel(
             ui.add_space(GAP_S);
         }
     });
-    if why.pinned {
+    if let Some((piece, turn)) = &why.pin {
+        let what = if piece.is_empty() {
+            "ничего"
+        } else {
+            piece
+        };
         ui.label(
-            RichText::new("Клетка закреплена вручную (pinned): правила её не трогают")
-                .color(MUTED)
-                .size(FONT_SMALL),
+            RichText::new(format!(
+                "Закреплено вручную: {what}, поворот {turn}°. Правила эту клетку не трогают"
+            ))
+            .color(MUTED)
+            .size(FONT_SMALL),
         );
     } else if why.missing() {
         ui.label(
@@ -864,6 +986,9 @@ fn why_panel(
         }
     } else if why.label.is_none() {
         ui.label(RichText::new("Клетка пустая").color(MUTED).size(FONT_SMALL));
+    }
+    if why.label.is_some() {
+        level = pin_row(ui, kit, why);
     }
     for (r, pieces) in &why.placed {
         let name = kit
@@ -886,5 +1011,78 @@ fn why_panel(
             );
         });
     }
-    (edit, close)
+    (edit, level, close)
+}
+
+/// Закрепление клетки: деталь (или ничего), поворот, «снять», «научить».
+fn pin_row(ui: &mut Ui, kit: &SceneKit, why: &Why) -> Option<LevelEdit> {
+    let mut out = None;
+    let cell = why.cell;
+    let (now_piece, now_turn) = why.pin.clone().unwrap_or_default();
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new("Закрепить").color(MUTED).size(FONT_SMALL));
+        let shown = match &why.pin {
+            Some((p, _)) if p.is_empty() => "ничего".to_owned(),
+            Some((p, _)) => p.clone(),
+            None => "как по правилам".to_owned(),
+        };
+        widgets::combo(("kit-pin", cell))
+            .selected_text(shown)
+            .width(150.0)
+            .show_ui(ui, |ui| {
+                if ui
+                    .selectable_label(why.pin.is_none(), "как по правилам")
+                    .clicked()
+                    && why.pin.is_some()
+                {
+                    out = Some(LevelEdit::Pin(cell, None));
+                }
+                if ui
+                    .selectable_label(
+                        why.pin.as_ref().is_some_and(|(p, _)| p.is_empty()),
+                        "ничего",
+                    )
+                    .clicked()
+                {
+                    out = Some(LevelEdit::Pin(cell, Some((String::new(), 0.0))));
+                }
+                for p in &kit.pieces {
+                    let on = why.pin.as_ref().is_some_and(|(n, _)| *n == p.name);
+                    if ui.selectable_label(on, &p.name).clicked() && !on {
+                        out = Some(LevelEdit::Pin(cell, Some((p.name.clone(), now_turn))));
+                    }
+                }
+            })
+            .response
+            .on_hover_text(
+                "Своя деталь в этой клетке вместо той, что ставят правила (pinned в файле уровня)",
+            );
+        if why.pin.is_some() {
+            let mut turn = now_turn;
+            if ui
+                .add(
+                    egui::DragValue::new(&mut turn)
+                        .speed(90.0 / 8.0)
+                        .suffix("°"),
+                )
+                .on_hover_text("Поворот закреплённой детали")
+                .changed()
+            {
+                let turn = (turn / 15.0).round() * 15.0;
+                out = Some(LevelEdit::Pin(cell, Some((now_piece.clone(), turn))));
+            }
+            if let Some(l) = why.lesson()
+                && ui
+                    .add(widgets::mini("Научить"))
+                    .on_hover_text(
+                        "Сделать из этой клетки правило: метка, соседи по сторонам, эта деталь. \
+                         Правило встаёт в начало набора, закрепление снимается",
+                    )
+                    .clicked()
+            {
+                out = Some(LevelEdit::Teach(vec![(cell, l)]));
+            }
+        }
+    });
+    out
 }

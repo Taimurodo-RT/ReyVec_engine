@@ -141,6 +141,8 @@ pub(crate) struct Why {
     pub placed: Vec<(usize, Vec<String>)>,
     /// Клетка закреплена вручную (`pinned`).
     pub pinned: bool,
+    /// Закреплённая деталь и поворот (пустое имя — ничего).
+    pub pin: Option<(String, f32)>,
 }
 
 impl Why {
@@ -194,7 +196,72 @@ pub(crate) fn why(kit: &SceneKit, entry: &BlocksEntry, cell: [i32; 3]) -> Result
         above: layer(1),
         placed,
         pinned: entry.pinned.iter().any(|p| p.cell == cell),
+        pin: entry
+            .pinned
+            .iter()
+            .find(|p| p.cell == cell)
+            .map(|p| (p.piece.clone(), p.turn)),
     })
+}
+
+/// Урок из закреплённой клетки (Кб.6, «Научить по примеру»): правило для её метки с
+/// образцом по сторонам этого этажа (углы — что угодно) и закреплённой деталью.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Lesson {
+    pub on: String,
+    pub near: Pattern,
+    pub place: Vec<reyvec_blocks::Place>,
+    pub name: String,
+}
+
+impl Why {
+    /// Урок из клетки, если она закреплена и в ней есть метка.
+    pub fn lesson(&self) -> Option<Lesson> {
+        let (piece, turn) = self.pin.clone()?;
+        let on = self.label.clone()?;
+        let mut near = self.near.clone();
+        for (z, x) in [(0, 0), (0, 2), (2, 0), (2, 2)] {
+            near[z][x] = "*".into();
+        }
+        let place = if piece.is_empty() {
+            Vec::new()
+        } else {
+            vec![reyvec_blocks::Place {
+                piece: piece.clone(),
+                at: [0.0; 3],
+                turn,
+            }]
+        };
+        let what = if piece.is_empty() {
+            "пусто".to_owned()
+        } else {
+            piece
+        };
+        let [x, y, z] = self.cell;
+        Some(Lesson {
+            name: format!("{on}: по примеру {x}·{y}·{z} → {what}"),
+            on,
+            near,
+            place,
+        })
+    }
+}
+
+/// Уроки из всех закреплённых клеток сетки (без повторов).
+pub(crate) fn lessons(kit: &SceneKit, entry: &BlocksEntry) -> Vec<([i32; 3], Lesson)> {
+    let mut out: Vec<([i32; 3], Lesson)> = Vec::new();
+    for p in &entry.pinned {
+        let Some(l) = why(kit, entry, p.cell).ok().and_then(|w| w.lesson()) else {
+            continue;
+        };
+        if !out
+            .iter()
+            .any(|(_, o)| o.on == l.on && o.near == l.near && o.place == l.place)
+        {
+            out.push((p.cell, l));
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -245,6 +312,68 @@ mod tests {
         let stair = rules.labels.iter().position(|l| l == "лестница").unwrap() as u16;
         let c = cases(&rules, stair).unwrap();
         assert!(c.iter().any(Case::missing), "{c:?}");
+    }
+
+    /// Кб.6: закрепили в углу склада опору — урок даёт правило, которое без закрепления
+    /// ставит туда её же.
+    #[test]
+    fn lesson_from_a_pin_puts_the_same_piece_back() {
+        let kit_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../scenes/3d/наборы/бетонный-склад.rkit");
+        let kit_text = std::fs::read_to_string(kit_path).unwrap();
+        let text = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/3d/blocks.rspace"),
+        )
+        .unwrap();
+        let cell = [0, 0, 0];
+        let pinned =
+            super::super::blocks_edit::set_pin(&text, 0, cell, Some(("опора", 90.0))).unwrap();
+        let kit = super::super::blocks_edit::parse_kit(&kit_text).unwrap();
+        let entry = super::super::blocks_edit::entries(&pinned).remove(0);
+        let w = why(&kit, &entry, cell).unwrap();
+        assert_eq!(w.pin, Some(("опора".to_owned(), 90.0)));
+        assert!(
+            w.placed.is_empty(),
+            "закреплённую клетку правила не трогают"
+        );
+        let all = lessons(&kit, &entry);
+        assert_eq!(all.len(), 1);
+        let l = all[0].1.clone();
+        assert_eq!(l.on, "стена");
+        assert_eq!(l.near[0][0], "*");
+        // Правило — в начало набора, закрепление снято.
+        let (t, i) = super::super::kit_edit::add_rule_at(&kit_text, 0, &l.on).unwrap();
+        let t = super::super::kit_edit::set_rule_field(
+            &t,
+            i,
+            "near",
+            &super::super::kit_edit::pattern_value(&l.near, true),
+        )
+        .unwrap();
+        let t = super::super::kit_edit::set_rule_field(
+            &t,
+            i,
+            "place",
+            &super::super::kit_edit::place_value(&l.place),
+        )
+        .unwrap();
+        let taught = super::super::blocks_edit::parse_kit(&t).unwrap();
+        let free = super::super::blocks_edit::entries(&text).remove(0);
+        let w = why(&taught, &free, cell).unwrap();
+        assert_eq!(
+            w.placed.first().map(|(r, p)| (*r, p.clone())),
+            Some((0, vec!["опора".to_owned()]))
+        );
+        let rules = taught.rules().unwrap();
+        let layout = rules
+            .layout(&rules.grid(&free).unwrap(), free.seed, &[])
+            .unwrap();
+        let p = layout
+            .placed
+            .iter()
+            .find(|p| p.cell == cell && p.rule == Some(0))
+            .unwrap();
+        assert_eq!(p.turn.rem_euclid(360.0), 90.0);
     }
 
     #[test]

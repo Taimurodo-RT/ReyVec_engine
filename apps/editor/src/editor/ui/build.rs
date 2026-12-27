@@ -51,8 +51,9 @@ pub(crate) struct BuildUi {
     pub cases: Option<String>,
     /// Какой стенд уже отдан окну.
     cases_sent: Option<String>,
-    /// «Почему тут это?» (Alt-щелчок по клетке).
-    pub why: Option<Result<crate::editor::blocks_cases::Why, String>>,
+    /// «Почему тут это?» о клетке `(x, этаж, z)` (Alt-щелчок): ответ считается каждый
+    /// кадр, так что он видит закрепления и правки набора.
+    pub why: Option<[i32; 3]>,
 }
 
 /// Мазок стройки: текст сцены с ним, откуда тянули, прошлая клетка, сколько клеток.
@@ -254,8 +255,7 @@ impl EditorUi {
             if response.clicked()
                 && let Some(c) = spot
             {
-                let cell = [c[0], level, c[1]];
-                self.world.build.why = Some(crate::editor::blocks_cases::why(&kit, &entry, cell));
+                self.world.build.why = Some([c[0], level, c[1]]);
                 if self.world.build.kit_window.is_none() {
                     match super::kit_window::KitWindow::open(shape.root.join(&entry.kit)) {
                         Ok(w) => self.world.build.kit_window = Some(w),
