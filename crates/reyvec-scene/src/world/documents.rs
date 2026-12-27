@@ -20,6 +20,9 @@ pub const LINKS: &str = "dokument.ssylki";
 pub const ID: &str = "dokument.id";
 pub const BACK: &str = "dokument.nazad";
 
+/// Прочитанный документ (Ин.4): `prochital.<имя>` = 1.
+pub const READ: &str = "prochital.";
+
 const ALL: [&str; 6] = [TITLE, TEXT, KIND, LINKS, ID, BACK];
 
 /// Документы проекта по имени строки.
@@ -76,6 +79,8 @@ pub(crate) fn open(world: &World, id: &str) -> Result<String, String> {
         .collect();
     m.set(Layer::Game, LINKS, Value::Text(links.join("\n")));
     m.set(Layer::Game, ID, Value::Text(id.to_owned()));
+    // Ин.4: прочитанное помнится — от него зависят другие страницы.
+    m.set(Layer::Game, &format!("{READ}{id}"), Value::Float(1.0));
     Ok(doc.name)
 }
 

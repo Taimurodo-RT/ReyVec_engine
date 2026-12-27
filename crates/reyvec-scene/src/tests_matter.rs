@@ -443,6 +443,19 @@ fn the_forum_has_links_back_and_a_topic_about_the_fire() {
     w.set_player_body(reyvec_game::Body::new([-2.6, -0.64]));
     t = run(&mut w, t, 0.2);
     assert_eq!(get(&w, TITLE), "");
+    // Ин.4: прочитал газету с паролем — открылся закрытый раздел.
+    t = grab(&mut w, t, -3.25);
+    assert!(get(&w, crate::world::documents::TEXT).contains("ржавый гвоздь"));
+    w.set_player_body(reyvec_game::Body::new([-2.6, -0.64]));
+    t = run(&mut w, t, 0.2);
+    t = grab(&mut w, t, 1.4);
+    assert!(
+        get(&w, LINKS).contains("forum_zakrytyj"),
+        "{}",
+        get(&w, LINKS)
+    );
+    w.set_player_body(reyvec_game::Body::new([-2.6, -0.64]));
+    t = run(&mut w, t, 0.2);
     // Пожар — на главной новая тема.
     t = grab(&mut w, t, -2.0);
     w.set_player_body(reyvec_game::Body::new([-2.6, -0.64]));
