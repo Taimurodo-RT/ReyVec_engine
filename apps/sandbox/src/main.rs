@@ -53,8 +53,9 @@
 //! - `--fast`: быстрый прогон (Бп.1): ровный шаг 60, без vsync и без звука — игра идёт
 //!   так быстро, как рисует видеокарта;
 //! - `--hidden`: окно не показывается (Бп.2), игра рисуется и проходит сценарий как обычно;
-//! - `--movie <файл.avi>`: записать каждый кадр в ролик (Рл.1); включает ровный шаг 60
-//!   (или `--fixed-fps`), выключает vsync; звук игры идёт в ролик, а не в колонки;
+//! - `--movie <файл.avi|.mp4|.webm>`: записать каждый кадр в ролик (Рл.1); включает ровный
+//!   шаг 60 (или `--fixed-fps`), выключает vsync; звук игры идёт в ролик, а не в колонки;
+//!   `.mp4`/`.webm` после прогона пережимает ffmpeg (Рл.3), без него остаётся `.avi`;
 //! - `--snapshot <файл.png>`: нарисовать кадр без окна и сохранить его в файл
 //!   (`--time <S>`: момент сцены, `--size <ШxВ>`: размер, по умолчанию 1280x720;
 //!   `--level-view sdf|field|triangles`: сцена из файла в 2.5D-виде, рисуется так);
@@ -161,8 +162,10 @@ const HELP: &str = "\
                          scenarios\\demo.txt --fast); в result.json — во сколько раз быстрее
   --hidden               окно не показывается: игра рисуется и проходит сценарий как обычно,
                          но не мешает за компьютером
-  --movie <файл.avi>     записать каждый кадр в ролик (кадр — картинка JPEG, открывается
-                         VLC и «Кино и ТВ», со звуком игры); ровный шаг 60 (или --fixed-fps), без vsync
+  --movie <файл>         записать каждый кадр в ролик со звуком игры; ровный шаг 60 (или
+                         --fixed-fps), без vsync. .avi — большой, кадр — картинка JPEG;
+                         .mp4 (H.264) и .webm (AV1) — сжатые, их после прогона делает
+                         ffmpeg (нет ffmpeg — останется .avi)
   --snapshot <файл.png>  без окна: нарисовать кадр и сохранить в PNG
   --time <S>             для --snapshot: момент сцены в секундах (по умолчанию 0)
   --size <ШxВ>           для --snapshot: размер картинки (по умолчанию 1280x720)
@@ -303,10 +306,11 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             "--fast" => out.fast = true,
             "--hidden" => out.hidden = true,
             "--movie" => {
-                let file = it.next().ok_or("после --movie нужен файл ролика .avi")?;
-                if !file.to_lowercase().ends_with(".avi") {
+                let file = it.next().ok_or("после --movie нужен файл ролика")?;
+                let lower = file.to_lowercase();
+                if ![".avi", ".mp4", ".webm"].iter().any(|e| lower.ends_with(e)) {
                     return Err(format!(
-                        "--movie: «{file}» — пока пишется только .avi (сжатые .webm и .mp4 — позже)"
+                        "--movie: «{file}» — ролик бывает .avi, .mp4 или .webm"
                     ));
                 }
                 out.movie = Some(file);
@@ -1370,7 +1374,9 @@ mod tests {
         let a = parse("--movie прогон.avi --hidden").unwrap();
         assert_eq!(a.movie.as_deref(), Some("прогон.avi"));
         assert!(a.hidden);
-        assert!(parse("--movie прогон.mp4").is_err());
+        assert!(parse("--movie прогон.mp4").is_ok());
+        assert!(parse("--movie прогон.webm").is_ok());
+        assert!(parse("--movie прогон.mkv").is_err());
         assert!(parse("--fixed-fps").is_err());
     }
 

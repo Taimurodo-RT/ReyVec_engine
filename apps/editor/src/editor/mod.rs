@@ -163,6 +163,7 @@ use winit::window::{Window, WindowId};
 use doc::SceneDoc;
 use engine::EditorEngine;
 use history::Steps;
+use reyvec_app::for_editor::clock;
 use reyvec_app::for_editor::{Controls, Input, controls_path};
 use reyvec_app::for_editor::{input_of, to_screen};
 use reyvec_app::{AppError, RunSummary};
@@ -256,6 +257,9 @@ pub struct EditorConfig {
     pub snapshot_after: f64,
     /// Выполнить сценарий (`scenario.rs`) и закрыться: файл и папка итогов.
     pub scenario: Option<(PathBuf, PathBuf)>,
+    /// Ровный шаг 60 (Бп.4, `--fast`): «Симуляция» и сценарий идут по кадрам, а не по
+    /// часам, — так быстро, как рисует видеокарта, и одинаково на любом компьютере.
+    pub fast: bool,
 }
 
 /// Чем закончилась работа редактора.
@@ -269,6 +273,9 @@ pub struct EditorExit {
 
 /// Открывает редактор и работает, пока его не закроют.
 pub fn run_editor(config: EditorConfig) -> Result<EditorExit, AppError> {
+    if config.fast && clock::set_fixed(60) {
+        tracing::info!("Ровный шаг: 60 кадров в секунду игры, сколько бы кадр ни рисовался");
+    }
     let scenario = config
         .scenario
         .as_ref()
@@ -357,6 +364,7 @@ pub fn run_editor(config: EditorConfig) -> Result<EditorExit, AppError> {
         controls: Controls::load(&controls_path()),
         own_actions: std::sync::Arc::default(),
         start: Instant::now(),
+        game_start: clock::now(),
         anim: AnimClock::default(),
         frames: 0,
         stats_at: Instant::now(),
@@ -490,6 +498,8 @@ struct Editor {
     /// Свои действия игры открытой сцены, которым уже назначены клавиши (9.13в, Л.6).
     own_actions: std::sync::Arc<Vec<reyvec_scene::GameActionDesc>>,
     start: Instant,
+    /// Начало по часам игры (Бп.4): от него сценарий считает свои секунды.
+    game_start: Instant,
     /// Время анимации сцены: идёт только в игре и симуляции.
     anim: AnimClock,
     frames: u64,
@@ -1305,7 +1315,13 @@ impl Editor {
         ));
         self.engine = Some(renderer);
         self.window = Some(window);
+        if self.config.fast
+            && let Some(e) = self.engine.as_mut()
+        {
+            e.set_lockstep(true);
+        }
         self.start = Instant::now();
+        self.game_start = clock::now();
         self.stats_at = self.start;
         Ok(())
     }
@@ -2067,6 +2083,7 @@ impl Editor {
         if self.closing {
             return;
         }
+        clock::tick();
         self.last_frame = Instant::now();
         self.sync_side();
         if self.levels_at.elapsed() > LEVELS_EVERY {
@@ -2357,7 +2374,7 @@ impl Editor {
         }
         let mut orders = scenario::Orders::default();
         if let Some(s) = self.scenario.as_mut() {
-            orders = s.drive(self.start.elapsed().as_secs_f64());
+            orders = s.drive(clock::since(self.game_start).as_secs_f64());
             if s.finished().is_some() {
                 return self.close(event_loop);
             }
@@ -3181,7 +3198,8 @@ fn clock_runs(playing: bool, screen_shown: bool) -> bool {
 impl AnimClock {
     /// Время для этого кадра; `running` — идёт ли сейчас время сцены.
     fn tick(&mut self, running: bool) -> f32 {
-        self.tick_at(Instant::now(), running)
+        // Часы игры: при ровном шаге (Бп.4) — ровно 1/60 с на кадр.
+        self.tick_at(clock::now(), running)
     }
 
     fn tick_at(&mut self, now: Instant, running: bool) -> f32 {

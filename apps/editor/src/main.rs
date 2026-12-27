@@ -12,6 +12,8 @@
 //! - `--window-frame`: обычная рамка окна Windows вместо своей верхней полосы;
 //! - `--gpu <номер или часть названия>`: выбрать видеокарту;
 //! - `--no-vsync`: без вертикальной синхронизации;
+//! - `--fast`: ровный шаг 60 без vsync (Бп.4): «Симуляция» и сценарий идут по кадрам,
+//!   так быстро, как рисует видеокарта;
 //! - `--validation`: слои валидации Vulkan;
 //! - `--seconds <S>`, `--frames <N>`: закрыть окно через S секунд или N кадров;
 //! - `--snapshot <файл.png>`: снять окно редактора в файл и закрыть
@@ -40,6 +42,8 @@ const HELP: &str = "\
   --window-frame         обычная рамка окна Windows вместо своей верхней полосы
   --gpu <номер|имя>      выбрать видеокарту, например --gpu radeon
   --no-vsync             без вертикальной синхронизации
+  --fast                 ровный шаг 60 без vsync: «Симуляция» и сценарий идут по кадрам,
+                         так быстро, как рисует видеокарта
   --validation           слои валидации Vulkan (нужен Vulkan SDK)
   --seconds <S>          закрыть окно через S секунд
   --frames <N>           закрыть окно после N кадров
@@ -59,6 +63,7 @@ struct Args {
     version: bool,
     window_frame: bool,
     no_vsync: bool,
+    fast: bool,
     validation: bool,
     gpu: Option<String>,
     scene_file: Option<String>,
@@ -90,6 +95,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             "--version" | "-V" => out.version = true,
             "--window-frame" => out.window_frame = true,
             "--no-vsync" => out.no_vsync = true,
+            "--fast" => out.fast = true,
             "--validation" => out.validation = true,
             "--assets" => out.assets = true,
             "--tour" => out.tour = true,
@@ -338,7 +344,7 @@ fn main() -> ExitCode {
             validation,
             gpu: args.gpu.clone(),
         },
-        vsync: !args.no_vsync,
+        vsync: !args.no_vsync && !args.fast,
         frameless: !args.window_frame,
         scene_file,
         shape: args
@@ -363,6 +369,7 @@ fn main() -> ExitCode {
             let full = |p: String| std::path::absolute(&p).unwrap_or_else(|_| p.into());
             (full(file), full(out))
         }),
+        fast: args.fast,
     };
     let relaunch = Relaunch {
         window_frame: args.window_frame,
