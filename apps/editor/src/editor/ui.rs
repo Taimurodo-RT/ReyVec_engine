@@ -46,6 +46,7 @@ mod build;
 mod clay;
 mod docks;
 mod foliage;
+mod kit_window;
 mod level_parts;
 mod ortho;
 mod projects;
@@ -259,6 +260,8 @@ pub(crate) enum Action {
     ShapeCamera(ShapeCam),
     /// Спрятать деталь модели на подставке (`true`) или показать (в файл не пишется).
     ShapeHide(Vec<usize>, bool),
+    /// Стенд всех случаев набора вместо уровня в окне (Кб.5), `None` — снова уровень.
+    ShapeCases(Option<String>),
     /// Срез уровня из блоков (Кб.3): в окне этажи выше этого спрятаны (`None` — все
     /// этажи). В файл не пишется.
     ShapeSlice(Option<i32>),
@@ -4729,6 +4732,221 @@ mod tests {
             .filter(|c| *c == '.')
             .count();
         assert!(walls >= 8 && floor >= 1, "{:?}", top.rows);
+        // Кб.5: Alt-щелчок — «Почему тут это?» о клетке под мышью, окно набора открылось.
+        let alt = egui::Modifiers::ALT;
+        for (k, pressed) in [(0, None), (1, Some(true)), (2, Some(false)), (3, None)] {
+            let mut events = vec![egui::Event::ModifiersChanged(alt)];
+            events.push(match pressed {
+                Some(p) => egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed: p,
+                    modifiers: alt,
+                },
+                None => egui::Event::PointerMoved(at),
+            });
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0))),
+                time: Some(100.0 + f64::from(k) * 0.05),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |u| ui.draw(u, &level));
+            out.textures_delta.clear();
+        }
+        let cell = ui.world.build.why.expect("почему тут это");
+        // Этаж 2 выше: камера чуть наклонена, клетка под той же точкой экрана сдвинута.
+        assert_eq!((cell[0], cell[1]), (6, 2), "{cell:?}");
+        assert!((3..=4).contains(&cell[2]), "{cell:?}");
+        assert!(ui.world.build.kit_window.is_some(), "окно набора открылось");
+        assert!(
+            !ui.take_actions()
+                .iter()
+                .any(|a| matches!(a, Action::ShapeText { .. } | Action::TerrainStroke { .. })),
+            "Alt-щелчок не рисует"
+        );
+    }
+
+    /// Кб.4: окно набора показывает правила с числом срабатываний, правка пишется в файл
+    /// набора и перечитывает уровень, «Отменить» возвращает прошлый текст.
+    #[test]
+    fn kit_window_lists_rules_and_writes_the_kit() {
+        let ctx = new_ctx();
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/3d");
+        let root = std::env::temp_dir().join(format!("reyvec-kit-window-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("наборы")).unwrap();
+        let kit_path = root.join("наборы/бетонный-склад.rkit");
+        let original = std::fs::read_to_string(src.join("наборы/бетонный-склад.rkit")).unwrap();
+        std::fs::write(&kit_path, &original).unwrap();
+        let text = std::fs::read_to_string(src.join("blocks.rspace")).unwrap();
+        let mut ui = EditorUi::new(None);
+        let mut level = info(None, PlayState::Edit);
+        level.shape = Some(ShapeInfo {
+            name: "уровень",
+            spin: false,
+            free: false,
+            hidden: &[],
+            scale: reyvec_gpu::SpaceScale::Full,
+            triangles: false,
+            post_aa: false,
+            in_view: true,
+            passes: &[],
+            camera: reyvec_sdf::Camera3D::default(),
+            shift: [0.0; 3],
+            error: None,
+            text: &text,
+            preview: &NO_PREVIEW,
+            cost: None,
+            scene: true,
+            root: &root,
+            live: None,
+            terrain: None,
+        });
+        ui.open_workspace("Мир");
+        ui.world.build.on = true;
+        ui.world.build.kit_window = Some(kit_window::KitWindow::open(kit_path.clone()).unwrap());
+        frame(&ctx, &mut ui, &level, Vec::new());
+        let seen = labels(&ctx, &mut ui, &level);
+        assert!(
+            seen.iter()
+                .any(|l| l.starts_with("1. ") && l.contains(" · ")),
+            "правила с числом срабатываний: {seen:?}"
+        );
+        assert!(
+            seen.iter().any(|l| l == "Этот этаж"),
+            "сетки образца: {seen:?}"
+        );
+        let rules = |t: &str| super::super::kit_edit::rules(t);
+        let n = rules(&original).len();
+        ui.take_actions();
+        let mut w = ui.world.build.kit_window.take().unwrap();
+        ui.kit_apply(&mut w, kit_window::Edit::Move(false));
+        assert_eq!(w.rule, 1);
+        let moved = std::fs::read_to_string(&kit_path).unwrap();
+        assert_eq!(rules(&moved)[1].name, rules(&original)[0].name);
+        assert_eq!(rules(&moved).len(), n);
+        assert!(
+            ui.take_actions()
+                .iter()
+                .any(|a| matches!(a, Action::ShapeSlice(_))),
+            "уровень перечитывается"
+        );
+        ui.kit_apply(&mut w, kit_window::Edit::Field("turns", "Mirror".into()));
+        assert_eq!(
+            rules(&std::fs::read_to_string(&kit_path).unwrap())[1].turns,
+            reyvec_blocks::Turns::Mirror
+        );
+        ui.kit_apply(&mut w, kit_window::Edit::Undo);
+        ui.kit_apply(&mut w, kit_window::Edit::Undo);
+        assert_eq!(std::fs::read_to_string(&kit_path).unwrap(), original);
+        // Кб.5: «Все случаи» для лестницы — окно уровня показывает стенд, у лестницы
+        // есть случаи без правила.
+        let kit = super::super::blocks_edit::parse_kit(&original).unwrap();
+        w.cases = true;
+        w.cases_label = kit
+            .labels
+            .iter()
+            .position(|l| l.name == "лестница")
+            .unwrap();
+        ui.world.build.kit_window = Some(w);
+        frame(&ctx, &mut ui, &level, Vec::new());
+        frame(&ctx, &mut ui, &level, Vec::new());
+        let seen = labels(&ctx, &mut ui, &level);
+        assert!(
+            seen.iter().any(|l| l.starts_with("Нет правила для")),
+            "случаи без правила: {seen:?}"
+        );
+        assert!(
+            ui.take_actions().iter().any(
+                |a| matches!(a, Action::ShapeCases(Some(t)) if t.contains("level: 0") && !t.contains("level: 1"))
+            ),
+            "стенд вместо уровня"
+        );
+        let mut w = ui.world.build.kit_window.take().unwrap();
+        let case = super::super::blocks_cases::cases(&kit.rules().unwrap(), w.cases_label as u16)
+            .unwrap()
+            .into_iter()
+            .find(|c| c.missing())
+            .unwrap();
+        ui.kit_apply(
+            &mut w,
+            kit_window::Edit::NewRule("лестница".into(), case.near("лестница")),
+        );
+        let added = rules(&std::fs::read_to_string(&kit_path).unwrap());
+        assert_eq!(added.len(), n + 1);
+        assert_eq!(added[n].on, "лестница");
+        assert!(added[n].name.starts_with("лестница: "), "{}", added[n].name);
+        // Кб.6: закрепить в углу склада опору, потом «научить»: правило в начале набора,
+        // закрепление снято.
+        ui.kit_apply(&mut w, kit_window::Edit::Undo);
+        let cell = [0, 0, 0];
+        ui.take_actions();
+        ui.level_apply(
+            &mut w,
+            level.shape.as_ref().unwrap(),
+            0,
+            kit_window::LevelEdit::Pin(cell, Some(("опора".into(), 90.0))),
+        );
+        let pinned = ui
+            .take_actions()
+            .into_iter()
+            .find_map(|a| match a {
+                Action::ShapeText { text, commit: true } => Some(text),
+                _ => None,
+            })
+            .expect("закрепление — шаг истории уровня");
+        let entry = super::super::blocks_edit::entries(&pinned).remove(0);
+        assert_eq!(entry.pinned.len(), 1);
+        let lessons = super::super::blocks_cases::lessons(&kit, &entry);
+        assert_eq!(lessons.len(), 1);
+        let shape2 = ShapeInfo {
+            name: "уровень",
+            spin: false,
+            free: false,
+            hidden: &[],
+            scale: reyvec_gpu::SpaceScale::Full,
+            triangles: false,
+            post_aa: false,
+            in_view: true,
+            passes: &[],
+            camera: reyvec_sdf::Camera3D::default(),
+            shift: [0.0; 3],
+            error: None,
+            text: &pinned,
+            preview: &NO_PREVIEW,
+            cost: None,
+            scene: true,
+            root: &root,
+            live: None,
+            terrain: None,
+        };
+        ui.level_apply(&mut w, &shape2, 0, kit_window::LevelEdit::Teach(lessons));
+        let taught = rules(&std::fs::read_to_string(&kit_path).unwrap());
+        assert_eq!(taught.len(), n + 1);
+        assert!(taught[0].name.contains("по примеру"), "{}", taught[0].name);
+        assert_eq!(taught[0].place[0].piece, "опора");
+        let level_now = ui
+            .take_actions()
+            .into_iter()
+            .find_map(|a| match a {
+                Action::ShapeText { text, commit: true } => Some(text),
+                _ => None,
+            })
+            .expect("закрепления сняты");
+        assert!(
+            super::super::blocks_edit::entries(&level_now)[0]
+                .pinned
+                .is_empty()
+        );
+        // Закрыли окно — окно уровня снова показывает уровень.
+        frame(&ctx, &mut ui, &level, Vec::new());
+        assert!(
+            ui.take_actions()
+                .iter()
+                .any(|a| matches!(a, Action::ShapeCases(None))),
+            "уровень вместо стенда"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// Роман (2026-12-01): с открытым 3D-уровнем «Интерфейс» показывал уровень и писал

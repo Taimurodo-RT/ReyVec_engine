@@ -34,10 +34,15 @@ pub(crate) fn kit(dir: Option<&Path>, entry: &BlocksEntry) -> Result<SceneKit, S
         None => std::path::PathBuf::from(&entry.kit),
     };
     let text = std::fs::read_to_string(&path).map_err(|e| format!("«{}»: {e}", entry.kit))?;
+    parse_kit(&text).map_err(|e| format!("«{}»: {e}", entry.kit))
+}
+
+/// Набор из текста файла.
+pub(crate) fn parse_kit(text: &str) -> Result<SceneKit, String> {
     ron::Options::default()
         .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
-        .from_str(&text)
-        .map_err(|e| format!("«{}»: {e}", entry.kit))
+        .from_str(text)
+        .map_err(|e| e.to_string())
 }
 
 /// Буквы этажей блока: этаж → строки (каждая — буквы по x).
@@ -290,6 +295,72 @@ pub(crate) fn add_block(text: &str, kit: &str, at: [f32; 3]) -> Result<(String, 
     Ok((t, index))
 }
 
+/// Текст сцены, где у блока `block` вместо этажей — один этаж `rows` (стенд всех
+/// случаев, Кб.5): без ручных исключений и своих букв. В файл не пишется.
+pub(crate) fn stand_text(text: &str, block: usize, rows: &[String]) -> Result<String, String> {
+    let open = block_open(text, block)?;
+    let base = indent(text.as_bytes(), open);
+    let chars: Vec<Vec<char>> = rows.iter().map(|r| r.chars().collect()).collect();
+    let value = format!(
+        "[(level: 0, rows: {})]",
+        rows_text(&chars, &format!("{base}    "))
+    );
+    let mut t = super::ron_edit::set_field_at(text, open, "floors", &value).map_err(|e| e.0)?;
+    for (name, empty) in [("pinned", "[]"), ("legend", "{}")] {
+        let open = block_open(&t, block)?;
+        if field(t.as_bytes(), open, name).is_some() {
+            t = super::ron_edit::set_field_at(&t, open, name, empty).map_err(|e| e.0)?;
+        }
+    }
+    Ok(t)
+}
+
+/// Ручное исключение клетки `cell` блока `block` (Кб.6): `Some((деталь, поворот))` —
+/// закрепить (пустое имя — ничего не ставить), `None` — снять.
+pub(crate) fn set_pin(
+    text: &str,
+    block: usize,
+    cell: [i32; 3],
+    pin: Option<(&str, f32)>,
+) -> Result<String, String> {
+    let entry = entries(text)
+        .into_iter()
+        .nth(block)
+        .ok_or_else(|| format!("нет блока {}", block + 1))?;
+    let mut t = text.to_owned();
+    // Старое закрепление этой клетки уходит.
+    if let Some(i) = entry.pinned.iter().position(|p| p.cell == cell) {
+        let open = block_open(&t, block)?;
+        let s = t.as_bytes();
+        let list = field(s, open, "pinned").ok_or("нет pinned")?;
+        let it = items(s, list.start).ok_or("не разобрать pinned")?;
+        let a = *it.get(i).ok_or("не найти закрепление")?;
+        let b = value_end(s, a).ok_or("не закрыто закрепление")?;
+        t = remove_span(&t, a, b);
+    }
+    let Some((piece, turn)) = pin else {
+        return Ok(t);
+    };
+    let mut item = format!(
+        "(cell: ({}, {}, {}), piece: {}",
+        cell[0],
+        cell[1],
+        cell[2],
+        super::ron_edit::string(piece)
+    );
+    if turn != 0.0 {
+        item.push_str(&format!(", turn: {}", num(f64::from(turn))));
+    }
+    item.push(')');
+    let open = block_open(&t, block)?;
+    if field(t.as_bytes(), open, "pinned").is_none() {
+        t = super::ron_edit::set_field_at(&t, open, "pinned", "[]").map_err(|e| e.0)?;
+    }
+    let open = block_open(&t, block)?;
+    let list = field(t.as_bytes(), open, "pinned").ok_or("нет pinned")?;
+    insert_item_at(&t, list.start, usize::MAX, &item).map_err(|e| e.0)
+}
+
 /// Клетка сетки под точкой мира `p` (на этаже уже выбранной высоты).
 pub(crate) fn cell_at(entry_at: [f32; 3], cell: [f32; 3], p: [f32; 3]) -> [i32; 2] {
     [
@@ -301,6 +372,44 @@ pub(crate) fn cell_at(entry_at: [f32; 3], cell: [f32; 3], p: [f32; 3]) -> [i32; 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pins_are_set_replaced_and_removed() {
+        let text = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/3d/blocks.rspace"),
+        )
+        .unwrap();
+        let t = set_pin(&text, 0, [1, 0, 1], Some(("опора", 90.0))).unwrap();
+        let t = set_pin(&t, 0, [2, 0, 1], Some(("", 0.0))).unwrap();
+        let p = &entries(&t)[0].pinned;
+        assert_eq!(p.len(), 2);
+        assert_eq!(
+            (p[0].cell, p[0].piece.as_str(), p[0].turn),
+            ([1, 0, 1], "опора", 90.0)
+        );
+        assert!(p[1].piece.is_empty());
+        let t = set_pin(&t, 0, [1, 0, 1], Some(("плита", 0.0))).unwrap();
+        let p = &entries(&t)[0].pinned;
+        assert_eq!(p.len(), 2);
+        assert_eq!(p[1].piece, "плита");
+        let t = set_pin(&t, 0, [1, 0, 1], None).unwrap();
+        let t = set_pin(&t, 0, [2, 0, 1], None).unwrap();
+        assert!(entries(&t)[0].pinned.is_empty());
+    }
+
+    #[test]
+    fn stand_text_replaces_the_floors_of_one_block() {
+        let text = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/3d/blocks.rspace"),
+        )
+        .unwrap();
+        let t = stand_text(&text, 0, &[" #".into(), "##".into()]).unwrap();
+        let e = entries(&t).remove(0);
+        assert_eq!(e.floors.len(), 1);
+        assert_eq!(e.floors[0].rows, vec![" #", "##"]);
+        assert!(e.pinned.is_empty());
+        assert_eq!(e.kit, entries(&text)[0].kit);
+    }
 
     const SCENE: &str = "(\n    format: \"reyvec-space\",\n    version: 1,\n    // свет\n    materials: [(name: \"земля\", color: (0.3, 0.3, 0.3))],\n    objects: [],\n    blocks: [\n        (\n            kit: \"наборы/бетонный-склад.rkit\",\n            at: (0.0, 0.0, 0.0),\n            floors: [\n                (level: 0, rows: [\n                    \"###\",\n                    \"#.#\",\n                ]),\n            ],\n        ),\n    ],\n)\n";
 

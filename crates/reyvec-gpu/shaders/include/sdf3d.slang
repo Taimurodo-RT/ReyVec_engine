@@ -513,79 +513,6 @@ float2 sdf_program(uint* code, SdfWalk walk, float3 p)
     return top > 0 ? stack[0] : float2(1e9, 0.0);
 }
 
-#ifdef REYVEC_SOLID
-// Какая деталь (примитив) программы из `len` слов с `start` дала материал в точке `p`
-// (Мт.2, сплошной материал в осях детали): адрес первого слова её команды, 0xffffffff —
-// ответ дала граница пропущенной части. Тот же обход, что у sdf_program, и то же правило,
-// что у материала: у объединения — ближайшей части, иначе — основы. Зеркало
-// shape3d::Program::part_at. Только в вариантах со сплошными материалами.
-uint sdf_part(uint* code, uint start, uint len, float3 p)
-{
-    float dist[SDF_STACK];
-    uint part[SDF_STACK];
-    int top = 0;
-    uint i = start;
-    uint end = start + len;
-    while (i < end)
-    {
-        uint word = code[i];
-        uint op = word & 0xff;
-        if (op == OP_PRIM)
-        {
-            float2 s = sdf_primitive(code, i, p);
-            if (top < int(SDF_STACK))
-            {
-                dist[top] = s.x;
-                part[top] = i;
-            }
-            top++;
-            i += PRIM_WORDS + (word >> 16);
-        }
-        else if (op == OP_SKIP)
-        {
-            int count = int((word >> 8) & 0xff);
-            float d = 0.0;
-            bool skip = false;
-            if (count > 0 && top >= count && top < int(SDF_STACK))
-            {
-                float near = dist[top - 1];
-                for (int k = 2; k <= count; k++)
-                    near = min(near, dist[top - k]);
-                skip = skip_part(code, i, p, near, d);
-            }
-            i += SKIP_WORDS;
-            if (skip)
-            {
-                dist[top] = d;
-                part[top] = 0xffffffffu;
-                top++;
-                i += word >> 16;
-            }
-        }
-        else
-        {
-            if (op < OP_UNION || op > OP_INTERSECT)
-                break;
-            float k = asfloat(code[i + 1]);
-            top--;
-            int b = max(top, 0);
-            int a = max(top - 1, 0);
-            float d;
-            if (op == OP_UNION)
-                d = op3_union(dist[a], dist[b], k);
-            else if (op == OP_SUBTRACT)
-                d = op3_subtract(dist[a], dist[b], k);
-            else
-                d = op3_intersect(dist[a], dist[b], k);
-            uint winner = (op == OP_UNION && dist[b] < dist[a]) ? part[b] : part[a];
-            dist[a] = d;
-            part[a] = winner;
-            i += OP_WORDS;
-        }
-    }
-    return top > 0 ? part[0] : 0xffffffffu;
-}
-#endif
 
 // То же для программы, где ждёт операции не больше одной формы (7.6т): цепочка «форма,
 // форма, операция, форма, операция…» — объединение и пересечение списком, вырезание.
@@ -695,6 +622,110 @@ bool bricks_cell(uint* code, uint start, uint h, float3 p, inout SdfWalk walk, o
     walk.count = head & 0x7fffu; // старший бит (цепочка) шейдеру не нужен, см. SdfWalk
     return false;
 }
+
+#ifdef REYVEC_SOLID
+// Какая деталь (примитив) дала материал в точке `p` (Мт.2, сплошной материал в осях
+// детали): адрес первого слова её команды, 0xffffffff — ответ дала граница пропущенной
+// части. Тот же обход, что у sdf_program (по программе или по списку кирпича, Мт.4), и то
+// же правило, что у материала: у объединения — ближайшей части, иначе — основы. Зеркало
+// shape3d::listed_part / Program::part_at. Только в вариантах со сплошными материалами.
+uint sdf_part(uint* code, SdfWalk walk, float3 p)
+{
+    float dist[SDF_STACK];
+    uint part[SDF_STACK];
+    int top = 0;
+    uint k = 1;
+    uint i = walk.listed ? sdf_walk_at(code, walk, 1) : walk.start;
+    uint end = walk.start + walk.len;
+    while (walk.listed ? k <= walk.count : i < end)
+    {
+        uint from = i;
+        uint word = code[i];
+        uint op = word & 0xff;
+        if (op == OP_PRIM)
+        {
+            float2 s = sdf_primitive(code, i, p);
+            if (top < int(SDF_STACK))
+            {
+                dist[top] = s.x;
+                part[top] = i;
+            }
+            top++;
+            i += PRIM_WORDS + (word >> 16);
+        }
+        else if (op == OP_SKIP)
+        {
+            int count = int((word >> 8) & 0xff);
+            float d = 0.0;
+            bool skip = false;
+            if (count > 0 && top >= count && top < int(SDF_STACK))
+            {
+                float near = dist[top - 1];
+                for (int n = 2; n <= count; n++)
+                    near = min(near, dist[top - n]);
+                skip = !walk.listed && skip_part(code, i, p, near, d);
+            }
+            i += SKIP_WORDS;
+            if (skip)
+            {
+                dist[top] = d;
+                part[top] = 0xffffffffu;
+                top++;
+                i += word >> 16;
+            }
+        }
+        else
+        {
+            if (op < OP_UNION || op > OP_INTERSECT)
+                break;
+            float s = asfloat(code[i + 1]);
+            top--;
+            int b = max(top, 0);
+            int a = max(top - 1, 0);
+            float d;
+            if (op == OP_UNION)
+                d = op3_union(dist[a], dist[b], s);
+            else if (op == OP_SUBTRACT)
+                d = op3_subtract(dist[a], dist[b], s);
+            else
+                d = op3_intersect(dist[a], dist[b], s);
+            uint winner = (op == OP_UNION && dist[b] < dist[a]) ? part[b] : part[a];
+            dist[a] = d;
+            part[a] = winner;
+            i += OP_WORDS;
+        }
+        if (walk.listed)
+        {
+            k++;
+            i = k <= walk.count ? sdf_walk_at(code, walk, k) : from;
+        }
+    }
+    return top > 0 ? part[0] : 0xffffffffu;
+}
+
+// Деталь в точке `p` у объекта со словами с `start` (как sdf_object): у модели
+// кирпичами (Мт.4) — по списку того размера кирпичей, где `p` в полосе поля модели.
+uint sdf_object_part(uint* code, uint start, uint len, bool bricks, float3 p)
+{
+    SdfWalk walk = sdf_walk(start, len);
+    if (!bricks)
+        return sdf_part(code, walk, p);
+    uint levels = code[start];
+    walk.commands = start + code[start + 1];
+    walk.program = start + code[start + 2];
+    for (uint l = 0; l < levels; l++)
+    {
+        float reach = 0.0;
+        float2 r;
+        if (bricks_cell(code, start, start + BRICKS_HEADER_WORDS + l * BRICKS_LEVEL_WORDS, p, walk, reach, r))
+            continue;
+        r = sdf_program(code, walk, p);
+        if (abs(r.x) < reach)
+            return sdf_part(code, walk, p);
+    }
+    return 0xffffffffu;
+}
+#endif
 
 // Расстояние и материал объекта сцены с программой `len` слов с `start`: один примитив
 // напрямую, цепочка (`chain`, 7.6т) или машина со стеком; модель кирпичами (`bricks`,

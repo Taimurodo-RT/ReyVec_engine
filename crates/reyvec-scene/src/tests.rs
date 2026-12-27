@@ -607,6 +607,31 @@ fn watcher_with_models_sees_model_saves() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Кб.4: правка набора блоков (`.rkit`) перестраивает уровень в песочнице, как правка
+/// модели.
+#[test]
+fn watcher_with_models_sees_kit_saves() {
+    let dir = std::env::temp_dir().join(format!("reyvec-kit-watch-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("наборы")).unwrap();
+    let path = dir.join("space.rspace");
+    std::fs::write(&path, "текст сцены").unwrap();
+    let mut watcher = SceneWatcher::with_models(&path).unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(watcher.poll().is_none());
+    std::fs::write(dir.join("наборы").join("склад.rkit"), "x").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let text = loop {
+        if let Some(t) = watcher.poll() {
+            break t.unwrap();
+        }
+        assert!(Instant::now() < deadline, "правка набора не замечена");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(text, "текст сцены");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Мост с IsoClay (С.3б): черновик модели появился, поменялся или пропал — сцена 3D
 /// перечитывается; обновление замка (раз в 3 с) сцену не трогает.
 #[test]
