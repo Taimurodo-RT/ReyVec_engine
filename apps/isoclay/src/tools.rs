@@ -71,6 +71,8 @@ pub struct Base {
     points: Vec<Vec3>,
     pub triangles: usize,
     pub materials: Vec<Material>,
+    /// Сколько треугольников движок рисует у этой модели (С.9е: со скелетом меньше).
+    pub limit: usize,
 }
 
 fn bounds(points: impl IntoIterator<Item = Vec3>) -> (Vec3, Vec3) {
@@ -87,6 +89,7 @@ impl Base {
         Ok(Self {
             materials: source.materials(),
             triangles: points.len() / 3,
+            limit: reyvec_sdf::mesh3d::MAX_TRIANGLES,
             bytes,
             source,
             note,
@@ -407,14 +410,15 @@ mod tests {
     fn heavy_model_is_shown_simplified_and_saved_on_demand() {
         let dir = dir("heavy");
         let obj = dir.join("a.obj");
-        std::fs::write(&obj, sheet(120)).unwrap();
+        std::fs::write(&obj, sheet(370)).unwrap();
         let file = dir.join("a.glb");
         let made = reyvec_mesh_import::convert_file(&obj).unwrap();
         std::fs::write(&file, made.glb).unwrap();
         let mut m = MeshView::open(&file).unwrap();
-        assert_eq!(tools(&mut m).base.triangles, 28800);
+        // С.9е: модель без скелета — до 262 144 треугольников, лист 370 × 370 больше.
+        assert_eq!(tools(&mut m).base.triangles, 273_800);
         assert!(m.triangle_count() <= reyvec_sdf::mesh3d::MAX_TRIANGLES);
-        assert!(m.triangle_count() > 12_000);
+        assert!(m.triangle_count() > 200_000);
         // Человек ничего не менял: закрыть можно без вопроса, но записать есть что.
         assert!(!m.dirty() && tools(&mut m).unwritten());
         m.write().unwrap();

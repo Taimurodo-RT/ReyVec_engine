@@ -15,7 +15,7 @@ use serde::Deserialize;
 
 use reyvec_sdf::brick3d::{Brick, BrickRef};
 pub use reyvec_sdf::material_file::{Color3, MaterialEntry};
-use reyvec_sdf::mesh3d::{MAX_TRIANGLES, Mesh3};
+use reyvec_sdf::mesh3d::{Mesh3, triangle_limit};
 use reyvec_sdf::shape3d::{
     Bob, Circle, Lamp3, MAX_MATERIALS, Material3, Shape3, compile_parts, motion_offset, rotation,
 };
@@ -1578,6 +1578,10 @@ struct SceneMesh {
     entry: MeshEntry,
     /// Части по материалам в координатах модели.
     parts: Vec<MeshFrame>,
+    /// Те же части для видеокарты (С.9е), если форма модели не меняется (модель из
+    /// файла без скелета): кадр даёт ей только место ([`ModelPlace`]), а не треугольники.
+    /// Одинаковые модели сцены делят одни части.
+    shared: Option<SharedParts>,
     /// Заменители из плоскостей граней выпуклых кусков (7.6ж, 8.14) — для сравнения с
     /// кирпичом и для моделей, у которых кирпича нет.
     proxies: Vec<Shape3>,
@@ -1662,6 +1666,9 @@ pub struct SpaceScene {
     /// Тени моделей от плоскостей граней, как до 8.15 (для сравнения на панели); обычно
     /// (false) — от кирпичей поля.
     pub plane_shadows: bool,
+    /// Модели из файлов собираются в кадре треугольниками, как до С.9е (для сравнения);
+    /// обычно (false) неподвижные по форме лежат на видеокарте и кадр даёт только места.
+    pub models_per_frame: bool,
     /// Камера из файла (если записана).
     pub camera: Option<CameraEntry>,
     /// Сетка отсева выключена в файле (`culling: false`).
@@ -1723,13 +1730,89 @@ impl Default for Hand {
 /// Насколько ниже места в руке уезжает убранное, м: за нижний край кадра.
 const HAND_DROP: f32 = 0.9;
 
+/// Части модели для видеокарты и шары частей (С.9е).
+type SharedParts = (
+    std::sync::Arc<Vec<MeshFrame>>,
+    std::sync::Arc<Vec<(Vec3, f32)>>,
+);
+
+/// Шар, в котором лежат треугольники `tris`: середина рамки и расстояние до дальней
+/// вершины. Пусто — нулевой шар в начале координат.
+fn sphere_of(tris: &[[Vec3; 3]]) -> (Vec3, f32) {
+    let mut lo = Vec3::splat(f32::INFINITY);
+    let mut hi = Vec3::splat(f32::NEG_INFINITY);
+    for v in tris.iter().flatten() {
+        lo = lo.min(*v);
+        hi = hi.max(*v);
+    }
+    if lo.x > hi.x {
+        return (Vec3::ZERO, 0.0);
+    }
+    let c = (lo + hi) * 0.5;
+    let r = tris
+        .iter()
+        .flatten()
+        .map(|v| v.distance_squared(c))
+        .fold(0.0f32, f32::max)
+        .sqrt();
+    (c, r)
+}
+
+/// Модель кадра, треугольники которой лежат на видеокарте (С.9е): её части в
+/// координатах модели (одни на все кадры и на все такие же модели) и место.
+#[derive(Clone, Debug)]
+pub struct ModelPlace {
+    pub parts: std::sync::Arc<Vec<MeshFrame>>,
+    /// Шар каждой части в координатах модели (середина, радиус): посчитан при загрузке.
+    pub bounds: std::sync::Arc<Vec<(Vec3, f32)>>,
+    /// Поворот (без увеличения: размер уже в частях).
+    pub rot: glam::Mat3,
+    pub at: Vec3,
+}
+
+impl PartialEq for ModelPlace {
+    /// Части сравниваются по адресу: сравнивать сотни тысяч треугольников каждый кадр —
+    /// то самое, от чего ушли.
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.parts, &other.parts)
+            && self.rot == other.rot
+            && self.at == other.at
+    }
+}
+
+impl ModelPlace {
+    /// Шар части `k` в мире (середина, радиус).
+    pub fn part_sphere(&self, k: usize) -> Option<(Vec3, f32)> {
+        let &(c, r) = self.bounds.get(k)?;
+        Some((self.at + self.rot * c, r))
+    }
+
+    /// Части в мире — для тех, кому нужны сами треугольники на процессоре (луч до
+    /// экрана, зеркала, тесты). Каждый кадр так не делается.
+    pub fn world(&self) -> impl Iterator<Item = MeshFrame> + '_ {
+        self.parts.iter().map(|p| MeshFrame {
+            triangles: p
+                .triangles
+                .iter()
+                .map(|t| t.map(|v| self.at + self.rot * v))
+                .collect(),
+            material: p.material,
+            normals: p.normals.iter().map(|t| t.map(|n| self.rot * n)).collect(),
+            uvs: p.uvs.clone(),
+        })
+    }
+}
+
 /// Что сцена «3D» рисует в один момент.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SpaceFrame {
     pub shapes: Vec<Shape3>,
     pub lamps: Vec<Lamp3>,
-    /// Полигональные модели и их заменители для теней (7.6ж).
+    /// Полигональные модели и их заменители для теней (7.6ж): треугольники в мире,
+    /// собранные в этом кадре.
     pub meshes: Vec<MeshFrame>,
+    /// Модели, треугольники которых уже на видеокарте (С.9е): только места.
+    pub models: Vec<ModelPlace>,
     pub proxies: Vec<Shape3>,
     /// Светящиеся предметы без теней (2.5D-вид, 7.9б): глаз их видит, тени и затенение
     /// в углах — нет.
@@ -1786,6 +1869,17 @@ pub struct Sight<'a> {
 }
 
 impl SpaceFrame {
+    /// Все модели кадра треугольниками в мире: собранные в кадре ([`Self::meshes`]),
+    /// потом модели с видеокарты ([`Self::models`]). Для процессора — дорого у больших
+    /// моделей, каждый кадр не звать.
+    pub fn world_meshes(&self) -> Vec<MeshFrame> {
+        let mut out = self.meshes.clone();
+        for m in &self.models {
+            out.extend(m.world());
+        }
+        out
+    }
+
     /// Что загораживает значки этого кадра (И.9б).
     pub fn sight(&self) -> Sight<'_> {
         Sight {
@@ -2064,6 +2158,7 @@ impl SpaceScene {
         let mut texture_keys: Vec<(std::path::PathBuf, usize)> = Vec::new();
         let mut screens: Vec<WorldScreen> = Vec::new();
         let mut brick_keys: Vec<String> = Vec::new();
+        let mut shared_keys: Vec<(String, SharedParts)> = Vec::new();
         // Кирпичи моделей — после кирпичей глины: номер ключа + `clay_bricks`.
         let clay_bricks = bricks.len();
         for (i, m) in file.meshes.iter().enumerate() {
@@ -2276,9 +2371,17 @@ impl SpaceScene {
                 }
             };
             let count: usize = parts.iter().map(|p| p.triangles.len()).sum();
-            if count > MAX_TRIANGLES {
+            // Модель из файла без скелета лежит на видеокарте (С.9е): ей предел больше.
+            let resident = matches!(m.mesh, Mesh3::Model { .. }) && pose.is_none();
+            let limit = triangle_limit(!resident);
+            if count > limit {
                 return Err(format!(
-                    "{label}: {count} граней, больше {MAX_TRIANGLES} не бывает"
+                    "{label}: {count} граней, больше {limit} не бывает{}",
+                    if resident {
+                        ""
+                    } else {
+                        " у модели со скелетом"
+                    }
                 ));
             }
             // Экран плоский: тени у него нет (у плоского нет «внутри»).
@@ -2298,7 +2401,7 @@ impl SpaceScene {
                         }
                         brick.map(|b| {
                             let b = BrickRef(std::sync::Arc::new(b));
-                            brick_keys.push(brick_key);
+                            brick_keys.push(brick_key.clone());
                             bricks.push(b.clone());
                             b
                         })
@@ -2309,8 +2412,25 @@ impl SpaceScene {
                 None
             };
             let top = model_top(&parts);
+            // Одна и та же модель с тем же материалом — одни треугольники на видеокарте.
+            let shared = resident.then(|| {
+                let key = format!("{brick_key}|{}", m.material);
+                match shared_keys.iter().find(|(k, _)| *k == key) {
+                    Some((_, p)) => p.clone(),
+                    None => {
+                        let bounds = parts.iter().map(|p| sphere_of(&p.triangles)).collect();
+                        let p = (
+                            std::sync::Arc::new(parts.clone()),
+                            std::sync::Arc::new(bounds),
+                        );
+                        shared_keys.push((key, p.clone()));
+                        p
+                    }
+                }
+            });
             meshes.push(SceneMesh {
                 entry: m.clone(),
+                shared,
                 parts,
                 proxies,
                 brick,
@@ -2361,6 +2481,7 @@ impl SpaceScene {
             screens,
             bricks,
             plane_shadows: false,
+            models_per_frame: false,
             camera: file.camera,
             hero: file.hero,
             cameras: file.cameras,
@@ -2609,6 +2730,7 @@ impl SpaceScene {
             }
         }
         let mut meshes = Vec::new();
+        let mut models = Vec::new();
         let mut proxies = Vec::new();
         let shapes_count = still.len();
         for (index, mesh) in self.meshes.iter().enumerate() {
@@ -2635,7 +2757,16 @@ impl SpaceScene {
                 Some(l) => Some(p.skeleton.matrices(l.clip, l.time)),
                 None => p.clip.map(|c| p.skeleton.matrices(Some(c), time)),
             });
-            for (k, part) in mesh.parts.iter().enumerate() {
+            let shared = mesh.shared.as_ref().filter(|_| !self.models_per_frame);
+            if let Some((parts, bounds)) = shared {
+                models.push(ModelPlace {
+                    parts: std::sync::Arc::clone(parts),
+                    bounds: std::sync::Arc::clone(bounds),
+                    rot: r,
+                    at,
+                });
+            }
+            for (k, part) in mesh.parts.iter().enumerate().filter(|_| shared.is_none()) {
                 let posed =
                     mesh.pose.as_ref().zip(bones.as_ref()).and_then(|(p, b)| {
                         Some(reyvec_sdf::model3d::pose_part(p.parts.get(k)?, b))
@@ -2669,6 +2800,7 @@ impl SpaceScene {
             shapes,
             lamps,
             meshes,
+            models,
             proxies,
             glows: Vec::new(),
             still,
@@ -2813,13 +2945,22 @@ impl SpaceScene {
         let reach = reach - 0.002;
         let frame = self.frame(time);
         // Модели: честное пересечение с треугольниками (экраны — тоже модели).
-        let mut part = 0;
+        let (mut part, mut model) = (0, 0);
         for (n, mesh) in self.meshes.iter().enumerate() {
-            let parts = &frame.meshes[part..part + mesh.parts.len()];
-            part += mesh.parts.len();
-            if n == skip {
-                continue;
-            }
+            // Модель на видеокарте (С.9е) — свой список мест, по порядку моделей.
+            let parts: Vec<MeshFrame> = if mesh.shared.is_some() && !self.models_per_frame {
+                model += 1;
+                if n == skip {
+                    continue;
+                }
+                frame.models[model - 1].world().collect()
+            } else {
+                part += mesh.parts.len();
+                if n == skip {
+                    continue;
+                }
+                frame.meshes[part - mesh.parts.len()..part].to_vec()
+            };
             let hit = parts
                 .iter()
                 .flat_map(|p| &p.triangles)
@@ -3495,14 +3636,28 @@ mod tests {
             .position(|m| m.color == [0.80, 0.30, 0.05]);
         assert!(orange.is_some(), "цвет корпуса из файла");
         let frame = scene.frame(0.0);
-        // Станок — 4 части по материалам, малый станок — тоже 4 (все «золото»), ящик и
-        // коробка — по 1.
-        assert_eq!(frame.meshes.len(), 10);
+        // Коробка — встроенный многогранник, собирается в кадре; станок, малый станок и
+        // ящик — модели из файлов, их треугольники на видеокарте (С.9е), кадр даёт места.
+        assert_eq!(frame.meshes.len(), 1);
+        assert_eq!(frame.models.len(), 3);
+        // Станок — 4 части по материалам, малый станок — тоже 4 (все «золото»), ящик — 1.
+        let all = frame.world_meshes();
+        assert_eq!(all.len(), 10);
+        let all = &all[1..];
         // У ящика точки текстуры, у остальных нет.
-        assert_eq!(frame.meshes[8].uvs.len(), 12);
-        assert!(frame.meshes[..8].iter().all(|m| m.uvs.is_empty()));
+        assert_eq!(all[8].uvs.len(), 12);
+        assert!(all[..8].iter().all(|m| m.uvs.is_empty()));
         let gold = 1;
-        assert!(frame.meshes[4..8].iter().all(|m| m.material == gold));
+        assert!(all[4..8].iter().all(|m| m.material == gold));
+        // Станок и малый станок разного размера — части разные; кадры делят те же части.
+        assert!(!std::sync::Arc::ptr_eq(
+            &frame.models[0].parts,
+            &frame.models[1].parts
+        ));
+        assert!(std::sync::Arc::ptr_eq(
+            &frame.models[0].parts,
+            &scene.frame(1.0).models[0].parts
+        ));
         // Тени (8.15): по кирпичу поля на модель — станок, малый станок (другой размер —
         // свой кирпич), ящик и коробка.
         assert_eq!(frame.proxies.len(), 4);
@@ -3517,13 +3672,45 @@ mod tests {
         planes.plane_shadows = true;
         assert_eq!(planes.frame(0.0).proxies.len(), 14);
         // Малый станок вдвое меньше: верх дымохода на 1.5 × 0.5.
-        let top = frame.meshes[4..8]
+        let top = all[4..8]
             .iter()
             .flat_map(|m| m.triangles.iter().flatten())
             .map(|v| v.y)
             .fold(0.0, f32::max);
         assert!((top - 0.75).abs() < 1e-4, "{top}");
         assert!(scene.notes.is_empty(), "{:?}", scene.notes);
+    }
+
+    #[test]
+    fn same_model_shares_parts_on_gpu() {
+        // С.9е: два одинаковых ящика — одни части (одни треугольники на видеокарте), у
+        // каждого своё место; ящик в руке поворачивается вместе с местом.
+        let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+        let text = r#"(format: "reyvec-space", version: 1,
+            meshes: [
+                (name: "ящик 1", at: (0.0, 0.0, 0.0), mesh: Model(file: "models/crate.glb")),
+                (name: "ящик 2", at: (2.0, 0.0, 0.0), turn: (0.0, 90.0, 0.0),
+                    mesh: Model(file: "models/crate.glb")),
+            ],
+        )"#;
+        let scene = SpaceScene::parse_in(text, Some(dir)).unwrap();
+        let frame = scene.frame(0.0);
+        assert!(frame.meshes.is_empty());
+        let [a, b] = &frame.models[..] else {
+            panic!("{}", frame.models.len());
+        };
+        assert!(std::sync::Arc::ptr_eq(&a.parts, &b.parts));
+        assert_eq!(b.at, Vec3::new(2.0, 0.0, 0.0));
+        // Шар части в мире — там же, где её треугольники.
+        let world: Vec<MeshFrame> = b.world().collect();
+        let (c, r) = b.part_sphere(0).unwrap();
+        assert!(
+            world[0]
+                .triangles
+                .iter()
+                .flatten()
+                .all(|v| v.distance(c) <= r + 1e-4)
+        );
     }
 
     #[test]
@@ -3820,6 +4007,7 @@ mod tests {
             shapes: vec![ball(1.0), ball(2.0), ball(3.0)],
             lamps: Vec::new(),
             meshes: Vec::new(),
+            models: Vec::new(),
             proxies: vec![ball(9.0)],
             glows: Vec::new(),
             still: vec![true, false, true, false],
@@ -3842,6 +4030,7 @@ mod tests {
             shapes: vec![ball(1.0), ball(2.0), ball(3.0)],
             lamps: Vec::new(),
             meshes: Vec::new(),
+            models: Vec::new(),
             proxies: vec![ball(9.0)],
             glows: Vec::new(),
             still: vec![true, false, true, false],

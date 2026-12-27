@@ -29,7 +29,8 @@ ShadowOut hidden(uint lamp)
 }
 
 // Экземпляр: старшие биты (с 20-го) — квадрат карты (лампа; квадрат после ламп — солнце,
-// 8.20в), младшие — место сетки из формы (0 — модели, вершины из раздела моделей).
+// 8.20в), младшие — место сетки из формы (0 — модели, вершины из раздела моделей; с битом
+// MODEL_INSTANCE — место модели из файла на видеокарте, С.9е).
 [shader("vertex")]
 ShadowOut vs_main(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
 {
@@ -43,7 +44,15 @@ ShadowOut vs_main(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInst
     if (sun && cascade >= min(pc.scene[at + MESH_SUN], SUN_CASCADES))
         return hidden(lamp);
     float3 p;
-    if (shape > 0)
+    if ((shape & MODEL_INSTANCE) != 0)
+    {
+        float3 normal;
+        uint material;
+        uint uv;
+        if (!model_point(at, vertex, shape, p, normal, material, uv))
+            return hidden(lamp);
+    }
+    else if (shape > 0)
     {
         float3 normal;
         uint material;

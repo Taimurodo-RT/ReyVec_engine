@@ -96,10 +96,30 @@ MeshOut shape_vertex(uint at, uint vertex, uint instance)
     return o;
 }
 
+// Вершина модели из файла на видеокарте (С.9е, экземпляры с битом MODEL_INSTANCE).
+MeshOut model_vertex(uint at, uint vertex, uint instance)
+{
+    float3 p;
+    float3 normal;
+    uint material;
+    uint uv;
+    if (!model_point(at, vertex, instance, p, normal, material, uv))
+        return nothing();
+    MeshOut o;
+    o.position = to_clip(at, p);
+    o.world = p;
+    o.material = material;
+    o.normal = normal;
+    o.uv = float2(half_bits(uv & 0xffff), half_bits(uv >> 16));
+    return o;
+}
+
 [shader("vertex")]
 MeshOut vs_main(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
 {
     uint at = pc.scene[7];
+    if ((instance & MODEL_INSTANCE) != 0)
+        return model_vertex(at, vertex, instance);
     if (instance > 0)
         return shape_vertex(at, vertex, instance);
     uint count = pc.scene[at];

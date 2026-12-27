@@ -41,9 +41,16 @@ fn warn_once(flag: &AtomicBool, over: bool, message: impl FnOnce() -> String) {
 /// [`set_shape_meshes`]): адрес их буфера (2 слова), где в сцене их места и сколько
 /// мест, потом карты теней солнца (8.20в, пишет [`set_sun_maps`]): сколько их (0 — нет) и
 /// их матрицы ([`SUN_CASCADES`] по 16 чисел), потом где раздел коробок для RT-ядер
-/// (опыт Р1, пишет [`set_ray_boxes`]; 0 — его нет) и запасное слово. Как в
-/// `include/space.slang`.
-const MESH_HEADER_WORDS: usize = MESH_PREV_VIEW_PROJ + 17;
+/// (опыт Р1, пишет [`set_ray_boxes`]; 0 — его нет) и запасное слово, потом матрица
+/// прошлого кадра, потом модели из файлов на видеокарте (С.9е, пишет
+/// [`set_model_meshes`]). Как в `include/space.slang`.
+const MESH_HEADER_WORDS: usize = MESH_MODELS + 4;
+/// Где в разделе моделей запись моделей из файлов на видеокарте (С.9е): адрес их буфера
+/// (2 слова), где в сцене их места и сколько мест.
+const MESH_MODELS: usize = MESH_PREV_VIEW_PROJ + 17;
+/// Бит номера экземпляра у вызова модели из файла (С.9е): ниже него — номер места плюс 1.
+/// Как MODEL_INSTANCE в `space.slang`; у карт теней квадрат — с 20-го бита, выше.
+pub(crate) const MODEL_INSTANCE: u32 = 1 << 19;
 /// Где в разделе моделей начало раздела коробок для RT-ядер.
 const MESH_RAY: usize = 57 + 16 * SUN_CASCADES;
 /// Где в разделе моделей начало раздела изменившихся квадратов «теней 3D» (опыт Р3,
@@ -774,6 +781,76 @@ pub(crate) fn shape_mesh_words(
     (words, ranges)
 }
 
+/// Буфер моделей из файлов (С.9е) для видеокарты: вершины всех частей подряд, по
+/// [`VERTEX_WORDS`] слов, как вершины кадра (место, слово материала с нормалью, точка
+/// текстуры). Ответ — слова и для каждой модели у каждой части её первая вершина и число
+/// вершин (для `cmd_draw`).
+pub(crate) fn model_mesh_words(
+    models: &[&[reyvec_space::space_file::MeshFrame]],
+) -> (Vec<u32>, Vec<Vec<(u32, u32)>>) {
+    let vertices: usize = models
+        .iter()
+        .flat_map(|m| m.iter())
+        .map(|p| p.triangles.len() * 3)
+        .sum();
+    let mut words = Vec::with_capacity(vertices * VERTEX_WORDS);
+    let mut ranges = Vec::with_capacity(models.len());
+    for parts in models {
+        let mut list = Vec::with_capacity(parts.len());
+        for m in parts.iter() {
+            let first = (words.len() / VERTEX_WORDS) as u32;
+            for (i, t) in m.triangles.iter().enumerate() {
+                let normals = m.normals.get(i);
+                let uvs = m.uvs.get(i);
+                for (k, v) in t.iter().enumerate() {
+                    words.extend(v.to_array().map(f32::to_bits));
+                    words.push(vertex_word(m.material, normals.map(|n| n[k])));
+                    words.push(uvs.map_or(0, |u| uv_word(u[k])));
+                }
+            }
+            list.push((first, (m.triangles.len() * 3) as u32));
+        }
+        ranges.push(list);
+    }
+    (words, ranges)
+}
+
+/// Место модели из файла (С.9е): столбцы поворота и сдвиг, как у сетки из формы.
+pub(crate) fn model_instance(
+    place: &reyvec_space::space_file::ModelPlace,
+) -> [u32; SHAPE_INSTANCE_WORDS] {
+    let mut out = [0u32; SHAPE_INSTANCE_WORDS];
+    for (k, v) in place
+        .rot
+        .to_cols_array()
+        .into_iter()
+        .chain(place.at.to_array())
+        .enumerate()
+    {
+        out[k] = v.to_bits();
+    }
+    out
+}
+
+/// Модели из файлов на видеокарте (С.9е) в раздел моделей: адрес их буфера и места
+/// (`instances`, по [`SHAPE_INSTANCE_WORDS`] слов) в конец слов сцены. `false` — раздела
+/// нет или места в буфере сцены не хватило: моделей в кадре не будет.
+pub(crate) fn set_model_meshes(words: &mut Vec<u32>, address: u64, instances: &[u32]) -> bool {
+    let Some(at) = mesh_section(words) else {
+        return false;
+    };
+    if words.len() + instances.len() > MAX_WORDS {
+        return false;
+    }
+    let start = words.len() as u32;
+    words.extend_from_slice(instances);
+    words[at + MESH_MODELS] = address as u32;
+    words[at + MESH_MODELS + 1] = (address >> 32) as u32;
+    words[at + MESH_MODELS + 2] = start;
+    words[at + MESH_MODELS + 3] = (instances.len() / SHAPE_INSTANCE_WORDS) as u32;
+    true
+}
+
 /// Место сетки из формы: столбцы `rot · scale` и сдвиг (12 чисел, как читает
 /// `mesh3d.slang`).
 pub(crate) fn shape_instance(place: &reyvec_sdf::shape_mesh::Rigid) -> [u32; SHAPE_INSTANCE_WORDS] {
@@ -1107,6 +1184,7 @@ pub(crate) fn still_frame(frame: &SpaceFrame) -> SpaceFrame {
         proxies,
         lamps: Vec::new(),
         meshes: Vec::new(),
+        models: Vec::new(),
         glows: Vec::new(),
         still: vec![true; count],
         // Земля неподвижна, пока её не правят (10.17): правка — новый раздел.
@@ -1668,6 +1746,7 @@ mod tests {
             shapes: vec![sphere(-5.0), sphere(0.0), sphere(7.0)],
             lamps: Vec::new(),
             meshes: Vec::new(),
+            models: Vec::new(),
             proxies: Vec::new(),
             glows: Vec::new(),
             still: vec![true, false, true],

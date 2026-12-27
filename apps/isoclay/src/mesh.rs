@@ -9,7 +9,7 @@ use std::time::{Duration, Instant, SystemTime};
 use glam::Vec3;
 use reyvec_files::import::{ImportSettings, MESH_EXTS, MeshSettings, Up, settings_of};
 use reyvec_mesh_import::folder::backup_of;
-use reyvec_sdf::mesh3d::MAX_TRIANGLES;
+use reyvec_sdf::mesh3d::triangle_limit;
 use reyvec_sdf::model3d::{Model, load_turned, pose_part};
 
 use crate::import::{Origin, Temp, open_file};
@@ -118,6 +118,8 @@ impl MeshView {
         };
         let model = load(from, note, 1.0)?;
         let count = model.triangle_count();
+        // Модель без скелета лежит на видеокарте (С.9е): ей предел больше.
+        let limit = triangle_limit(model.skeleton.is_some());
         let points: Vec<Vec3> = model
             .parts
             .iter()
@@ -133,14 +135,18 @@ impl MeshView {
             std::fs::read(from)
                 .map_err(|e| e.to_string())
                 .and_then(|b| Base::new(b, note, points))
+                .map(|mut b| {
+                    b.limit = limit;
+                    b
+                })
         };
         let same = from == file;
         let mut edit = Edit::default();
         let mut m = match &base {
             // Слишком подробную движок не нарисует: показываем упрощённую.
-            Ok(base) if count > MAX_TRIANGLES => {
+            Ok(base) if count > limit => {
                 let mut tries = 0;
-                edit.keep = MAX_TRIANGLES as f32 / count as f32 * 0.98;
+                edit.keep = limit as f32 / count as f32 * 0.98;
                 loop {
                     match tools::look(base, &edit) {
                         Err(_) if tries < 6 => {
@@ -168,10 +174,16 @@ impl MeshView {
         let load = |scale: f32| load(path, note, scale);
         let mut model = load(1.0)?;
         let count = model.triangle_count();
-        if count > MAX_TRIANGLES {
+        let limit = triangle_limit(model.skeleton.is_some());
+        if count > limit {
             return Err(format!(
-                "«{}»: {count} треугольников, движок рисует модели до {MAX_TRIANGLES}",
-                path.display()
+                "«{}»: {count} треугольников, движок рисует {} до {limit}",
+                path.display(),
+                if model.skeleton.is_some() {
+                    "модели со скелетом"
+                } else {
+                    "модели"
+                }
             ));
         }
         let (lo, hi) = bounds(&model);
