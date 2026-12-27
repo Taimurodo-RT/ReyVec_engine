@@ -79,9 +79,10 @@ uint solid_part_key(uint object, uint word)
 
 // Оси куска записи `at` в точке мира `p` (на поверхности). `on: World` — мир: сдвиг на
 // середину. `on: Part` (бит 16 слова 10) — оси детали, которая дала материал в `p`:
-// предмет — scene_pick, деталь — sdf_part, её поворот, сдвиг и масштаб — из слов команды
-// (как shape3d::part_frame). Нулевой полуразмер записи — размер детали. Деталь не нашлась
-// (модель кирпичами, точка вдали) — мир.
+// предмет — scene_pick (в режиме «треугольники» и среди заменителей для теней), деталь —
+// sdf_object_part (у модели кирпичами — по списку кирпича), её поворот, сдвиг и масштаб —
+// из слов команды (как shape3d::part_frame). Нулевой полуразмер записи — размер детали.
+// Деталь не нашлась (точка вдали от формы: полигональная модель без заменителя) — мир.
 SolidFrame solid_frame(uint at, float3 p)
 {
     uint info = pc.scene[at + 10];
@@ -99,12 +100,17 @@ SolidFrame solid_frame(uint at, float3 p)
     {
         uint winner;
         float second;
-        scene_pick(p, 0.002, false, true, SCENE_ALL, winner, second);
+        float2 near = scene_pick(p, 0.02, false, true, SCENE_ALL, winner, second);
+        // Режим «треугольники» (Мт.4): формы рисуются сетками, а в буфере сцены остаются
+        // заменителями для теней, лучу глаза не видны — ищем и среди них.
+        if (winner >= min(pc.scene[0], MAX_OBJECTS) || abs(near.x) > 0.01)
+            scene_pick(p, 0.02, true, true, SCENE_ALL, winner, second);
         uint w = pc.scene[1] + winner * OBJECT_WORDS;
-        if (winner < min(pc.scene[0], MAX_OBJECTS) && (pc.scene[w + 2] & OBJECT_BRICKS) == 0)
+        if (winner < min(pc.scene[0], MAX_OBJECTS))
         {
             uint start = pc.scene[w];
-            uint i = sdf_part(pc.scene, start, min(pc.scene[w + 1], MAX_PROGRAM_WORDS), p);
+            uint i = sdf_object_part(pc.scene, start, min(pc.scene[w + 1], MAX_PROGRAM_WORDS),
+                                     (pc.scene[w + 2] & OBJECT_BRICKS) != 0, p);
             if (i != 0xffffffffu)
             {
                 float scale = asfloat(pc.scene[i + 14]);

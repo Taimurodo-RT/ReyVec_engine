@@ -738,6 +738,57 @@ pub fn packed_distance(w: &[u32], p: Vec3, near: f32) -> ((f32, u32), usize) {
     (out, prims)
 }
 
+/// Какая деталь модели дала материал в точке `p` (Мт.4, сплошной материал в осях детали):
+/// номер первого слова её команды в `w`. Берётся список того размера кирпичей, где `p` в
+/// полосе поля модели; вне полос — `None`. Зеркало `sdf_object_part` в шейдере.
+pub fn packed_part(w: &[u32], p: Vec3) -> Option<usize> {
+    let (count, commands_at, program_at) = (w[0] as usize, w[1] as usize, w[2] as usize);
+    for l in 0..count {
+        let h = HEADER_WORDS + LEVEL_WORDS * l;
+        let Some(offsets) = level_list(w, h, commands_at, p) else {
+            continue;
+        };
+        let reach = f32::from_bits(w[h + 5]);
+        let ((d, _), _) = crate::shape3d::listed_distance(&w[program_at..], &offsets, p);
+        if d.abs() < reach {
+            return crate::shape3d::listed_part(&w[program_at..], &offsets, p)
+                .map(|i| i + program_at);
+        }
+    }
+    None
+}
+
+/// Список команд кирпича под точкой `p` в размере с заголовком `h` (номера первых слов в
+/// программе модели); `None` — вне решётки или пустой кирпич.
+fn level_list(w: &[u32], h: usize, commands_at: usize, p: Vec3) -> Option<Vec<u32>> {
+    let f = |i: usize| f32::from_bits(w[i]);
+    let origin = Vec3::new(f(h), f(h + 1), f(h + 2));
+    let side = f(h + 3);
+    let packed = w[h + 4];
+    let dims = IVec3::new(
+        (packed & 1023) as i32,
+        ((packed >> 10) & 1023) as i32,
+        (packed >> 20) as i32,
+    );
+    let (cells_at, table_at, data_at) = (w[h + 6] as usize, w[h + 7] as usize, w[h + 8] as usize);
+    let c = ((p - origin) / side).floor().as_ivec3();
+    if c.cmplt(IVec3::ZERO).any() || c.cmpge(dims).any() {
+        return None;
+    }
+    let half = |base: usize, k: usize| (w[base + k / 2] >> ((k % 2) * 16)) & 0xffff;
+    let cell = half(cells_at, (c.x + dims.x * (c.y + dims.y * c.z)) as usize);
+    if cell & 0x8000 != 0 {
+        return None;
+    }
+    let list = w[table_at + cell as usize] as usize;
+    let len = (half(data_at, list) & 0x7fff) as usize;
+    Some(
+        (1..=len)
+            .map(|k| w[commands_at + half(data_at, list + k) as usize])
+            .collect(),
+    )
+}
+
 /// Один размер кирпичей упаковки: заголовок размера с `h`.
 fn packed_level(
     w: &[u32],
@@ -809,6 +860,50 @@ mod tests {
             ) / n as f32;
             lo + (hi - lo) * t
         })
+    }
+
+    /// Деталь у модели кирпичами (Мт.4) та же, что у её полной программы: те же оси.
+    #[test]
+    fn bricked_model_finds_the_same_part() {
+        use crate::shape3d::part_frame;
+        let board = |at: [f32; 3], turn: [f32; 3]| {
+            Shape3::Box {
+                size: [0.6, 0.1, 0.2],
+                round: 0.0,
+            }
+            .placed(at, turn)
+        };
+        let shape = Shape3::Union {
+            shapes: vec![
+                board([0.0, 0.0, 0.0], [0.0, 0.0, 0.0]),
+                board([0.1, 0.3, 0.0], [0.0, 40.0, 15.0]),
+                sphere(0.15, [-0.4, 0.2, 0.1]),
+            ],
+            smooth: 0.0,
+        };
+        let full = crate::shape3d::compile_with(&shape, false).unwrap();
+        let packed = BrickLevels::build(&shape, 0.05)
+            .unwrap()
+            .to_program()
+            .unwrap();
+        let (lo, hi) = shape.bounds_box().unwrap();
+        let mut found = 0;
+        for p in points(lo, hi, 30) {
+            // Только точки у поверхности: там освещение ищет деталь.
+            if full.distance(p).0.abs() > 0.01 {
+                continue;
+            }
+            let (Some(a), Some(b)) = (full.part_at(p), packed.part_at(p)) else {
+                panic!("деталь не нашлась в {p}");
+            };
+            assert_eq!(
+                part_frame(&full.words, a),
+                part_frame(&packed.words, b),
+                "{p}"
+            );
+            found += 1;
+        }
+        assert!(found > 50, "{found}");
     }
 
     /// Поле кирпичей совпадает с полем модели в полосе и не больше его за полосой.

@@ -360,6 +360,64 @@ fn part_material(s: &Shape3) -> Option<u32> {
     }
 }
 
+fn cliff(params: &str) -> Built {
+    RecipeFile::parse(&format!(
+        "(format: \"reyvec-recipe\", version: 1, generator: \"скала\", \
+         generator_version: 1, seed: 4, params: {{{params}}})"
+    ))
+    .unwrap()
+    .build()
+    .unwrap()
+}
+
+/// Куски сетки скалы (кирпичи под общей покраской).
+fn cliff_tiles(b: &Built) -> Vec<std::sync::Arc<crate::brick3d::Brick>> {
+    fn walk(s: &Shape3, out: &mut Vec<std::sync::Arc<crate::brick3d::Brick>>) {
+        match s {
+            Shape3::Brick { brick } => out.push(brick.0.clone()),
+            Shape3::Paint { shape, .. } => walk(shape, out),
+            Shape3::Union { shapes, .. } => shapes.iter().for_each(|x| walk(x, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    walk(&b.shape, &mut out);
+    out
+}
+
+#[test]
+fn every_kind_and_rock_of_cliff_stands_on_the_ground() {
+    // Фб.7б: все сочетания вида и породы строятся; внутри у подножия скала, над ней и
+    // далеко сбоку — пусто; каждый кусок сетки влезает в картинку видеокарты.
+    use glam::Vec3;
+    for kind in ["стена", "уступы", "столб"] {
+        for rock in ["песчаник", "известняк", "гранит"] {
+            let b = cliff(&format!(
+                "\"вид\": \"{kind}\", \"порода\": \"{rock}\", \"ширина\": 4.0, \
+                 \"высота\": 3.0, \"глубина\": 2.0, \"клетка\": 0.15"
+            ));
+            let what = format!("{kind} {rock}");
+            assert_eq!(b.materials.len(), 1, "{what}");
+            let tiles = cliff_tiles(&b);
+            assert!(!tiles.is_empty(), "{what}");
+            for t in &tiles {
+                let [nx, ny, nz] = t.size();
+                assert!(nx <= 64 && ny <= 64 && nz <= 64, "{what}: {:?}", t.size());
+                assert!(ny * nz <= 2048, "{what}: {:?}", t.size());
+            }
+            let d = |p: [f32; 3]| b.shape.distance(Vec3::from(p));
+            assert!(
+                d([0.0, 0.5, -0.3]) < 0.0,
+                "{what}: внутри {}",
+                d([0.0, 0.5, -0.3])
+            );
+            assert!(d([0.0, 5.0, 0.0]) > 0.5, "{what}: над скалой");
+            assert!(d([6.0, 1.0, 0.0]) > 0.5, "{what}: сбоку");
+            assert!(d([0.0, -0.6, 0.0]) > 0.0, "{what}: под землёй пусто");
+        }
+    }
+}
+
 #[test]
 fn conifer_trunk_tip_stays_inside_the_crown() {
     // Версия 4 (кадр с 5080, 2026-12-27): у ели голый конец ствола торчал над верхним
@@ -415,4 +473,33 @@ fn conifer_trunk_tip_stays_inside_the_crown() {
             );
         }
     }
+}
+
+#[test]
+fn cliff_field_is_not_steeper_than_distance() {
+    // Фб.7б: в сетке скалы снаружи наклон поля вдоль осей не больше 1 (без поправки у
+    // трещин — до 9): лучу не проскочить внутрь, где поле ровное и нормаль —
+    // «не число» (свечение размазывало его в чёрный прямоугольник).
+    let b =
+        cliff("\"вид\": \"уступы\", \"порода\": \"известняк\", \"трещины\": 10.0, \"клетка\": 0.1");
+    let mut worst = 0.0f32;
+    for t in cliff_tiles(&b) {
+        let [nx, ny, nz] = t.size().map(|s| s as usize);
+        let v = |i: usize, j: usize, k: usize| {
+            crate::layer_field::half_to_f32(t.values[i + nx * (j + ny * k)])
+        };
+        let cell = t.cell;
+        for k in 0..nz {
+            for j in 0..ny {
+                for i in 1..nx {
+                    // Важна только сторона снаружи: оттуда идут лучи.
+                    let (a, c) = (v(i - 1, j, k), v(i, j, k));
+                    if a.max(c) > 0.0 {
+                        worst = worst.max((c - a).abs() / cell);
+                    }
+                }
+            }
+        }
+    }
+    assert!(worst < 1.01, "наклон {worst}");
 }
