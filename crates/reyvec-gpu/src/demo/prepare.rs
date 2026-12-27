@@ -500,6 +500,12 @@ impl Demo {
                                 tracing::warn!("Блоки не перестроились: {e}");
                             }
                         }
+                        // Следы из скриптов (Мт.8/9): дырки и пятна на предметах.
+                        for m in &game.marks {
+                            if let Err(e) = self.space3d.space.mark(m, time, &game.places) {
+                                tracing::warn!("Скрипт 3D: {e}");
+                            }
+                        }
                         // Модели, которые ведёт мир (Жн.25: герой-модель).
                         self.space3d.space.set_mesh_places(&game.meshes);
                         let mut frame = self.space3d.space.frame_with(time, &game.places);

@@ -237,6 +237,7 @@ impl Game3d {
         Some(SpaceMotion {
             terrain_edits: logic.take_terrain_edits(),
             block_edits: logic.take_block_edits(),
+            marks: logic.take_marks(),
             places: logic.places(f64::from(time)),
             hidden: logic.hidden(),
             hidden_lamps: logic.hidden_lamps(),

@@ -24,9 +24,24 @@ pub fn place_stains(
     materials: &mut Vec<Material3>,
     stains: &[StainEntry],
 ) -> Result<Shape3, String> {
+    place_stains_with(shape, material, materials, stains, &|_| false).map(|(s, _)| s)
+}
+
+/// То же для пятен на ходу (выстрел из скрипта): `own(m)` — материал `m` уже копия одной
+/// детали этого предмета (её сделали прошлые пятна), его можно менять на месте, без новой
+/// копии. На полной копии самое старое пятно уходит, а не ошибка. Ответ — форма и номера
+/// копий, в которые легли пятна.
+pub fn place_stains_with(
+    shape: &Shape3,
+    material: u32,
+    materials: &mut Vec<Material3>,
+    stains: &[StainEntry],
+    own: &dyn Fn(u32) -> bool,
+) -> Result<(Shape3, Vec<u32>), String> {
     if stains.is_empty() {
-        return Ok(shape.clone());
+        return Ok((shape.clone(), Vec::new()));
     }
+    let mut touched: Vec<u32> = Vec::new();
     let program =
         |s: &Shape3| compile(&s.at_time(0.0).paint(material)).map_err(|e| format!("пятна: {e}"));
     let whole = program(shape)?;
@@ -57,6 +72,8 @@ pub fn place_stains(
             .ok_or_else(|| format!("{label}: не нашлась деталь под пятном"))?;
         let copy = match copies.iter().find(|c| c.0 == leaf) {
             Some(c) => c.1,
+            // Своя копия этой детали — та же запись, обёртка уже есть.
+            None if own(m) => m,
             None => {
                 // Копия берёт и пятна, что уже были у материала (дырки поверх пятен).
                 materials.push(materials[m as usize]);
@@ -70,9 +87,14 @@ pub fn place_stains(
             .as_mut()
             .expect("копия сплошная");
         if s.stain_count as usize >= MAX_STAINS {
-            return Err(format!(
-                "{label}: на одной детали больше {MAX_STAINS} пятен не бывает"
-            ));
+            if !own(copy) {
+                return Err(format!(
+                    "{label}: на одной детали больше {MAX_STAINS} пятен не бывает"
+                ));
+            }
+            // На ходу: самое старое пятно уходит.
+            s.stains.rotate_left(1);
+            s.stain_count -= 1;
         }
         let frame = part_frame(&whole.words, hit.index);
         let local = frame.point(p) - Vec3::from(solid.center);
@@ -84,12 +106,15 @@ pub fn place_stains(
             seed: st.seed,
         };
         s.stain_count += 1;
+        if !touched.contains(&copy) {
+            touched.push(copy);
+        }
     }
     let mut out = shape.clone();
     for (leaf, copy) in copies {
         out = paint_leaf(&out, leaf, copy);
     }
-    Ok(out)
+    Ok((out, touched))
 }
 
 /// Дырка от пули в файле сцены (Мт.9): поле `holes` у предмета.
@@ -127,8 +152,19 @@ pub fn place_holes(
     materials: &mut Vec<Material3>,
     holes: &[HoleEntry],
 ) -> Result<Shape3, String> {
+    place_holes_with(shape, material, materials, holes, &|_| false).map(|(s, _)| s)
+}
+
+/// То же на ходу, как [`place_stains_with`]: свои копии деталей меняются на месте.
+pub fn place_holes_with(
+    shape: &Shape3,
+    material: u32,
+    materials: &mut Vec<Material3>,
+    holes: &[HoleEntry],
+    own: &dyn Fn(u32) -> bool,
+) -> Result<(Shape3, Vec<u32>), String> {
     if holes.is_empty() {
-        return Ok(shape.clone());
+        return Ok((shape.clone(), Vec::new()));
     }
     for (n, h) in holes.iter().enumerate() {
         if !(h.size.is_finite() && h.size > 0.0) {
@@ -149,8 +185,7 @@ pub fn place_holes(
             seed: h.seed,
         })
         .collect();
-    let before = materials.len();
-    let marked = place_stains(shape, material, materials, &marks)
+    let (marked, touched) = place_stains_with(shape, material, materials, &marks, own)
         .map_err(|e| e.replace("пятно", "дырка"))?;
     let real: Vec<Shape3> = holes
         .iter()
@@ -163,18 +198,21 @@ pub fn place_holes(
         })
         .collect();
     if real.is_empty() {
-        return Ok(marked);
+        return Ok((marked, touched));
     }
-    for m in &mut materials[before..] {
-        if let Some(s) = m.solid.as_mut() {
+    for &m in &touched {
+        if let Some(s) = materials[m as usize].solid.as_mut() {
             s.cut = SolidFace::Broken;
         }
     }
-    Ok(Shape3::Subtract {
-        base: Box::new(marked),
-        cut: real,
-        smooth: 0.0,
-    })
+    Ok((
+        Shape3::Subtract {
+            base: Box::new(marked),
+            cut: real,
+            smooth: 0.0,
+        },
+        touched,
+    ))
 }
 
 /// Сколько деталей у формы в обходе [`paint_leaf`].

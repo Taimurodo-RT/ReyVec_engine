@@ -43,8 +43,8 @@ pub use progress::{Layer, Progress, SharedProgress, lock as lock_progress};
 mod scene;
 mod screen;
 pub use scene::{
-    InputView, LightFn, Ray3Fn, Ray3Hit, RayFn, RayHit, SCENE_FUNCS, SceneCommand, SceneView,
-    SharedView, ViewItem,
+    InputView, LightFn, Mark, Ray3Fn, Ray3Hit, RayFn, RayHit, SCENE_FUNCS, STAIN_KINDS,
+    SceneCommand, SceneView, SharedView, ViewItem,
 };
 pub use screen::{
     MAX_LIST, SCREEN_HANDLERS, ScreenCall, ScreenData, ScreenWrite, SharedScreen,
