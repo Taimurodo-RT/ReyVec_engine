@@ -3987,6 +3987,7 @@ pub(crate) mod tests {
             time: 0.0,
             files: crate::UserFiles {
                 space: Some(space.into()),
+                space_dir: Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d").into()),
                 ..Default::default()
             },
             ..hollow_side()

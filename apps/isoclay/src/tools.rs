@@ -9,8 +9,8 @@ use std::sync::Arc;
 use glam::{Quat, Vec3};
 use reyvec_files::import::{MeshSettings, Up};
 use reyvec_mesh_import::edit::{
-    Collision, Cut, Deform, Edits, Figure, Lods, Material, MaterialEdit, Normals, Piece, PieceKey,
-    Pull, Reshape, Source, Texture,
+    Collision, Cut, Dab, Deform, Edits, Figure, Lods, Material, MaterialEdit, Normals, Paint,
+    Piece, PieceKey, Pull, Reshape, Source, Texture,
 };
 use reyvec_mesh_import::picture;
 use reyvec_sdf::model3d::from_bytes_turned;
@@ -69,6 +69,8 @@ pub struct Edit {
     pub taper: f32,
     /// Потянули мышью (оси и метры подставки), по порядку.
     pub pulls: Vec<Pull>,
+    /// Мазки кисти материала (Мт.4а), оси и метры подставки, по порядку.
+    pub paints: Vec<Dab>,
     /// Дальние версии (С.9п).
     pub lods: Lods,
     /// Формы столкновений (С.9п).
@@ -101,6 +103,7 @@ impl Default for Edit {
             bend: 0.0,
             taper: 1.0,
             pulls: Vec::new(),
+            paints: Vec::new(),
             lods: Lods::Keep,
             collision: Collision::Keep,
         }
@@ -259,6 +262,10 @@ impl Base {
             m.cube = m.cube.map(|tile| tile / k);
             m.unwrap = m.unwrap.map(|tile| tile / k);
         }
+        edits.paint = Paint {
+            to_space: stand,
+            dabs: e.paints.clone(),
+        };
         let deformed = (e.twist, e.bend, e.taper) != (0.0, 0.0, 1.0) || !e.pulls.is_empty();
         if e.reshaped() || deformed {
             let back = stand.inverse();
@@ -335,6 +342,57 @@ pub struct Tools {
     pub pull_size: f32,
     /// Тянут сейчас: точка, за которую взялись (на подставке).
     pub dragging: Option<Vec3>,
+    /// Кисть материала (Мт.4а): что кладёт и красят ли сейчас.
+    pub brush: Brush,
+}
+
+/// Кисть материала (Мт.4а): материал Matsynth и его ручки.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Brush {
+    /// Левая кнопка красит, а не вращает камеру.
+    pub on: bool,
+    /// Имя материала (`oak`, `pine`…).
+    pub matter: String,
+    pub burn: f32,
+    pub wet: f32,
+    pub wear: f32,
+    /// Размер кисти, доля размера модели.
+    pub size: f32,
+    /// Ведут мазок сейчас.
+    pub painting: bool,
+}
+
+impl Default for Brush {
+    fn default() -> Self {
+        Self {
+            on: false,
+            matter: "oak".into(),
+            burn: 0.0,
+            wet: 0.0,
+            wear: 0.0,
+            size: 0.08,
+            painting: false,
+        }
+    }
+}
+
+impl Brush {
+    /// Мазок в точке `at` подставки радиусом `radius`: имя материала для движка и его
+    /// простой цвет.
+    pub fn dab(&self, at: Vec3, radius: f32) -> Dab {
+        use reyvec_sdf::solid_material::{average_color, entry_from_model_name, model_name};
+        let name = model_name(&self.matter, self.burn, self.wet, self.wear);
+        let color = entry_from_model_name(&name)
+            .and_then(Result::ok)
+            .and_then(|e| e.resolve().ok())
+            .map_or([0.5; 3], |s| average_color(&s));
+        Dab {
+            at,
+            radius,
+            name,
+            color,
+        }
+    }
 }
 
 impl Tools {
@@ -359,6 +417,7 @@ impl Tools {
             show_hulls: true,
             pull_size: 0.15,
             dragging: None,
+            brush: Brush::default(),
         }
     }
 
@@ -821,6 +880,42 @@ mod tests {
             let (dp, du) = ((t[1] - t[0]).length(), (uv[1] - uv[0]).length());
             assert!((du * 0.2 - dp).abs() < 1e-3, "{dp} {du}");
         }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Мт.4а: кисть кладёт сплошной материал на часть модели; движок читает его из
+    /// файла без правок сцены, а нетронутая часть остаётся прежней.
+    #[test]
+    fn brush_paints_a_solid_material_the_engine_reads() {
+        let dir = dir("brush");
+        let file = dir.join("a.glb");
+        std::fs::copy(repo("scenes/3d/models/crate.glb"), &file).unwrap();
+        let mut m = MeshView::open(&file).unwrap();
+        let (lo, hi) = m.real_bounds();
+        let t = tools(&mut m);
+        let brush = crate::tools::Brush {
+            matter: "oak".into(),
+            burn: 0.4,
+            ..Default::default()
+        };
+        // Верхняя половина ящика.
+        let top = (lo + hi) * 0.5 + Vec3::Y * (hi.y - lo.y) * 0.5;
+        t.edit.paints.push(brush.dab(top, (hi.y - lo.y) * 0.5));
+        m.finish().unwrap();
+        let bytes = std::fs::read(&m.path).unwrap();
+        let model = from_bytes_turned(&bytes, None, 1.0, false).unwrap();
+        let names: Vec<&str> = model.parts.iter().map(|p| p.material.as_str()).collect();
+        assert!(names.contains(&"matter:oak,burn=0.40"), "{names:?}");
+        assert!(names.iter().any(|n| !n.starts_with("matter:")), "{names:?}");
+        let scene = format!(
+            "(format: \"reyvec-space\", version: 1, meshes: [(name: \"ящик\", mesh: \
+             Model(file: {:?}))])",
+            m.path.display().to_string()
+        );
+        let scene = reyvec_space::SpaceScene::parse_in(&scene, Some(&dir)).unwrap();
+        let solid: Vec<_> = scene.materials.iter().filter_map(|m| m.solid).collect();
+        assert_eq!(solid.len(), 1);
+        assert!((solid[0].burn - 0.4).abs() < 1e-6);
         std::fs::remove_dir_all(&dir).ok();
     }
 

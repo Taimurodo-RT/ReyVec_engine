@@ -1408,7 +1408,8 @@ mod tests {
     #[test]
     fn texture_slots_leave_solid_records_alone() {
         let text = include_str!("../../../scenes/3d/materials.rspace");
-        let scene = reyvec_space::SpaceScene::parse(text).unwrap();
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d");
+        let scene = reyvec_space::SpaceScene::parse_in(text, Some(dir.as_ref())).unwrap();
         let mut words = reyvec_sdf::shape3d::pack_scene(&[], &scene.materials, &[]);
         let before = words.clone();
         set_texture_slots(&mut words, &[Some(7)]);
@@ -1490,7 +1491,7 @@ mod tests {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d/");
         let words = |name: &str| {
             let text = std::fs::read_to_string(format!("{dir}{name}")).unwrap();
-            let scene = reyvec_space::SpaceScene::parse(&text).unwrap();
+            let scene = reyvec_space::SpaceScene::parse_in(&text, Some(dir.as_ref())).unwrap();
             reyvec_sdf::shape3d::pack_scene(&[], &scene.materials, &[])
         };
         // Галочку здесь не трогаем: общий переключатель задел бы соседние тесты.

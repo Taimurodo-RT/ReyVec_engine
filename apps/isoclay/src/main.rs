@@ -5,6 +5,7 @@
 //! упрощение) и сохраняются в `.glb` (С.9).
 
 mod app;
+mod brush;
 mod colors;
 mod fields;
 mod grab;

@@ -98,6 +98,7 @@ impl Explorer {
             fact(ui, "Изменён", &when_text(m));
         }
         self.media_fact(ui, item);
+        self.model_facts(ui, item);
         self.import_settings(ui, item);
         self.recipe_knobs(ui, item);
         self.sound_knobs(ui, item);

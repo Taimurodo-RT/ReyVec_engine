@@ -1780,6 +1780,11 @@ pub struct MeshEntry {
     /// `UCX_…`), если они там есть. Твёрдой бывает только неподвижная модель без скелета.
     #[serde(default)]
     pub solid: MeshSolid,
+    /// Во сколько раз дальше модель держит подробную версию (С.9у): 2 — упрощённые
+    /// включаются вдвое дальше (важная модель, на неё смотрят), 0.5 — вдвое ближе
+    /// (мелочь вокруг). Работает, если в файле есть дальние версии.
+    #[serde(default = "one")]
+    pub far: f32,
 }
 
 /// Чем модель сталкивается (С.9п).
@@ -2688,6 +2693,7 @@ impl SpaceScene {
                     held: false,
                     play: String::new(),
                     solid: MeshSolid::None,
+                    far: 1.0,
                 });
             }
             if !e.shadows.is_empty() {
@@ -2972,17 +2978,49 @@ impl SpaceScene {
                         let mr_map = part.mr_map.map(&mut scene_texture);
                         let emissive_map = part.emissive_map.map(&mut scene_texture);
                         let seen = made.iter().find(|(n, _)| *n == part.material).map(|m| m.1);
-                        let index = match (material, seen) {
-                            (Some(index), _) => index,
-                            (None, Some(index)) => index,
-                            (None, None) => {
-                                materials.push(model_material(
-                                    &part,
-                                    texture,
-                                    normal_map,
-                                    mr_map,
-                                    emissive_map,
-                                ));
+                        // Мт.4а: материал glTF с именем сплошного материала сцены берёт
+                        // его (так у одной модели разные сплошные материалы по
+                        // треугольникам). Простые материалы сцены с тем же именем — нет:
+                        // иначе сменился бы вид старых сцен.
+                        let named = file
+                            .materials
+                            .iter()
+                            .position(|e| {
+                                !part.material.is_empty()
+                                    && e.name == part.material
+                                    && e.solid.is_some()
+                            })
+                            .map(|at| at as u32);
+                        let index = match (material, seen, named) {
+                            (Some(index), _, _) => index,
+                            (None, Some(index), _) => index,
+                            (None, None, Some(index)) => index,
+                            (None, None, None) => {
+                                // Мт.4а: `matter:oak,burn=0.3` — сплошной материал прямо
+                                // из файла (кисть IsoClay).
+                                let solid = match reyvec_sdf::solid_material::entry_from_model_name(
+                                    &part.material,
+                                ) {
+                                    None => None,
+                                    Some(Ok(e)) => e.resolve().ok(),
+                                    Some(Err(e)) => {
+                                        notes.push(format!(
+                                            "{label}: материал «{}»: {e}",
+                                            part.material
+                                        ));
+                                        None
+                                    }
+                                };
+                                materials.push(Material3 {
+                                    solid,
+                                    ..model_material(
+                                        &part,
+                                        texture,
+                                        normal_map,
+                                        mr_map,
+                                        emissive_map,
+                                    )
+                                });
                                 materials.len() as u32 - 1
                             }
                         };
@@ -3811,7 +3849,11 @@ impl SpaceScene {
             // Упрощённая версия (С.9п) по видимому размеру модели; без глаза — полная.
             let level = match (&mesh.lods, self.view) {
                 (Some(l), Some(eye)) => {
-                    let k = lod_for(l.radius, eye.distance(at + r * l.center), l.levels.len());
+                    // Своя дальность модели: шар будто больше — версии дальше.
+                    let far = mesh.entry.far.clamp(0.01, 100.0);
+                    let far = if far.is_finite() { far } else { 1.0 };
+                    let distance = eye.distance(at + r * l.center);
+                    let k = lod_for(l.radius * far, distance, l.levels.len());
                     Some(l.levels[k])
                 }
                 (Some(l), None) => Some(l.levels[0]),
@@ -4909,9 +4951,24 @@ mod tests {
     #[test]
     fn materials_example_reads_solids() {
         let text = include_str!("../../../scenes/3d/materials.rspace");
-        let scene = SpaceScene::parse(text).unwrap();
+        let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+        let scene = SpaceScene::parse_in(text, Some(dir)).unwrap();
         let solids = scene.materials.iter().filter(|m| m.solid.is_some()).count();
         assert_eq!(solids, scene.materials.len());
+        // Ящик, покрашенный кистью IsoClay (Мт.4а): материалы взяты из файла модели.
+        assert!(
+            scene
+                .materials
+                .iter()
+                .any(|m| m.solid.is_some_and(|s| s.burn == 0.7))
+        );
+        assert!(
+            scene
+                .materials
+                .iter()
+                .any(|m| m.solid.is_some_and(|s| s.wet == 1.0))
+        );
+        assert!(scene.notes.is_empty(), "{:?}", scene.notes);
         let board = scene.materials[1].solid.unwrap();
         assert_eq!(board.on, reyvec_sdf::solid_material::SolidOn::Part);
         assert_eq!(board.center, [0.0; 3]);
@@ -5660,6 +5717,21 @@ mod tests {
         assert!(scene.notes.is_empty(), "{:?}", scene.notes);
     }
 
+    /// Мт.4а: материал модели с именем сплошного материала сцены берёт его, без своего
+    /// `material` у модели.
+    #[test]
+    fn model_material_named_like_a_scene_material_takes_it() {
+        let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+        let text = r##"(format: "reyvec-space", version: 1,
+            materials: [(name: "доски", color: "#9a6a3a", solid: (matter: "pine", wet: 0.5))],
+            meshes: [(name: "ящик", mesh: Model(file: "models/crate.glb"))])"##;
+        let scene = SpaceScene::parse_in(text, Some(dir)).unwrap();
+        // Свой материал модели не появился: все её треугольники — материала сцены 0.
+        assert_eq!(scene.materials.len(), 1, "{:?}", scene.materials);
+        assert_eq!(scene.materials[0].solid.map(|s| s.wet), Some(0.5));
+        assert!(scene.notes.is_empty(), "{:?}", scene.notes);
+    }
+
     /// С.9п: дальние версии из файла (`_LOD1`, `_LOD2`) лежат в тех же частях после
     /// полной, кадр выбирает версию по видимому размеру; формы `UCX_` делают модель
     /// твёрдой, а движущуюся — нет.
@@ -5728,6 +5800,35 @@ mod tests {
             scene.notes.iter().any(|n| n.contains("крутится")),
             "{:?}",
             scene.notes
+        );
+        // Своя дальность: «важный» станок держит подробную версию там, где обычный уже
+        // упрощён, «мелочь» упрощается раньше.
+        let text = r#"(format: "reyvec-space", version: 1,
+            meshes: [
+                (name: "обычный", mesh: Model(file: "models/machine-lod.glb")),
+                (name: "важный", far: 4.0, mesh: Model(file: "models/machine-lod.glb")),
+                (name: "мелочь", far: 0.25, mesh: Model(file: "models/machine-lod.glb")),
+            ],
+        )"#;
+        let mut three = SpaceScene::parse_in(text, Some(dir)).unwrap();
+        three.set_view(Vec3::new(0.0, 1.0, 16.0));
+        let f = three.frame(0.0);
+        let count = |k: usize| -> usize {
+            f.models
+                .iter()
+                .skip(k)
+                .take(1)
+                .flat_map(ModelPlace::world)
+                .map(|m| m.triangles.len())
+                .sum()
+        };
+        assert!(count(0) < 212, "обычный уже упрощён: {}", count(0));
+        assert_eq!(count(1), 212, "важный ещё полный");
+        assert!(
+            count(2) < count(0),
+            "мелочь проще: {} {}",
+            count(2),
+            count(0)
         );
         assert_eq!(lod_for(1.0, 5.0, 3), 0);
         assert_eq!(lod_for(1.0, 15.0, 3), 1);

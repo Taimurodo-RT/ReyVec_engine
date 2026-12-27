@@ -427,6 +427,73 @@ impl SolidEntry {
     }
 }
 
+/// Приставка имени материала glTF со сплошным материалом (Мт.4а).
+pub const MODEL_PREFIX: &str = "matter:";
+
+/// Сплошной материал из имени материала модели (Мт.4а): `matter:oak` или
+/// `matter:oak,burn=0.3,wet=0.5,wear=0.2`. Так кисть IsoClay кладёт материал и его
+/// ручки на часть треугольников, а сцене не нужно знать про каждую модель. `None` —
+/// имя без приставки, ошибка — приставка есть, но имя или число не читается.
+pub fn entry_from_model_name(name: &str) -> Option<Result<SolidEntry, String>> {
+    let rest = name.strip_prefix(MODEL_PREFIX)?;
+    let mut words = rest.split(',').map(str::trim);
+    let matter = words.next().unwrap_or_default().to_string();
+    let mut e: SolidEntry = match ron::from_str(&format!("(matter: {matter:?})")) {
+        Ok(e) => e,
+        Err(err) => return Some(Err(err.to_string())),
+    };
+    for w in words.filter(|w| !w.is_empty()) {
+        let Some((key, value)) = w.split_once('=') else {
+            return Some(Err(format!("«{w}»: нужно имя=число")));
+        };
+        let Ok(v) = value.trim().parse::<f32>() else {
+            return Some(Err(format!("«{w}»: не число")));
+        };
+        let slot = match key.trim() {
+            "burn" => &mut e.burn,
+            "wet" => &mut e.wet,
+            "wear" => &mut e.wear,
+            other => return Some(Err(format!("«{other}»: есть burn, wet, wear"))),
+        };
+        *slot = v.clamp(0.0, 1.0);
+    }
+    Some(e.resolve().map(|_| e))
+}
+
+/// Имя материала модели для [`entry_from_model_name`]; нулевые ручки не пишутся.
+pub fn model_name(matter: &str, burn: f32, wet: f32, wear: f32) -> String {
+    let mut out = format!("{MODEL_PREFIX}{matter}");
+    for (key, v) in [("burn", burn), ("wet", wet), ("wear", wear)] {
+        if v > 0.005 {
+            out.push_str(&format!(",{key}={v:.2}"));
+        }
+    }
+    out
+}
+
+/// Средний цвет материала (линейный): простой вид, когда сплошные материалы выключены,
+/// и цвет в программах, которые их не знают.
+pub fn average_color(s: &Solid3) -> [f32; 3] {
+    let mut world = *s;
+    world.on = SolidOn::World;
+    world.half = [ENDLESS; 3];
+    let mut sum = [0.0f32; 3];
+    let n = 64;
+    for i in 0..n {
+        let t = i as f32 / n as f32;
+        let p = [
+            t * 0.37,
+            (t * 7.0).fract() * 0.21,
+            (t * 13.0).fract() * 0.29,
+        ];
+        let c = look_world(&world, p, [0.0, 1.0, 0.0], 0.01).albedo;
+        for k in 0..3 {
+            sum[k] += c[k] / n as f32;
+        }
+    }
+    sum
+}
+
 /// Включены ли сплошные материалы (галочка на панели). Выключены — у материалов их
 /// простой цвет `color`: так видно, сколько стоит кадр с ними и без них.
 pub static SOLID_MATERIALS: AtomicBool = AtomicBool::new(true);
@@ -986,5 +1053,35 @@ mod tests {
         SOLID_MATERIALS.store(true, Ordering::Relaxed);
         assert_eq!(off[m + 3] & MATERIAL_SOLID, 0);
         assert_eq!(off.len(), w.len());
+    }
+
+    #[test]
+    fn model_material_names_carry_matter_and_knobs() {
+        assert!(entry_from_model_name("доска").is_none());
+        let e = entry_from_model_name("matter:oak,burn=0.4,wet=1")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (e.matter.as_str(), e.burn, e.wet, e.wear),
+            ("oak", 0.4, 1.0, 0.0)
+        );
+        assert!(entry_from_model_name("matter:тесто").unwrap().is_err());
+        assert!(entry_from_model_name("matter:oak,soot=1").unwrap().is_err());
+        let name = model_name("pine", 0.0, 0.5, 0.25);
+        assert_eq!(name, "matter:pine,wet=0.50,wear=0.25");
+        let back = entry_from_model_name(&name).unwrap().unwrap();
+        assert_eq!((back.wet, back.wear), (0.5, 0.25));
+        // Обгоревшее темнее нового.
+        let light = |n: &str| {
+            let c = average_color(
+                &entry_from_model_name(n)
+                    .unwrap()
+                    .unwrap()
+                    .resolve()
+                    .unwrap(),
+            );
+            c[0] + c[1] + c[2]
+        };
+        assert!(light("matter:pine,burn=1") < light("matter:pine") * 0.7);
     }
 }
