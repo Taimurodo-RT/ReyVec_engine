@@ -211,6 +211,8 @@ pub struct Solid {
     pub form: Option<std::sync::Arc<reyvec_game::Form>>,
     /// Собранная форма и растяжение, при котором она собрана.
     pub built: Option<([f64; 2], reyvec_game::SharedShape)>,
+    /// Собранный прямоугольник или склон без своей формы: тот же, пока размер прежний.
+    pub rect_shape: Option<reyvec_game::space::ShapeMemo>,
     /// Слой и маска столкновений (9.6а); ставит сборка мира по предмету.
     pub layer: Option<(u32, u32)>,
 }
@@ -225,6 +227,7 @@ impl Solid {
             slope,
             form: None,
             built: None,
+            rect_shape: None,
             layer: None,
         }
     }
