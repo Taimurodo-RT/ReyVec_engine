@@ -94,12 +94,20 @@ flowchart LR
 
 ### CI (`.github/workflows/ci.yml`)
 
+Задания идут одновременно на разных машинах, время круга — самое долгое из них (расчёт — около 25 минут вместо прежних 45–58). Общая подготовка машины — `.github/actions/setup-linux` и `setup-windows`.
+
 | Задание | Что |
 | --- | --- |
-| Windows | `fmt`, `clippy -D warnings`, тесты, `update.ps1` под Windows PowerShell 5.1, обновление поверх правленого файла |
-| Linux, программный Vulkan | Тесты видеокарты с валидацией, перезагрузка шейдеров, эталоны, SVG против `resvg`, окно песочницы 7 с, снимки, окно редактора, растягивание окна (оба пути swapchain) |
+| Windows (fmt, clippy, test) | `fmt`, `clippy -D warnings`, тесты всех крейтов, кроме мира игры, редактора и IsoClay |
+| Windows (scene tests) | Тесты `reyvec-scene` (на Windows около 10 минут) и сверка отпечатка мира |
+| Windows (update script…) | `update.ps1` под Windows PowerShell 5.1, архив игры, лаунчер, обновление поверх правленого файла. Release здесь собирается с `opt-level = 1`: проверяется путь скрипта, а не скорость программы |
+| Linux, GPU tests, part 1 и 2 | Тесты видеокарты с валидацией и перезагрузка шейдеров, поровну по времени из `scripts/ci/gpu-test-times.txt`, долгие первыми |
+| Linux, reference frames, SVG | Эталонные кадры, SVG против `resvg`, отпечаток мира Linux |
+| Linux, sandbox windows… | Окно песочницы 7 с, сцены, снимки в лог, камера, дверь, растягивание окна (оба пути swapchain) |
 | Editor | Редактор и IsoClay отдельно от движка: `clippy`, тесты, окна с валидацией и снимки в лог (`editor`, `editor-shape`, `isoclay`…) |
 | Лицензии | `cargo-deny` |
+
+Новый тест видеокарты без строки в `gpu-test-times.txt` считается за 30 секунд; если части стали неравными, строки обновляются из журнала шага (строки `ok <тест> (N s)`). Кэш сборки пишет только `main`, проверки PR его читают.
 
 Slang и cargo-deny кешируются в Actions по версии.
 
