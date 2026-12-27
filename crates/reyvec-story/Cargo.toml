@@ -13,6 +13,8 @@ publish.workspace = true
 mlua = { version = "0.12", features = ["luau", "send"] }
 # Значения блоков персонажа (Бл.1) — те же, что в таблицах данных игры.
 reyvec-data.workspace = true
+# Плавности постановок — общий набор движка.
+reyvec-ease.workspace = true
 ron.workspace = true
 serde.workspace = true
 tracing.workspace = true

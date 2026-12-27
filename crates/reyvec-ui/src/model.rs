@@ -6,6 +6,7 @@
 //! [`crate::style`]). Незнакомое имя — ошибка с местом в файле и подсказкой
 //! («может, .padding?»), а не молчаливый пропуск: иначе опечатку не найти.
 
+use reyvec_ease::Ease;
 use reyvec_vector::Color;
 
 use crate::UiError;
@@ -107,8 +108,12 @@ pub struct Look {
     /// свойства ([`ANIMATED`], биты по порядку); 0 — сразу.
     pub transition: f32,
     pub transition_mask: u16,
+    /// Плавность перехода (`.transition(0.2, ease: out_back)`), общая кривая движка.
+    pub transition_ease: Ease,
     /// `.enter(right, 0.3)`: как блок появляется, когда его экран открыли.
     pub enter: Option<(Enter, f32)>,
+    /// Плавность появления (`.enter(left, 0.3, ease: out_bounce)`).
+    pub enter_ease: Ease,
     /// `.background(gradient(#верх, #низ, 90))` (И.6а): фон перетекает от `background`
     /// к этому цвету; число — угол в градусах (0 — сверху вниз, 90 — слева направо).
     pub gradient: Option<(Color, f32)>,
@@ -152,6 +157,8 @@ pub struct MotionUse {
     pub secs: f32,
     pub delay: f32,
     pub repeat: bool,
+    /// Плавность между кадрами (`.animation(Pulse, 1, ease: in_out_sine)`).
+    pub ease: Ease,
 }
 
 /// Анимация, найденная для блока: кадры с подставленными переменными блока и какие
@@ -265,7 +272,9 @@ impl Default for Look {
             knob: None,
             transition: 0.0,
             transition_mask: 0,
+            transition_ease: Ease::OutCubic,
             enter: None,
+            enter_ease: Ease::OutCubic,
             gradient: None,
             fill_gradient: None,
             shadow: None,
@@ -1792,9 +1801,18 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
         // `.transition(0.15)` — всё плавно; `.transition(background, color, 0.15)` — только
         // названное.
         "transition" => {
-            let help =
-                ".transition(0.15) или .transition(background, opacity, 0.15): секунды последними";
-            let Some((last, names)) = m.args.split_last() else {
+            let help = ".transition(0.15) или .transition(background, opacity, 0.15, ease: out_back): \
+                        секунды последними, плавность — по имени";
+            let mut args: Vec<&Arg> = Vec::new();
+            el.look.transition_ease = Ease::OutCubic;
+            for a in &m.args {
+                if a.name.as_deref() == Some("ease") {
+                    el.look.transition_ease = ease_arg(a)?;
+                } else {
+                    args.push(a);
+                }
+            }
+            let Some((last, names)) = args.split_last() else {
                 return Err(meaning(m.pos, help));
             };
             el.look.transition = number(last, help)?.max(0.0);
@@ -1817,10 +1835,22 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
             }
         }
         "enter" => {
-            count(1..=2)?;
-            let help =
-                ".enter(fade | left | right | top | bottom | zoom, секунды): как блок появляется";
-            let kind = match &m.args[0].value {
+            count(1..=3)?;
+            let help = ".enter(fade | left | right | top | bottom | zoom, секунды, ease: out_back): \
+                        как блок появляется";
+            el.look.enter_ease = Ease::OutCubic;
+            let mut plain = Vec::new();
+            for a in &m.args {
+                if a.name.as_deref() == Some("ease") {
+                    el.look.enter_ease = ease_arg(a)?;
+                } else {
+                    plain.push(a);
+                }
+            }
+            if plain.is_empty() || plain.len() > 2 {
+                return Err(meaning(m.pos, help));
+            }
+            let kind = match &plain[0].value {
                 Value::Name(n) => match n.as_str() {
                     "fade" => Enter::Fade,
                     "left" => Enter::Left,
@@ -1828,11 +1858,11 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
                     "top" => Enter::Top,
                     "bottom" => Enter::Bottom,
                     "zoom" => Enter::Zoom,
-                    _ => return Err(meaning(m.args[0].pos, help)),
+                    _ => return Err(meaning(plain[0].pos, help)),
                 },
-                _ => return Err(meaning(m.args[0].pos, help)),
+                _ => return Err(meaning(plain[0].pos, help)),
             };
-            let secs = m.args.get(1).map_or(Ok(0.25), |a| number(a, help))?;
+            let secs = plain.get(1).map_or(Ok(0.25), |a| number(a, help))?;
             el.look.enter = Some((kind, secs.max(0.01)));
         }
         "free" => {
@@ -1899,7 +1929,8 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
         }
         "sound" => el.press_sound = Some(sound_path(m)?),
         "animation" => {
-            let help = ".animation(Pulse, 1.5, repeat, delay: 0.2): имя анимации, секунды, по кругу ли, задержка";
+            let help = ".animation(Pulse, 1.5, repeat, delay: 0.2, ease: in_out_sine): имя анимации, \
+                        секунды, по кругу ли, задержка, плавность между кадрами";
             let Some(Arg {
                 value: Value::Name(name),
                 name: None,
@@ -1914,9 +1945,11 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
             let mut secs = 1.0;
             let mut delay = 0.0;
             let mut repeat = false;
+            let mut ease = Ease::OutCubic;
             for a in &m.args[1..] {
                 match (a.name.as_deref(), &a.value) {
                     (Some("delay"), _) => delay = number(a, help)?.max(0.0),
+                    (Some("ease"), _) => ease = ease_arg(a)?,
                     (None, Value::Name(w)) if w == "repeat" => repeat = true,
                     (None, Value::Name(w)) if w == "once" => repeat = false,
                     (None, Value::Number(_)) => secs = number(a, help)?,
@@ -1928,6 +1961,7 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
                 secs: secs.max(0.01),
                 delay,
                 repeat,
+                ease,
             });
         }
         "visible" => {
@@ -4809,10 +4843,19 @@ pub fn screen(
     })
 }
 
-/// Плавность: быстро в начале, мягко в конце.
+/// Плавность по умолчанию: быстро в начале, мягко в конце (`out_cubic` общего набора
+/// [`reyvec_ease`]).
 pub fn ease(x: f32) -> f32 {
-    let x = x.clamp(0.0, 1.0);
-    1.0 - (1.0 - x).powi(3)
+    Ease::OutCubic.at(x)
+}
+
+/// Аргумент `ease: out_back` (или `ease: "easeOutBack"`): кривая из общего набора движка.
+fn ease_arg(a: &Arg) -> Result<Ease, UiError> {
+    let name = match &a.value {
+        Value::Name(n) | Value::Text(n) => n.clone(),
+        other => other.kind().to_owned(),
+    };
+    Ease::parse(&name).ok_or_else(|| unknown(a.pos, "плавность", &name, reyvec_ease::names(), ""))
 }
 
 fn mix(a: f32, b: f32, k: f32) -> f32 {
@@ -4962,7 +5005,7 @@ pub fn with_motion(el: &Element, look: Look, color: Color) -> (Look, Color) {
     let t = if u.repeat { t.fract() } else { t.min(1.0) };
     let j = f[..f.len() - 1].iter().rposition(|x| x.0 <= t).unwrap_or(0);
     let (a, b) = (&f[j], &f[j + 1]);
-    let k = ease(((t - a.0) / (b.0 - a.0).max(1e-6)).clamp(0.0, 1.0));
+    let k = u.ease.at((t - a.0) / (b.0 - a.0).max(1e-6));
     let (key, key_color) = mix_look(&a.1, a.2, &b.1, b.2, k, m.mask);
     mix_look(&key, key_color, &look, color, 0.0, m.mask)
 }
@@ -5010,7 +5053,7 @@ pub fn advance(el: &mut Element, dt: f32) -> bool {
     let a = &mut el.anim;
     if a.dur > 0.0 && a.t < a.dur {
         a.t = (a.t + dt).min(a.dur);
-        let k = ease(a.t / a.dur);
+        let k = el.look.transition_ease.at(a.t / a.dur);
         a.blend(k, el.look.transition_mask);
         moving |= a.t < a.dur;
     }

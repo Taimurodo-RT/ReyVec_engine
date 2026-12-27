@@ -50,6 +50,8 @@ reyvec-files.workspace = true
 skrifa.workspace = true
 reyvec-gpu.workspace = true
 # Значки редактора (И.14в): Lucide по имени, рисуются через SVG, а не кодом.
+# Плавности (выбор кривой с картинкой) — общий набор движка.
+reyvec-ease.workspace = true
 reyvec-icons.workspace = true
 # Рабочая папка пака из IsoClay в проект (С.9и): её описание и модели.
 reyvec-mesh-import.workspace = true
