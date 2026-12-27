@@ -179,6 +179,10 @@ pub enum Shape3 {
         wear: f32,
         #[serde(default, skip_serializing_if = "is_zero_u64")]
         wear_seed: u64,
+        /// Обгорелость (Сс.3, [`crate::shape_model::char_material`]): 0 — как есть,
+        /// 1 — уголь. Меняются материалы модели, форма та же.
+        #[serde(default, skip_serializing_if = "is_zero_f32")]
+        burnt: f32,
     },
     /// Глина (М.9, [`crate::clay`]): сетка расстояний из файла `models/<file>`
     /// (`"кузница/заготовка.clay"`), которую мнут кистями в редакторе. Как `Use`,

@@ -4760,6 +4760,47 @@ mod tests {
                 "{name}"
             );
         }
+        // Сс.3: у обгоревшего свои, тёмные копии материалов модели.
+        fn paints(s: &Shape3, out: &mut Vec<u32>) {
+            match s {
+                Shape3::Paint { material, shape } => {
+                    out.push(*material);
+                    paints(shape, out);
+                }
+                Shape3::Union { shapes, .. } => shapes.iter().for_each(|s| paints(s, out)),
+                Shape3::Subtract { base, cut, .. } => {
+                    paints(base, out);
+                    cut.iter().for_each(|s| paints(s, out));
+                }
+                Shape3::Move { shape, .. }
+                | Shape3::Repeat { shape, .. }
+                | Shape3::Mirror { shape, .. } => paints(shape, out),
+                _ => {}
+            }
+        }
+        let used = |name: &str| {
+            let o = scene.objects().iter().find(|o| o.name == name).unwrap();
+            let mut m = Vec::new();
+            paints(&o.shape, &mut m);
+            m
+        };
+        let bright = |m: &u32| {
+            scene.materials[*m as usize]
+                .color
+                .into_iter()
+                .fold(0.0, f32::max)
+        };
+        let burnt = used("шкаф обгорел");
+        assert!(
+            burnt.len() >= 3 && burnt.iter().all(|m| bright(m) < 0.1),
+            "{burnt:?}"
+        );
+        let whole = used("шкаф заполненный");
+        assert!(whole.iter().any(|m| bright(m) > 0.2));
+        assert!(
+            burnt.iter().all(|m| !whole.contains(m)),
+            "копии, а не те же"
+        );
     }
 
     #[test]

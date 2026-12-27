@@ -108,6 +108,7 @@ fn locate(model: &Path) -> Result<(PathBuf, String, Shape3), String> {
                 state: String::new(),
                 wear: 0.0,
                 wear_seed: 0,
+                burnt: 0.0,
             };
             Ok((space_dir, name, shape))
         }
