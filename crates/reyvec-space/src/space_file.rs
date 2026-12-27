@@ -3019,7 +3019,7 @@ impl SpaceScene {
                 materials.len()
             ));
         }
-        let scene = Self {
+        let mut scene = Self {
             materials,
             lamps: file.lamps,
             lamp_colors,
@@ -3058,7 +3058,25 @@ impl SpaceScene {
             view: None,
         };
         scene.check_hero_model()?;
+        scene.hero_idle();
         Ok(scene)
+    }
+
+    /// Модель героя без `play` стоит в позе `idle`, а не в позе покоя (Т-поза): так
+    /// её видно и в снимке, и там, где логика героя не идёт. Когда идёт — позу ведёт
+    /// мир ([`Self::set_mesh_places`]), это ничего не меняет.
+    fn hero_idle(&mut self) {
+        let Some(h) = &self.hero else { return };
+        let Some(k) = self.mesh_index(&h.model.mesh) else {
+            return;
+        };
+        let idle = h.model.idle.clone();
+        if let Some(pose) = &mut self.meshes[k].pose
+            && pose.clip.is_none()
+            && !idle.is_empty()
+        {
+            pose.clip = pose.skeleton.clip(&idle);
+        }
     }
 
     /// Герой-модель (Жн.25): у модели есть скелет и все названные анимации.
@@ -5155,6 +5173,37 @@ mod tests {
         assert_eq!(tris(&rest, 0.0), tris(&rest, 0.25));
         let e = scene("Бег").unwrap_err();
         assert!(e.contains("Бег") && e.contains("Idle, Walk, Wave"), "{e}");
+    }
+
+    /// Герой-модель без `play` в кадре без логики играет `idle`, а не стоит в Т-позе.
+    #[test]
+    fn hero_model_stands_in_idle() {
+        let dir = std::path::PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../games/demo/modeli"
+        ));
+        let scene = |idle: &str| {
+            SpaceScene::parse_in(
+                &format!(
+                    r#"(format: "reyvec-space", version: 1,
+                    hero: Some((at: (0.0, 0.0, 0.0), model: (mesh: "страж", idle: "{idle}"))),
+                    meshes: [(name: "страж", mesh: Model(file: "strazh.glb"))])"#
+                ),
+                Some(&dir),
+            )
+            .unwrap()
+        };
+        let tris = |s: &SpaceScene, t: f32| -> Vec<[Vec3; 3]> {
+            s.frame(t)
+                .meshes
+                .iter()
+                .flat_map(|m| m.triangles.clone())
+                .collect()
+        };
+        let rest = scene("");
+        let idle = scene("Wave");
+        assert_ne!(tris(&rest, 0.25), tris(&idle, 0.25));
+        assert_ne!(tris(&idle, 0.0), tris(&idle, 0.25));
     }
 
     /// Настройки импорта модели (записка `.rset`) читает загрузчик сцены.
