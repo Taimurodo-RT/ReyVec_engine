@@ -257,30 +257,84 @@ pub(crate) fn rotation(turn: [f32; 3]) -> Mat3 {
 }
 
 /// Точки моделей с диска: файл → (время правки, точки).
-type SocketCache = HashMap<PathBuf, (Option<SystemTime>, BTreeMap<String, Socket>)>;
+type SocketCache = HashMap<(PathBuf, String), (Option<SystemTime>, BTreeMap<String, Socket>)>;
 
 thread_local! {
     static MODEL_SOCKETS: RefCell<SocketCache> = RefCell::new(HashMap::new());
 }
 
-/// Точки модели `model` сцены из папки `dir` (файл с диска, пока не поменялся — из памяти).
-pub(crate) fn model_sockets(dir: &Path, model: &str) -> BTreeMap<String, Socket> {
-    let Ok(path) = shape_model::model_path(dir, model) else {
-        return BTreeMap::new();
-    };
+/// Ручки ссылки текстом: ключ памяти точек (у рецепта точки зависят от ручок).
+fn params_key(params: &BTreeMap<String, f32>) -> String {
+    params.iter().map(|(k, v)| format!("{k}={v};")).collect()
+}
+
+/// Из памяти, пока файл `path` не поменялся; иначе — посчитать `make`.
+fn cached(
+    path: PathBuf,
+    key: String,
+    make: impl FnOnce() -> BTreeMap<String, Socket>,
+) -> BTreeMap<String, Socket> {
     let time = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
     MODEL_SOCKETS.with(|c| {
-        let mut c = c.borrow_mut();
-        if let Some((t, s)) = c.get(&path)
+        if let Some((t, s)) = c.borrow().get(&(path.clone(), key.clone()))
             && *t == time
         {
             return s.clone();
         }
-        let s = std::fs::read_to_string(&path)
-            .map(|t| sockets(&t))
-            .unwrap_or_default();
-        c.insert(path, (time, s.clone()));
+        let s = make();
+        c.borrow_mut().insert((path, key), (time, s.clone()));
         s
+    })
+}
+
+/// Точки модели `model` сцены из папки `dir` (файл с диска, пока не поменялся — из памяти).
+pub(crate) fn model_sockets(dir: &Path, model: &str) -> BTreeMap<String, Socket> {
+    use_sockets(dir, model, &BTreeMap::new())
+}
+
+/// Точки ссылки `Use(model, params)` — так же, как их видит движок: у модели `.rshape`
+/// и глины — из файла, у рецепта (Фб.5, дом) — от генератора с этими ручками.
+pub(crate) fn use_sockets(
+    dir: &Path,
+    model: &str,
+    params: &BTreeMap<String, f32>,
+) -> BTreeMap<String, Socket> {
+    let Ok(path) = shape_model::model_path(dir, model) else {
+        return BTreeMap::new();
+    };
+    cached(path, params_key(params), || {
+        let mut materials = Vec::new();
+        let mut resolver = shape_model::Resolver::new(Some(dir), &mut materials);
+        let mut shape = reyvec_sdf::Shape3::Use {
+            model: model.to_owned(),
+            params: params.clone(),
+        };
+        if resolver.resolve(&mut shape).is_err() {
+            return BTreeMap::new();
+        }
+        resolver
+            .sockets_with(model, params)
+            .cloned()
+            .unwrap_or_default()
+    })
+}
+
+/// Точки модели glTF `file` сцены (Фб.4в, узлы `SOCKET_<имя>`) с размером `scale` из
+/// сцены и из записки импорта, как у самой модели.
+pub(crate) fn gltf_sockets(dir: &Path, file: &str, scale: f32) -> BTreeMap<String, Socket> {
+    let path = reyvec_files::path_of(Some(dir), file);
+    cached(path.clone(), format!("gltf {scale}"), || {
+        let note = match reyvec_files::import::settings_of(&path) {
+            Ok(Some(reyvec_files::import::ImportSettings::Mesh(m))) => m,
+            _ => Default::default(),
+        };
+        let z_up = note.up == reyvec_files::import::Up::Z;
+        std::fs::read(&path)
+            .ok()
+            .and_then(|d| {
+                reyvec_sdf::model3d::sockets_from_bytes(&d, scale * note.scale, z_up).ok()
+            })
+            .unwrap_or_default()
     })
 }
 
@@ -296,56 +350,89 @@ pub(crate) struct Placed {
     pub rot: Mat3,
 }
 
-/// Все точки предметов сцены (первого уровня, с `Use` модели), уже в мире: предмет на
-/// чужой точке стоит там, куда она его ставит.
+/// Все точки предметов сцены (первого уровня, с `Use` модели) и моделей glTF из `meshes`
+/// с узлами `SOCKET_`, уже в мире: предмет на чужой точке стоит там, куда она его ставит.
 pub(crate) fn scene_sockets(text: &str, dir: &Path) -> Vec<Placed> {
     let objects: Vec<ObjectEntry> = space_edit::objects(text).into_iter().flatten().collect();
+    let meshes: Vec<reyvec_space::space_file::MeshEntry> =
+        space_edit::meshes(text).into_iter().flatten().collect();
     let by_name: HashMap<&str, &ObjectEntry> =
         objects.iter().map(|o| (o.name.as_str(), o)).collect();
-    let model = |o: &ObjectEntry| match &o.shape {
-        reyvec_sdf::Shape3::Use { model, .. } => Some(model.clone()),
-        _ => None,
+    let own = |o: &ObjectEntry| match &o.shape {
+        reyvec_sdf::Shape3::Use { model, params } => use_sockets(dir, model, params),
+        _ => BTreeMap::new(),
+    };
+    let mesh_sockets = |m: &reyvec_space::space_file::MeshEntry| match &m.mesh {
+        reyvec_sdf::mesh3d::Mesh3::Model { file, scale } if !m.held => {
+            gltf_sockets(dir, file, *scale)
+        }
+        _ => BTreeMap::new(),
+    };
+    // Точки родителя по имени: предмет сцены или модель glTF; с местом и поворотом.
+    let parent = |name: &str| -> Option<(BTreeMap<String, Socket>, [f32; 3], [f32; 3])> {
+        if let Some(p) = by_name.get(name) {
+            return Some((own(p), p.at, p.turn));
+        }
+        let m = meshes.iter().find(|m| m.name == name)?;
+        Some((mesh_sockets(m), m.at, m.turn))
     };
     // Место и поворот предмета в мире: по цепочке точек, не глубже 8 шагов.
     let place = |o: &ObjectEntry| -> (Vec3, Mat3) {
-        let mut chain = vec![o];
-        while let Some(on) = &chain.last().expect("есть").on {
+        let mut chain: Vec<(
+            &str,
+            Option<&reyvec_space::space_file::OnSocket>,
+            [f32; 3],
+            [f32; 3],
+        )> = vec![(o.name.as_str(), o.on.as_ref(), o.at, o.turn)];
+        while let Some(on) = chain.last().expect("есть").1 {
+            if chain.len() > 8 || chain.iter().any(|c| c.0 == on.object) {
+                break;
+            }
             match by_name.get(on.object.as_str()) {
-                Some(p) if chain.len() <= 8 && !chain.iter().any(|c| c.name == p.name) => {
-                    chain.push(p)
-                }
-                _ => break,
+                Some(p) => chain.push((p.name.as_str(), p.on.as_ref(), p.at, p.turn)),
+                None => match meshes.iter().find(|m| m.name == on.object) {
+                    Some(m) => chain.push((m.name.as_str(), None, m.at, m.turn)),
+                    None => break,
+                },
             }
         }
         let root = chain.last().expect("есть");
-        let (mut at, mut turn) = (root.at, root.turn);
+        let (mut at, mut turn) = (root.2, root.3);
         for w in chain.windows(2).rev() {
-            let (child, parent) = (w[0], w[1]);
-            let Some(on) = &child.on else { continue };
-            let Some(s) = model(parent).and_then(|m| model_sockets(dir, &m).remove(&on.socket))
-            else {
+            let (child, up) = (&w[0], &w[1]);
+            let Some(on) = child.1 else { continue };
+            let Some(s) = parent(up.0).and_then(|(mut list, ..)| list.remove(&on.socket)) else {
                 break;
             };
-            (at, turn) = s.place(at, turn, child.at, child.turn);
+            (at, turn) = s.place(at, turn, child.2, child.3);
         }
         (Vec3::from(at), rotation(turn))
     };
     let mut out = Vec::new();
-    for o in &objects {
-        let Some(m) = model(o) else { continue };
-        let list = model_sockets(dir, &m);
-        if list.is_empty() {
-            continue;
-        }
-        let (at, rot) = place(o);
-        for (name, s) in list {
+    let mut push = |name: &str, list: BTreeMap<String, Socket>, at: Vec3, rot: Mat3| {
+        for (socket, s) in list {
             out.push(Placed {
-                object: o.name.clone(),
-                socket: name,
+                object: name.to_owned(),
+                socket,
                 at: at + rot * Vec3::from(s.at),
                 rot: rot * rotation(s.turn),
             });
         }
+    };
+    for o in &objects {
+        let list = own(o);
+        if list.is_empty() {
+            continue;
+        }
+        let (at, rot) = place(o);
+        push(&o.name, list, at, rot);
+    }
+    for m in &meshes {
+        let list = mesh_sockets(m);
+        if list.is_empty() || m.name.is_empty() {
+            continue;
+        }
+        push(&m.name, list, Vec3::from(m.at), rotation(m.turn));
     }
     out
 }
@@ -436,6 +523,35 @@ mod tests {
         assert_eq!(new_name(&taken), "точка 2");
         taken.insert("точка 2".into(), Socket::default());
         assert_eq!(new_name(&taken), "точка 3");
+    }
+
+    /// Пд.2: точки, которые движок даёт не из файла `.rshape`, редактор видит тоже: у
+    /// модели glTF — узлы `SOCKET_`, у рецепта «дом» — от генератора с ручками дома.
+    #[test]
+    fn scene_sockets_of_gltf_models_and_house_recipes() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/3d");
+        let text = std::fs::read_to_string(dir.join("sockets.rspace")).unwrap();
+        let all = scene_sockets(&text, &dir);
+        let crate_sockets: Vec<&str> = all
+            .iter()
+            .filter(|p| p.object == "ящик")
+            .map(|p| p.socket.as_str())
+            .collect();
+        assert_eq!(crate_sockets, ["бок", "верх"], "точки ящика glTF");
+        let top = all.iter().find(|p| p.socket == "верх").unwrap();
+        assert!(top.at.y > 0.1, "верх ящика над полом: {:?}", top.at);
+        let text = std::fs::read_to_string(dir.join("houses.rspace")).unwrap();
+        let all = scene_sockets(&text, &dir);
+        for socket in ["дверь", "труба", "окно 1.1"] {
+            assert!(
+                all.iter()
+                    .any(|p| p.object == "дом 1" && p.socket == socket),
+                "у дома из рецепта точка «{socket}»: {:?}",
+                all.iter()
+                    .map(|p| (&p.object, &p.socket))
+                    .collect::<Vec<_>>()
+            );
+        }
     }
 
     #[test]
