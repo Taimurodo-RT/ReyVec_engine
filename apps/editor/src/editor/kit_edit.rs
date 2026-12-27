@@ -5,7 +5,7 @@
 //! Образец правила в окне — три сетки 3 × 3 слов (`ниже`, `этаж`, `выше`); в файл он
 //! пишется тремя строками по три слова, а образец из одних `*` — пустым списком.
 
-use reyvec_blocks::{Place, Rule, Turns, Variant};
+use reyvec_blocks::{Along, Place, Rule, Turns, Variant, When};
 
 use super::ron_edit::{fields, insert_item_at, items, num, remove_span, skip_ws, value_end};
 
@@ -87,6 +87,31 @@ pub(crate) fn variants_value(variants: &[Variant]) -> String {
     out
 }
 
+/// Условия текстом: `(levels: (1, 2), every: (n: 3, along: X), edge: true)`, пустые — `()`.
+pub(crate) fn when_value(w: &When) -> String {
+    let mut parts = Vec::new();
+    if let Some([a, b]) = w.levels {
+        parts.push(format!("levels: ({a}, {b})"));
+    }
+    if let Some(e) = w.every {
+        let along = match e.along {
+            Along::X => ", along: X",
+            Along::Z => ", along: Z",
+            Along::Both => "",
+        };
+        let offset = if e.offset != 0 {
+            format!(", offset: {}", e.offset)
+        } else {
+            String::new()
+        };
+        parts.push(format!("every: (n: {}{along}{offset})", e.n));
+    }
+    if let Some(edge) = w.edge {
+        parts.push(format!("edge: {edge}"));
+    }
+    format!("({})", parts.join(", "))
+}
+
 pub(crate) fn turns_value(t: Turns) -> &'static str {
     match t {
         Turns::One => "One",
@@ -143,6 +168,7 @@ pub(crate) fn set_rule_field(
         ("near" | "below" | "above" | "place" | "variants", "[]")
             | ("all_turns" | "keep_going", "false")
             | ("turns", "Four")
+            | ("when", "()")
     );
     if default {
         return Ok(
@@ -354,6 +380,20 @@ mod tests {
         let (a, i) = add_rule(&c, "стена").unwrap();
         assert_eq!((i, rules(&a)[2].on.as_str()), (2, "стена"));
         assert_eq!(words(&["пол".into()], &["настил".into()]).len(), 7);
+        // Условия (Кб.7): пишутся и читаются, пустые убирают поле.
+        let w = When {
+            levels: Some([1, 2]),
+            every: Some(reyvec_blocks::Every {
+                n: 3,
+                along: Along::X,
+                offset: 1,
+            }),
+            edge: Some(false),
+        };
+        let t = set_rule_field(&a, 0, "when", &when_value(&w)).unwrap();
+        assert_eq!(rules(&t)[0].when, w);
+        let t = set_rule_field(&t, 0, "when", &when_value(&When::default())).unwrap();
+        assert!(rules(&t)[0].when.is_empty() && !t.contains("when"));
     }
 
     /// Правки настоящего набора склада читаются движком.

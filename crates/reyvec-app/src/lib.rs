@@ -32,6 +32,7 @@ mod lab;
 pub use lab::Lab;
 mod desktop;
 mod logging;
+pub mod model_views;
 mod panel;
 mod puzzles;
 mod rui_demo;
@@ -44,6 +45,8 @@ mod story_screen;
 mod story_window;
 mod ui_video;
 
+/// Файл сохранения игры с таким именем (Пр.5): `settings/saves/<имя>/game.ron`.
+pub use app::game_save_path as game_save_file;
 pub use app::{AppConfig, AppError, RunSummary, run, run_with};
 pub use frame_pace::PaceSummary;
 /// Для замера стенда IsoClay в песочнице (С.0): камера сцены «3D» и переключатели
@@ -59,6 +62,8 @@ pub use reyvec_gpu::{
 pub use reyvec_gpu::{
     GpuFrameTimings, GpuTimingAverage, PassTiming, RenderSettings, WindowRenderer,
 };
+pub use reyvec_scene::GameSave;
+pub use reyvec_scene::save_edit;
 pub use reyvec_sdf::Camera3D;
 pub use reyvec_sdf::brick_lists::BRICK_LISTS;
 pub use reyvec_sdf::shape3d::{PART_BOUNDS, SPLIT_PARTS};

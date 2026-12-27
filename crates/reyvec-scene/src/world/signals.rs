@@ -686,6 +686,8 @@ pub(super) fn signals(world: &mut World) {
     fired.extend(super::lit::light_sensors(world));
 
     // Материалы (Тв.2): огонь, вода, холод, ток и удары по таблице взаимодействий.
+    // Способности (Иг.2): до материалов, чтобы их огонь и холод взялись в этом шаге.
+    super::skills::cast(world, now, dt);
     fired.extend(super::matter::matter(world, dt));
     super::director::direct(world, now);
     super::craft::finish(world, now);

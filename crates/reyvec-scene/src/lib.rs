@@ -1899,6 +1899,10 @@ pub struct PlayerDesc {
     pub dodge: bool,
     /// Оружие в руках с начала (Жн.16): имя строки таблицы предметов (`predmety`).
     pub weapon: Option<String>,
+    /// Мана для способностей (Иг.2, таблица `sposobnosti`): сколько всего (0 — нет) и
+    /// сколько прибавляется в секунду.
+    pub mana: f64,
+    pub mana_regen: f64,
 }
 
 impl Default for PlayerDesc {
@@ -1930,6 +1934,8 @@ impl Default for PlayerDesc {
             view: HeroView::Side,
             dodge: false,
             weapon: None,
+            mana: 0.0,
+            mana_regen: 1.0,
         }
     }
 }
@@ -4084,6 +4090,8 @@ mod loader;
 mod logic;
 mod physics_desc;
 mod prefab;
+/// Редактор сохранений (Пв.4).
+pub mod save_edit;
 pub use assets::{MorphDesc, MorphTrack, PictureDesc};
 pub use physics_desc::{
     JointKindDesc, JointOn, JointSpec, JointTo, LineDesc, MotorDesc, PinDesc, RepeatDesc,
@@ -4096,6 +4104,11 @@ pub mod bots;
 pub use reyvec_data::crafting;
 pub use reyvec_data::economy;
 pub use reyvec_data::progression;
+/// Способности героя (Иг.2): таблица и записи памяти с маной.
+pub mod skills {
+    pub use crate::world::skills::{MANA, MANA_MAX};
+    pub use reyvec_data::skills::*;
+}
 pub mod floor;
 pub mod nav3d;
 pub mod passage;
@@ -4156,6 +4169,8 @@ mod tests_matter;
 mod tests_phys;
 #[cfg(test)]
 mod tests_saves;
+#[cfg(test)]
+mod tests_skills;
 
 /// Сочетания вещей проекта (Жн.6, таблица `sochetaniya`) для сцены в папке `scene_dir`.
 pub fn project_combos(scene_dir: &std::path::Path) -> Vec<reyvec_data::items::Combo> {

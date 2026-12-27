@@ -11,7 +11,7 @@
 use std::path::PathBuf;
 
 use egui::{RichText, Ui};
-use reyvec_blocks::{Place, Rule, Turns, Variant};
+use reyvec_blocks::{Along, Every, Place, Rule, Turns, Variant, When};
 
 use super::super::blocks_cases::{self, Case, Lesson, Why};
 use super::super::blocks_edit::{self, SceneKit};
@@ -520,6 +520,9 @@ fn rule_editor(ui: &mut Ui, index: usize, r: &Rule, kit: &SceneKit) -> Option<Ed
         .changed()
     {
         edit = Some(Edit::Field("keep_going", keep.to_string()));
+    }
+    if let Some(w) = when_rows(ui, &r.when) {
+        edit = Some(Edit::Field("when", kit_edit::when_value(&w)));
     }
     ui.add_space(GAP_S);
     if r.variants.is_empty() {
@@ -1085,4 +1088,79 @@ fn pin_row(ui: &mut Ui, kit: &SceneKit, why: &Why) -> Option<LevelEdit> {
         }
     });
     out
+}
+
+/// Условия правила по месту клетки (Кб.7): этажи, каждая N-я, край. Ответ — новые.
+fn when_rows(ui: &mut Ui, w: &When) -> Option<When> {
+    let mut out = w.clone();
+    ui.add_space(GAP_S);
+    ui.label(RichText::new("Условия").color(TEXT).size(FONT_SMALL));
+    ui.horizontal(|ui| {
+        let mut on = out.levels.is_some();
+        if ui
+            .checkbox(&mut on, "только этажи")
+            .on_hover_text("Правило работает только на этих этажах (от и до)")
+            .changed()
+        {
+            out.levels = on.then_some([0, 0]);
+        }
+        if let Some([a, b]) = out.levels.as_mut() {
+            ui.add(egui::DragValue::new(a).range(-20..=40).prefix("от "));
+            ui.add(egui::DragValue::new(b).range(-20..=40).prefix("до "));
+            *b = (*b).max(*a);
+        }
+    });
+    ui.horizontal(|ui| {
+        let mut on = out.every.is_some();
+        if ui
+            .checkbox(&mut on, "каждая N-я клетка")
+            .on_hover_text("Считая от начала сетки: опоры через каждые три клетки")
+            .changed()
+        {
+            out.every = on.then_some(Every {
+                n: 3,
+                along: Along::X,
+                offset: 0,
+            });
+        }
+        if let Some(e) = out.every.as_mut() {
+            ui.add(egui::DragValue::new(&mut e.n).range(1..=32).prefix("N "));
+            for (a, label, hint) in [
+                (Along::X, "по x", "Номер клетки вправо"),
+                (Along::Z, "по z", "Номер клетки вперёд"),
+                (Along::Both, "по обеим", "Узлы сетки с шагом N"),
+            ] {
+                if ui
+                    .selectable_label(e.along == a, label)
+                    .on_hover_text(hint)
+                    .clicked()
+                {
+                    e.along = a;
+                }
+            }
+            ui.add(
+                egui::DragValue::new(&mut e.offset)
+                    .range(0..=31)
+                    .prefix("сдвиг "),
+            )
+            .on_hover_text("С какой клетки начинать счёт");
+        }
+    });
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("край сетки").color(MUTED));
+        for (v, label, hint) in [
+            (None, "неважно", "Клетка где угодно"),
+            (Some(true), "только край", "Крайний ряд или столбец сетки"),
+            (Some(false), "только внутри", "Не на краю сетки"),
+        ] {
+            if ui
+                .selectable_label(out.edge == v, label)
+                .on_hover_text(hint)
+                .clicked()
+            {
+                out.edge = v;
+            }
+        }
+    });
+    (out != *w).then_some(out)
 }

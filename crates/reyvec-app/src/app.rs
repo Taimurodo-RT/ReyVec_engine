@@ -1963,6 +1963,7 @@ impl App {
             } else {
                 None
             },
+            mana: if in_game { hero_mana(&self.game) } else { None },
             items: if in_game {
                 things(&self.game, &mut self.items, &self.config)
             } else {
@@ -2957,7 +2958,7 @@ fn unlocked_path(game: Option<&str>) -> std::path::PathBuf {
     game_save_path(game).with_file_name(reyvec_story::extras::Unlocked::FILE)
 }
 
-fn game_save_path(game: Option<&str>) -> std::path::PathBuf {
+pub fn game_save_path(game: Option<&str>) -> std::path::PathBuf {
     let saves = crate::controls::controls_path().with_file_name("saves");
     match game.map(save_folder) {
         Some(folder) => saves.join(folder).join("game.ron"),
@@ -4534,6 +4535,14 @@ fn hero_growth(
     });
     let xp = reyvec_script::lock_progress(logic.progress()).number(reyvec_scene::progression::XP);
     reyvec_scene::progression::growth(levels, xp)
+}
+
+/// Мана героя (Иг.2): способности пишут её в память игры; героя без маны — `None`.
+fn hero_mana(game: &crate::GameHost) -> Option<(f64, f64)> {
+    let logic = game.logic()?;
+    let m = reyvec_script::lock_progress(logic.progress());
+    let max = m.number(reyvec_scene::skills::MANA_MAX);
+    (max > 0.0).then(|| (m.number(reyvec_scene::skills::MANA), max))
 }
 
 /// Найденные умения героя (Жн.3): `ability.<имя>` — да в памяти игры.

@@ -284,3 +284,70 @@ fn mirror_tries_flipped_patterns() {
         "в зеркале «в а б» подходит"
     );
 }
+
+/// Кб.7: условия правила — этаж, каждая N-я клетка, край сетки.
+#[test]
+fn conditions_pick_levels_every_nth_and_edges() {
+    let text = r##"(
+        format: "reyvec-kit",
+        version: 1,
+        labels: [(name: "мост", char: "=")],
+        pieces: [(name: "опора", shape: "о"), (name: "край", shape: "к"),
+                 (name: "верх", shape: "в"), (name: "настил", shape: "н")],
+        rules: [
+            (name: "опоры", on: "мост", when: (every: (n: 3, along: X)), keep_going: true,
+                place: [(piece: "опора")]),
+            (name: "края", on: "мост", when: (edge: true), keep_going: true,
+                place: [(piece: "край")]),
+            (name: "верх", on: "мост", when: (levels: (1, 1)), place: [(piece: "верх")]),
+            (name: "настил", on: "мост", place: [(piece: "настил")]),
+        ],
+    )"##;
+    let kit: TestKit = ron::Options::default()
+        .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
+        .from_str(text)
+        .unwrap();
+    let rules = kit.rules().unwrap();
+    let g = grid(&rules, &[(0, &["=======", "======="]), (1, &["  ="])]);
+    let layout = rules.layout(&g, 0, &[]).unwrap();
+    let at = |cell: [i32; 3]| -> Vec<&str> {
+        let mut v: Vec<&str> = layout
+            .placed
+            .iter()
+            .filter(|p| p.cell == cell)
+            .map(|p| rules.pieces()[p.piece].as_str())
+            .collect();
+        v.sort_unstable();
+        v
+    };
+    // Опоры на x = 0, 3, 6; край — крайние ряды и столбцы; второй этаж — «верх».
+    assert_eq!(at([0, 0, 0]), ["край", "настил", "опора"]);
+    assert_eq!(at([1, 0, 0]), ["край", "настил"]);
+    assert_eq!(at([3, 0, 1]), ["край", "настил", "опора"]);
+    assert_eq!(at([2, 1, 0]), ["верх", "край"]);
+    let n = |piece: &str| {
+        layout
+            .placed
+            .iter()
+            .filter(|p| rules.pieces()[p.piece] == piece)
+            .count()
+    };
+    assert_eq!(n("опора"), 6);
+    assert_eq!(n("настил"), 14);
+    assert!(layout.missing.is_empty());
+    // Края сетки считаются по всем этажам: в узкой полосе 7 × 2 крайние все клетки.
+    assert_eq!(n("край"), 15);
+    let bad = text.replace("n: 3", "n: 0");
+    let kit: TestKit = ron::Options::default()
+        .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
+        .from_str(&bad)
+        .unwrap();
+    assert!(kit.rules().unwrap_err().contains("every"));
+    let w = When {
+        edge: Some(false),
+        ..When::default()
+    };
+    assert!(w.fits([1, 0, 1], [0, 2, 0, 2]));
+    assert!(!w.fits([0, 0, 1], [0, 2, 0, 2]));
+    assert!(When::default().is_empty());
+}

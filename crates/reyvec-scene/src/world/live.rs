@@ -118,6 +118,7 @@ pub(crate) fn load_data(
     super::director::Happenings,
     super::craft::Recipes,
     super::levelup::HeroLevels,
+    super::skills::Skills,
 ) {
     let (data, problems) = reyvec_data::Data::load_dir(dir);
     for p in &problems {
@@ -128,6 +129,7 @@ pub(crate) fn load_data(
     let happenings = super::director::Happenings::of(&data);
     let recipes = super::craft::Recipes::of(&data);
     let levels = super::levelup::HeroLevels::of(&data);
+    let skills = super::skills::Skills::of(&data);
     let mut items = Items::of(&data);
     // Значок (столбец `znachok`) — путь в проекте: папка проекта над папкой данных.
     if let Some(root) = dir.parent() {
@@ -139,7 +141,7 @@ pub(crate) fn load_data(
             }
         }
     }
-    (items, materials, happenings, recipes, levels)
+    (items, materials, happenings, recipes, levels, skills)
 }
 
 /// Предметы проекта (Жн.2): таблица `predmety` из «Данных» по именам строк.
@@ -192,10 +194,11 @@ pub(super) fn live_files(
     mut happenings: ResMut<super::director::Happenings>,
     // Рецепты (Иг.4), уровни героя (Иг.6) и герои с оружием (Иг.3) — одним параметром
     // (у системы их много).
-    (mut recipes, mut levels, mut players): (
+    (mut recipes, mut levels, mut players, mut skills): (
         ResMut<super::craft::Recipes>,
         ResMut<super::levelup::HeroLevels>,
         Query<&mut super::Player>,
+        ResMut<super::skills::Skills>,
     ),
 ) {
     let live = &mut *live;
@@ -216,7 +219,8 @@ pub(super) fn live_files(
         );
         // Режиссёры уровня берут строки событий при сборке: новая таблица событий —
         // со следующего открытия уровня.
-        (*items, *materials, *happenings, *recipes, *levels) = load_data(&mut res.scripts, w.dir());
+        (*items, *materials, *happenings, *recipes, *levels, *skills) =
+            load_data(&mut res.scripts, w.dir());
         // Бой таблицей (Иг.3): удар оружия в руках — по новой строке сразу.
         for mut p in &mut players {
             let Some((id, _)) = p.held.clone() else {
