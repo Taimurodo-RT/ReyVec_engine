@@ -264,6 +264,8 @@ pub enum DebugCommand {
     /// Страница документа (Ин.1): `Some(id)` — по ссылке открытой страницы, `None` —
     /// «Назад». Кнопки экрана `open_page(id)` и `page_back()`.
     Page(Option<String>),
+    /// Машина времени (Пв.1): вернуть мир на столько секунд времени сцены назад.
+    Rewind(f64),
 }
 
 #[derive(Component, Clone, Debug, PartialEq)]
