@@ -82,6 +82,8 @@ const HELP: &str = "\
   --economy <проект> [дни]  без окна: прогон экономики — рынок по таблицам «Товары» и
                          «Участники рынка» на столько игровых дней (по умолчанию 100):
                          цены, запасы, нехватки, кто разоряется (пример: --economy games\\demo)
+  --craft <проект>       без окна: цепочки крафта — дерево рецептов до сырья, сколько
+                         сырья на штуку, круги и где цепочка рвётся (пример: --craft games\\demo)
   --balance <сцена> [N]  без окна: лаборатория баланса — бот проходит уровень с каждым
                          оружием таблицы «Предметы» N раз (по умолчанию 50): строка на
                          оружие и какое лучше (пример: --balance scenes\\vitrina\\arena-1.rscene)
@@ -166,6 +168,8 @@ struct Args {
     balance: Option<(String, u64)>,
     /// Прогон экономики (Иг.5): папка проекта и сколько игровых дней.
     economy: Option<(String, u32)>,
+    /// `--craft <проект>`: цепочки крафта без окна (Иг.4).
+    craft: Option<String>,
     video: Option<String>,
     gpu: Option<String>,
     no_vsync: bool,
@@ -229,6 +233,9 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                     .and_then(|x| x.parse::<u32>().ok())
                     .map_or(100, |n| n.clamp(1, 100_000));
                 out.economy = Some((dir, days));
+            }
+            "--craft" => {
+                out.craft = Some(it.next().ok_or("после --craft нужна папка проекта")?);
             }
             "--balance" => {
                 let scene = it.next().ok_or("после --balance нужен файл сцены")?;
@@ -443,15 +450,46 @@ fn user_file(
 
 /// Прогон экономики (Иг.5): рынок по таблицам `tovary` и `uchastniki` папки `data`
 /// проекта на `days` игровых дней, отчёт в консоль.
-fn economy(dir: &str, days: u32) -> ExitCode {
+/// Папка проекта с папкой `data`: как дали или найденная по `project.ron`.
+fn data_root(dir: &str) -> Option<std::path::PathBuf> {
     let given = std::path::PathBuf::from(dir);
-    let root = if given.join("data").is_dir() {
+    if given.join("data").is_dir() {
         Some(given)
     } else {
         project_file(&format!("{dir}/project.ron"))
             .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
+    }
+}
+
+/// Цепочки крафта (Иг.4): дерево рецептов, ошибки таблицы рецептов и где цепочка
+/// рвётся (сырья нет на уровнях).
+fn craft(dir: &str) -> ExitCode {
+    let Some(root) = data_root(dir) else {
+        println!("Не нашлась папка проекта {dir} с папкой data (пример: --craft games\\demo).");
+        return ExitCode::FAILURE;
     };
-    let Some(root) = root else {
+    let data = reyvec_app::crafting::load(&root.join("data"));
+    println!("Цепочки крафта:");
+    println!("{}", reyvec_app::crafting::chains(&data));
+    let mut calm = true;
+    for p in reyvec_app::crafting::check(&data) {
+        calm = false;
+        println!("Ошибка: {} {}: {}", p.file, p.place, p.text);
+    }
+    for n in reyvec_app::passage::check(&root) {
+        if n.text.starts_with("цепочка рвётся") {
+            calm = false;
+            println!("{}: {}", n.file, n.text);
+        }
+    }
+    if calm {
+        println!("Цепочки целы: всё сырьё лежит на уровнях.");
+    }
+    ExitCode::SUCCESS
+}
+
+fn economy(dir: &str, days: u32) -> ExitCode {
+    let Some(root) = data_root(dir) else {
         println!("Не нашлась папка проекта {dir} с папкой data (пример: --economy games\\demo).");
         return ExitCode::FAILURE;
     };
@@ -838,6 +876,9 @@ pub(crate) fn run(player: bool) -> ExitCode {
     }
     if let Some((scene, n, habit)) = &args.bots {
         return bots(scene, *n, habit);
+    }
+    if let Some(dir) = &args.craft {
+        return craft(dir);
     }
     if let Some((dir, days)) = &args.economy {
         return economy(dir, *days);
@@ -1269,6 +1310,13 @@ mod tests {
         let a = parse("--economy games/demo").unwrap();
         assert_eq!(a.economy, Some(("games/demo".into(), 100)));
         assert!(parse("--economy").is_err());
+    }
+
+    #[test]
+    fn craft_flag() {
+        let a = parse("--craft games/demo").unwrap();
+        assert_eq!(a.craft, Some("games/demo".into()));
+        assert!(parse("--craft").is_err());
     }
 
     #[test]

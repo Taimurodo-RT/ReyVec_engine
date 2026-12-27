@@ -362,6 +362,8 @@ pub fn check(project: &Path) -> Vec<Note> {
             }
         });
     }
+    notes.extend(broken_chains(project, &levels));
+
     let has_finish = levels
         .values()
         .any(|l| l.exits.iter().any(|x| x.to.is_empty()));
@@ -400,6 +402,47 @@ pub fn check(project: &Path) -> Vec<Note> {
         });
     }
     notes
+}
+
+/// Где рвутся цепочки крафта (Иг.4): сырьё рецептов, которого нет ни на одном уровне
+/// (деталь `item`) и которое ничто не делает. Выдать его может и скрипт — поэтому это
+/// предупреждение.
+fn broken_chains(project: &Path, levels: &BTreeMap<String, Level>) -> Vec<Note> {
+    let dir = project.join("data");
+    if !dir.is_dir() {
+        return Vec::new();
+    }
+    let data = reyvec_data::Data::load_dir(&dir).0;
+    let recipes = reyvec_data::crafting::recipes(&data);
+    if recipes.iter().all(|r| r.combo) {
+        return Vec::new();
+    }
+    let names: BTreeMap<String, String> = reyvec_data::items::items(&data)
+        .into_iter()
+        .map(|i| (i.id, i.name))
+        .collect();
+    let title = |id: &str| names.get(id).cloned().unwrap_or_else(|| id.to_owned());
+    let given: BTreeSet<&str> = levels
+        .values()
+        .flat_map(|l| l.gives.iter().map(|(k, _)| k.as_str()))
+        .collect();
+    let file = format!("data/{}", data.file(reyvec_data::crafting::RECIPES));
+    reyvec_data::crafting::raw(&recipes)
+        .into_iter()
+        .filter(|(id, _)| !given.contains(reyvec_data::items::memory_key(id).as_str()))
+        .map(|(id, for_what)| {
+            let what: Vec<String> = for_what.iter().map(|o| format!("«{}»", title(o))).collect();
+            Note {
+                warning: true,
+                file: file.clone(),
+                text: format!(
+                    "цепочка рвётся: для {} нужно «{}», а на уровнях этого нет и ни один рецепт это не делает (если выдаёт скрипт — всё в порядке)",
+                    what.join(", "),
+                    title(&id)
+                ),
+            }
+        })
+        .collect()
 }
 
 fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -727,6 +770,17 @@ mod tests {
             text.iter().any(|t| t.contains("hody-2")
                 && t.contains("klyuch_hody")
                 && t.contains("ни один уровень")),
+            "{text:#?}"
+        );
+        // Иг.4: руды для слитка нет ни на одном уровне — цепочка рвётся; меч лежит.
+        let broken: Vec<&String> = text
+            .iter()
+            .filter(|t| t.contains("цепочка рвётся"))
+            .collect();
+        assert!(
+            broken.len() == 1
+                && broken[0].contains("recepty")
+                && broken[0].contains("для «Слиток» нужно «Руда»"),
             "{text:#?}"
         );
     }
