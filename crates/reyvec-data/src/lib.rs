@@ -776,6 +776,7 @@ pub const EXAMPLE: &[(&str, &str)] = &[
 ];
 
 pub mod items;
+pub mod materials;
 
 #[cfg(test)]
 mod tests {

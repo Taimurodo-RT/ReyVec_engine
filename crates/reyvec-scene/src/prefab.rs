@@ -168,6 +168,8 @@ fn overlay(out: &mut NodeDesc, inst: NodeDesc, empty: &NodeDesc) {
         arena,
         knobs,
         brain,
+        material,
+        emit,
     } = inst;
     macro_rules! take {
         ($($f:ident),* $(,)?) => {
@@ -244,6 +246,8 @@ fn overlay(out: &mut NodeDesc, inst: NodeDesc, empty: &NodeDesc) {
         steer,
         arena,
         brain,
+        material,
+        emit,
     );
     // Поведения экземпляра заменяют поведения детали целиком (старое `script` — тоже).
     if script != empty.script || behaviours != empty.behaviours {

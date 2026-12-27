@@ -50,6 +50,7 @@ pub(crate) mod live;
 mod puzzle;
 pub use earth::ShapeMail;
 mod lit;
+pub(crate) mod matter;
 mod parts;
 mod physics;
 mod places;
@@ -222,8 +223,9 @@ impl SceneWorld {
         }
         // Таблицы данных игры (Д.3): папка `data/` рядом со сценой или выше.
         let mut items = live::Items::default();
+        let mut materials = matter::Materials::default();
         if let Some(data_dir) = file.dir.as_deref().and_then(find_data_dir) {
-            items = live::load_data(&mut scripts, &data_dir);
+            (items, materials) = live::load_data(&mut scripts, &data_dir);
             live.data = Some(live::FolderWatch::new(
                 &data_dir,
                 reyvec_data::is_table_file,
@@ -231,6 +233,8 @@ impl SceneWorld {
         }
         world.insert_resource(live);
         world.insert_resource(items);
+        world.insert_resource(materials);
+        world.init_resource::<matter::Swings>();
         world.insert_resource(ScriptRes {
             scripts,
             until_check: SCRIPT_CHECK_STEPS,
@@ -306,6 +310,8 @@ impl SceneWorld {
             block: None,
             station: None,
             light_sensor: None,
+            material: None,
+            emit: None,
             beam: None,
             mirror: None,
             lens: None,

@@ -109,6 +109,12 @@ screen Showcase {
             .class(menu_button)
         Text("Умения по находкам и память игры через уровни. Лампы — сколько раз заходили")
             .class(corner)
+        Button("Сарай: огонь, вода, лёд и ток", icon: "flame") {
+            start_scene("scenes/vitrina/saray-1.rscene")
+        }
+            .class(menu_button)
+        Text("Предметы без скриптов: материал из таблицы сам горит, тает, мокнет и ведёт ток")
+            .class(corner)
         Button("Мастерская задачек", icon: "box") { open(Puzzles) }
             .class(menu_button)
         Text("Ящики по клеткам, плиты и рычаг: ходы, отмена хода, звёзды").class(corner)

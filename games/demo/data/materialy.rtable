@@ -1,0 +1,43 @@
+// Материалы демо: копия полки движка (engine-content/data/materialy.rtable). Строки
+// этой таблицы заменяют строки полки с тем же именем: поменяй клетку — в «Сарае»
+// витрины поменяется поведение всех предметов из этого материала.
+// Таблица взаимодействий (Тв.1, docs/roadmap/posle-fabriki.md): материал — строка,
+// воздействие — столбец, в клетке — что с материалом станет. Предмет уровня получает
+// только material: "<имя строки>", остальное поведение берётся отсюда. Это полка движка:
+// таблица materialy в папке data/ проекта дописывает и заменяет строки по имени.
+//
+// Реакции:
+//   ogon (огонь):  gorit — загорается, горит и сгорает; nagrev — нагревается докрасна
+//                  и сам поджигает соседей; taet — тает и пропадает; net — ничего.
+//   voda (вода):   mokne — намокает: не горит, пока не высохнет, проводит ток; net.
+//                  Горящее вода тушит всегда.
+//   holod (холод): zamerz — замерзает; net. Холод остужает нагретое.
+//   tok (ток):     provodit — проводит; mokryi — проводит, только когда мокрый; net.
+//   udar (удар):   lomaetsya — ломается за prochnost ударов; net.
+//   daet:          что предмет сам даёт соседям: voda, holod, ogon, tok или net.
+(
+    format: "reyvec-table",
+    version: 1,
+    title: "Материалы",
+    note: "Как материал отзывается на огонь, воду, холод, ток и удар.",
+    columns: [
+        (id: "name", title: "Название", kind: Text, required: true),
+        (id: "ogon", title: "Огонь", kind: Choice(["gorit", "nagrev", "taet", "net"])),
+        (id: "voda", title: "Вода", kind: Choice(["mokne", "net"])),
+        (id: "holod", title: "Холод", kind: Choice(["zamerz", "net"])),
+        (id: "tok", title: "Ток", kind: Choice(["provodit", "mokryi", "net"])),
+        (id: "udar", title: "Удар", kind: Choice(["lomaetsya", "net"])),
+        (id: "daet", title: "Даёт соседям", kind: Choice(["voda", "holod", "ogon", "tok", "net"])),
+        (id: "skorost", title: "Секунд до реакции", kind: Float(min: 0), note: "сколько держать огонь или холод, пока материал не отзовётся"),
+        (id: "gorenie", title: "Секунд горит", kind: Float(min: 0)),
+        (id: "prochnost", title: "Ударов до поломки", kind: Int(min: 1)),
+    ],
+    rows: [
+        (id: "derevo", values: {"name": "Дерево", "ogon": "gorit", "voda": "mokne", "holod": "net", "tok": "mokryi", "udar": "lomaetsya", "daet": "net", "skorost": 1.5, "gorenie": 6.0, "prochnost": 3}),
+        (id: "metall", values: {"name": "Металл", "ogon": "nagrev", "voda": "net", "holod": "net", "tok": "provodit", "udar": "net", "daet": "net", "skorost": 2.5, "gorenie": 0.0, "prochnost": 1}),
+        (id: "kamen", values: {"name": "Камень", "ogon": "net", "voda": "net", "holod": "net", "tok": "net", "udar": "net", "daet": "net", "skorost": 1.0, "gorenie": 0.0, "prochnost": 1}),
+        (id: "tkan", values: {"name": "Ткань", "ogon": "gorit", "voda": "mokne", "holod": "net", "tok": "mokryi", "udar": "lomaetsya", "daet": "net", "skorost": 0.5, "gorenie": 3.0, "prochnost": 1}),
+        (id: "voda", values: {"name": "Вода", "ogon": "net", "voda": "net", "holod": "zamerz", "tok": "provodit", "udar": "net", "daet": "voda", "skorost": 2.0, "gorenie": 0.0, "prochnost": 1}),
+        (id: "led", values: {"name": "Лёд", "ogon": "taet", "voda": "net", "holod": "net", "tok": "net", "udar": "lomaetsya", "daet": "holod", "skorost": 2.0, "gorenie": 0.0, "prochnost": 2}),
+    ],
+)

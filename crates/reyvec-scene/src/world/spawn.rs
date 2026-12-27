@@ -495,6 +495,31 @@ impl Spawner<'_> {
                 changed: None,
             });
         }
+        if let Some(id) = &n.material {
+            let mats = self.world.resource::<super::matter::Materials>();
+            let Some(mat) = mats.get(id).cloned() else {
+                let all: Vec<&str> = mats.0.iter().map(|m| m.id.as_str()).collect();
+                return Err(SceneError::new(format!(
+                    "{name}: material «{id}» — такого нет в таблице materialy; есть: {}",
+                    all.join(", ")
+                )));
+            };
+            self.world
+                .entity_mut(me)
+                .insert((super::matter::Matter::new(mat), Dynamic));
+        }
+        if let Some(d) = n.emit {
+            if !(d.size.0 > 0.0 && d.size.1 > 0.0) {
+                return Err(SceneError::new(format!(
+                    "{name}: emit — size больше 0 по обеим сторонам"
+                )));
+            }
+            self.world.entity_mut(me).insert(super::matter::Emitter {
+                what: d.what,
+                half: [d.size.0 * 0.5, d.size.1 * 0.5],
+                run: d.run,
+            });
+        }
         if let Some(d) = n.light_sensor {
             self.world.entity_mut(me).insert(super::lit::LightSensor {
                 at: [d.at.0 as f32, d.at.1 as f32],
