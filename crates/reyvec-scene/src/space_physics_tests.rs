@@ -1212,6 +1212,46 @@ function update(me, hero, dt) end
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Кам.1: `scene.camera("имя", секунды)` в скрипте 3D включает камеру уровня,
+/// `scene.camera()` — обратно к камере героя.
+#[test]
+fn a_script_switches_the_level_camera() {
+    let dir = std::env::temp_dir().join(format!("reyvec-shot3d-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("lever.luau"),
+        r#"
+function on_signal(me, name, from)
+    if name == "к воротам" then scene.camera("ворота", 1.5) else scene.camera() end
+end
+function update(me, hero, dt) end
+"#,
+    )
+    .unwrap();
+    let text = r#"(format: "reyvec-space", version: 1,
+        cameras: [(name: "ворота", eye: (8.0, 3.0, 0.0), look_at: (0.0, 1.0, 0.0))],
+        materials: [(name: "м", color: (0.5, 0.5, 0.5))],
+        objects: [
+            (name: "пол", material: "м", shape: Plane(normal: (0.0, 1.0, 0.0), offset: 0.0)),
+            (name: "рычаг", material: "м", at: (2.0, 1.0, 0.0), shape: Sphere(radius: 0.1), script: "lever.luau"),
+        ])"#;
+    let s = SpaceScene::parse_in(text, Some(&dir)).unwrap();
+    let mut p = SpacePhysics::new(&s).unwrap().unwrap();
+    run(&mut p, 0.1);
+    assert_eq!(p.shot(), None);
+    let sys = p.scripts.as_mut().unwrap();
+    let k = sys.by_name("рычаг").unwrap();
+    sys.send(k, "к воротам", "проверка");
+    p.advance(1.0 / 60.0);
+    assert!(p.script_errors().is_empty(), "{:?}", p.script_errors());
+    assert_eq!(p.shot(), Some(("ворота".to_owned(), Some(1.5))));
+    let sys = p.scripts.as_mut().unwrap();
+    sys.send(k, "назад", "проверка");
+    p.advance(1.0 / 60.0);
+    assert_eq!(p.shot(), None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// С.6г: `scene.spawn` в скриптах 3D — образец в мире не виден, скрипт бросает его копии;
 /// запас кончился — берётся самая старая, через `life` секунд копия исчезает.
 #[test]

@@ -145,6 +145,9 @@ pub struct SpacePhysics {
     pools: Vec<(reyvec_space::SpawnPool, Vec<Option<f32>>)>,
     /// Тряска камеры из скрипта (С.6в): размах (м), на сколько секунд и сколько осталось.
     shake: [f32; 3],
+    /// Камера уровня, которую включил скрипт (Кам.1, `scene.camera`): имя и время
+    /// перехода (`None` — как у камеры). `None` — решает зона или камера героя.
+    shot: Option<(String, Option<f32>)>,
     /// Сколько ещё секунд провод светится в отладочном показе (9.19), по номеру провода.
     flash: Vec<f32>,
     /// Сколько неподвижных частей мира и сколько из них — сетки треугольников.
@@ -611,6 +614,7 @@ impl SpacePhysics {
             cues: Vec::new(),
             pools: Vec::new(),
             shake: [0.0; 3],
+            shot: None,
             fixed: 0,
             meshes: 0,
             ground_keys: Vec::new(),
@@ -1368,6 +1372,11 @@ impl SpacePhysics {
     /// Спрятан ли предмет `object`.
     pub fn is_hidden(&self, object: usize) -> bool {
         self.hidden.get(object).copied().unwrap_or(false)
+    }
+
+    /// Камера уровня, которую включил скрипт (Кам.1): имя и время перехода.
+    pub fn shot(&self) -> Option<(String, Option<f32>)> {
+        self.shot.clone()
     }
 
     /// Тряска камеры сейчас (С.6в): размах в метрах, затухает к концу срока.

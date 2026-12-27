@@ -689,6 +689,10 @@ pub struct SpaceFile {
     /// Герой от третьего лица (Жн.23): сцена открывается сразу ходьбой, камера за плечом.
     #[serde(default)]
     pub hero: Option<Hero3Entry>,
+    /// Камеры уровня (Кам.1): стоят в сцене предметами без формы. В зоне камеры или по
+    /// просьбе скрипта (`scene.camera("имя")`) кадр показывает она.
+    #[serde(default)]
+    pub cameras: Vec<Camera3Entry>,
     /// Название сцены для игрока (как `title` сцены 2D): сверху экрана у героя 3D.
     #[serde(default)]
     pub title: Option<String>,
@@ -1263,6 +1267,113 @@ pub struct CameraEntry {
     pub look_at: [f32; 3],
 }
 
+/// Камера уровня (Кам.1): стоит в `eye` и смотрит на `look_at`, угол обзора `fov`
+/// (градусы по вертикали; 0 — как у игры, 60°). Пока герой в коробке `zone`, кадр
+/// показывает эта камера (неподвижный угол, как в старых приключенческих играх), вышел —
+/// снова камера за плечом. `follow: true` — камера стоит на месте, но поворачивается
+/// за героем. `blend` — сколько секунд кадр плавно переходит к ней и обратно (0 — сразу).
+/// Скрипт включает камеру по имени: `scene.camera("у ворот", 1.5)`, `scene.camera()` —
+/// обратно к герою.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Camera3Entry {
+    pub name: String,
+    pub eye: [f32; 3],
+    pub look_at: [f32; 3],
+    pub fov: f32,
+    pub zone: Option<CameraBox>,
+    pub follow: bool,
+    pub blend: f32,
+}
+
+impl Default for Camera3Entry {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            eye: [0.0, 2.0, 6.0],
+            look_at: [0.0, 1.0, 0.0],
+            fov: 0.0,
+            zone: None,
+            follow: false,
+            blend: 0.6,
+        }
+    }
+}
+
+/// Коробка зоны камеры: середина `at` и размеры `size`, метры.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CameraBox {
+    pub at: [f32; 3],
+    pub size: [f32; 3],
+}
+
+impl CameraBox {
+    /// Точка в коробке (края входят).
+    pub fn contains(&self, p: [f32; 3]) -> bool {
+        (0..3).all(|i| (p[i] - self.at[i]).abs() <= self.size[i] * 0.5)
+    }
+
+    /// Объём: из нескольких зон, где стоит герой, выигрывает самая маленькая.
+    pub fn volume(&self) -> f32 {
+        self.size.iter().product()
+    }
+}
+
+impl Camera3Entry {
+    /// Угол обзора по вертикали, радианы (0 в файле — как у игры).
+    pub fn fov_y(&self) -> f32 {
+        if self.fov > 0.0 {
+            self.fov.to_radians()
+        } else {
+            reyvec_sdf::camera3d::DEFAULT_FOV_Y
+        }
+    }
+}
+
+/// Камеры уровня (Кам.1): имена есть и не повторяются, числа конечные, глаз не на месте
+/// взгляда, зона с размерами больше нуля, угол обзора от 10° до 120°.
+fn check_cameras(cameras: &[Camera3Entry]) -> Result<(), String> {
+    for (i, c) in cameras.iter().enumerate() {
+        let label = if c.name.is_empty() {
+            format!("камера №{}", i + 1)
+        } else {
+            format!("камера «{}»", c.name)
+        };
+        if c.name.trim().is_empty() {
+            return Err(format!(
+                "{label}: нужно имя (name) — по нему её включает скрипт"
+            ));
+        }
+        if cameras[..i].iter().any(|o| o.name == c.name) {
+            return Err(format!("{label}: такое имя уже есть у другой камеры"));
+        }
+        let fin = |v: &[f32; 3]| v.iter().all(|x| x.is_finite());
+        if !fin(&c.eye) || !fin(&c.look_at) {
+            return Err(format!("{label}: eye и look_at — три числа"));
+        }
+        if Vec3::from(c.eye).distance(Vec3::from(c.look_at)) < 1e-3 {
+            return Err(format!(
+                "{label}: look_at совпадает с eye — некуда смотреть"
+            ));
+        }
+        if c.fov != 0.0 && !(10.0..=120.0).contains(&c.fov) {
+            return Err(format!(
+                "{label}: fov — от 10 до 120 градусов (0 — как у игры)"
+            ));
+        }
+        if !(c.blend.is_finite() && (0.0..=10.0).contains(&c.blend)) {
+            return Err(format!("{label}: blend — от 0 до 10 секунд"));
+        }
+        if let Some(z) = &c.zone
+            && !(fin(&z.at) && z.size.iter().all(|v| v.is_finite() && *v > 0.0))
+        {
+            return Err(format!("{label}: zone: size — три размера больше нуля"));
+        }
+    }
+    Ok(())
+}
+
 /// Герой 3D от третьего лица (Жн.23): где стоят его ноги при открытии сцены, какой
 /// предмет сцены — его тело (`body`: имя; предмет едет за героем и не мешает ему
 /// ходить), как далеко камера (`distance`, м) и на какой высоте над ногами она
@@ -1574,6 +1685,8 @@ pub struct SpaceScene {
     terrain: Option<SceneTerrain>,
     /// Герой от третьего лица (Жн.23).
     pub hero: Option<Hero3Entry>,
+    /// Камеры уровня (Кам.1).
+    pub cameras: Vec<Camera3Entry>,
     /// Название для игрока.
     pub title: Option<String>,
     /// Модели, которые ведёт мир игры (Жн.25), до следующего кадра.
@@ -1801,6 +1914,7 @@ impl SpaceScene {
         let model_files = resolver.files;
         // Образцы (С.6г): копии образца встают в конец списка предметов — их видят и
         // физика, и рисование; пока скрипт копию не бросил, она спрятана.
+        check_cameras(&file.cameras)?;
         if let Some(h) = &file.hero {
             if !h.body.is_empty() && !file.objects.iter().any(|o| o.name == h.body) {
                 return Err(format!(
@@ -2249,6 +2363,7 @@ impl SpaceScene {
             plane_shadows: false,
             camera: file.camera,
             hero: file.hero,
+            cameras: file.cameras,
             title: file.title,
             culling_off: !file.culling,
             view_culling_off: !file.view_culling,
@@ -2896,6 +3011,47 @@ mod tests {
 
     /// Жн.15 в 3D: в зоне камера на своём расстоянии, в зоне внутри зоны — на меньшей
     /// зоны, вне зон — как у героя.
+    #[test]
+    fn level_cameras_are_read_and_checked() {
+        let scene = SpaceScene::parse(
+            r#"(format: "reyvec-space", version: 1,
+            cameras: [
+                (name: "у ворот", eye: (8.0, 3.0, 0.0), look_at: (0.0, 1.0, 0.0), fov: 40.0,
+                 zone: (at: (6.0, 1.0, 0.0), size: (4.0, 3.0, 4.0)), blend: 1.2),
+                (name: "башня", eye: (0.0, 12.0, 0.0), look_at: (0.0, 0.0, 1.0), follow: true),
+            ],
+            materials: [(name: "м", color: (0.5, 0.5, 0.5))],
+            objects: [])"#,
+        )
+        .unwrap();
+        assert_eq!(scene.cameras.len(), 2);
+        let gate = &scene.cameras[0];
+        assert!((gate.fov_y() - 40f32.to_radians()).abs() < 1e-6);
+        assert!(gate.zone.unwrap().contains([7.0, 0.5, 1.0]));
+        assert!(!gate.zone.unwrap().contains([9.0, 0.5, 1.0]));
+        assert!(scene.cameras[1].follow);
+        assert_eq!(scene.cameras[1].blend, 0.6, "переход по умолчанию");
+        let bad = |cams: &str| {
+            SpaceScene::parse(&format!(
+                r#"(format: "reyvec-space", version: 1, cameras: [{cams}],
+                materials: [(name: "м", color: (0.5, 0.5, 0.5))], objects: [])"#
+            ))
+            .unwrap_err()
+        };
+        assert!(bad(r#"(eye: (1.0, 1.0, 1.0))"#).contains("нужно имя"));
+        let twice = bad(r#"(name: "а", eye: (1.0, 1.0, 1.0)), (name: "а", eye: (2.0, 1.0, 1.0))"#);
+        assert!(twice.contains("уже есть"), "{twice}");
+        assert!(
+            bad(r#"(name: "а", eye: (0.0, 1.0, 0.0), look_at: (0.0, 1.0, 0.0))"#)
+                .contains("некуда смотреть")
+        );
+        assert!(bad(r#"(name: "а", fov: 170.0)"#).contains("fov"));
+        assert!(
+            bad(r#"(name: "а", zone: (at: (0.0, 0.0, 0.0), size: (1.0, 0.0, 1.0)))"#)
+                .contains("zone")
+        );
+    }
+
     #[test]
     fn hero_camera_follows_the_smallest_zone() {
         let scene = SpaceScene::parse(

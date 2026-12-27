@@ -68,7 +68,7 @@ impl CloseUp {
 }
 
 /// Камера между `a` и `b` (`k` от 0 до 1): поворот — коротким путём.
-fn blend(a: &Camera3D, b: &Camera3D, k: f32) -> Camera3D {
+pub(crate) fn blend(a: &Camera3D, b: &Camera3D, k: f32) -> Camera3D {
     if k >= 1.0 {
         return *b;
     }

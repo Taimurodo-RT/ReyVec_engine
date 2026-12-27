@@ -291,6 +291,8 @@ pub fn run_with(
         sound_keeper,
         fly: crate::fly::Fly::default(),
         close_up: None,
+        shots: crate::shots::Shots::default(),
+        play_camera: None,
         hand: crate::close_up::Hand::default(),
         last_frame: Instant::now(),
         lab,
@@ -469,6 +471,11 @@ struct App {
     fly: crate::fly::Fly,
     /// «Поднести к лицу» (И.7в): камера сцены «3D» у экрана в мире или в пути.
     close_up: Option<crate::close_up::CloseUp>,
+    /// Камеры уровня (Кам.1): какая показывает кадр и переход между ними.
+    shots: crate::shots::Shots,
+    /// Камера игры (за плечом или полёт), пока кадр показывает камера уровня: она живёт
+    /// отдельно и снова встаёт в кадр, когда камера уровня выключится.
+    play_camera: Option<reyvec_sdf::Camera3D>,
     /// Телефон в руке (И.7г).
     hand: crate::close_up::Hand,
     last_frame: Instant,
@@ -923,6 +930,8 @@ impl App {
                 r.set_camera(Camera2D::default());
                 r.set_space_camera(r.space_home_camera());
                 self.close_up = None;
+                self.shots = crate::shots::Shots::default();
+                self.play_camera = None;
                 r.reset_level_orbit();
                 r.set_follow(true);
                 tracing::info!("Камера в начале");
@@ -1065,7 +1074,16 @@ impl App {
                     }
                 }
                 _ => {
-                    let mut camera = renderer.space_camera();
+                    // Пока кадр показывает камера уровня (Кам.1), камера игры — своя.
+                    let shown = renderer.space_camera();
+                    let mut camera = match self.play_camera {
+                        Some(play) if self.shots.showing() => play,
+                        _ => shown,
+                    };
+                    // У неподвижной камеры уровня «вперёд» для героя — куда смотрит кадр.
+                    if self.shots.fixed() {
+                        camera.yaw = shown.yaw;
+                    }
                     let input = self.fly.take();
                     if !self.game.space_walk_step(
                         renderer,
@@ -1076,7 +1094,26 @@ impl App {
                     ) {
                         camera.fly(&input, dt);
                     }
-                    renderer.set_space_camera(camera);
+                    let eye = self.game.space_walker_eye(renderer);
+                    let space = &self.game.space;
+                    let feet =
+                        eye.map(|e| [e[0], e[1] - reyvec_scene::space_physics::EYE_HEIGHT, e[2]]);
+                    let head = feet.map(|f| {
+                        let h = space.hero().map_or(1.5, |h| h.height);
+                        glam::Vec3::new(f[0], f[1] + h, f[2])
+                    });
+                    let script = space.shot();
+                    let want = crate::shots::pick(space.cameras(), script.as_ref(), feet);
+                    match self.shots.step(space.cameras(), want, camera, head, dt) {
+                        Some(frame) => {
+                            self.play_camera = Some(camera);
+                            renderer.set_space_camera(frame);
+                        }
+                        None => {
+                            self.play_camera = None;
+                            renderer.set_space_camera(camera);
+                        }
+                    }
                 }
             }
             let (lift, face) = self.hand.step(dt);
