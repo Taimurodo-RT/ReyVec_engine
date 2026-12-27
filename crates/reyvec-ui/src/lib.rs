@@ -46,6 +46,12 @@ pub mod schema;
 pub mod style;
 pub mod syntax;
 #[cfg(test)]
+mod tests_data_fit;
+#[cfg(test)]
+mod tests_input_fit;
+#[cfg(test)]
+mod tests_layout_fit;
+#[cfg(test)]
 mod tests_screen_logic;
 
 use std::path::{Path, PathBuf};
@@ -1503,6 +1509,31 @@ impl UiScreen {
         actions
     }
 
+    /// Имя значка блока: своё или из данных (Вт.14). Из данных — свой файл
+    /// `ui/icons/имя.svg` дочитывается, как значок из текста; неверное имя — пусто.
+    fn icon_of(&self, spec: &model::IconSpec) -> String {
+        let Some(path) = &spec.from else {
+            return spec.name.clone();
+        };
+        let name = match self.env.data.get(path) {
+            Some(syntax::Value::Text(t) | syntax::Value::Name(t)) => t.clone(),
+            _ => return String::new(),
+        };
+        let bare = name
+            .strip_prefix("ph:")
+            .unwrap_or(name.strip_prefix("lucide:").unwrap_or(&name));
+        if bare.is_empty()
+            || !bare
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+        {
+            return String::new();
+        }
+        let name = name.strip_prefix("lucide:").unwrap_or(&name).to_owned();
+        self.want_atom(&reyvec_text::markup::AtomKind::Icon(name.clone()));
+        name
+    }
+
     fn want_atom(&self, kind: &reyvec_text::markup::AtomKind) {
         let mut wanted = self.atoms_wanted.borrow_mut();
         if !self.atoms_seen.contains(kind) && !wanted.contains(kind) {
@@ -1932,8 +1963,11 @@ impl UiScreen {
                 let _ = text.add_fallback_font(f.clone());
             }
         }
+        // Неизвестный шрифт (Вт.15) — не повод ломать экран: надпись пишется обычным
+        // шрифтом, ошибка видна в `problem()`.
+        let mut font_problem = None;
         for s in &screens {
-            check_fonts(&s.root, &self.project_fonts)?;
+            check_fonts(&s.root, &self.project_fonts, &mut font_problem)?;
         }
         let mut text_ids = Vec::new();
         let ctx = self.text_ctx();
@@ -1946,7 +1980,9 @@ impl UiScreen {
         self.text_ids = text_ids;
         self.theme = theme;
         self.fresh = false;
-        self.built_problem = None;
+        // Сломанная строка списка (Вт.15) убрана одна; её ошибка — в `problem()`.
+        self.built_problem =
+            font_problem.or_else(|| self.screens.iter().find_map(|s| s.skipped.clone()));
         // Деревья новые: уходящий экран просто исчезает.
         self.leaving = None;
         self.generation += 1;
@@ -3301,13 +3337,10 @@ impl UiScreen {
         };
         if changed {
             self.changed(path);
-            // Имя для логики — у блока, связанного с этим путём (у поля событие — Enter).
-            let named = |t: &&UiTarget| {
-                t.id.is_some()
-                    && t.bind
-                        .as_ref()
-                        .is_some_and(|b| b.path == path && b.control != model::Control::Field)
-            };
+            // Имя для логики — у блока, связанного с этим путём. Поле шлёт `change` на
+            // каждую букву (Вт.15: живой поиск), а Enter — ещё и `submit`.
+            let named =
+                |t: &&UiTarget| t.id.is_some() && t.bind.as_ref().is_some_and(|b| b.path == path);
             let source = match by {
                 Some(i) => self.draw.targets.get(i).filter(named),
                 None => self.draw.targets.iter().find(named),
@@ -4168,7 +4201,10 @@ impl UiScreen {
             // Ошибка сборки (например, `for` по не тому пути) — плашкой, как ошибка
             // пересчёта; экраны остаются прежними.
             let t = std::time::Instant::now();
-            self.built_problem = self.rebuild_keep_theme().err();
+            // Успешная сборка сама ставит свою мягкую ошибку (шрифт, строка списка).
+            if let Err(e) = self.rebuild_keep_theme() {
+                self.built_problem = Some(e);
+            }
             self.cost.part(cost::Part::Rebuild, t);
         }
         if self.restyle {
@@ -4257,7 +4293,7 @@ impl UiScreen {
             .screens
             .get(self.current)
             .and_then(|s| element_at(&s.root, &path))
-            .and_then(|e| e.tip.clone())
+            .and_then(|e| model::tip_text(e, &self.env.data))
         else {
             return;
         };
@@ -4684,10 +4720,23 @@ impl UiScreen {
         let mut tree: TaffyTree<usize> = TaffyTree::new();
         let mut next_text = first_text;
         let node = build(&mut tree, root, None, &mut next_text).ok()?;
-        let sizes: Vec<(f32, f32)> = self
+        // У текста три ширины (Вт.13): какой он сейчас, без переносов и самое длинное
+        // слово. Резиновая колонка и клетка сетки сжимаются до слова, а не до строки.
+        let sizes: Vec<TextFit> = self
             .text_ids
             .iter()
-            .map(|id| self.text.get(*id).map_or((0.0, 0.0), |t| t.size()))
+            .map(|id| {
+                let Some(t) = self.text.get(*id) else {
+                    return TextFit::default();
+                };
+                let (w, h) = t.size();
+                let natural = self.wraps.get(id).map_or(w, |&(_, n)| n.max(w));
+                TextFit {
+                    size: (w, h),
+                    natural,
+                    word: t.min_width.min(natural),
+                }
+            })
             .collect();
         let available = Size {
             width: AvailableSpace::Definite(viewport[0] / scale),
@@ -4698,11 +4747,17 @@ impl UiScreen {
                 inputs,
                 style,
                 |_, _| 0.0,
-                |known, _| {
-                    let (w, h) = context.map_or((0.0, 0.0), |i| sizes[*i]);
+                |known, room| {
+                    let fit = context.map_or(TextFit::default(), |i| sizes[*i]);
+                    let width = known.width.unwrap_or(match room.width {
+                        AvailableSpace::MinContent => fit.word,
+                        AvailableSpace::MaxContent => fit.natural,
+                        // Как `fit-content` в CSS: строка, но не шире места и не уже слова.
+                        AvailableSpace::Definite(r) => fit.natural.min(r).max(fit.word),
+                    });
                     Size {
-                        width: known.width.unwrap_or(w),
-                        height: known.height.unwrap_or(h),
+                        width,
+                        height: known.height.unwrap_or(fit.size.1),
                     }
                 },
             )
@@ -4989,7 +5044,7 @@ impl UiScreen {
         // Значок (И.14в2) — тот же векторный рисунок, только из библиотеки или ui/icons/.
         let icon = match &el.kind {
             Kind::Icon(spec) => self.icon(
-                &spec.name,
+                &self.icon_of(spec),
                 if look.weight > 0.0 {
                     look.weight
                 } else {
@@ -5153,7 +5208,9 @@ impl UiScreen {
                     radius: look.radius.min(w * look.value * 0.5) * scale,
                     border: 0.0,
                     border_color: [0.0; 4],
-                    gradient: None,
+                    gradient: look
+                        .fill_gradient
+                        .map(|(end, angle)| (faded(end, opacity), angle.to_radians())),
                 },
             });
         }
@@ -5475,12 +5532,37 @@ impl UiScreen {
             None
         };
         let inner = [x, y - scrolled.map_or(0.0, |s| s.0)];
-        for (i, (child, el)) in children.into_iter().zip(&el.children).enumerate() {
-            path.push(i);
-            self.paint(
-                tree, child, el, inner, opacity, scale, next_text, path, ghost, out,
-            );
-            path.pop();
+        if el.children.iter().any(|c| c.look.z != 0.0) {
+            // `.z` (Вт.13): соседи по возрастанию z, равные — по порядку. Номера текстов
+            // у каждого — свои, как без перестановки.
+            let mut first = Vec::with_capacity(el.children.len());
+            let mut at = *next_text;
+            for c in &el.children {
+                first.push(at);
+                at += count_text(c);
+            }
+            let mut order: Vec<usize> = (0..el.children.len()).collect();
+            order.sort_by(|a, b| el.children[*a].look.z.total_cmp(&el.children[*b].look.z));
+            for i in order {
+                let (Some(child), Some(c)) = (children.get(i), el.children.get(i)) else {
+                    continue;
+                };
+                let mut n = first[i];
+                path.push(i);
+                self.paint(
+                    tree, *child, c, inner, opacity, scale, &mut n, path, ghost, out,
+                );
+                path.pop();
+            }
+            *next_text = at;
+        } else {
+            for (i, (child, el)) in children.into_iter().zip(&el.children).enumerate() {
+                path.push(i);
+                self.paint(
+                    tree, child, el, inner, opacity, scale, next_text, path, ghost, out,
+                );
+                path.pop();
+            }
         }
         if let Some((_, q0, t0, s0)) = scrolled {
             clip_since(out, q0, t0, s0, rect);
@@ -5508,6 +5590,14 @@ const EDGE_SPEED: f32 = 900.0;
 /// Сколько раз раскладка пробует перенести длинные тексты (И.10б) и уже какой ширины
 /// текст не переносится (пиксели экрана 1920×1080).
 const WRAP_PASSES: usize = 3;
+
+/// Ширины текста для раскладки (Вт.13): сейчас, без переносов, самое длинное слово.
+#[derive(Clone, Copy, Default)]
+struct TextFit {
+    size: (f32, f32),
+    natural: f32,
+    word: f32,
+}
 const WRAP_MIN: f32 = 24.0;
 
 /// Прозрачность следа тащимого блока на его месте и самого блока под мышью (И.8в).
@@ -5747,6 +5837,7 @@ struct IconDrawing {
 /// Имена значков `Icon("…")` в блоке и внутри, с местом в файле, без повторов.
 fn icon_names(el: &Element, out: &mut Vec<(String, Pos)>) {
     if let Kind::Icon(spec) = &el.kind
+        && spec.from.is_none()
         && !out.iter().any(|(n, _)| *n == spec.name)
     {
         out.push((spec.name.clone(), el.pos));
@@ -6410,7 +6501,13 @@ const CAP_FILL: f32 = 0.12;
 const BUILT_IN_FONT_FILES: usize = 2;
 
 /// Каждый свой шрифт текстов (`.font("Pixel")`) есть: встроенный или в `ui/fonts`.
-fn check_fonts(el: &Element, fonts: &[std::sync::Arc<fonts::ProjectFont>]) -> Result<(), UiError> {
+/// Ошибка разметки ломает сборку; нет шрифта (Вт.15) — первая такая в `missing`, текст
+/// пишется обычным шрифтом.
+fn check_fonts(
+    el: &Element,
+    fonts: &[std::sync::Arc<fonts::ProjectFont>],
+    missing: &mut Option<UiError>,
+) -> Result<(), UiError> {
     // Разметка текста (ТК.3): ошибка тега видна сразу. Текст из данных игры не
     // проверяется — ошибочный тег там остаётся текстом.
     if let Kind::Text(spec) = &el.kind
@@ -6433,7 +6530,7 @@ fn check_fonts(el: &Element, fonts: &[std::sync::Arc<fonts::ProjectFont>]) -> Re
             if let reyvec_text::markup::SpanStyle::Font(name) = &span.style
                 && fonts::family_of(fonts, name).is_none()
             {
-                return Err(bad(format!(
+                missing.get_or_insert(bad(format!(
                     "в тексте «{}»: шрифта «{name}» нет: есть {}",
                     spec.text,
                     fonts::names(fonts).join(", ")
@@ -6444,16 +6541,18 @@ fn check_fonts(el: &Element, fonts: &[std::sync::Arc<fonts::ProjectFont>]) -> Re
     if let Some(f) = el.family {
         let wanted = fonts::name(f);
         if fonts::family_of(fonts, &wanted).is_none() {
-            return Err(UiError::Meaning {
+            missing.get_or_insert(UiError::Meaning {
                 pos: el.pos,
                 message: format!(
-                    "шрифта «{wanted}» нет: есть {} (свои шрифты — файлы .ttf и .otf в папке ui/fonts)",
+                    "шрифта «{wanted}» нет: есть {} (свои шрифты — файлы .ttf и .otf в папке ui/fonts); надпись — обычным шрифтом",
                     fonts::names(fonts).join(", ")
                 ),
             });
         }
     }
-    el.children.iter().try_for_each(|c| check_fonts(c, fonts))
+    el.children
+        .iter()
+        .try_for_each(|c| check_fonts(c, fonts, missing))
 }
 
 /// Курсор не дальше конца текста и на границе буквы.
@@ -6494,7 +6593,9 @@ fn self_align(edge: Edge) -> AlignSelf {
 /// Какой родитель у элемента: от этого зависит, что значит `.align`.
 #[derive(Clone, Copy)]
 enum Parent {
-    Column,
+    /// `true` — у колонки есть резиновый (`.grow`) ребёнок: остальные не сжимаются, всё
+    /// лишнее отдаёт он (Вт.13).
+    Column(bool),
     /// В прокрутке дети не сжимаются под её высоту: лишнее прокручивается.
     Scroll,
     Row,
@@ -6528,7 +6629,10 @@ fn layout_blocks(el: &Element, out: &mut Vec<LayoutBlock>) {
         Kind::Column => (0, 0),
         Kind::Row => (1, 0),
         Kind::Scroll => (2, 0),
-        Kind::Grid { columns } => (3, *columns as usize),
+        Kind::Grid { columns, cell } => (
+            3,
+            *columns as usize + (usize::from(cell.unwrap_or(0)) << 16),
+        ),
         Kind::Stack => (4, 0),
         Kind::Text(_) => (5, 0),
         Kind::Spacer => (6, 0),
@@ -6578,7 +6682,17 @@ fn build(
     };
     let (h, v) = p.align;
     match parent {
-        Some(Parent::Column) => style.align_self = h.map(self_align),
+        Some(Parent::Column(grows)) => {
+            style.align_self = h.map(self_align);
+            // Резиновый по высоте (Вт.13) отдаёт место, когда окна мало: прокрутка внутри
+            // сжимается, а не выталкивает соседей ниже за край окна. Соседи без `.grow`
+            // при этом держат свою высоту (шапка таблицы не сплющивается).
+            if p.grow > 0.0 {
+                style.min_size.height = length(0.0);
+            } else if grows {
+                style.flex_shrink = 0.0;
+            }
+        }
         Some(Parent::Scroll) => {
             style.align_self = h.map(self_align);
             style.flex_shrink = 0.0;
@@ -6663,17 +6777,24 @@ fn build(
                 style.scrollbar_width = 0.0;
             }
             Some(if matches!(el.kind, Kind::Column) {
-                Parent::Column
+                Parent::Column(el.children.iter().any(|c| c.placement.grow > 0.0))
             } else if matches!(el.kind, Kind::Scroll) {
                 Parent::Scroll
             } else {
                 Parent::Row
             })
         }
-        Kind::Grid { columns } => {
+        Kind::Grid { columns, cell } => {
             style.display = Display::Grid;
-            // Столбцы по самому широкому блоку, строки — сколько понадобится.
-            style.grid_template_columns = vec![auto(); usize::from(*columns)];
+            style.grid_template_columns = match cell {
+                // Столбцов сколько влезет, не уже клетки, поровну (Вт.13).
+                Some(w) => vec![repeat(
+                    "auto-fill",
+                    vec![minmax(length(f32::from(*w)), fr(1.0))],
+                )],
+                // Столбцы по самому широкому блоку, строки — сколько понадобится.
+                None => vec![auto(); usize::from(*columns)],
+            };
             style.gap = Size {
                 width: LengthPercentage::length(p.spacing),
                 height: LengthPercentage::length(p.spacing),
@@ -6695,8 +6816,11 @@ fn build(
         }
         Kind::Stack => {
             style.display = Display::Grid;
-            style.grid_template_columns = vec![fr(1.0)];
-            style.grid_template_rows = vec![fr(1.0)];
+            // Клетка — ровно стопка (Вт.13): `minmax(0, 1fr)`, а не `1fr`. Иначе блок
+            // больше стопки (свечение больше окна, длинный список) растит клетку, и всё,
+            // что прижато к низу или к середине, уезжает за край.
+            style.grid_template_columns = vec![minmax(length(0.0), fr(1.0))];
+            style.grid_template_rows = vec![minmax(length(0.0), fr(1.0))];
             Some(Parent::Stack)
         }
         Kind::Text(_) => {
@@ -6987,13 +7111,16 @@ mod tests {
         for (bad, says) in [
             (r#"Text("ok {zap}")"#, "незнакомый тег {zap}"),
             (r#"Text("{color=red}a")"#, "#F5A54A"),
-            (r#"Text("{font=Nope}a")"#, "шрифта «Nope» нет"),
         ] {
             let Err(err) = UiScreen::parse(&format!("screen S {{ {bad} }}")) else {
                 panic!("{bad} собрался");
             };
             assert!(err.to_string().contains(says), "{bad}: {err}");
         }
+        // Нет шрифта (Вт.15) — экран собран, ошибка видна в problem().
+        let ui = UiScreen::parse(r#"screen S { Text("{font=Nope}a") }"#).unwrap();
+        let p = ui.problem().map(|e| e.to_string()).unwrap_or_default();
+        assert!(p.contains("шрифта «Nope» нет"), "{p}");
     }
 
     /// Эффекты по буквам (ТК.7): `{wave}` двигает только свои буквы, и только пока
@@ -9421,10 +9548,9 @@ mod tests {
             "шрифт берётся у предка: {inherited}"
         );
         let bad = src.replace("\"Mono\"", "\"Pixel\"");
-        let err = UiScreen::load_text(&dir, "s.rui", &bad)
-            .err()
-            .expect("ошибка")
-            .to_string();
+        // Нет шрифта (Вт.15): экран собран, ошибка — в problem().
+        let ui = UiScreen::load_text(&dir, "s.rui", &bad).unwrap();
+        let err = ui.problem().map(|e| e.to_string()).unwrap_or_default();
         assert!(err.contains("Pixel") && err.contains("Mono"), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
     }

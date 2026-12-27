@@ -97,6 +97,8 @@ fn the_site_opens_its_lists_faq_and_login() {
     assert_eq!(targets(&mut h, "feature").len(), 6);
     assert_eq!(targets(&mut h, "faq").len(), 4);
     assert_eq!(targets(&mut h, "choose_plan").len(), 3);
+    // Вт.14: подвал — список колонок, в каждой свой список ссылок (4 + 3 + 4).
+    assert_eq!(targets(&mut h, "footer_link").len(), 11);
     inside_width(&mut h, "сайт");
     // Вопрос внизу страницы: долистать колесом и раскрыть.
     h.ui_mut().pointer_move([960.0, 600.0]);
@@ -104,6 +106,12 @@ fn the_site_opens_its_lists_faq_and_login() {
     frames(&mut h);
     tap(&mut h, "faq", 1);
     assert_eq!(text(&h, "screen.faq.1.open"), "true");
+    // Вт.14: поле строки меняется на месте — другой вопрос открывается, первый
+    // закрывается, вопросов столько же.
+    tap(&mut h, "faq", 2);
+    assert_eq!(text(&h, "screen.faq.1.open"), "false");
+    assert_eq!(text(&h, "screen.faq.2.open"), "true");
+    assert_eq!(targets(&mut h, "faq").len(), 4);
     // Подписка проверяет адрес (пустой — ошибка).
     h.ui_mut().wheel(20.0);
     frames(&mut h);
@@ -124,6 +132,36 @@ fn the_app_sorts_selects_deletes_and_moves_cards() {
     let mut h = open("prilozhenie.rui");
     assert_eq!(text(&h, "screen.shown_count"), "60");
     inside_width(&mut h, "приложение");
+    // Вт.13: таблица в резиновой колонке прокручивается, а строка состояния — в окне.
+    h.ui_mut().draw(VIEW);
+    let status = h
+        .ui()
+        .labels()
+        .into_iter()
+        .find(|l| l.text.contains("v 0.9"))
+        .expect("строка состояния");
+    assert!(
+        status.rect[3] <= VIEW[1] + 1.0,
+        "строка состояния за краем: {status:?}"
+    );
+    let rows = targets(&mut h, "row");
+    assert!(
+        rows.iter().all(|r| r[3] <= status.rect[1] + 1.0),
+        "строки таблицы налезли на строку состояния"
+    );
+    // Вт.15: живой поиск — список сужается по мере набора, без Enter.
+    tap(&mut h, "search", 0);
+    assert!(h.ui().typing(), "в поле поиска не пишется");
+    h.ui_mut().type_text("Вера");
+    frames(&mut h);
+    let found: usize = text(&h, "screen.shown_count").parse().unwrap();
+    assert!(found > 0 && found < 60, "найдено {found}");
+    h.ui_mut().key(reyvec_ui::UiKey::Back);
+    for _ in 0..4 {
+        tap(&mut h, "search", 0);
+        h.ui_mut().key(reyvec_ui::UiKey::Backspace);
+    }
+    frames(&mut h);
     // Сортировка по сумме: первая строка — самая дешёвая.
     tap(&mut h, "sort_sum", 0);
     let first: f32 = text(&h, "screen.orders.0.sum").parse().unwrap();
@@ -138,6 +176,21 @@ fn the_app_sorts_selects_deletes_and_moves_cards() {
     assert_eq!(text(&h, "screen.confirm"), "true");
     tap(&mut h, "do_delete", 0);
     assert_eq!(text(&h, "screen.shown_count"), "59");
+    // Вт.14: переключатели в строках списка показывают значения из списка.
+    tap(&mut h, "tab_settings", 0);
+    let on: Vec<String> = (0..3)
+        .map(|i| text(&h, &format!("screen.notify.{i}.on")))
+        .collect();
+    assert_eq!(on, ["true", "true", "false"]);
+    let shown: Vec<bool> = {
+        let draw = h.ui_mut().draw(VIEW).clone();
+        draw.targets
+            .iter()
+            .filter(|t| t.id.as_deref() == Some("notify"))
+            .map(|t| h.ui().element(&t.path).is_some_and(|e| e.look.value > 0.5))
+            .collect()
+    };
+    assert_eq!(shown, [true, true, false]);
     // Доска: карточку из первой колонки бросили на пустое место последней.
     tap(&mut h, "tab_board", 0);
     let card = h
@@ -167,6 +220,38 @@ fn the_app_sorts_selects_deletes_and_moves_cards() {
     frames(&mut h);
     let done_after = text(&h, "screen.columns.3.n");
     assert_ne!(done_before, done_after, "карточка не переехала");
+    // Вт.15: бросок прямо на карточку другой колонки тоже засчитывается колонкой.
+    let draw = h.ui_mut().draw(VIEW).clone();
+    let cards: Vec<[f32; 4]> = draw
+        .targets
+        .iter()
+        .filter(|t| t.drag.is_some())
+        .map(|t| t.rect)
+        .collect();
+    let col2 = targets(&mut h, "column")[2];
+    let from = cards[0];
+    let onto = *cards
+        .iter()
+        .find(|r| r[0] >= col2[0] && r[2] <= col2[2])
+        .expect("карточка в третьей колонке");
+    let before = text(&h, "screen.columns.2.n");
+    let ui = h.ui_mut();
+    let a = [(from[0] + from[2]) / 2.0, (from[1] + from[3]) / 2.0];
+    let b = [(onto[0] + onto[2]) / 2.0, (onto[1] + onto[3]) / 2.0];
+    ui.pointer_move(a);
+    ui.pointer_down();
+    for i in 1..=10 {
+        let t = i as f32 / 10.0;
+        ui.pointer_move([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+        ui.draw(VIEW);
+    }
+    ui.pointer_up();
+    frames(&mut h);
+    assert_ne!(
+        before,
+        text(&h, "screen.columns.2.n"),
+        "бросок на карточку не дошёл"
+    );
 }
 
 #[test]
@@ -188,6 +273,21 @@ fn the_game_screen_puts_slots_on_a_circle_and_brews() {
     for k in &cards {
         assert!(k[1] < VIEW[1] - 100.0, "карта за краем: {k:?}");
     }
+    // Средняя карта (`.z`) поверх соседей: её цель — последняя, мышь ловит её первой.
+    let all = h.ui_mut().draw(VIEW).targets.clone();
+    let last = all
+        .iter()
+        .rev()
+        .find(|t| t.id.as_deref() == Some("card"))
+        .unwrap();
+    assert_eq!(last.row, Some(3), "{:?}", last.row);
+    // Вт.13: свечение 1400×1400 больше окна не сдвигает веер вниз — средняя карта
+    // (без сдвига дугой) целиком в окне.
+    assert!(
+        last.rect[3] <= VIEW[1] + 1.0,
+        "карта ниже окна: {:?}",
+        last.rect
+    );
     // Мята и роса дают рецепт, комбо растёт, котёл варит.
     tap(&mut h, "slot", 0);
     tap(&mut h, "slot", 4);

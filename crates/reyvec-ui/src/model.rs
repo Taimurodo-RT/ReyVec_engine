@@ -98,6 +98,8 @@ pub struct Look {
     pub opacity: f32,
     /// У `Bar`: цвет заполненной части и сколько заполнено, от 0 до 1.
     pub fill: Option<Color>,
+    /// `.fill(gradient(#от, #до, 90))`: заполнение перетекает от `fill` к этому цвету.
+    pub fill_gradient: Option<(Color, f32)>,
     pub value: f32,
     /// У `Slider` и `Toggle`: цвет кружка, который тянут.
     pub knob: Option<Color>,
@@ -137,6 +139,10 @@ pub struct Look {
     /// `.sound("…")` внутри состояния (Вз.6): номер в [`Element::sounds`]; звучит,
     /// когда блок входит в это состояние.
     pub sound: Option<u8>,
+    /// `.z(5)` (Вт.13): кто сверху среди соседей. Больше — рисуется позже и ловит мышь
+    /// первым; равные — по порядку в файле. Раскладку не меняет; можно в состояниях:
+    /// `.hover { .z(10) }` поднимает наведённую карту веера.
+    pub z: f32,
 }
 
 /// Как блок играет анимацию: номер в [`Element::motions`], длина, задержка, по кругу.
@@ -261,6 +267,7 @@ impl Default for Look {
             transition_mask: 0,
             enter: None,
             gradient: None,
+            fill_gradient: None,
             shadow: None,
             glow: None,
             image: None,
@@ -271,6 +278,7 @@ impl Default for Look {
             motion: None,
             weight: 0.0,
             sound: None,
+            z: 0.0,
         }
     }
 }
@@ -435,6 +443,10 @@ pub enum Kind {
     /// строка. Ширина столбца — по самому широкому блоку в нём.
     Grid {
         columns: u16,
+        /// `Grid(cell: 300)` (Вт.13): столбцов сколько влезет, каждый не уже `cell`
+        /// пикселей, поровну по ширине сетки. Окно уже — столбцов меньше. `columns` тогда
+        /// не пишется (здесь 0).
+        cell: Option<u16>,
     },
     /// Прокрутка (И.8б): дети столбцом, как у `Column`; что не влезло в высоту блока,
     /// прокручивается колесом мыши, а выбранная клавишами кнопка сама въезжает в окно.
@@ -452,6 +464,9 @@ pub struct IconSpec {
     pub name: String,
     /// Толщина линий из темы (`icon_weight`); 0 — как у набора.
     pub weight: f32,
+    /// `Icon(b.icon)` (Вт.14): имя берётся из данных по этому пути, когда блок рисуется;
+    /// `name` тогда пусто.
+    pub from: Option<String>,
 }
 
 /// Толщина линий значка Lucide по словам, как у весов Phosphor.
@@ -529,7 +544,9 @@ pub struct Element {
     /// нажимает блок, пока экран виден.
     pub hotkey: Option<String>,
     /// `.tip("…")` (Вз.3б): подсказка пузырём под блоком, когда мышь задержалась над ним.
-    pub tip: Option<String>,
+    /// Со вставками данных (Вт.14): `.tip("\(m.name): \(m.value) тыс.")`, текст — в
+    /// [`tip_text`].
+    pub tip: Option<Vec<Arg>>,
     /// `.alt("…")` (ТК.10): что сказать озвучке вместо текстов блока; со вставками
     /// данных `\(путь)`.
     pub alt: Option<Vec<Arg>>,
@@ -949,7 +966,15 @@ pub const COMMANDS: &[(&str, usize, &str)] = &[
 ];
 
 /// Модификаторы, у которых первое значение — цвет (его можно взять из данных игры).
-const COLOR_FIRST: &[&str] = &["color", "background", "fill", "knob", "border"];
+const COLOR_FIRST: &[&str] = &[
+    "color",
+    "background",
+    "fill",
+    "knob",
+    "border",
+    "glow",
+    "shadow",
+];
 
 /// Шаг пересчёта вида блока: модификатор (с источником) или значения в скобках у
 /// `Column` и `Row`.
@@ -997,6 +1022,8 @@ pub struct Screen {
     pub role: Option<String>,
     /// Слой экрана (МЭ.6): `.tier(menu)` (старое слово `.layer`) или по роли.
     pub layer: Layer,
+    /// Первая ошибка строки `for`, которую пропустили при сборке (Вт.15).
+    pub skipped: Option<UiError>,
 }
 
 /// Слои экранов сверху вниз (МЭ.6, одна таблица с сюжетными): верхний первым получает
@@ -1168,6 +1195,7 @@ pub(crate) const MODIFIERS: &[&str] = &[
     "radius",
     "border",
     "opacity",
+    "z",
     "visible",
     "value",
     "fill",
@@ -1757,6 +1785,10 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
             count(1..=1)?;
             el.look.opacity = number(&m.args[0], &what)?.clamp(0.0, 1.0);
         }
+        "z" => {
+            count(1..=1)?;
+            el.look.z = number(&m.args[0], &what)?;
+        }
         // `.transition(0.15)` — всё плавно; `.transition(background, color, 0.15)` — только
         // названное.
         "transition" => {
@@ -1919,8 +1951,20 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
             count(1..=1)?;
             if name == "value" {
                 el.look.value = number(&m.args[0], &what)?.clamp(0.0, 1.0);
+            } else if let Value::Call(f, args) = &m.args[0].value
+                && f == "gradient"
+            {
+                let help =
+                    ".fill(gradient(#от, #до)) или .fill(gradient(#от, #до, 90)): угол в градусах";
+                if !(2..=3).contains(&args.len()) {
+                    return Err(meaning(m.args[0].pos, help));
+                }
+                el.look.fill = Some(color(&args[0], help)?);
+                let angle = args.get(2).map_or(Ok(0.0), |a| number(a, help))?;
+                el.look.fill_gradient = Some((color(&args[1], help)?, angle));
             } else {
                 el.look.fill = Some(color(&m.args[0], &what)?);
+                el.look.fill_gradient = None;
             }
         }
         "weight" => {
@@ -2199,10 +2243,10 @@ fn container_args(node: &Node, p: &mut Placement) -> Result<(), UiError> {
                 };
             }
             // Число столбцов сетки берёт сам блок (`Kind::Grid`).
-            Some("columns") if node.kind == "Grid" => {}
+            Some("columns" | "cell") if node.kind == "Grid" => {}
             Some(other) => {
                 let known: &[&str] = if node.kind == "Grid" {
-                    &["columns", "spacing", "align", "justify"]
+                    &["columns", "cell", "spacing", "align", "justify"]
                 } else {
                     &["spacing", "align", "justify"]
                 };
@@ -2249,6 +2293,25 @@ struct Ctx<'a> {
     ancestors: Vec<Info>,
     /// Номер строки ближайшего повтора вокруг ([`Element::row`]).
     row: Option<usize>,
+    /// Первая ошибка строки повтора, которую пропустили (Вт.15): сломанная строка
+    /// убирается одна, остальные блоки экрана собираются.
+    skipped: std::rc::Rc<std::cell::RefCell<Option<UiError>>>,
+}
+
+/// Дети блока; ребёнок из строки `for` с ошибкой пропускается, ошибка — в `skipped`.
+fn children_of(nodes: &[Node], ctx: &Ctx<'_>) -> Result<Vec<Element>, UiError> {
+    let n = nodes.len();
+    let mut out = Vec::with_capacity(n);
+    for (i, c) in nodes.iter().enumerate() {
+        match element(c, ctx, i, n) {
+            Ok(el) => out.push(el),
+            Err(e) if c.modifiers.iter().any(|m| m.name == crate::repeat::ROW) => {
+                ctx.skipped.borrow_mut().get_or_insert(e);
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(out)
 }
 
 /// Классы из `.class(a, b)` у самого блока.
@@ -3041,6 +3104,12 @@ pub fn restyle_changed(
             first.get_or_insert(e);
         }
     }
+    // Спрятанный блок (`.visible(false)`, Вт.14) своих данных не требует: карточка
+    // невыбранного заказа молчит, пока её не показали. Пересчитается, когда покажут
+    // (ошибка запомнена в `memo.failed`).
+    if !el.placement.visible {
+        return Ok(());
+    }
     first.map_or(Ok(()), Err)
 }
 
@@ -3204,27 +3273,42 @@ fn hotkey_of(modifiers: &[Modifier]) -> Result<Option<String>, UiError> {
     Ok(out)
 }
 
-/// `.tip("…")` (Вз.3б): текст подсказки, с разметкой.
-fn tip_of(modifiers: &[Modifier]) -> Result<Option<String>, UiError> {
+/// `.tip("…")` (Вз.3б): текст подсказки, с разметкой и (Вт.14) вставками данных.
+fn tip_of(modifiers: &[Modifier], ctx: &Ctx<'_>) -> Result<Option<Vec<Arg>>, UiError> {
     let mut out = None;
     for m in modifiers.iter().filter(|m| m.name == "tip") {
         match &m.args[..] {
-            [
-                Arg {
-                    name: None,
-                    value: Value::Text(t),
-                    ..
-                },
-            ] if m.inner.is_none() => out = (!t.trim().is_empty()).then(|| t.clone()),
+            [a] if m.inner.is_none() && is_words(a) => {
+                let parts = words(a, ctx)?;
+                let empty = parts
+                    .iter()
+                    .all(|p| matches!(&p.value, Value::Text(t) if t.trim().is_empty()));
+                out = (!empty).then_some(parts);
+            }
             _ => {
                 return Err(meaning(
                     m.pos,
-                    ".tip: текст подсказки в кавычках — .tip(\"Сохранить игру\")",
+                    ".tip: текст подсказки в кавычках — .tip(\"Сохранить игру\") или .tip(\"\\(m.name): \\(m.value)\")",
                 ));
             }
         }
     }
     Ok(out)
+}
+
+/// Текст подсказки блока по данным (Вт.14); нет данных — то, что есть, без вставки.
+pub fn tip_text(el: &Element, data: &UiData) -> Option<String> {
+    let parts = el.tip.as_ref()?;
+    let text = joined(parts, data).unwrap_or_else(|_| {
+        parts
+            .iter()
+            .filter_map(|p| match &p.value {
+                Value::Text(t) => Some(t.as_str()),
+                _ => None,
+            })
+            .collect()
+    });
+    (!text.trim().is_empty()).then_some(text)
 }
 
 /// `.alt("…")` (ТК.10): слова для озвучки, со вставками данных и `tr(…)`.
@@ -3609,6 +3693,8 @@ fn is_words(a: &Arg) -> bool {
         && match &a.value {
             Value::Text(_) => true,
             Value::Call(f, _) => f == "tr" || f == "text",
+            // `Text(item.name)` (Вт.14) — то же, что `Text("\(item.name)")`.
+            Value::Name(n) => crate::data::is_path(n),
             _ => false,
         }
 }
@@ -3649,6 +3735,7 @@ fn words(a: &Arg, ctx: &Ctx<'_>) -> Result<Vec<Arg>, UiError> {
         Value::Call(f, parts) if f == "text" => {
             return parts.iter().map(checked).collect();
         }
+        Value::Name(_) => return Ok(vec![checked(a)?]),
         Value::Call(_, args) => args,
         _ => unreachable!("проверено в is_words"),
     };
@@ -4102,7 +4189,31 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
                 .args
                 .iter()
                 .find(|a| a.name.as_deref() == Some("columns"));
+            let cell = node.args.iter().find(|a| a.name.as_deref() == Some("cell"));
+            let cell = match cell {
+                None => None,
+                Some(c) => {
+                    if let Some(a) = columns {
+                        return Err(meaning(
+                            a.pos,
+                            "у сетки либо число столбцов (columns), либо ширина клетки (cell): \
+                         Grid(cell: 300) сама решит, сколько столбцов влезет",
+                        ));
+                    }
+                    let w = match number(c, "cell") {
+                        Ok(n) if (1.0..=10000.0).contains(&n) => n.round() as u16,
+                        _ => {
+                            return Err(meaning(
+                                c.pos,
+                                "cell: самая узкая ширина клетки в пикселях, Grid(cell: 300)",
+                            ));
+                        }
+                    };
+                    Some(w)
+                }
+            };
             let n = match columns.map(|a| (a, number(a, "columns"))) {
+                None if cell.is_some() => 0,
                 Some((_, Ok(n))) if (1.0..=1000.0).contains(&n) && n.fract() == 0.0 => n as u16,
                 Some((a, _)) => {
                     return Err(meaning(
@@ -4113,11 +4224,12 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
                 None => {
                     return Err(meaning(
                         node.pos,
-                        "у сетки пишется число столбцов: Grid(columns: 6, spacing: 8) { … }",
+                        "у сетки пишется число столбцов или ширина клетки: \
+                         Grid(columns: 6, spacing: 8) или Grid(cell: 300) { … }",
                     ));
                 }
             };
-            Kind::Grid { columns: n }
+            Kind::Grid { columns: n, cell }
         }
         "Button" => {
             if let Some(k) = button_parts(node, kids.is_some())? {
@@ -4168,12 +4280,21 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
             if kids.is_some() {
                 return Err(meaning(node.pos, "у Icon не бывает вложенных блоков в { }"));
             }
-            let name = match &node.args[..] {
-                [a] if a.name.is_none() => icon_name(a)?,
+            let (name, from) = match &node.args[..] {
+                // Имя из данных: путь (`screen.tabs.0.icon` после раскрытия `for`).
+                [a] if a.name.is_none()
+                    && matches!(&a.value, Value::Name(n) if crate::data::is_path(n)) =>
+                {
+                    let Value::Name(n) = &a.value else {
+                        unreachable!()
+                    };
+                    (String::new(), Some(n.clone()))
+                }
+                [a] if a.name.is_none() => (icon_name(a)?, None),
                 _ => {
                     return Err(meaning(
                         node.pos,
-                        "Icon: одно имя значка в кавычках, Icon(\"sword\")",
+                        "Icon: одно имя значка в кавычках или из данных, Icon(\"sword\") или Icon(item.icon)",
                     ));
                 }
             };
@@ -4181,7 +4302,7 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
                 Some(v) => weight_of(v).unwrap_or(0.0),
                 None => 0.0,
             };
-            Kind::Icon(IconSpec { name, weight })
+            Kind::Icon(IconSpec { name, weight, from })
         }
         "Text" => {
             let text = match &node.args[..] {
@@ -4375,7 +4496,7 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
         checked: flag(&node.modifiers, "checked")?,
         id: id_of(&node.modifiers)?,
         hotkey: hotkey_of(&node.modifiers)?,
-        tip: tip_of(&node.modifiers)?,
+        tip: tip_of(&node.modifiers, ctx)?,
         alt: alt_of(&node.modifiers, ctx)?,
         announce: flag(&node.modifiers, "announce")?,
         heard: None,
@@ -4501,12 +4622,7 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
         inner.states = states;
         inner.row = el.row;
         inner.ancestors.push(me);
-        let n = children.len();
-        el.children = children
-            .iter()
-            .enumerate()
-            .map(|(i, c)| element(c, &inner, i, n))
-            .collect::<Result<_, _>>()?;
+        el.children = children_of(children, &inner)?;
     }
     Ok(el)
 }
@@ -4554,6 +4670,7 @@ pub fn screen(
         states: 0,
         ancestors: Vec::new(),
         row: None,
+        skipped: Default::default(),
     };
     let me = Info {
         kind: decl.name.clone(),
@@ -4677,13 +4794,8 @@ pub fn screen(
         ancestors: vec![me],
         ..root_ctx
     };
-    let n = expanded.nodes.len();
-    root.children = expanded
-        .nodes
-        .iter()
-        .enumerate()
-        .map(|(i, c)| element(c, &inner, i, n))
-        .collect::<Result<_, _>>()?;
+    root.children = children_of(&expanded.nodes, &inner)?;
+    let skipped = inner.skipped.borrow_mut().take();
     Ok(Screen {
         name: decl.name.clone(),
         kind: decl.kind,
@@ -4693,6 +4805,7 @@ pub fn screen(
         base_color,
         role,
         layer,
+        skipped,
     })
 }
 
