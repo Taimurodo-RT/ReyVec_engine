@@ -760,6 +760,10 @@ impl SpacePhysics {
             if moving || o.shape.morphs() || matches!(o.shape, Shape3::Animate { .. }) {
                 continue;
             }
+            if o.ghost {
+                // Деталь уровня из блоков (Кб.2): за неё стоят слитые коробки ниже.
+                continue;
+            }
             if let Shape3::Plane { normal, offset } = o.shape {
                 // Плоскость в месте предмета: нормаль поворачивается, точка на ней сдвигается.
                 let n = (rot * Vec3::from(normal)).normalize_or(Vec3::Y);
@@ -803,6 +807,40 @@ impl SpacePhysics {
                 )
                 .map_err(here)?;
             out.fixed_of.push((i, id));
+            out.fixed += 1;
+            out.meshes += 1;
+        }
+        // Уровень из блоков (Кб.2): слитые коробки и пандусы вместо деталей.
+        for (k, sd) in scene.solids().iter().enumerate() {
+            let here = |e: String| format!("блоки, тело {}: {e}", k + 1);
+            let at = Vec3::from(sd.at);
+            let rot = quat(sd.turn);
+            if let Some(parts) = pieces(&sd.shape) {
+                for (shape, local_at, local_rot) in parts {
+                    out.world
+                        .add_fixed(
+                            &shape,
+                            (at + rot * local_at).to_array(),
+                            xyzw(rot * local_rot),
+                        )
+                        .map_err(here)?;
+                    out.fixed += 1;
+                }
+                continue;
+            }
+            let (points, triangles) = mesh(&sd.shape).map_err(here)?;
+            let m = Mat3::from_quat(rot);
+            let vertices = points.iter().map(|p| (at + m * *p).to_array()).collect();
+            out.world
+                .add_fixed(
+                    &Shape3D::Mesh {
+                        vertices,
+                        triangles,
+                    },
+                    [0.0; 3],
+                    xyzw(Quat::IDENTITY),
+                )
+                .map_err(here)?;
             out.fixed += 1;
             out.meshes += 1;
         }

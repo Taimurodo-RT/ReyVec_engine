@@ -70,6 +70,14 @@ pub struct PieceEntry<P> {
     #[serde(default)]
     pub material: String,
     pub shape: P,
+    /// Форма для физики вместо `shape` (Кб.2): пандус у лестницы, одна коробка у
+    /// резной стены. Нет — физика берёт саму деталь.
+    #[serde(default = "none")]
+    pub solid: Option<P>,
+}
+
+fn none<P>() -> Option<P> {
+    None
 }
 
 /// Правило подстановки.
@@ -628,12 +636,7 @@ pub fn turn_point([mut x, mut z]: [f32; 2], k: u32) -> [f32; 2] {
 
 /// Номер варианта по весам: случайно, но для клетки, правила и числа случайности всегда
 /// один и тот же; правка соседней клетки его не меняет.
-fn pick(
-    variants: &[(f32, Vec<Put>)],
-    seed: u64,
-    cell: [i32; 3],
-    rule: usize,
-) -> usize {
+fn pick(variants: &[(f32, Vec<Put>)], seed: u64, cell: [i32; 3], rule: usize) -> usize {
     if variants.len() < 2 {
         return 0;
     }

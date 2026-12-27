@@ -1991,3 +1991,38 @@ fn far_level_parts_leave_the_game_and_come_back() {
     assert!(!p.stream_parts());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Кб.2: склад из блоков — человечек поднимается по маршу на второй этаж и по второму
+/// маршу на крышу. Физика видит слитые коробки и пандусы, а не сотни деталей.
+#[test]
+fn walker_climbs_block_stairs_to_the_roof() {
+    let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+    let text = include_str!("../../../scenes/3d/blocks.rspace");
+    let s = SpaceScene::parse_in(text, Some(dir)).unwrap();
+    let mut p = SpacePhysics::build(&s).unwrap();
+    let ghosts = s.objects().iter().filter(|o| o.ghost).count();
+    assert!(
+        p.fixed < ghosts / 2,
+        "{} тел столкновений на {ghosts} деталей",
+        p.fixed
+    );
+    // У нижней ступени первого марша, на полу первого этажа.
+    p.start_walk([0.0, 0.1 + EYE_HEIGHT, 3.0]);
+    walk_to(&mut p, [0.0, -2.2], 6.0);
+    let (eye, _) = p.walker_eye().unwrap();
+    assert!(
+        (eye[1] - EYE_HEIGHT - 3.1).abs() < 0.1 && eye[2] < -1.7,
+        "на втором этаже: {eye:?}"
+    );
+    // Вокруг дыры к низу второго марша и вверх.
+    walk_to(&mut p, [2.0, -2.2], 2.0);
+    // Низ марша — у конца стенок-поручней, обходим их с запасом.
+    walk_to(&mut p, [2.0, 3.3], 4.0);
+    walk_to(&mut p, [3.0, 3.3], 1.5);
+    walk_to(&mut p, [3.0, -2.2], 6.0);
+    let (eye, _) = p.walker_eye().unwrap();
+    assert!(
+        (eye[1] - EYE_HEIGHT - 6.1).abs() < 0.1 && eye[2] < -1.7,
+        "на крыше: {eye:?}"
+    );
+}
