@@ -142,6 +142,33 @@ fn check_life(story: &mut Story, out: &mut Vec<Problem>) {
             .get(&format!("c:{}", c.id))
             .cloned()
             .unwrap_or_default();
+        // Два места в один час (Сц.4): с одного часа персонаж не может быть и тут, и там.
+        for (i, r) in c.day.iter().enumerate() {
+            if let Some(o) = c.day[..i]
+                .iter()
+                .find(|o| (o.from - r.from).abs() < 1e-9 && o.place != r.place)
+            {
+                out.push(Problem::error(
+                    &file,
+                    "day",
+                    format!(
+                        "с {} часов {} и в «{}», и в «{}»",
+                        r.from, c.name, o.place, r.place
+                    ),
+                ));
+            }
+        }
+        if !c.gone.trim().is_empty() {
+            if let Err(e) = story.conds.compile(&c.gone) {
+                out.push(Problem::error(
+                    &file,
+                    "gone",
+                    format!("условие «{}»: {e}", c.gone),
+                ));
+            } else if let Err(e) = story.conds.eval(&c.gone, &state) {
+                out.push(Problem::error(&file, "gone", e));
+            }
+        }
         for r in &c.day {
             if !(0.0..24.0).contains(&r.from) {
                 out.push(Problem::error(
@@ -743,7 +770,77 @@ pub fn deep(story: &Story, outside: &Outside) -> Vec<Problem> {
         dialog_paths(story, d, &entries, &mut out);
     }
     vars_use(story, outside, &mut out);
+    gone_speak(story, &mut out);
     out
+}
+
+/// Сц.4: персонаж, которого уже может не быть (`gone`), говорит в карточке, перед
+/// которой ни одна развилка и ни один вариант ответа не смотрят на переменные его
+/// условия. Строгого «умер в главе 2» не доказать без игры, поэтому это
+/// предупреждение: автор либо ставит развилку, либо знает, что сцена идёт раньше.
+fn gone_speak(story: &Story, out: &mut Vec<Problem>) {
+    for c in story.characters.values() {
+        if c.gone.trim().is_empty() {
+            continue;
+        }
+        let vars: Vec<&str> = story
+            .vars
+            .keys()
+            .map(String::as_str)
+            .filter(|v| reads_var(&c.gone, v))
+            .collect();
+        let guards = |expr: &str| vars.iter().any(|v| reads_var(expr, v));
+        for d in story.dialogs.values() {
+            let Some(start) = d.start_node().filter(|s| d.node(s).is_some()) else {
+                continue;
+            };
+            let mut seen: BTreeSet<&str> = BTreeSet::new();
+            let mut todo = vec![start];
+            let mut said = None;
+            while let Some(id) = todo.pop() {
+                let Some(n) = d.node(id) else { continue };
+                if !seen.insert(n.id()) {
+                    continue;
+                }
+                match n {
+                    Node::Check { when, .. } if guards(when) => continue,
+                    Node::Line {
+                        who, choices, next, ..
+                    } => {
+                        if *who == c.id && said.is_none() {
+                            said = Some(n.id());
+                        }
+                        todo.extend(
+                            choices
+                                .iter()
+                                .filter(|ch| !guards(&ch.when))
+                                .map(|ch| ch.next.as_str()),
+                        );
+                        if !next.is_empty() {
+                            todo.push(next);
+                        }
+                        continue;
+                    }
+                    Node::Generate { who, .. } if *who == c.id && said.is_none() => {
+                        said = Some(n.id());
+                    }
+                    _ => {}
+                }
+                todo.extend(n.targets().into_iter().filter(|t| !t.is_empty()));
+            }
+            if let Some(at) = said {
+                out.push(Problem::warning(
+                    story.dialog_file(&d.id),
+                    at,
+                    format!(
+                        "{} говорит здесь, но может быть уже нет (условие «{}»): перед \
+                         репликой нет развилки по нему",
+                        c.name, c.gone
+                    ),
+                ));
+            }
+        }
+    }
 }
 
 /// Карточка кончает разговор или уводит из диалога.
@@ -990,6 +1087,72 @@ mod deep_tests {
             writes: ["hero.styd".to_string()].into(),
         };
         assert!(!frozen(&scripts), "скрипт меняет переменную");
+    }
+
+    /// Сц.4: кузнеца может уже не быть (`gone`) — его реплика без развилки по этому
+    /// условию — предупреждение, за развилкой — нет; два места в один час — ошибка.
+    #[test]
+    fn the_gone_do_not_speak_and_nobody_is_in_two_places() {
+        let talk = |guard: bool| {
+            let first = if guard {
+                r#"Check(id: "a", when: "not dvoe.proshli", yes: "b", no: "konec"),"#
+            } else {
+                r#"Line(id: "a", who: "uchenik", text: "Пойдём к кузнецу.", next: "b"),"#
+            };
+            format!(
+                r#"(
+                format: "reyvec-dialog",
+                id: "test.pozdno",
+                nodes: [
+                    {first}
+                    Line(id: "b", who: "kuznec", text: "Я тут.", next: "konec"),
+                    End(id: "konec"),
+                ],
+            )"#
+            )
+        };
+        let gone = |guard: bool| {
+            let d = talk(guard);
+            let mut s = with(&[("dialogs/test.pozdno.ron", &d)]);
+            s.characters.get_mut("kuznec").unwrap().gone = "dvoe.proshli".into();
+            assert!(check(&mut s).iter().all(|p| p.place != "gone"));
+            deep(&s, &Outside::default())
+                .into_iter()
+                .filter(|p| p.text.contains("может быть уже нет"))
+                .map(|p| (p.file, p.place))
+                .collect::<Vec<_>>()
+        };
+        let open = gone(false);
+        let closed = gone(true);
+        assert!(
+            open.iter()
+                .any(|(f, at)| f.contains("test.pozdno") && at == "b"),
+            "без развилки: {open:?}"
+        );
+        assert_eq!(
+            closed.len() + 1,
+            open.len(),
+            "за развилкой — не беда: {closed:?}"
+        );
+        // Неверное условие — ошибка листа.
+        let mut s = with(&[]);
+        s.characters.get_mut("kuznec").unwrap().gone = "and and".into();
+        assert!(
+            check(&mut s)
+                .iter()
+                .any(|p| p.place == "gone" && !p.warning)
+        );
+        // Два места с одного часа.
+        let mut s = with(&[]);
+        let u = s.characters.get_mut("uchenik").unwrap();
+        let mut twin = u.day[0].clone();
+        twin.place = "dom".into();
+        u.day.push(twin);
+        let p = check(&mut s);
+        assert!(
+            p.iter().any(|p| !p.warning && p.text.contains("и в «")),
+            "{p:?}"
+        );
     }
 
     /// Места (Сю.16): у примера все места распорядка известны; опечатка — предупреждение;
