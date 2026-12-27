@@ -3,13 +3,17 @@
 # с ошибками, скоростью и сравнением с прошлой проверкой.
 # Запуск: tools\proverit.bat, tools\proverit.bat -Gpu radeon, tools\proverit.bat -Only nachalo.
 # -Bin target\release — взять программы не из dist, а из другой папки.
+# -Fast — игра и редактор проходят сценарии ровным шагом 60 и без vsync, так быстро, как
+#   рисует видеокарта (Бп.3, Бп.4); -Hidden — окна игры не видно (редактор пока виден).
 # Мышь и клавиатура не нужны, окна ввод человека не слушают и сами закрываются.
 
 param(
     [string[]]$Gpu = @("radeon", "5080"),
     [string]$Only = "",
     [string]$Bin = "dist",
-    [int]$Seconds = 120
+    [int]$Seconds = 120,
+    [switch]$Fast,
+    [switch]$Hidden
 )
 
 $ErrorActionPreference = "Stop"
@@ -69,7 +73,9 @@ function Find-Before([string]$name) {
 }
 
 $started = Get-Date
-Write-Line "Проверка сценариями, $($started.ToString('yyyy-MM-dd HH:mm')), программы из $Bin"
+$mode = @(); if ($Fast) { $mode += "быстро" }; if ($Hidden) { $mode += "без окна" }
+$modeText = if ($mode.Count -gt 0) { ", " + ($mode -join ", ") } else { "" }
+Write-Line "Проверка сценариями, $($started.ToString('yyyy-MM-dd HH:mm')), программы из $Bin$modeText"
 $versionFile = Join-Path $Root "$Bin\version.txt"
 if (Test-Path $versionFile) { Get-Content $versionFile -Encoding UTF8 | ForEach-Object { Write-Line "  $_" } }
 
@@ -82,7 +88,12 @@ foreach ($g in $Gpu) {
         $name = "$($j.Name)-$($g -replace '[^\w-]', '_')"
         $dir = Join-Path $out $name
         New-Item -ItemType Directory -Force $dir | Out-Null
-        $more = @(); if ($j.Kind -eq "game") { $more += "--no-tracy" }
+        $more = @()
+        if ($Fast) { $more += "--fast" }
+        if ($j.Kind -eq "game") {
+            $more += "--no-tracy"
+            if ($Hidden) { $more += "--hidden" }
+        }
         # Запись в stderr — не ошибка скрипта: итог говорит код выхода и result.json.
         $ErrorActionPreference = "Continue"
         & $exes[$j.Kind] --project $j.Project --gpu $g --scenario $j.File --out $dir --seconds $Seconds @more *> (Join-Path $dir "vyvod.log")
@@ -90,7 +101,8 @@ foreach ($g in $Gpu) {
         $ErrorActionPreference = "Stop"
         $r = Read-Result (Join-Path $dir "result.json")
         if ($code -eq 0 -and $r -and $r.ok) {
-            Write-Line "  прошёл: $($j.Name)" "Green"
+            $speed = if ($r.speed -and $r.fixed_fps) { " (в {0:0.0} раза быстрее жизни)" -f $r.speed } else { "" }
+            Write-Line "  прошёл: $($j.Name)$speed" "Green"
         } else {
             $failed++
             $why = if ($r -and $r.error) { $r.error } elseif ($r) { "не успел за $Seconds с" } else { "программа закрылась без итога" }

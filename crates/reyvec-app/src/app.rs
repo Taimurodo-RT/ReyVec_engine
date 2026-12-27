@@ -100,6 +100,8 @@ pub struct AppConfig {
     /// на экране их нет.
     pub hidden: bool,
     /// Записать кадры в ролик `.avi` (Рл.1). Нужен ровный шаг: иначе ролик шёл бы рывками.
+    /// Для `.mp4` и `.webm` сначала пишется `.avi` рядом, после прогона его пережимает
+    /// ffmpeg (Рл.3).
     pub movie: Option<std::path::PathBuf>,
 }
 
@@ -3357,6 +3359,47 @@ impl App {
     }
 }
 
+/// Куда пишется несжатый ролик: сам файл, а для `.mp4`/`.webm` — `.avi` рядом (Рл.3).
+fn raw_movie_path(path: &std::path::Path) -> std::path::PathBuf {
+    if reyvec_video::wants_compression(path) {
+        path.with_extension("avi")
+    } else {
+        path.to_path_buf()
+    }
+}
+
+/// Пережать записанный `.avi` в `.mp4`/`.webm`, если просили (Рл.3). Без ffmpeg ролик
+/// остаётся `.avi`.
+fn compress_movie(avi: &std::path::Path, wanted: &std::path::Path) {
+    if !reyvec_video::wants_compression(wanted) {
+        return;
+    }
+    let Some(ffmpeg) = reyvec_video::find_ffmpeg() else {
+        tracing::warn!(
+            "Ролик: ffmpeg не найден, поэтому остался несжатым: {}. Поставь ffmpeg \
+             (winget install ffmpeg) или укажи путь к нему в REYVEC_FFMPEG",
+            avi.display()
+        );
+        return;
+    };
+    let started = std::time::Instant::now();
+    match reyvec_video::compress(&ffmpeg, avi, wanted) {
+        Ok(c) => {
+            tracing::info!(
+                "Ролик сжат: {} — {:.1} МБ ({}), за {:.1} с",
+                c.path.display(),
+                c.bytes as f64 / 1e6,
+                c.video_codec,
+                started.elapsed().as_secs_f64()
+            );
+            if let Err(e) = std::fs::remove_file(avi) {
+                tracing::warn!("Ролик: несжатый {} не удалился: {e}", avi.display());
+            }
+        }
+        Err(e) => tracing::error!("Ролик не сжался, остался {}: {e}", avi.display()),
+    }
+}
+
 /// Кадры в ролик (Рл.1); первый кадр начинает запись своим размером.
 fn movie_push(
     movie: &mut Option<reyvec_video::Recorder>,
@@ -3364,6 +3407,7 @@ fn movie_push(
     images: Vec<crate::snapshot::FrameImage>,
 ) {
     let Some(path) = path else { return };
+    let path = &raw_movie_path(path);
     for image in images {
         if movie.is_none() {
             let fps = crate::clock::fixed_fps().unwrap_or(60);
@@ -3415,7 +3459,13 @@ impl App {
                     },
                 );
             }
-            Err(e) => tracing::error!("Ролик не дописан: {e}"),
+            Err(e) => {
+                tracing::error!("Ролик не дописан: {e}");
+                return;
+            }
+        }
+        if let Some(wanted) = self.config.movie.as_deref() {
+            compress_movie(&raw_movie_path(wanted), wanted);
         }
     }
 }

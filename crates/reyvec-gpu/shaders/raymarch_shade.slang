@@ -28,6 +28,10 @@ void solid_quad_prepare(float2 screen, float4 g)
     float3 ay = float3(0.0);
     float foot = 0.0;
     SolidAt a;
+    SolidFrame frame;
+    frame.r0 = float3(1.0, 0.0, 0.0);
+    frame.r1 = float3(0.0, 1.0, 0.0);
+    frame.r2 = float3(0.0, 0.0, 1.0);
     uint along = 0;
     if (g.x >= 0.0)
     {
@@ -52,11 +56,12 @@ void solid_quad_prepare(float2 screen, float4 g)
             float grow = max(1.0, 0.0003 / max(foot, 1e-9));
             ax *= grow;
             ay *= grow;
-            a = solid_piece_at(at, p, n, 0.5 * foot * grow, along);
+            frame = solid_frame(at, p);
+            a = solid_piece_at(frame, at, p, n, 0.5 * foot * grow, along);
         }
     }
-    float3 pax = solid_to_piece(ax, along);
-    float3 pay = solid_to_piece(ay, along);
+    float3 pax = solid_to_piece(solid_frame_vector(frame, ax), along);
+    float3 pay = solid_to_piece(solid_frame_vector(frame, ay), along);
     float3 albedo = float3(0.0);
     float rough = 0.0;
     float h0 = 0.0;

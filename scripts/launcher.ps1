@@ -61,6 +61,7 @@ $Actions = @(
     @{ Group = "zamer"; Title = "IsoClay на Radeon"; Hint = "Стенд моделей, 5–15 минут"; Bat = "tools\zamer-isoclay.bat"; Args = "-Gpu radeon"; Needs = "reyvec-sandbox.exe"; Lock = $true },
 
     @{ Group = "misc"; Title = "Проверить всё"; Hint = "Редактор и игра сами проходят шаги, 2 минуты"; Bat = "tools\proverit.bat"; Args = ""; Needs = "reyvec-editor.exe"; Lock = $true },
+    @{ Group = "misc"; Title = "Проверить всё быстро"; Hint = "То же ровным шагом, игра без окна, во много раз быстрее"; Bat = "tools\proverit.bat"; Args = "-Fast -Hidden"; Needs = "reyvec-editor.exe"; Lock = $true },
     @{ Group = "misc"; Title = "Боты: пять привычек"; Hint = "Арена 20 раз каждым ботом, отчёт, где застревал"; Bat = "run.bat"; Args = "--bots scenes\vitrina\arena-1.rscene 20 all"; Needs = "reyvec-sandbox.exe"; Lock = $true },
     @{ Group = "misc"; Title = "Баланс оружия"; Hint = "Арена с каждым оружием 50 раз: какое лучше"; Bat = "run.bat"; Args = "--balance scenes\vitrina\arena-1.rscene 50"; Needs = "reyvec-sandbox.exe"; Lock = $true },
     @{ Group = "misc"; Title = "Прогон экономики"; Hint = "Рынок демо на 100 дней: цены и нехватки"; Bat = "run.bat"; Args = "--economy games\demo 100"; Needs = "reyvec-sandbox.exe"; Lock = $true },

@@ -11,14 +11,17 @@
 //! [`Player`] (Вд.2): свой поток распаковывает наперёд, часы ролика выбирают кадр.
 //! Звук ролика — следующий шаг (Вд.3).
 //!
-//! Запись (Рл.1): [`Recorder`] пишет кадры игры в `.avi` (кадр — картинка JPEG).
+//! Запись (Рл.1): [`Recorder`] пишет кадры игры в `.avi` (кадр — картинка JPEG);
+//! [`compress`] пережимает его в `.mp4` или `.webm` программой ffmpeg (Рл.3).
 
 mod av1;
 mod color;
+mod compress;
 mod demux;
 mod player;
 mod record;
 
+pub use compress::{COMPRESSED_EXTENSIONS, Compressed, compress, find_ffmpeg, wants_compression};
 pub use player::{AHEAD, Frame, Player, PlayerOptions};
 pub use record::{MovieSummary, Recorder};
 
