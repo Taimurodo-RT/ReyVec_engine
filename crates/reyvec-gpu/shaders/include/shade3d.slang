@@ -196,10 +196,10 @@ SurfaceMaterial surface_material(float3 p, float3 dir, float mat, float3 n, floa
     if ((pc.scene[m + 3] & MATERIAL_SOLID) != 0)
     {
 #ifdef REYVEC_SOLID_SINGLE
-        // Лучи краёв: их несколько на пиксель, каждому — один расчёт.
-        SolidSurface solid = solid_surface(pc.scene[m + 5], p, n, max(length(ax), length(ay)));
+        // Лучи краёв и отражений: один расчёт без рельефа.
+        SolidSurface solid = solid_surface_flat(pc.scene[m + 5], p, n, max(length(ax), length(ay)));
 #else
-        // Четыре пробы внутри пикселя: узор сглажен, а не рвётся «лесенкой».
+        // Три пробы внутри пикселя: узор сглажен, а не рвётся «лесенкой».
         SolidSurface solid = solid_surface_filtered(pc.scene[m + 5], p, n, dir, ax, ay);
 #endif
         albedo = solid.albedo;
