@@ -1878,7 +1878,14 @@ struct SceneMesh {
 /// `Material3::texture`) его показывает.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorldScreen {
+    /// Экран `ui/<ui>.rui`.
     pub ui: String,
+    /// Имя живого экрана (данные, прокрутка, нажатия): у каждого экрана в мире своё —
+    /// `ui`, `ui#2`…; у общих (`shared`) — `ui`. По нему игра держит экраны, а видеокарта
+    /// кладёт картинку на стекло. Файл по имени — [`screen_file`].
+    pub key: String,
+    /// Один экран на все общие с тем же `ui`.
+    pub shared: bool,
     pub pixels: [u32; 2],
     pub texture: u32,
     /// Номер модели экрана в сцене: где он стоит и как повёрнут (для мыши, И.7б).
@@ -1930,7 +1937,7 @@ fn world_screen(
     textures: &mut Vec<std::sync::Arc<reyvec_sdf::model3d::ModelTexture>>,
     screens: &mut Vec<WorldScreen>,
     materials: &mut Vec<Material3>,
-    (ui, size, pixels, glow): (&str, [f32; 2], [u32; 2], f32),
+    (ui, size, pixels, glow, shared): (&str, [f32; 2], [u32; 2], f32, bool),
     mesh: usize,
     center: Vec3,
 ) -> u32 {
@@ -1953,8 +1960,11 @@ fn world_screen(
         coverage: None,
     }));
     let texture = textures.len() as u32;
+    let key = screen_key(screens, ui, shared);
     screens.push(WorldScreen {
         ui: ui.to_owned(),
+        key,
+        shared,
         pixels,
         texture,
         mesh,
@@ -1966,6 +1976,43 @@ fn world_screen(
         ..plain_material([1.0; 3], glow.max(0.0), 0.0, 0.0)
     });
     materials.len() as u32 - 1
+}
+
+/// Имя живого экрана для нового экрана в мире `ui`. Общие (`shared`) — просто `ui`:
+/// один экран на всех. Свой — `ui` у первого, если общего с тем же `ui` нет, дальше
+/// `ui#2`, `ui#3`… по порядку в файле. Так второй монитор не сбивает первый: тот
+/// остаётся `ui`, пока стоит в файле раньше.
+fn screen_key(screens: &mut [WorldScreen], ui: &str, shared: bool) -> String {
+    if shared {
+        // Общий появился после своего, который занял `ui`: свой уступает имя.
+        let taken: Vec<String> = screens.iter().map(|s| s.key.clone()).collect();
+        if let Some(own) = screens.iter_mut().find(|s| !s.shared && s.key == ui) {
+            own.key = (2..)
+                .map(|n| format!("{ui}#{n}"))
+                .find(|k| !taken.contains(k))
+                .unwrap_or_default();
+        }
+        return ui.to_owned();
+    }
+    let taken = |k: &str| screens.iter().any(|s| s.key == k);
+    if !taken(ui) {
+        return ui.to_owned();
+    }
+    (2..)
+        .map(|n| format!("{ui}#{n}"))
+        .find(|k| !taken(k))
+        .unwrap_or_default()
+}
+
+/// Файл живого экрана по его имени ([`WorldScreen::key`]): `menu#2` → `menu`.
+pub fn screen_file(key: &str) -> &str {
+    key.rsplit_once('#').map_or(key, |(ui, n)| {
+        if n.bytes().all(|b| b.is_ascii_digit()) && !n.is_empty() {
+            ui
+        } else {
+            key
+        }
+    })
 }
 
 /// Материал без сетки, текстуры и твёрдости: цвет (линейный), свечение, блеск,
@@ -2943,6 +2990,7 @@ impl SpaceScene {
                     size,
                     pixels,
                     glow,
+                    shared,
                 } => {
                     if material.is_some() {
                         return Err(format!(
@@ -2958,7 +3006,7 @@ impl SpaceScene {
                         &mut textures,
                         &mut screens,
                         &mut materials,
-                        (ui, *size, *pixels, *glow),
+                        (ui, *size, *pixels, *glow, *shared),
                         meshes.len(),
                         Vec3::ZERO,
                     );
@@ -2977,6 +3025,7 @@ impl SpaceScene {
                     size,
                     pixels,
                     glow,
+                    shared,
                     ..
                 } => {
                     if !(size[0] > 0.0 && size[1] > 0.0) {
@@ -2999,7 +3048,7 @@ impl SpaceScene {
                             &mut textures,
                             &mut screens,
                             &mut materials,
-                            (ui, *size, *pixels, *glow),
+                            (ui, *size, *pixels, *glow, *shared),
                             meshes.len(),
                             center,
                         )
@@ -4281,6 +4330,7 @@ mod tests {
             pixels: [0, 0],
             glow: 1.0,
             stand: true,
+            shared: false,
         }
         .screen_glass()
         .unwrap();
@@ -4305,6 +4355,37 @@ mod tests {
         let off = SpaceScene::parse(&text.replace("Monitor(ui: \"main\")", "Monitor()")).unwrap();
         assert!(off.screens.is_empty());
         assert_eq!(off.frame(0.0).meshes.len(), 2);
+    }
+
+    /// У каждого экрана в мире свой живой экран: два монитора с одним `ui` — `menu` и
+    /// `menu#2` (файл один), общие (`shared`) — один `menu` на всех; свой, стоящий
+    /// раньше общего, уступает ему имя.
+    #[test]
+    fn each_screen_lives_its_own_life_unless_shared() {
+        let scene = |meshes: &str| {
+            let text = format!(
+                r#"(format: "reyvec-space", version: 1, materials: [], lamps: [], objects: [],
+                meshes: [{meshes}])"#
+            );
+            let s = SpaceScene::parse(&text).unwrap();
+            s.screens.iter().map(|w| w.key.clone()).collect::<Vec<_>>()
+        };
+        let own = scene(
+            r#"(mesh: Monitor(ui: "menu")), (mesh: Monitor(ui: "menu")),
+            (mesh: Screen(ui: "menu", size: (1.0, 1.0))), (mesh: Monitor(ui: "hud"))"#,
+        );
+        assert_eq!(own, ["menu", "menu#2", "menu#3", "hud"]);
+        assert!(own.iter().all(|k| screen_file(k) == "menu" || k == "hud"));
+        let shared = scene(
+            r#"(mesh: Monitor(ui: "menu", shared: true)), (mesh: Monitor(ui: "menu", shared: true)),
+            (mesh: Monitor(ui: "menu"))"#,
+        );
+        assert_eq!(shared, ["menu", "menu", "menu#2"]);
+        let late =
+            scene(r#"(mesh: Monitor(ui: "menu")), (mesh: Monitor(ui: "menu", shared: true))"#);
+        assert_eq!(late, ["menu#2", "menu"]);
+        assert_eq!(screen_file("menu/main#12"), "menu/main");
+        assert_eq!(screen_file("a#b"), "a#b");
     }
 
     /// Луч мыши находит точку на экране в мире (И.7б), а сквозь стену — нет.

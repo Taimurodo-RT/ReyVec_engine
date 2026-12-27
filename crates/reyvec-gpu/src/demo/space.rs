@@ -445,7 +445,7 @@ impl Demo {
             .space
             .screens
             .iter()
-            .map(|s| (s.ui.clone(), s.pixels))
+            .map(|s| (s.key.clone(), s.pixels))
             .collect()
     }
 
@@ -461,7 +461,7 @@ impl Demo {
             hit.uv[0] * s.pixels[0] as f32,
             hit.uv[1] * s.pixels[1] as f32,
         ];
-        Some((s.ui.clone(), px))
+        Some((s.key.clone(), px))
     }
 
     /// Где экран под точкой картинки сцены `screen` (как у [`Self::space_screen_at`]) в
