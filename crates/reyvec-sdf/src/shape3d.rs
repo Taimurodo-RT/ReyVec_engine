@@ -2190,6 +2190,22 @@ pub struct MaterialMaps {
     /// Металличность (Мк.2) — множитель синего канала картинки `mr`; слово 13 записи.
     /// Шероховатость — слово 7 (`rough`).
     pub metal: f32,
+    /// Стекло и полупрозрачность (Мк.3): флаг [`MATERIAL_GLASS`], слова 14–15
+    /// ([`glass_words`]). Части с ним рисует проход «стекло 3D», а не «полигоны 3D».
+    pub glass: Option<crate::model3d::Glass>,
+}
+
+/// Слова 14–15 записи материала (Мк.3): покрытие (число) и пропускание с долей отражения
+/// в лоб (по 16 бит, доля × 65 535). У непрозрачного — нули.
+pub fn glass_words(glass: Option<crate::model3d::Glass>) -> [u32; 2] {
+    let Some(g) = glass else {
+        return [0, 0];
+    };
+    let unit = |v: f32| (v.clamp(0.0, 1.0) * 65535.0).round() as u32;
+    [
+        g.alpha.clamp(0.0, 1.0).to_bits(),
+        unit(g.transmission) | (unit(g.f0) << 16),
+    ]
 }
 
 /// Порог выреза в слове флагов: биты 8–15 (Мк.1), порог × 255; 0 — без выреза.
@@ -2217,7 +2233,10 @@ pub fn material_flags(m: &Material3, solid: bool) -> u32 {
         0
     };
     let normal = if maps { m.maps.normal.min(0xffff) } else { 0 };
+    let glass = m.maps.glass.filter(|_| maps);
     (u32::from(m.grid) * MATERIAL_GRID)
+        | (u32::from(glass.is_some()) * MATERIAL_GLASS)
+        | (u32::from(glass.is_some_and(|g| g.by_texture) && textured) * MATERIAL_GLASS_TEXTURE)
         | (u32::from(textured) * MATERIAL_TEXTURED)
         | (u32::from(m.bulb) * MATERIAL_BULB)
         | (u32::from(solid) * MATERIAL_SOLID)
@@ -2235,6 +2254,10 @@ pub const MATERIAL_BULB: u32 = 4;
 /// Флаг материала (0028): сплошной материал; слово 5 — адрес его записи
 /// ([`crate::solid_material::solid_words`]) в буфере сцены. Текстуру отменяет.
 pub const MATERIAL_SOLID: u32 = 8;
+/// Флаг материала (Мк.3): стекло или полупрозрачность ([`MaterialMaps::glass`]).
+pub const MATERIAL_GLASS: u32 = 16;
+/// Флаг материала (Мк.3): покрытие стекла умножается на прозрачность текстуры цвета.
+pub const MATERIAL_GLASS_TEXTURE: u32 = 32;
 
 /// Лампа: точечный источник света с мягкой тенью.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -2255,7 +2278,7 @@ pub const SHADOW_LAMPS: usize = 2;
 
 /// Слов в записи материала и лампы.
 /// Слов на материал: 8 основных и 8 карт моделей из файлов (Мк.2: картинки шероховатости
-/// и металла, свечения, цвет свечения, металл; 2 запасных). Как MATERIAL_WORDS в
+/// и металла, свечения, цвет свечения, металл; Мк.3: стекло, [`glass_words`]). Как MATERIAL_WORDS в
 /// `space.slang`.
 pub const MATERIAL_WORDS: usize = 16;
 /// Сколько материалов различает буфер геометрии сцены «3D» (7.20б: 12 бит номера,
@@ -2502,9 +2525,8 @@ pub fn pack_scene_cached(
             e[1].to_bits(),
             e[2].to_bits(),
             m.maps.metal.clamp(0.0, 1.0).to_bits(),
-            0,
-            0,
         ]);
+        out.extend(glass_words(m.maps.glass.filter(|_| maps)));
     }
     for l in lamps {
         out.extend(l.at.map(f32::to_bits));

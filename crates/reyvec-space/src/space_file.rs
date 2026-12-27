@@ -3081,8 +3081,14 @@ impl SpaceScene {
                             Mesh3::Monitor { .. } => &parts[..1],
                             _ => &parts[..],
                         };
+                        // Стекло (Мк.3) тени не бросает: свет сквозь него проходит.
                         let all: Vec<[Vec3; 3]> = closed
                             .iter()
+                            .filter(|p| {
+                                materials
+                                    .get(p.material as usize)
+                                    .is_none_or(|m| m.maps.glass.is_none())
+                            })
                             .flat_map(|p| p.triangles.iter().copied())
                             .collect();
                         let (brick, open) = Brick::bake(&all);
@@ -4057,6 +4063,7 @@ fn model_material(
             emissive_map: emissive.unwrap_or(0),
             emissive: part.emissive,
             metal: part.metal,
+            glass: part.glass,
         },
     }
 }

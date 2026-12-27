@@ -1499,8 +1499,22 @@ impl Demo {
         let post_aa = frame.scene == DemoScene::Space && self.post_aa_on();
         // Свечение 3D (8.16) тоже читает освещённую картинку.
         let glow = frame.scene == DemoScene::Space && self.light2d.glow;
-        let window = direct.filter(|_| ext == frame.extent && !post_aa && !glow);
-        let lit = (direct.is_some() || ext != frame.extent || post_aa).then(|| {
+        // Стекло (Мк.3) рисуется поверх освещённой картинки: освещение тогда красит «цвет
+        // 3D», а не окно.
+        let glass_draws = if frame.scene == DemoScene::Space
+            && self
+                .space3d
+                .space_glass
+                .iter()
+                .all(|p| *p != vk::Pipeline::null())
+        {
+            self.space3d.glass_draws.clone()
+        } else {
+            Vec::new()
+        };
+        let glass = !glass_draws.is_empty();
+        let window = direct.filter(|_| ext == frame.extent && !post_aa && !glow && !glass);
+        let lit = (direct.is_some() || ext != frame.extent || post_aa || glass).then(|| {
             let color = window.unwrap_or_else(|| graph.create("цвет 3D", ext, SPACE_COLOR_FORMAT));
             let mut uses = vec![
                 (gbuffer, Access::Sampled),
@@ -1553,6 +1567,40 @@ impl Demo {
             });
             color
         });
+        if let Some(color) = lit.filter(|_| glass) {
+            let uses = [(gbuffer, Access::Sampled), (color, Access::ColorAttachment)];
+            let pipelines = self.space3d.space_glass;
+            graph.add_pass("стекло 3D", &uses, move |p| {
+                let push = space_push(
+                    &camera,
+                    ext,
+                    frame.time,
+                    frame.space_address,
+                    SpaceSlots {
+                        gbuffer: p.texture(gbuffer),
+                        ..SpaceSlots::default()
+                    },
+                    0,
+                );
+                let (d, cmd) = (p.device, p.cmd);
+                // SAFETY: граф перевёл буфер геометрии в чтение, а освещённую картинку в
+                // цель рисования (без очистки); буфер сцены и моделей этого кадра живы,
+                // пока кадр рисуется.
+                unsafe {
+                    crate::pipeline::begin_color_pass_load(d, cmd, p.view(color), ext);
+                    bindless.bind(d, cmd);
+                    d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
+                    // Сначала пропускание всех стёкол, потом их свой свет.
+                    for pipeline in pipelines {
+                        d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, pipeline);
+                        for &[first, count, instances, first_instance] in &glass_draws {
+                            d.cmd_draw(cmd, count, instances, first, first_instance);
+                        }
+                    }
+                    d.cmd_end_rendering(cmd);
+                }
+            });
+        }
         let lit = match lit {
             Some(lit) if post_aa => {
                 let smooth = graph.create("цвет 3D сглаженный", ext, SPACE_COLOR_FORMAT);

@@ -118,6 +118,29 @@ static const uint SPACE_FLAG_MESH_COLOR = 128;
 static const uint MATERIAL_TEXTURED = 2;
 // Сплошной материал из формул (0028, shape3d::MATERIAL_SOLID): слово 5 — адрес его записи.
 static const uint MATERIAL_SOLID = 8;
+// Стекло (Мк.3, как MATERIAL_GLASS в shape3d.rs): слова 14–15 записи — покрытие и
+// пропускание с долей отражения в лоб (по 16 бит). С MATERIAL_GLASS_TEXTURE покрытие
+// умножается на прозрачность текстуры цвета.
+static const uint MATERIAL_GLASS = 16;
+static const uint MATERIAL_GLASS_TEXTURE = 32;
+
+// Как glass_fresnel, glass_through, glass_own в crates/reyvec-sdf/src/surface_maps.rs.
+float glass_fresnel(float f0, float cos_view)
+{
+    float k = 1.0 - saturate(cos_view);
+    float k2 = k * k;
+    return f0 + (1.0 - f0) * (k2 * k2 * k);
+}
+
+float3 glass_through(float3 color, float alpha, float transmission, float fresnel)
+{
+    return float3(1.0 - alpha, 1.0 - alpha, 1.0 - alpha) + color * (alpha * (1.0 - fresnel) * transmission);
+}
+
+float3 glass_own(float3 env, float3 diffuse, float alpha, float transmission, float fresnel)
+{
+    return (env * fresnel + diffuse * ((1.0 - fresnel) * (1.0 - transmission))) * alpha;
+}
 // Порог выреза по прозрачности (Мк.1, shape3d::MATERIAL_CUTOUT_SHIFT): биты 8–15 слова
 // флагов, порог × 255; 0 — без выреза. Номер карты нормалей — биты 16–31
 // (MATERIAL_NORMAL_SHIFT), 0 — без неё.

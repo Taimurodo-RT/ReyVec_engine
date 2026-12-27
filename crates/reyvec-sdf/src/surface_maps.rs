@@ -93,6 +93,27 @@ pub fn unpack_tint(w: u32) -> (Vec3, f32, f32) {
     )
 }
 
+/// Доля отражения стекла (Мк.3) при косинусе `cos_view` между нормалью и взглядом
+/// (приближение Шлика): в лоб `f0`, вскользь — до 1.
+pub fn glass_fresnel(f0: f32, cos_view: f32) -> f32 {
+    let k = 1.0 - cos_view.clamp(0.0, 1.0);
+    let k2 = k * k;
+    f0 + (1.0 - f0) * (k2 * k2 * k)
+}
+
+/// Во сколько раз гаснет (и каким цветом красится) то, что видно сквозь стекло (Мк.3):
+/// пустая доля покрытия пропускает всё, сама поверхность — то, что не отразилось, долю
+/// `transmission`, окрашенную её цветом.
+pub fn glass_through(color: Vec3, alpha: f32, transmission: f32, fresnel: f32) -> Vec3 {
+    Vec3::splat(1.0 - alpha) + color * (alpha * (1.0 - fresnel) * transmission)
+}
+
+/// Свой свет стекла (Мк.3): отражение окружения `env` по Френелю и рассеянный свет
+/// `diffuse` (цвет × освещение) непропускающей доли поверхности, всё — на покрытие.
+pub fn glass_own(env: Vec3, diffuse: Vec3, alpha: f32, transmission: f32, fresnel: f32) -> Vec3 {
+    (env * fresnel + diffuse * ((1.0 - fresnel) * (1.0 - transmission))) * alpha
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -199,5 +220,39 @@ mod tests {
         assert!(!cutout_keeps(0.49, 128));
         assert!(cutout_keeps(0.51, 128));
         assert!(cutout_keeps(1.0, 255));
+    }
+
+    /// Мк.3: свет не берётся из ниоткуда — пропущенное плюс отражённое и рассеянное у
+    /// белого стекла под белым светом не больше 1, а чистое стекло в лоб пропускает 96 %.
+    #[test]
+    fn glass_keeps_light_in_balance() {
+        let white = Vec3::ONE;
+        for alpha in [0.0, 0.3, 1.0] {
+            for t in [0.0, 0.5, 1.0] {
+                for cos in [0.0, 0.2, 0.7, 1.0] {
+                    let f = glass_fresnel(0.04, cos);
+                    let total =
+                        glass_through(white, alpha, t, f) + glass_own(white, white, alpha, t, f);
+                    assert!(
+                        total.max_element() <= 1.0 + 1e-5,
+                        "{alpha} {t} {cos}: {total}"
+                    );
+                    assert!(
+                        total.min_element() >= 1.0 - 1e-5,
+                        "{alpha} {t} {cos}: {total}"
+                    );
+                }
+            }
+        }
+        let f = glass_fresnel(0.04, 1.0);
+        assert!((f - 0.04).abs() < 1e-6);
+        assert_eq!(glass_fresnel(0.04, 0.0), 1.0);
+        let through = glass_through(white, 1.0, 1.0, f);
+        assert!((through.x - 0.96).abs() < 1e-5);
+        // Зелёное стекло пропускает зелёный, красный гасит.
+        let green = glass_through(Vec3::new(0.1, 0.9, 0.2), 1.0, 1.0, f);
+        assert!(green.y > 0.8 && green.x < 0.15, "{green}");
+        // BLEND без пропускания — обычное наложение: сквозь видно 1 − покрытие.
+        assert!((glass_through(white, 0.25, 0.0, 0.0).x - 0.75).abs() < 1e-6);
     }
 }

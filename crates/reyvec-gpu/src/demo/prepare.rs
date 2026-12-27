@@ -654,6 +654,9 @@ impl Demo {
             // Материалы с вырезом по прозрачности (Мк.1): их части кусочки не отсеивают
             // «спиной к камере».
             let cut_materials: Vec<bool> = materials.iter().map(|m| m.maps.cutout > 0.0).collect();
+            // Стекло (Мк.3) рисует свой проход после освещения.
+            let glass_materials: Vec<bool> =
+                materials.iter().map(|m| m.maps.glass.is_some()).collect();
             // Большой мир (в прошлом кадре у сетки отсева была мелкая сетка, 8.10б) по
             // взгляду не отсеивается: сетке всё равно, сколько предметов за кадром, а
             // готовое с прошлого кадра (программы форм, списки клеток) годится, только
@@ -849,6 +852,7 @@ impl Demo {
             self.space3d.cluster_seen = self.take_cluster_counts(res, slot);
             self.space3d.model_draws.clear();
             self.space3d.model_map_draws.clear();
+            self.space3d.glass_draws.clear();
             if !level {
                 let index = self.sync_model_buffer(ctx, res, &frame.models);
                 if let Some(buffer) = self.space3d.model_buffer.as_ref()
@@ -856,7 +860,7 @@ impl Demo {
                 {
                     let mut words = Vec::new();
                     // Ответ — вызовы и у каждого вызова номера моделей кадра его мест.
-                    let mut lists = |view: glam::Mat4| {
+                    let mut lists = |view: glam::Mat4, for_eye: bool| {
                         let frustum = reyvec_space::view3d::Frustum::new(view);
                         // Места по частям: (модель буфера, часть) → номера моделей кадра.
                         let mut by_part: Vec<Vec<Vec<usize>>> = buffer
@@ -873,6 +877,7 @@ impl Demo {
                         }
                         let mut draws = Vec::new();
                         let mut owners = Vec::new();
+                        let mut glass = Vec::new();
                         for (b, parts) in by_part.into_iter().enumerate() {
                             for (k, list) in parts.into_iter().enumerate() {
                                 let (first, count) = buffer.ranges[b][k];
@@ -880,6 +885,27 @@ impl Demo {
                                     continue;
                                 }
                                 let at = (words.len() / crate::space::SHAPE_INSTANCE_WORDS) as u32;
+                                // Часть со стеклом — только проходу «стекло 3D» (глазу).
+                                let is_glass =
+                                    frame.models[list[0]].parts.get(k).is_some_and(|p| {
+                                        glass_materials.get(p.material as usize) == Some(&true)
+                                    });
+                                if is_glass {
+                                    if !for_eye {
+                                        continue;
+                                    }
+                                    glass.push([
+                                        first,
+                                        count,
+                                        list.len() as u32,
+                                        crate::space::MODEL_INSTANCE | (1 + at),
+                                    ]);
+                                    for &n in &list {
+                                        words
+                                            .extend(crate::space::model_instance(&frame.models[n]));
+                                    }
+                                    continue;
+                                }
                                 draws.push([
                                     first,
                                     count,
@@ -892,9 +918,9 @@ impl Demo {
                                 owners.push((b, k, list));
                             }
                         }
-                        (draws, owners)
+                        (draws, owners, glass)
                     };
-                    let (draws, owners) = lists(view_proj);
+                    let (draws, owners, glass) = lists(view_proj, true);
                     // Кусочки моделей (Кл.1): на каждое место каждой видимой части —
                     // задание; какие её куски рисовать, решит видеокарта.
                     let mut jobs: Vec<u32> = Vec::new();
@@ -945,7 +971,7 @@ impl Demo {
                     let map_draws: Vec<Vec<[u32; 4]>> = lamp_views
                         .iter()
                         .chain(sun_views)
-                        .map(|&m| lists(m).0)
+                        .map(|&m| lists(m, false).0)
                         .collect();
                     let id = buffer.id;
                     let cluster_at = buffer.cluster_at;
@@ -956,6 +982,7 @@ impl Demo {
                     ) {
                         self.space3d.model_draws = draws;
                         self.space3d.model_map_draws = map_draws;
+                        self.space3d.glass_draws = glass;
                         if slots > 0
                             && crate::space::set_model_clusters(
                                 &mut packed.words,

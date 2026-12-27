@@ -47,7 +47,7 @@ pub struct ModelPart {
     /// Вырез по прозрачности (Мк.1): точки, где прозрачность текстуры цвета ниже этого
     /// порога, не рисуются и не бросают тень (листья, трава, решётки). Порог уже поделён
     /// на прозрачность `baseColorFactor`. Ставится у `alphaMode` MASK (порог
-    /// `alphaCutoff`) и BLEND (порог 0,5: настоящей полупрозрачности у моделей пока нет),
+    /// `alphaCutoff`) и BLEND, если текстура похожа на вырез ([`looks_cut`], порог 0,5),
     /// только если у материала есть текстура цвета. `None` — часть сплошная.
     pub cutout: Option<f32>,
     /// Карта нормалей (Мк.1, `normalTexture`): номер в [`Model::textures`]. Мелкий рельеф
@@ -70,6 +70,59 @@ pub struct ModelPart {
     /// шероховатости и металла — самый блестящий её пиксель. Ноль — части не нужны
     /// отражения.
     pub shine: f32,
+    /// Стекло и полупрозрачность (Мк.3): часть рисуется не в кадр с глубиной, а отдельным
+    /// проходом после освещения поверх того, что за ней. `None` — часть непрозрачная.
+    pub glass: Option<Glass>,
+}
+
+/// Полупрозрачная часть модели (Мк.3).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Glass {
+    /// Покрытие (`alphaMode` BLEND): доля поверхности, которая вообще есть, — прозрачность
+    /// `baseColorFactor`; с `by_texture` ещё умножается на прозрачность текстуры цвета.
+    /// Без BLEND — 1.
+    pub alpha: f32,
+    /// Покрытие умножается на прозрачность текстуры цвета (BLEND с текстурой).
+    pub by_texture: bool,
+    /// Пропускание (`KHR_materials_transmission`): доля света, проходящая сквозь саму
+    /// поверхность, окрашенная её цветом (стекло, бокалы). 0 — без пропускания.
+    pub transmission: f32,
+    /// Доля отражения при взгляде в лоб: ((ior − 1) / (ior + 1))², у стекла (ior 1,5)
+    /// 0,04. К краю отражение растёт до 1 (Френель).
+    pub f0: f32,
+}
+
+/// Доля отражения при взгляде в лоб у вещества с показателем преломления `ior` (Мк.3).
+pub fn fresnel_f0(ior: f32) -> f32 {
+    let ior = if ior.is_finite() && ior >= 1.0 {
+        ior
+    } else {
+        1.5
+    };
+    let r = (ior - 1.0) / (ior + 1.0);
+    r * r
+}
+
+/// Похожа ли прозрачность текстуры на вырез (Мк.3): у листьев и решёток точки почти все
+/// либо прозрачные, либо сплошные, а у стекла и дыма полупрозрачных много. BLEND с такой
+/// текстурой рисуется вырезом (у карточек листвы порядок наложения иначе путался бы).
+pub fn looks_cut(t: &ModelTexture) -> bool {
+    let (mut clear, mut half, mut all) = (0usize, 0usize, 0usize);
+    for p in t.levels[0].chunks_exact(4) {
+        all += 1;
+        match p[3] {
+            0..=12 => clear += 1,
+            13..=242 => half += 1,
+            _ => {}
+        }
+    }
+    all > 0 && clear * 10 >= all && half * 4 <= all
+}
+
+/// Вся ли текстура сплошная (Мк.3): BLEND у такой (и без прозрачности числом) ничего не
+/// просвечивает, часть рисуется непрозрачной — экспортёры ставят BLEND и зря.
+fn opaque_texture(t: &ModelTexture) -> bool {
+    t.levels[0].chunks_exact(4).all(|p| p[3] > 242)
 }
 
 /// Модель из файла: части по материалам.
@@ -920,16 +973,35 @@ fn read_material(
         )?),
         None => None,
     };
+    // BLEND: с текстурой, похожей на вырез (листья), — вырезом по половине прозрачности,
+    // иначе полупрозрачностью (Мк.3).
+    let blend = material.alpha_mode() == gltf::material::AlphaMode::Blend;
+    let blend_cut = blend && texture.is_some_and(|t| looks_cut(&textures[t]));
     let threshold = match material.alpha_mode() {
         gltf::material::AlphaMode::Opaque => None,
         gltf::material::AlphaMode::Mask => Some(material.alpha_cutoff().unwrap_or(0.5)),
-        gltf::material::AlphaMode::Blend => {
-            notes.push(format!(
-                "материал «{name}»: полупрозрачность (BLEND) рисуется вырезом по половине прозрачности"
-            ));
-            Some(0.5)
-        }
+        gltf::material::AlphaMode::Blend => blend_cut.then_some(0.5),
     };
+    let transmission = material
+        .transmission()
+        .map_or(0.0, |t| t.transmission_factor().clamp(0.0, 1.0));
+    if material
+        .transmission()
+        .is_some_and(|t| t.transmission_texture().is_some())
+    {
+        notes.push(format!(
+            "материал «{name}»: картинка пропускания не читается, пропускание — числом"
+        ));
+    }
+    let see_through = blend
+        && !blend_cut
+        && !(c[3] >= 0.99 && texture.is_none_or(|t| opaque_texture(&textures[t])));
+    let glass = (see_through || transmission > 0.0).then(|| Glass {
+        alpha: if see_through { c[3] } else { 1.0 },
+        by_texture: see_through && texture.is_some(),
+        transmission,
+        f0: fresnel_f0(material.ior().unwrap_or(1.5)),
+    });
     let cutout = match (threshold, texture) {
         (Some(cut), Some(t)) => {
             let cut = cutout_threshold(cut, c[3]);
@@ -1005,6 +1077,7 @@ fn read_material(
         mr_map,
         emissive_map,
         shine,
+        glass,
     })
 }
 
@@ -1529,6 +1602,32 @@ mod tests {
         assert_eq!(cutout_threshold(0.5, 1.0), 0.5);
         assert_eq!(cutout_threshold(0.5, 0.5), 1.0);
         assert!(cutout_threshold(0.5, 0.0) > 1.0);
+    }
+
+    /// Мк.3: листья (почти всё либо прозрачное, либо сплошное) — вырезом, стекло и дым
+    /// (много полупрозрачного) — полупрозрачностью.
+    #[test]
+    fn blend_texture_decides_cutout_or_glass() {
+        let texture = |alphas: &[u8]| ModelTexture {
+            image: 0,
+            width: alphas.len() as u32,
+            height: 1,
+            levels: vec![alphas.iter().flat_map(|a| [200, 200, 200, *a]).collect()],
+            linear: false,
+            coverage: None,
+        };
+        // Карточка листьев: половина пустая, мягкий край у одной точки из десяти.
+        let mut leaf = vec![0u8; 45];
+        leaf.extend([128; 10]);
+        leaf.extend([255; 45]);
+        assert!(looks_cut(&texture(&leaf)));
+        // Стекло: всё полупрозрачное.
+        assert!(!looks_cut(&texture(&[90; 100])));
+        // Сплошная картинка без дыр — не вырез (BLEND ради коэффициента прозрачности).
+        assert!(!looks_cut(&texture(&[255; 100])));
+        assert!((fresnel_f0(1.5) - 0.04).abs() < 1e-6);
+        assert!((fresnel_f0(f32::NAN) - 0.04).abs() < 1e-6);
+        assert_eq!(fresnel_f0(1.0), 0.0);
     }
 
     #[test]

@@ -1030,6 +1030,9 @@ pub(crate) struct Space3dPass {
     space_mesh_ms: [vk::Pipeline; 2],
     /// Полигоны с цветом текстур (8.14б2, `mesh3d_color.slang`): без MSAA, 2× и 4×.
     space_mesh_color: [vk::Pipeline; 3],
+    /// Стекло (Мк.3): `glass3d_tint.slang` (смешивание «умножить») и `glass3d.slang`
+    /// («сложить») в освещённый кадр.
+    space_glass: [vk::Pipeline; 2],
     /// Текстуры моделей сцены «3D» (8.14б2): картинка сцены и её номер в общем списке
     /// (None — не загрузилась, материал рисуется своим цветом).
     space_textures: Vec<(
@@ -1231,6 +1234,9 @@ pub(crate) struct Space3dPass {
     model_draws: Vec<[u32; 4]>,
     /// Те же вызовы для квадратов карт теней: сначала лампы, потом солнце.
     model_map_draws: Vec<Vec<[u32; 4]>>,
+    /// Вызовы частей со стеклом (Мк.3) для прохода «стекло 3D»: в `model_draws`,
+    /// кусочках и картах теней их нет.
+    glass_draws: Vec<[u32; 4]>,
     /// Сколько фигур последнего кадра сцены «3D» нарисовано через поле слоя и сколько
     /// выдавленных фигур верхнего уровня в кадре было.
     field_shapes: (usize, usize),
@@ -1570,6 +1576,7 @@ impl Demo {
                 space_mesh: vk::Pipeline::null(),
                 space_mesh_ms: [vk::Pipeline::null(); 2],
                 space_mesh_color: [vk::Pipeline::null(); 3],
+                space_glass: [vk::Pipeline::null(); 2],
                 space_textures: Vec::new(),
                 world_screens: Vec::new(),
                 space_time: None,
@@ -1664,6 +1671,7 @@ impl Demo {
                 model_buffer_failed: None,
                 model_draws: Vec::new(),
                 model_map_draws: Vec::new(),
+                glass_draws: Vec::new(),
                 field_shapes: (0, 0),
                 space_field: crate::field::SpaceField::new(
                     frames_in_flight,
@@ -1789,6 +1797,10 @@ impl Demo {
                     demo.space3d.space_mesh_color[slot] =
                         build_mesh_color(ctx, res, shaders, msaa)?;
                 }
+            }
+            for (slot, name) in ["glass3d_tint", "glass3d"].into_iter().enumerate() {
+                demo.space3d.space_glass[slot] =
+                    build(ctx, res, shaders, name, SPACE_COLOR_FORMAT, Msaa::Off, None)?;
             }
             demo.space3d.space_mesh_shadow = build(
                 ctx,
@@ -2946,6 +2958,10 @@ fn build(
         "sdf_object" => Blend::Alpha,
         // Частицы: мягкие кружки поверх сцены.
         "particles" => Blend::Alpha,
+        // Стекло (Мк.3): сначала то, что за ним, умножается на пропускание, потом
+        // добавляется своё (альфа шейдера 1 и 0 соответственно).
+        "glass3d_tint" => Blend::Multiply,
+        "glass3d" => Blend::Add,
         _ => Blend::Opaque,
     };
     graphics_pipeline_stencil(
