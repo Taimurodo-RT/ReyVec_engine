@@ -53,6 +53,7 @@ mod ortho;
 mod projects;
 mod sockets;
 mod space;
+mod space_fx;
 mod space_sound;
 mod spline;
 mod stains;

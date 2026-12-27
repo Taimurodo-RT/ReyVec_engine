@@ -64,7 +64,7 @@ mod ease_pick;
 mod edit;
 mod elements;
 mod files;
-mod fx_card;
+pub(crate) mod fx_card;
 mod langs;
 mod layers_card;
 mod lens;
