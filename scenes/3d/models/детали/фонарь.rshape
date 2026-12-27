@@ -1,0 +1,18 @@
+// Фонарь (Фб.4): деталь для точки «фонарь». Начало — место на стене, кронштейн
+// выходит к +Z. Своя работа, CC0.
+(
+    format: "reyvec-shape",
+    version: 1,
+    materials: [
+        (name: "чугун", color: "#2a2b2e"),
+        (name: "свет", color: "#ffd27a", glow: 0.8),
+    ],
+    shape: Union(shapes: [
+        Paint(material: 0, shape: Union(smooth: 0.01, shapes: [
+            Move(at: (0.0, 0.0, 0.02), shape: Box(size: (0.12, 0.2, 0.04), round: 0.01)),
+            Move(at: (0.0, 0.05, 0.16), shape: Box(size: (0.03, 0.03, 0.28), round: 0.01)),
+            Move(at: (0.0, -0.02, 0.3), shape: Cone(height: 0.06, bottom: 0.1, top: 0.03, round: 0.005)),
+        ])),
+        Paint(material: 1, shape: Move(at: (0.0, -0.1, 0.3), shape: Sphere(radius: 0.07))),
+    ]),
+)

@@ -51,6 +51,11 @@ pub(crate) fn materials(text: &str) -> Vec<Option<MaterialEntry>> {
     list(text, "materials").into_iter().map(read).collect()
 }
 
+/// Предметы сцены первого уровня по порядку (`None` — запись не читается).
+pub(crate) fn objects(text: &str) -> Vec<Option<reyvec_space::space_file::ObjectEntry>> {
+    list(text, "objects").into_iter().map(read).collect()
+}
+
 /// Лампы сцены по порядку (`None` — запись не читается).
 pub(crate) fn lamps(text: &str) -> Vec<Option<LampEntry>> {
     list(text, "lamps").into_iter().map(read).collect()

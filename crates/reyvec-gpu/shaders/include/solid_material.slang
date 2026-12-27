@@ -64,6 +64,7 @@ struct SolidFrame
     float3 half_;
     uint seed;
     uint along;
+    uint face; // грань: своя (биты 8–9 слова 10) или выреза (17–18, Мт.3)
 };
 
 float3 solid_frame_vector(SolidFrame f, float3 v)
@@ -83,11 +84,13 @@ uint solid_part_key(uint object, uint word)
 // sdf_object_part (у модели кирпичами — по списку кирпича), её поворот, сдвиг и масштаб —
 // из слов команды (как shape3d::part_frame). Нулевой полуразмер записи — размер детали.
 // Деталь не нашлась (точка вдали от формы: полигональная модель без заменителя) — мир.
+// Точка на грани выреза (Мт.3) получает грань выреза записи (как solid_material::look_part).
 SolidFrame solid_frame(uint at, float3 p)
 {
     uint info = pc.scene[at + 10];
     SolidFrame f;
     f.along = (info >> 10) & 3;
+    f.face = (info >> 8) & 3;
     float3 center = float3(asfloat(pc.scene[at]), asfloat(pc.scene[at + 1]), asfloat(pc.scene[at + 2]));
     f.r0 = float3(1.0, 0.0, 0.0);
     f.r1 = float3(0.0, 1.0, 0.0);
@@ -109,10 +112,13 @@ SolidFrame solid_frame(uint at, float3 p)
         if (winner < min(pc.scene[0], MAX_OBJECTS))
         {
             uint start = pc.scene[w];
+            bool cut;
             uint i = sdf_object_part(pc.scene, start, min(pc.scene[w + 1], MAX_PROGRAM_WORDS),
-                                     (pc.scene[w + 2] & OBJECT_BRICKS) != 0, p);
+                                     (pc.scene[w + 2] & OBJECT_BRICKS) != 0, p, cut);
             if (i != 0xffffffffu)
             {
+                if (cut)
+                    f.face = (info >> 17) & 3;
                 float scale = asfloat(pc.scene[i + 14]);
                 f.r0 = float3(asfloat(pc.scene[i + 2]), asfloat(pc.scene[i + 3]), asfloat(pc.scene[i + 4])) * scale;
                 f.r1 = float3(asfloat(pc.scene[i + 6]), asfloat(pc.scene[i + 7]), asfloat(pc.scene[i + 8])) * scale;
@@ -156,7 +162,7 @@ SolidAt solid_piece_at(SolidFrame f, uint at, float3 p, float3 n, float px, out 
     a.tint = float3(asfloat(pc.scene[at + 6]), asfloat(pc.scene[at + 7]), asfloat(pc.scene[at + 8]));
     a.matter = info & 0xff;
     a.seed = f.seed;
-    a.face = (info >> 8) & 3;
+    a.face = f.face;
     a.px = px;
     a.burn = float(weather & 1023) / 1023.0;
     a.wet = float((weather >> 10) & 1023) / 1023.0;

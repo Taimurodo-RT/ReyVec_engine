@@ -1844,12 +1844,12 @@ impl Program {
     }
 
     /// Какая деталь (примитив) дала материал в точке `p`: номер первого слова её
-    /// команды (Мт.2, сплошной материал в осях детали). Материал выбирается так же, как
-    /// в [`Self::distance`]: у объединения — ближайшей части, у вычитания и пересечения —
-    /// основы, поэтому срез выреза принадлежит основе. `None` — ответ дала граница
-    /// пропущенной части (у модели кирпичами — точка вне полосы поля). Зеркало
-    /// `sdf_object_part` в `include/sdf3d.slang`.
-    pub fn part_at(&self, p: Vec3) -> Option<usize> {
+    /// команды (Мт.2, сплошной материал в осях детали) и срез ли это (Мт.3). Материал
+    /// выбирается так же, как в [`Self::distance`]: у объединения — ближайшей части, у
+    /// вычитания и пересечения — основы, поэтому срез выреза принадлежит основе. `None` —
+    /// ответ дала граница пропущенной части (у модели кирпичами — точка вне полосы поля).
+    /// Зеркало `sdf_object_part` в `include/sdf3d.slang`.
+    pub fn part_at(&self, p: Vec3) -> Option<PartHit> {
         if self.bricked {
             // Модель кирпичами (Мт.4): по списку кирпича, где точка в полосе поля.
             return crate::brick_lists::packed_part(&self.words, p);
@@ -1857,7 +1857,7 @@ impl Program {
         let w = &self.words;
         let f = |i: usize| f32::from_bits(w[i]);
         let none = usize::MAX;
-        let mut stack: Vec<(f32, usize)> = Vec::with_capacity(STACK);
+        let mut stack: Vec<(f32, usize, bool)> = Vec::with_capacity(STACK);
         let mut i = 0;
         let mut fields = self.fields.iter();
         let mut bricks = self.bricks.iter();
@@ -1874,7 +1874,7 @@ impl Program {
                     let center = Vec3::new(f(i + 1), f(i + 2), f(i + 3));
                     let outside = (p - center).length() - f(i + 4);
                     if outside >= near + f(i + 5) {
-                        stack.push((outside, none));
+                        stack.push((outside, none, false));
                         i += SKIP_WORDS + len;
                         continue;
                     }
@@ -1882,25 +1882,22 @@ impl Program {
                 i += SKIP_WORDS;
             } else if code == op::PRIM {
                 let (d, _, len) = prim_at(w, i, p, &mut fields, &mut bricks);
-                stack.push((d, i));
+                stack.push((d, i, false));
                 i += len;
             } else {
                 let k = f(i + 1);
                 let (b, a) = (
-                    stack.pop().unwrap_or((f32::MAX, none)),
-                    stack.pop().unwrap_or((f32::MAX, none)),
+                    stack.pop().unwrap_or((f32::MAX, none, false)),
+                    stack.pop().unwrap_or((f32::MAX, none, false)),
                 );
-                let (d, _) = combine(code, k, (a.0, 0), (b.0, 1));
-                let part = if code == op::UNION && b.0 < a.0 {
-                    b.1
-                } else {
-                    a.1
-                };
-                stack.push((d, part));
+                stack.push(part_combine(code, k, a, b));
                 i += OP_WORDS;
             }
         }
-        stack.pop().map(|s| s.1).filter(|&i| i != none)
+        stack.pop().filter(|s| s.1 != none).map(|s| PartHit {
+            index: s.1,
+            cut: s.2,
+        })
     }
 
     /// Начала команд программы по порядку (номера первых слов).
@@ -1953,32 +1950,57 @@ pub fn listed_distance(w: &[u32], list: &[u32], p: Vec3) -> ((f32, u32), usize) 
 
 /// Какая деталь дала материал по выборке команд `list` из слов программы `w` (как
 /// [`Program::part_at`]): номер первого слова её команды в `w`.
-pub fn listed_part(w: &[u32], list: &[u32], p: Vec3) -> Option<usize> {
+pub fn listed_part(w: &[u32], list: &[u32], p: Vec3) -> Option<PartHit> {
     let none = usize::MAX;
-    let mut stack: Vec<(f32, usize)> = Vec::with_capacity(STACK);
+    let mut stack: Vec<(f32, usize, bool)> = Vec::with_capacity(STACK);
     let (mut fields, mut bricks) = (std::iter::empty(), std::iter::empty());
     for &at in list {
         let i = at as usize;
         let code = w[i] & 0xff;
         if code == op::PRIM {
             let (d, _, _) = prim_at(w, i, p, &mut fields, &mut bricks);
-            stack.push((d, i));
+            stack.push((d, i, false));
         } else {
             let k = f32::from_bits(w[i + 1]);
             let (b, a) = (
-                stack.pop().unwrap_or((f32::MAX, none)),
-                stack.pop().unwrap_or((f32::MAX, none)),
+                stack.pop().unwrap_or((f32::MAX, none, false)),
+                stack.pop().unwrap_or((f32::MAX, none, false)),
             );
-            let (d, _) = combine(code, k, (a.0, 0), (b.0, 1));
-            let part = if code == op::UNION && b.0 < a.0 {
-                b.1
-            } else {
-                a.1
-            };
-            stack.push((d, part));
+            stack.push(part_combine(code, k, a, b));
         }
     }
-    stack.pop().map(|s| s.1).filter(|&i| i != none)
+    stack.pop().filter(|s| s.1 != none).map(|s| PartHit {
+        index: s.1,
+        cut: s.2,
+    })
+}
+
+/// Деталь в точке: номер первого слова её команды в программе и срез ли это.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PartHit {
+    pub index: usize,
+    /// Поверхность здесь дала вырезающая часть (вычитание) или ограничивающая
+    /// (пересечение), а кусок — основы: это грань среза или излома (Мт.3).
+    pub cut: bool,
+}
+
+/// Операция над двумя итогами стека поиска детали (`a` — нижний): расстояние, деталь и
+/// срез ли это. Деталь — как материал в [`combine`]. Срез: у вычитания поверхность дал
+/// вырез (`−b > a`), у пересечения — вторая часть (`b > a`); у объединения — что было у
+/// ближайшей части. Зеркало ветки операций в `sdf_part` (`include/sdf3d.slang`).
+fn part_combine(
+    code: u32,
+    k: f32,
+    a: (f32, usize, bool),
+    b: (f32, usize, bool),
+) -> (f32, usize, bool) {
+    let (d, _) = combine(code, k, (a.0, 0), (b.0, 1));
+    match code {
+        op::UNION if b.0 < a.0 => (d, b.1, b.2),
+        op::UNION => (d, a.1, a.2),
+        op::SUBTRACT => (d, a.1, a.2 || -b.0 > a.0),
+        _ => (d, a.1, a.2 || b.0 > a.0),
+    }
 }
 
 /// Операция `code` с плавным швом `k` над двумя итогами стека (`a` — нижний).

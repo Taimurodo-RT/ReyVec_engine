@@ -263,6 +263,7 @@
 | Параметры копии модели пишутся в `Use` | `copy_params_are_written_into_use` |
 | Контуры и тела вращения: точки мышью, новые части читаются и тянутся | `contour_points_are_dragged_and_added_with_the_mouse`, `new_extrude_and_revolve_parts_read_and_stretch` |
 | Формы физики видны контуром | `shapes_have_closed_outlines` |
+| Точки крепления (Фб.4): «+ Точка», стрелки-оси, тянуть мышью, имя и поворот в карточке; деталь из «Ассетов» прилипает к ближайшей точке предмета уровня (`on`) | `sockets_are_added_dragged_and_catch_dropped_details`, `sockets_are_read_moved_added_renamed_and_removed_in_place`, `scene_sockets_follow_turned_houses_and_details_on_sockets` |
 | Качество картинки, плашка «поменяли в другом месте» над сценой | `level_conflict_banner_offers_both_choices`, руками |
 
 ## Дальше

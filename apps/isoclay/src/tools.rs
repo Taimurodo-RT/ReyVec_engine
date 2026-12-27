@@ -9,8 +9,8 @@ use std::sync::Arc;
 use glam::{Quat, Vec3};
 use reyvec_files::import::{MeshSettings, Up};
 use reyvec_mesh_import::edit::{
-    Cut, Deform, Edits, Figure, Material, MaterialEdit, Normals, Piece, PieceKey, Pull, Reshape,
-    Source, Texture,
+    Collision, Cut, Deform, Edits, Figure, Lods, Material, MaterialEdit, Normals, Piece, PieceKey,
+    Pull, Reshape, Source, Texture,
 };
 use reyvec_mesh_import::picture;
 use reyvec_sdf::model3d::from_bytes_turned;
@@ -69,6 +69,10 @@ pub struct Edit {
     pub taper: f32,
     /// Потянули мышью (оси и метры подставки), по порядку.
     pub pulls: Vec<Pull>,
+    /// Дальние версии (С.9п).
+    pub lods: Lods,
+    /// Формы столкновений (С.9п).
+    pub collision: Collision,
 }
 
 impl Edit {
@@ -97,6 +101,8 @@ impl Default for Edit {
             bend: 0.0,
             taper: 1.0,
             pulls: Vec::new(),
+            lods: Lods::Keep,
+            collision: Collision::Keep,
         }
     }
 }
@@ -125,6 +131,8 @@ pub struct Base {
     pub pieces: Vec<Piece>,
     /// Сколько треугольников движок рисует у этой модели (С.9е: со скелетом меньше).
     pub limit: usize,
+    /// Сколько в файле дальних версий и форм столкновений (С.9п).
+    pub far: (usize, usize),
 }
 
 fn bounds(points: impl IntoIterator<Item = Vec3>) -> (Vec3, Vec3) {
@@ -143,6 +151,7 @@ impl Base {
         Ok(Self {
             pieces,
             materials: source.materials(),
+            far: source.far_counts(),
             triangles: points.len() / 3,
             limit: reyvec_sdf::mesh3d::MAX_TRIANGLES,
             bytes,
@@ -196,6 +205,8 @@ impl Base {
             keep: e.keep,
             hidden: e.hidden.clone(),
             normals: e.normals,
+            lods: e.lods,
+            collision: e.collision,
             ..Default::default()
         };
         let mirror = Vec3::from(e.mirror.map(|m| if m { -1.0 } else { 1.0 }));
@@ -317,6 +328,8 @@ pub struct Tools {
     outline_job: Option<(Job<Box3>, PieceKey, Edit)>,
     /// Левая кнопка тянет модель, а не вращает камеру.
     pub pull_mode: bool,
+    /// Показать формы столкновений линиями (С.9п).
+    pub show_hulls: bool,
     /// Размер области, доля размера модели.
     pub pull_size: f32,
     /// Тянут сейчас: точка, за которую взялись (на подставке).
@@ -342,6 +355,7 @@ impl Tools {
             outline: None,
             outline_job: None,
             pull_mode: false,
+            show_hulls: true,
             pull_size: 0.15,
             dragging: None,
         }
@@ -781,6 +795,39 @@ mod tests {
             let (dp, du) = ((t[1] - t[0]).length(), (uv[1] - uv[0]).length());
             assert!((du * 0.2 - dp).abs() < 1e-3, "{dp} {du}");
         }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// С.9п: дальние версии и формы столкновений строятся при сборке, на подставке
+    /// видны линиями, а в файле их считает «Как в файле».
+    #[test]
+    fn far_versions_and_collision_reach_the_stand() {
+        let dir = dir("far");
+        let file = dir.join("a.glb");
+        std::fs::copy(repo("scenes/3d/models/machine.glb"), &file).unwrap();
+        let mut m = MeshView::open(&file).unwrap();
+        assert!(m.hull_edges.is_empty() && m.lod_triangles.is_empty());
+        let t = tools(&mut m);
+        assert_eq!(t.base.far, (0, 0));
+        t.edit.lods = Lods::Make(2);
+        t.edit.collision = Collision::Box;
+        m.finish().unwrap();
+        assert_eq!(m.lod_triangles.len(), 2);
+        assert!(m.lod_triangles[1] < m.lod_triangles[0]);
+        assert_eq!(m.hull_edges.len(), 12, "у коробки двенадцать рёбер");
+        // Коробка обнимает модель на подставке.
+        let top = m
+            .hull_edges
+            .iter()
+            .flatten()
+            .map(|p| p.y)
+            .fold(f32::MIN, f32::max);
+        let (_, hi) = m.real_bounds();
+        assert!((top - hi.y * m.view_scale).abs() < 1e-3, "{top} {hi}");
+        let other = dir.join("b.glb");
+        std::fs::copy(&m.path, &other).unwrap();
+        let again = MeshView::open(&other).unwrap();
+        assert_eq!(again.tools.as_ref().unwrap().base.far, (2, 1));
         std::fs::remove_dir_all(&dir).ok();
     }
 

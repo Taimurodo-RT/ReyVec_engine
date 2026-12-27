@@ -4,7 +4,9 @@ use std::path::PathBuf;
 
 use egui::{Color32, DragValue, Key, Modifiers};
 use glam::Vec3;
-use reyvec_mesh_import::edit::{Figure, MAX_DETAIL, Normals, Pull, Texture};
+use reyvec_mesh_import::edit::{
+    Collision, Figure, Lods, MAX_DETAIL, MAX_LODS, Normals, Pull, Texture,
+};
 use reyvec_mesh_import::folder::Item;
 use reyvec_tool_theme::theme::{GAP_M, MUTED};
 use reyvec_tool_theme::{icons, widgets};
@@ -54,6 +56,7 @@ impl Ui {
     ) {
         let own = m.file.is_some();
         let (backup, triangles) = (m.has_backup(), m.triangle_count());
+        let lod_triangles = m.lod_triangles.clone();
         let shown = m.real_bounds();
         let t = match &mut m.tools {
             Ok(t) => t,
@@ -139,6 +142,12 @@ impl Ui {
         widgets::card(ui, "tools-normals", "Сглаживание", |ui| {
             normals(ui, t)
         });
+        widgets::card(
+            ui,
+            "tools-far",
+            "Дальние версии и столкновения",
+            |ui| far(ui, t, triangles, &lod_triangles),
+        );
         let title = format!("Куски ({})", t.base.pieces.len());
         widgets::card(ui, "tools-pieces", &title, |ui| pieces(ui, t));
         self.materials(ui, t);
@@ -903,6 +912,117 @@ fn pieces(ui: &mut egui::Ui, t: &mut Tools) {
         ui,
         "Число — треугольники куска. Кусок — треугольники, связанные между собой",
     );
+}
+
+/// Сколько частей по умолчанию у «Разбить на части».
+const PARTS: u32 = 8;
+
+/// Дальние версии и формы столкновений (С.9п).
+fn far(ui: &mut egui::Ui, t: &mut Tools, triangles: usize, lods: &[usize]) {
+    let (file_lods, file_hulls) = t.base.far;
+    ui.label("Дальние версии");
+    let mut make = match t.edit.lods {
+        Lods::Keep => None,
+        Lods::Make(n) => Some(n),
+    };
+    let keep = if file_lods > 0 {
+        format!("Как в файле ({file_lods})")
+    } else {
+        "Как в файле (нет)".to_string()
+    };
+    ui.radio_value(&mut make, None, keep);
+    ui.horizontal(|ui| {
+        let mut on = make.is_some_and(|n| n > 0);
+        if ui.radio(on, "Построить").clicked() {
+            on = true;
+            make = Some(make.unwrap_or(0).max(2));
+        }
+        if on {
+            let mut n = make.unwrap_or(2);
+            ui.add(DragValue::new(&mut n).range(1..=MAX_LODS).suffix(" шт."));
+            make = Some(n);
+        }
+    });
+    ui.radio_value(&mut make, Some(0), "Без них");
+    t.edit.lods = make.map_or(Lods::Keep, Lods::Make);
+    if !lods.is_empty() {
+        let list: Vec<String> = lods.iter().map(|n| thousands(*n)).collect();
+        note(
+            ui,
+            format!(
+                "Треугольников: {} вблизи, дальше {}. Отодвинь камеру колёсиком — модель на \
+                 подставке сменится на дальнюю версию так же, как в игре",
+                thousands(triangles),
+                list.join(", ")
+            ),
+        );
+    } else {
+        note(
+            ui,
+            "Каждая следующая версия вдвое проще. Движок берёт её, когда модель издалека \
+             маленькая: так много моделей не тормозят кадр",
+        );
+    }
+    ui.add_space(GAP_M);
+    ui.label("Столкновения");
+    let keep = if file_hulls > 0 {
+        format!("Как в файле ({file_hulls})")
+    } else {
+        "Как в файле (нет)".to_string()
+    };
+    let mut c = t.edit.collision;
+    ui.radio_value(&mut c, Collision::Keep, keep);
+    ui.radio_value(&mut c, Collision::None, "Нет: сквозь модель проходят");
+    ui.radio_value(&mut c, Collision::Box, "Коробкой");
+    ui.radio_value(&mut c, Collision::Hull, "Одной оболочкой");
+    ui.horizontal(|ui| {
+        let parts = matches!(c, Collision::Parts(_));
+        if ui.radio(parts, "Выпуклыми частями").clicked() && !parts {
+            c = Collision::Parts(PARTS);
+        }
+        if let Collision::Parts(n) = &mut c {
+            ui.add(DragValue::new(n).range(2..=64).prefix("до "));
+        }
+    });
+    t.edit.collision = c;
+    ui.checkbox(&mut t.show_hulls, "Показать формы линиями");
+    note(
+        ui,
+        "Формы столкновений — то, обо что в игре ударяются герой и предметы. Оболочка \
+         обтягивает модель, как плёнка; частями — точнее для арок, полок и столов",
+    );
+}
+
+/// Рёбра форм столкновений на подставке (С.9п).
+pub fn hull_lines(
+    m: &MeshView,
+    camera: &reyvec_sdf::Camera3D,
+    rect: egui::Rect,
+) -> Vec<egui::Shape> {
+    let Ok(t) = &m.tools else {
+        return Vec::new();
+    };
+    if !t.show_hulls {
+        return Vec::new();
+    }
+    let matrix = camera.view_proj(rect.width() / rect.height().max(1.0));
+    let screen = |p: Vec3| {
+        let c = matrix * (p + m.at.shift).extend(1.0);
+        (c.w > camera.near).then(|| {
+            let at = egui::vec2((c.x / c.w + 1.0) * 0.5, (1.0 - c.y / c.w) * 0.5);
+            rect.min + at * rect.size()
+        })
+    };
+    let color = Color32::from_rgb(80, 200, 240);
+    m.hull_edges
+        .iter()
+        .filter_map(|[a, b]| {
+            Some(egui::Shape::line_segment(
+                [screen(*a)?, screen(*b)?],
+                (1.2, color),
+            ))
+        })
+        .collect()
 }
 
 /// Рамка выбранного куска.
