@@ -249,6 +249,7 @@ impl Demo {
                     clusters,
                     cluster_at,
                     cluster_count,
+                    spheres: Default::default(),
                 });
                 index
             }

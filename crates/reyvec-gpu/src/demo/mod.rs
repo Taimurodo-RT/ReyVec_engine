@@ -777,7 +777,7 @@ struct ShapeBuffer {
 
 /// Модели из файлов на видеокарте (С.9е, `space::model_mesh_words`): треугольники
 /// неподвижных по форме моделей сцены «3D» грузятся один раз, кадр пишет только места.
-struct ModelBuffer {
+pub(super) struct ModelBuffer {
     id: BufferId,
     /// Для каких частей собран: адреса общих частей моделей ([`ModelPlace::parts`]).
     ///
@@ -791,6 +791,9 @@ struct ModelBuffer {
     cluster_at: u32,
     /// Кусков всего (для панели).
     cluster_count: u32,
+    /// Шары частей моделей с какой по какую (Кл.3): (модель, первая, за последней) →
+    /// шар в осях модели; `None` — у частей нет шаров.
+    spheres: std::collections::HashMap<(usize, usize, usize), Option<(glam::Vec3, f32)>>,
 }
 
 /// Кусочки моделей этого кадра (Кл.1): список рисования, который пишет проход
