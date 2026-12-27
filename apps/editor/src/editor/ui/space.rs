@@ -14,6 +14,7 @@ use super::super::ron_edit::{self, EditError};
 use super::super::shape_edit::{self, Part};
 use super::super::shapes;
 use super::super::space_edit;
+use super::super::space_sound;
 use super::super::theme::*;
 use super::{Action, EditorUi, FieldEdit, ShapeInfo, card, chip, prop, step_field, vec3_fields};
 
@@ -46,6 +47,8 @@ pub(crate) enum Mark {
     Hero,
     /// Камера уровня (номер в списке `cameras`, Кам.2).
     Camera(usize),
+    /// Зона акустики (номер в списке `sound_zones`, Пд.1): значок в её середине.
+    SoundZone(usize),
 }
 
 impl SceneUi {
@@ -75,6 +78,10 @@ fn mark_at(text: &str, m: Mark) -> Option<Vec3> {
             .get(i)?
             .as_ref()
             .map(|c| Vec3::from(c.eye)),
+        Mark::SoundZone(i) => space_sound::zones(text)
+            .get(i)?
+            .as_ref()
+            .map(|z| Vec3::from(z.at)),
     }
 }
 
@@ -85,6 +92,7 @@ fn move_mark(text: &str, m: Mark, at: [f64; 3]) -> Result<String, EditError> {
         Mark::Mesh(i) => space_edit::move_mesh(text, i, at),
         Mark::Hero => space_edit::move_hero(text, at),
         Mark::Camera(i) => space_edit::move_camera(text, i, at),
+        Mark::SoundZone(i) => space_sound::move_zone(text, i, at),
     }
 }
 
@@ -212,7 +220,7 @@ fn monitor_fields(
 }
 
 /// Двенадцать рёбер коробки с серединой `at` и размерами `size`.
-fn box_edges(at: [f32; 3], size: [f32; 3]) -> Vec<(Vec3, Vec3)> {
+pub(super) fn box_edges(at: [f32; 3], size: [f32; 3]) -> Vec<(Vec3, Vec3)> {
     let c = Vec3::from(at);
     let h = Vec3::from(size) * 0.5;
     let p = |x: f32, y: f32, z: f32| c + Vec3::new(x * h.x, y * h.y, z * h.z);
@@ -526,6 +534,36 @@ impl EditorUi {
             crate::editor::icons::paint_sized(&painter, p, 12.0, "video", ring);
             out.push((Mark::Camera(i), p));
         }
+        // Зоны звука (Пд.1): коробка тонкой линией, у выбранной — ярче; значок в середине.
+        for (i, zone) in space_sound::zones(shape.text).iter().enumerate() {
+            let Some(z) = zone else { continue };
+            let selected = chosen(Mark::SoundZone(i));
+            let color = if selected {
+                ACCENT
+            } else {
+                TEXT_DIM.gamma_multiply(0.6)
+            };
+            for (a, b) in box_edges(z.at, z.size) {
+                if let (Some(pa), Some(pb)) = (to_screen(a), to_screen(b)) {
+                    painter.line_segment(
+                        [pa, pb],
+                        Stroke::new(if selected { 1.5 } else { 1.0 }, color),
+                    );
+                }
+            }
+            let Some(p) = to_screen(Vec3::from(z.at)) else {
+                continue;
+            };
+            let ring = if selected { ACCENT } else { TEXT };
+            painter.circle_filled(p, LAMP_DOT + 3.0, PANEL.gamma_multiply(0.85));
+            painter.circle_stroke(
+                p,
+                LAMP_DOT + 3.0,
+                Stroke::new(if selected { 2.5 } else { 1.5 }, ring),
+            );
+            crate::editor::icons::paint_sized(&painter, p, 12.0, "volume-2", ring);
+            out.push((Mark::SoundZone(i), p));
+        }
         // Модели из файлов и герой (Ур.3): значок в кружке у ног.
         let count = space_edit::meshes(shape.text).len();
         let others = (0..count)
@@ -678,6 +716,13 @@ impl EditorUi {
                 "Выбрать камеру уровня (её значок в окне тянут мышью)",
             ));
         }
+        for (i, z) in space_sound::zones(text).iter().enumerate() {
+            rows.push((
+                Mark::SoundZone(i),
+                space_sound::zone_label(i, z.as_ref()),
+                "Выбрать зону звука (её значок в окне тянут мышью)",
+            ));
+        }
         rows.retain(|(_, name, _)| name.to_lowercase().contains(query));
         if rows.is_empty() {
             return;
@@ -690,6 +735,7 @@ impl EditorUi {
                 Mark::Hero => "Герой",
                 Mark::Lamp(_) => "Лампы",
                 Mark::Camera(_) => "Камеры",
+                Mark::SoundZone(_) => "Звук",
             };
             if last != Some(group) {
                 ui.label(RichText::new(group).color(MUTED).size(FONT_SMALL));
@@ -721,6 +767,13 @@ impl EditorUi {
             && i < space_edit::cameras(shape.text).len()
         {
             self.camera_inspector(ui, shape, i);
+            return;
+        }
+        if self.world.shape_selected.is_empty()
+            && let Some(Mark::SoundZone(i)) = self.world.space.mark
+            && i < space_sound::zones(shape.text).len()
+        {
+            self.sound_zone_inspector(ui, shape, i);
             return;
         }
         if self.world.shape_selected.is_empty()
@@ -851,6 +904,7 @@ impl EditorUi {
             self.scene_send(r, true);
         }
         self.cameras_card(ui, shape);
+        self.sound_card(ui, shape);
     }
 
     /// Камера окна редактора в координатах сцены: глаз и точка в 5 м впереди.
@@ -1447,6 +1501,10 @@ impl EditorUi {
                 }
             });
         }
+        if let Some(reyvec_sdf::mesh3d::Mesh3::Model { file, .. }) = mesh.as_ref().map(|e| &e.mesh)
+        {
+            model_looks_card(ui, shape.root, file);
+        }
         if ui.input(|i| i.pointer.any_released()) && !out.iter().any(|(_, c)| *c) {
             end = true;
         }
@@ -1476,12 +1534,54 @@ impl EditorUi {
             Some(Mark::Lamp(i)) => space_edit::remove_lamp(text, i),
             Some(Mark::Mesh(i)) => space_edit::remove_mesh(text, i),
             Some(Mark::Camera(i)) => space_edit::remove_camera(text, i),
+            Some(Mark::SoundZone(i)) => space_sound::remove_zone(text, i),
             _ => return false,
         };
         self.world.space.mark = None;
         self.scene_send(r, true);
         true
     }
+}
+
+/// Материалы модели glTF (Пд.9): что движок взял из файла — прозрачность, рельеф, металл,
+/// свечение — и чего не взял. Только показ.
+fn model_looks_card(ui: &mut Ui, root: &std::path::Path, file: &str) {
+    let looks = crate::editor::model_look::gltf_looks(root, file);
+    card(ui, "Материалы файла", |ui| {
+        if let Some(e) = &looks.error {
+            ui.label(RichText::new(e).color(BAD).size(FONT_SMALL));
+            return;
+        }
+        for m in &looks.materials {
+            ui.horizontal(|ui| {
+                let c = m
+                    .color
+                    .map(|x| (x.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0) as u8);
+                let (r, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+                ui.painter()
+                    .rect_filled(r, 2, Color32::from_rgb(c[0], c[1], c[2]));
+                let name = if m.name.is_empty() {
+                    "без имени"
+                } else {
+                    &m.name
+                };
+                ui.label(RichText::new(name).color(TEXT));
+            });
+            ui.label(RichText::new(m.summary()).color(MUTED).size(FONT_SMALL));
+        }
+        for n in &looks.notes {
+            ui.label(
+                RichText::new(format!("Не взято: {n}"))
+                    .color(WARN)
+                    .size(FONT_SMALL),
+            );
+        }
+        ui.label(
+            RichText::new("Меняются в программе, где сделана модель (Blender…).")
+                .color(MUTED)
+                .size(FONT_SMALL),
+        );
+    });
 }
 
 #[cfg(test)]

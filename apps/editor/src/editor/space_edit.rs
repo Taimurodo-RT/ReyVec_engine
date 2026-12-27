@@ -123,7 +123,7 @@ pub(crate) fn relative(dir: &Path, to: &Path) -> Option<String> {
 }
 
 /// Скобка записи предмета `i` в списке `objects`.
-fn object_open(text: &str, i: usize) -> Option<usize> {
+pub(crate) fn object_open(text: &str, i: usize) -> Option<usize> {
     let s = text.as_bytes();
     let root = skip_ws(s, 0);
     let f = fields(s, root)?.into_iter().find(|f| f.name == "objects")?;
