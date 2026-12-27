@@ -25,7 +25,8 @@
 //   game.items         — вещи игрока (Жн.6): .count, у каждой .name, .count, .held;
 //   game.hand.shown, game.hand.name — что в руке
 //   game.hero.leveled  — в проекте есть уровни героя (Иг.6): game.hero.level, .level_name,
-//                        .xp, .xp_next (0 — уровень последний), .xp_part — доля пути 0…1
+//                        .xp, .xp_next (0 — уровень последний), .xp_part — доля пути 0…1;
+//                        game.hero.level_up — 2,5 с после подъёма уровня
 //   game.finished      — игра пройдена: титры (Дм.5)
 //   game.travel        — герой переходит на другой уровень (Пр.2): экран темнеет
 //   game.targets       — цели и враги сцены (И.9): game.targets.count — сколько их,
@@ -189,6 +190,16 @@ overlay Hud {
     .opacity(0)
     .transition(opacity, 0.5)
     .when(game.level.intro) { .opacity(1) }
+
+    // Новый уровень героя (Иг.6): game.hero.level_up стоит 2,5 с после подъёма.
+    Column(spacing: 4, align: center) {
+        Text("Новый уровень: \(game.hero.level)").class(end_title)
+        Text("\(game.hero.level_name)").class(counter)
+    }
+    .anchor(top, margin: 190)
+    .opacity(0)
+    .transition(opacity, 0.3)
+    .when(game.hero.level_up) { .opacity(1) }
 
     // Затемнение перехода между уровнями (Пр.2): пока game.travel — да, чёрный
     // прямоугольник во весь экран плавно проявляется, потом так же уходит.

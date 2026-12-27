@@ -534,6 +534,9 @@ impl GameTotal {
     }
 }
 
+/// Сколько секунд после подъёма уровня героя стоит `game.hero.level_up` (Иг.6).
+const LEVEL_UP_SHOWN: f32 = 2.5;
+
 /// Сколько секунд в начале уровня стоит `game.level.intro` (Дм.8ф).
 const LEVEL_INTRO: f64 = 2.5;
 
@@ -1099,6 +1102,9 @@ pub(crate) struct RuiDemo {
     project_ui: Option<PathBuf>,
     /// Нынешний уровень для `game.level.*` (Дм.5).
     level: LevelData,
+    /// Уровень героя в прошлом кадре и до какой секунды `started` стоит
+    /// `game.hero.level_up` (Иг.6).
+    growth_seen: (usize, f32),
     shown: bool,
     /// Меню F3 из `ui/demo.rui`, а у игры с проектом — главное меню из `ui/menu.rui`.
     demo: Page,
@@ -1233,6 +1239,7 @@ impl RuiDemo {
             space: Page::new("space.rui", 4),
             machines: None,
             started: crate::clock::now(),
+            growth_seen: (0, 0.0),
             ui_scale: 1.0,
             key_names: Default::default(),
             player_name: String::new(),
@@ -2825,6 +2832,16 @@ impl RuiDemo {
             show_things(s, &self.level.items, &self.things_note);
             show_abilities(s, &self.level.abilities);
             show_growth(s, self.level.growth.as_ref());
+            let now = self.started.elapsed().as_secs_f32();
+            if let Some(g) = &self.level.growth {
+                let (was, _) = self.growth_seen;
+                // С нуля (первый кадр игры, загрузка) — не подъём, а просто начало.
+                if was > 0 && g.level > was {
+                    self.growth_seen.1 = now + LEVEL_UP_SHOWN;
+                }
+                self.growth_seen.0 = g.level;
+            }
+            s.set_flag("game.hero.level_up", now < self.growth_seen.1);
             show_map(s, &self.level.map);
             let p = self.level.puzzle.unwrap_or_default();
             s.set_flag("game.puzzle.shown", self.level.puzzle.is_some());
