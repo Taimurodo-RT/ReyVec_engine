@@ -133,6 +133,21 @@ pub struct SpaceMark {
 /// модели сверху (лопасти вентилятора на станке завода).
 const MARK_LIFT: f32 = 0.45;
 
+/// С какого числа мест моделей в кадре кусочки окупаются сами (Bistro — 1296 мест).
+const CLUSTERS_MIN_MODELS: usize = 400;
+
+/// С какого числа треугольников во всех местах моделей кадра кусочки окупаются сами.
+const CLUSTERS_MIN_TRIANGLES: u64 = 1_000_000;
+
+/// Окупаются ли кусочки моделей (Кл.1) в кадре с `models` местами моделей и
+/// `triangles()` треугольниками в них. Замер 5080 (main 9d26002): в сценах «деревья» и
+/// «дома» кусочки стоили видеокарте на 0,25–0,3 мс больше, чем части целиком, а в
+/// Bistro (1296 мест) без них процессор перебирает каждую часть каждой модели. Пороги
+/// подгоняются по замерам на 5080. Треугольники считаются, только если мест мало.
+pub(crate) fn clusters_pay(models: usize, triangles: impl FnOnce() -> u64) -> bool {
+    models >= CLUSTERS_MIN_MODELS || triangles() >= CLUSTERS_MIN_TRIANGLES
+}
+
 /// За сколько кадров (не меньше) проверяются стены у всех значков.
 const MARK_TURNS: usize = 4;
 
@@ -1092,6 +1107,8 @@ pub(crate) struct Space3dPass {
     space_model_cull: vk::Pipeline,
     /// Включены ли кусочки моделей (панель; выключено — как до Кл.1, для сравнения).
     model_clusters: bool,
+    /// Кусочки только в больших сценах ([`clusters_pay`]); выключено — всегда.
+    model_clusters_auto: bool,
     /// Растяжение уменьшенной «3D» через FSR 1 (EASU) вместо кривой Катмулла — Рома.
     space_fsr1: bool,
     /// С растяжением FSR 1 — ещё резкость RCAS (Гр.2).
@@ -1615,6 +1632,7 @@ impl Demo {
                 space_sun_bake: vk::Pipeline::null(),
                 space_model_cull: vk::Pipeline::null(),
                 model_clusters: true,
+                model_clusters_auto: true,
                 space_fsr1: false,
                 space_rcas: true,
                 cluster_lists: vec![None; frames_in_flight],
@@ -3267,6 +3285,22 @@ fn space_marks(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn clusters_pay_only_in_big_scenes() {
+        use super::{CLUSTERS_MIN_MODELS, CLUSTERS_MIN_TRIANGLES, clusters_pay};
+        // Небольшая сцена: кусочки не нужны, а треугольники считаются.
+        let mut counted = false;
+        assert!(!clusters_pay(20, || {
+            counted = true;
+            50_000
+        }));
+        assert!(counted);
+        // Много мест (Bistro): треугольники и не считаются.
+        assert!(clusters_pay(CLUSTERS_MIN_MODELS, || unreachable!()));
+        // Мало мест, но тяжёлые модели.
+        assert!(clusters_pay(3, || CLUSTERS_MIN_TRIANGLES));
+    }
+
     use super::*;
 
     #[test]

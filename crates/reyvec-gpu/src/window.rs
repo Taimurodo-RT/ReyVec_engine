@@ -962,6 +962,11 @@ impl WindowRenderer {
         self.demo.as_ref().is_none_or(|d| d.model_clusters())
     }
 
+    /// Кусочки моделей только в больших сценах: включено ли.
+    pub fn model_clusters_auto(&self) -> bool {
+        self.demo.as_ref().is_none_or(|d| d.model_clusters_auto())
+    }
+
     /// Шаг луча отсеивает предметы и по коробке (М.1в): включено ли.
     pub fn space_object_boxes(&self) -> bool {
         self.demo.as_ref().is_none_or(|d| d.space_object_boxes())
