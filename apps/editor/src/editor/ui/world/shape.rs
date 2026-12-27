@@ -1421,6 +1421,7 @@ impl EditorUi {
         ui.painter().rect_filled(bar, 0, PANEL);
         ui.painter()
             .hline(bar.x_range(), bar.bottom() - 0.5, Stroke::new(LINE, BORDER));
+        let mut add_point = false;
         let actions = &mut self.actions;
         let selected = &self.world.shape_selected;
         let snap = &mut self.world.snap;
@@ -1470,6 +1471,19 @@ impl EditorUi {
                     .clicked()
                 {
                     actions.push(cam(ShapeCam::Focus(selected.clone())));
+                }
+                // Фб.4: точка крепления — куда в сцене встанет деталь.
+                if !shape.scene
+                    && shape.live.is_none()
+                    && ui
+                        .button(RichText::new("+ Точка").size(FONT_CHIP))
+                        .on_hover_text(
+                            "Новая точка крепления там, куда смотрит середина окна. На неё \
+                             в уровне встаёт деталь, которую тянут из «Ассетов»",
+                        )
+                        .clicked()
+                {
+                    add_point = true;
                 }
                 ui.add_space(GAP_L);
                 snap_bar(ui, snap, shape.scene);
@@ -1558,6 +1572,9 @@ impl EditorUi {
                 });
             },
         );
+        if add_point {
+            self.add_socket(ui, shape);
+        }
         let response = ui.interact(
             rect,
             ui.scope_id().with("shape-view"),
@@ -1744,10 +1761,18 @@ impl EditorUi {
         } else {
             Vec::new()
         };
-        let lamp_busy = shape.scene
-            && !playing
+        // Точки крепления модели (Фб.4): стрелки-оси, мышь сначала им.
+        let socket_busy = !shape.scene
+            && !sculpting
+            && shape.live.is_none()
+            && shape.preview.is_empty()
             && self.world.gizmo_drag.is_none()
-            && self.lamp_pointer(ui, &response, shape, &dots);
+            && self.socket_marks(ui, &response, shape, rect);
+        let lamp_busy = socket_busy
+            || (shape.scene
+                && !playing
+                && self.world.gizmo_drag.is_none()
+                && self.lamp_pointer(ui, &response, shape, &dots));
         let clay_busy = !lamp_busy && !playing && self.clay_pointer(ui, &response, shape);
         let ground_busy = !lamp_busy && !playing && self.terrain_pointer(ui, &response, shape);
         let plant_busy = !lamp_busy && !playing && self.foliage_pointer(ui, &response, shape);
@@ -1757,6 +1782,9 @@ impl EditorUi {
         }
         if shape.scene && !playing {
             self.scene_drop(ui, &response, shape, rect);
+        }
+        if !shape.scene && !sculpting && shape.live.is_none() {
+            self.socket_card(ui, shape, rect);
         }
         let d = response.drag_delta();
         // В игре оглядываются и левой кнопкой: выбирать нечего.
