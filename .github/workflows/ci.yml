@@ -19,50 +19,51 @@ env:
   # Компилятор шейдеров Slang той же версии, что в Vulkan SDK на ПК Романа.
   SLANG_VERSION: "2026.17"
 
+# Круг проверок разбит на задачи, которые идут одновременно на разных машинах: самая
+# долгая из них и есть время круга (было 45–58 минут одной цепочкой Windows и Linux).
 jobs:
   windows:
-    name: Windows (fmt, clippy, test, update script)
+    name: Windows (fmt, clippy, test)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install toolchain from rust-toolchain.toml
-        run: rustup show active-toolchain || rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-      # Распакованный Slang хранится в кэше Actions: GitHub Releases иногда
-      # отвечает 5xx подолгу (504 весь час 2026-11-08), и без кэша каждая
-      # проверка зависела бы от него.
-      - name: Cache Slang shader compiler
-        id: slang-cache
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.temp }}/slang
-          key: slang-${{ env.SLANG_VERSION }}-windows-x86_64
-      - name: Install Slang shader compiler
-        if: steps.slang-cache.outputs.cache-hit != 'true'
-        shell: pwsh
-        run: |
-          $url = "https://github.com/shader-slang/slang/releases/download/v$env:SLANG_VERSION/slang-$env:SLANG_VERSION-windows-x86_64.zip"
-          # До 8 повторов скачивания с паузой 15 с.
-          Invoke-WebRequest -Uri $url -OutFile slang.zip -MaximumRetryCount 8 -RetryIntervalSec 15
-          Expand-Archive slang.zip -DestinationPath "$env:RUNNER_TEMP\slang"
-          Remove-Item slang.zip
-      - name: Slang shader compiler on PATH
-        shell: pwsh
-        run: |
-          "$env:RUNNER_TEMP\slang\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
-          & "$env:RUNNER_TEMP\slang\bin\slangc.exe" -v
+      - uses: ./.github/actions/setup-windows
       - name: Format
         run: cargo fmt --all --check
       # Редактор и IsoClay проверяет своя задача «Editor» ниже (decisions/0021, 0027): по ней
-      # сразу видно, сломала ли правка редактор или движок.
+      # сразу видно, сломала ли правка редактор или движок. Мир игры (reyvec-scene) — своя
+      # задача «Windows (scene tests)»: его тесты идут 10 минут.
       - name: Clippy
         run: cargo clippy --workspace --all-targets --exclude reyvec-editor --exclude isoclay
       - name: Tests
-        run: cargo test --workspace --exclude reyvec-editor --exclude isoclay
+        run: cargo test --workspace --exclude reyvec-editor --exclude isoclay --exclude reyvec-scene
+
+  windows-scene:
+    name: Windows (scene tests)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-windows
+      - name: Tests (reyvec-scene)
+        run: cargo test -p reyvec-scene
       # Сверка мира с эталоном Windows (Дт.1): только предупреждает, новые строки — в логе.
       - name: World fingerprints vs reference (Windows, warning only)
         continue-on-error: true
         run: cargo test -p reyvec-scene --lib "repeat::tests::fingerprints_match_reference" -- --include-ignored
+
+  # Путь Романа: update.ps1 собирает песочницу, редактор и IsoClay в release. Сборка
+  # release — самая долгая часть, поэтому у неё своя задача.
+  windows-update:
+    name: Windows (update script, game zip, launcher)
+    runs-on: windows-latest
+    env:
+      # В CI release собирается с оптимизацией 1 вместо 3: компилятору заметно меньше работы,
+      # а проверяется то же — скрипт собирает, копирует, пакует и программы запускаются.
+      # Ошибки сборки от уровня оптимизации не зависят. Роман собирает как обычно.
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-windows
       # Проверяем тот же путь, которым Роман обновляет локальную версию,
       # причём в Windows PowerShell 5.1, как при запуске update.bat.
       # У машины CI нет видеокарты и Vulkan, поэтому окно здесь не открываем:
@@ -140,64 +141,43 @@ jobs:
           if (-not (Select-String -Path $patch.FullName -Pattern "local edit" -Quiet)) { Write-Host "backup does not contain the edit"; exit 1 }
           Write-Host "OK: edit replaced, backup at $($patch.FullName)"
 
+  # GPU-тесты (около 20 минут работы программной видеокарты) делятся на две задачи
+  # поровну по времени прошлого прогона (scripts/ci/gpu-test-times.txt).
+  lavapipe-gpu:
+    name: Linux, software Vulkan (GPU tests, part ${{ matrix.part }} of 2)
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-linux
+      # Включая проверку перезагрузки шейдеров: правка файла пересобирает шейдер,
+      # ошибка в шейдере не ломает прошлую версию.
+      - name: GPU tests (headless scene with validation, shader hot reload)
+        # Зависший шейдер (например, у нового примитива) не должен держать CI часами.
+        # Обычно половина тестов идёт около 10 минут, на медленной машине GitHub — вдвое дольше.
+        timeout-minutes: 40
+        # Каждый тест — в своём процессе: в общем программная видеокарта копит память, и
+        # машина GitHub (16 ГБ) выключалась посреди прогона (26 декабря трижды).
+        run: scripts/ci/gpu-tests.sh ${{ matrix.part }} 2
+
   lavapipe:
-    name: Linux, software Vulkan (GPU tests, window with validation)
+    name: Linux, software Vulkan (reference frames, SVG)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      # Машины GitHub бывают разные: на медленной шаг GPU-тестов идёт вдвое дольше, а
-      # отпечаток мира (Дт.1) может выйти другим. Печатаем, на какой машине шли проверки.
-      - name: Runner hardware
-        run: |
-          lscpu | grep -E "Model name|^CPU\(s\)" || true
-          free -g | head -2
-      - name: Install software Vulkan, validation layers, virtual display
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q mesa-vulkan-drivers vulkan-validationlayers vulkan-tools xvfb xdotool libxkbcommon-x11-0 libudev-dev libasound2-dev
-          vulkaninfo --summary | grep -E "deviceName|apiVersion"
-      - name: Install toolchain from rust-toolchain.toml
-        run: rustup show active-toolchain || rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-      # Кэш и повторы — см. задание Windows.
-      - name: Cache Slang shader compiler
-        id: slang-cache
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.temp }}/slang
-          key: slang-${{ env.SLANG_VERSION }}-linux-x86_64
-      - name: Install Slang shader compiler
-        if: steps.slang-cache.outputs.cache-hit != 'true'
-        run: |
-          mkdir -p "$RUNNER_TEMP/slang"
-          # До 8 повторов скачивания с паузой 15 с. Сначала в файл, потом
-          # распаковка: повтор посреди потока сломал бы tar.
-          curl -sSfL --retry 8 --retry-all-errors --retry-delay 15 -o "$RUNNER_TEMP/slang.tar.gz" \
-            "https://github.com/shader-slang/slang/releases/download/v$SLANG_VERSION/slang-$SLANG_VERSION-linux-x86_64.tar.gz"
-          tar xzf "$RUNNER_TEMP/slang.tar.gz" -C "$RUNNER_TEMP/slang"
-      - name: Slang shader compiler on PATH
-        run: |
-          echo "REYVEC_SLANGC=$RUNNER_TEMP/slang/bin/slangc" >> "$GITHUB_ENV"
-          "$RUNNER_TEMP/slang/bin/slangc" -v
-      # Повтор мира до бита (Дт.1) проверяет cargo test в основном задании. Здесь — сверка
+      - uses: ./.github/actions/setup-linux
+      # Повтор мира до бита (Дт.1) проверяет cargo test в задачах Windows. Здесь — сверка
       # с эталоном Linux: она только предупреждает (честная правка мира тоже меняет
       # отпечаток), новые строки — в логе шага.
       - name: World fingerprints vs reference (Linux, warning only)
         continue-on-error: true
         run: cargo test -p reyvec-scene --lib "repeat::tests::fingerprints_match_reference" -- --include-ignored
-      # Включая проверку перезагрузки шейдеров: правка файла пересобирает шейдер,
-      # ошибка в шейдере не ломает прошлую версию.
-      - name: GPU tests (headless scene with validation, shader hot reload)
-        # Зависший шейдер (например, у нового примитива) не должен держать CI часами.
-        # Обычно тесты идут 18–29 минут (программная видеокарта), на медленной машине
-        # GitHub — вдвое дольше: 35 минут обрывали здоровые прогоны (11 декабря дважды).
-        timeout-minutes: 60
-        # Каждый тест — в своём процессе: в общем программная видеокарта копит память, и
-        # машина GitHub (16 ГБ) выключалась посреди прогона (26 декабря трижды).
-        run: scripts/ci/gpu-tests.sh
       # Кадры без окна сравниваются с эталонными картинками (crates/reyvec-app/tests/reference).
       - name: Frames match reference images
-        # Обычно около минуты; зависший шейдер не должен держать CI часами.
+        # Обычно 8–10 минут; зависший шейдер не должен держать CI часами.
         timeout-minutes: 20
         run: cargo test -p reyvec-app --test reference -- --include-ignored
       - name: Upload frames that did not match
@@ -217,6 +197,15 @@ jobs:
           name: svg-reference
           path: target/svg-reference
           if-no-files-found: ignore
+
+  lavapipe-window:
+    name: Linux, software Vulkan (sandbox windows, snapshots, resize)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-linux
+        with:
+          extra-packages: xdotool
       # 7 секунд: за это время сцена несколько раз загружает новую текстуру и удаляет старую.
       - name: Sandbox window, 7 seconds, validation on
         run: |
@@ -300,33 +289,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Install software Vulkan, validation layers, virtual display
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q mesa-vulkan-drivers vulkan-validationlayers vulkan-tools xvfb libxkbcommon-x11-0 libudev-dev libasound2-dev
-      - name: Install toolchain from rust-toolchain.toml
-        run: rustup show active-toolchain || rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-      # Кэш и повторы — см. задание Windows.
-      - name: Cache Slang shader compiler
-        id: slang-cache
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.temp }}/slang
-          key: slang-${{ env.SLANG_VERSION }}-linux-x86_64
-      - name: Install Slang shader compiler
-        if: steps.slang-cache.outputs.cache-hit != 'true'
-        run: |
-          mkdir -p "$RUNNER_TEMP/slang"
-          # До 8 повторов скачивания с паузой 15 с. Сначала в файл, потом
-          # распаковка: повтор посреди потока сломал бы tar.
-          curl -sSfL --retry 8 --retry-all-errors --retry-delay 15 -o "$RUNNER_TEMP/slang.tar.gz" \
-            "https://github.com/shader-slang/slang/releases/download/v$SLANG_VERSION/slang-$SLANG_VERSION-linux-x86_64.tar.gz"
-          tar xzf "$RUNNER_TEMP/slang.tar.gz" -C "$RUNNER_TEMP/slang"
-      - name: Slang shader compiler on PATH
-        run: |
-          echo "REYVEC_SLANGC=$RUNNER_TEMP/slang/bin/slangc" >> "$GITHUB_ENV"
-          "$RUNNER_TEMP/slang/bin/slangc" -v
+      - uses: ./.github/actions/setup-linux
       - name: Clippy (editor)
         run: cargo clippy -p reyvec-editor --all-targets
       - name: Tests (editor)

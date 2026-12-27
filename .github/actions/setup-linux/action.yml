@@ -1,0 +1,58 @@
+# Общая подготовка задач Linux: программный Vulkan, Rust, кэш сборки, Slang.
+# Задачи Linux идут параллельно (так круг проверок короче), и у каждой своя машина,
+# поэтому каждая готовит её сама — одними и теми же шагами отсюда.
+name: Linux setup
+description: Software Vulkan, Rust toolchain, build cache, Slang shader compiler
+inputs:
+  extra-packages:
+    description: Extra apt packages (xdotool for window checks)
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    # Машины GitHub бывают разные: на медленной проверки идут вдвое дольше, а
+    # отпечаток мира (Дт.1) может выйти другим. Печатаем, на какой машине шли проверки.
+    - name: Runner hardware
+      shell: bash
+      run: |
+        lscpu | grep -E "Model name|^CPU\(s\)" || true
+        free -g | head -2
+    - name: Install software Vulkan, validation layers, virtual display
+      shell: bash
+      run: |
+        sudo apt-get update -q
+        sudo apt-get install -y -q mesa-vulkan-drivers vulkan-validationlayers vulkan-tools xvfb libxkbcommon-x11-0 libudev-dev libasound2-dev ${{ inputs.extra-packages }}
+        vulkaninfo --summary | grep -E "deviceName|apiVersion"
+    - name: Install toolchain from rust-toolchain.toml
+      shell: bash
+      run: rustup show active-toolchain || rustup toolchain install
+    # Кэш сборки сохраняет только main: проверки PR берут его и не пишут своих копий.
+    # Иначе десятки копий по гигабайту вытесняли бы друг друга из 10 ГБ хранилища.
+    - uses: Swatinem/rust-cache@v2
+      with:
+        save-if: ${{ github.ref == 'refs/heads/main' }}
+    # Распакованный Slang хранится в кэше Actions: GitHub Releases иногда
+    # отвечает 5xx подолгу (504 весь час 2026-11-08), и без кэша каждая
+    # проверка зависела бы от него.
+    - name: Cache Slang shader compiler
+      id: slang-cache
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/slang
+        key: slang-${{ env.SLANG_VERSION }}-linux-x86_64
+    - name: Install Slang shader compiler
+      if: steps.slang-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        mkdir -p "$RUNNER_TEMP/slang"
+        # До 8 повторов скачивания с паузой 15 с. Сначала в файл, потом
+        # распаковка: повтор посреди потока сломал бы tar.
+        curl -sSfL --retry 8 --retry-all-errors --retry-delay 15 -o "$RUNNER_TEMP/slang.tar.gz" \
+          "https://github.com/shader-slang/slang/releases/download/v$SLANG_VERSION/slang-$SLANG_VERSION-linux-x86_64.tar.gz"
+        tar xzf "$RUNNER_TEMP/slang.tar.gz" -C "$RUNNER_TEMP/slang"
+    - name: Slang shader compiler on PATH
+      shell: bash
+      run: |
+        echo "REYVEC_SLANGC=$RUNNER_TEMP/slang/bin/slangc" >> "$GITHUB_ENV"
+        "$RUNNER_TEMP/slang/bin/slangc" -v

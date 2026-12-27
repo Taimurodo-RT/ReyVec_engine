@@ -1,0 +1,28 @@
+{
+  "_": "Главы справочника, которые собираются из кода движка. Имя — то, что пишется в poryadok.txt после «gen:».",
+  "luau.md": { "script": "gen_luau.py", "args": ["crates/reyvec-script/src/catalog.rs"] },
+  "polya-2d.md": {
+    "script": "gen_polya.py",
+    "args": ["Поля файла сцены 2D (.rscene)", "SceneFile",
+      "crates/reyvec-scene/src/lib.rs", "crates/reyvec-scene/src/physics_desc.rs",
+      "crates/reyvec-scene/src/assets.rs", "crates/reyvec-scene/src/tiles.rs",
+      "crates/reyvec-frame/src/logic.rs", "crates/reyvec-frame/src/scene.rs"]
+  },
+  "polya-3d.md": {
+    "script": "gen_polya.py",
+    "args": ["Поля файла сцены 3D (.rspace)", "SpaceFile",
+      "crates/reyvec-space/src/space_file.rs", "crates/reyvec-sdf/src/shape3d.rs",
+      "crates/reyvec-sdf/src/material_file.rs", "crates/reyvec-sdf/src/solid_material.rs",
+      "crates/reyvec-sdf/src/model3d.rs", "crates/reyvec-frame/src/logic.rs"]
+  },
+  "polya-prochie.md": {
+    "script": "gen_polya.py",
+    "title": "Поля других файлов",
+    "multi": [
+      ["Поля файла проекта (project.ron)", "ProjectFile", "crates/reyvec-files/src/project.rs"],
+      ["Поля файла уровня (.rlevel)", "WorldFile", "crates/reyvec-scene/src/world_file.rs"],
+      ["Поля файла персонажа из кадров (.rsprite)", "SpriteFile", "crates/reyvec-scene/src/sprite.rs"],
+      ["Поля рецепта ассета (.rrecipe)", "RecipeFile", "crates/reyvec-sdf/src/recipe/mod.rs"]
+    ]
+  }
+}

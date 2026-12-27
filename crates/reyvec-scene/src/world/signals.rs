@@ -688,6 +688,8 @@ pub(super) fn signals(world: &mut World) {
     // Материалы (Тв.2): огонь, вода, холод, ток и удары по таблице взаимодействий.
     fired.extend(super::matter::matter(world, dt));
     super::director::direct(world, now);
+    super::craft::finish(world, now);
+    super::levelup::experience(world);
 
     // Датчики уровня воды (10.12): перемену заметил шаг воды.
     let mut q = world.query::<(Entity, &mut super::water::Sensor)>();
@@ -1107,7 +1109,7 @@ pub(super) fn left_station(
 }
 
 /// Сколько секунд виден текст «смотреть» после действия.
-const LOOK_SECONDS: f64 = 4.0;
+pub(super) const LOOK_SECONDS: f64 = 4.0;
 
 impl Spot {
     pub(super) fn of(d: &crate::SpotDesc, n: &NodeDesc, center: [f64; 2], half: [f64; 2]) -> Self {
@@ -1305,6 +1307,7 @@ fn use_spots(world: &mut World) -> bool {
         world.resource_mut::<Logic>().used.push(e);
         world.resource_mut::<super::puzzle::MoveMark>().0 = true;
         rest(world, e);
+        super::craft::work(world, e);
         if turn != 0.0 {
             super::blocks::turn(world, e, turn);
         }
