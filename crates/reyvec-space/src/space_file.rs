@@ -2847,10 +2847,39 @@ impl SpaceScene {
                             }
                         });
                         let seen = made.iter().find(|(n, _)| *n == part.material).map(|m| m.1);
-                        let index = match (material, seen) {
-                            (Some(index), _) => index,
-                            (None, Some(index)) => index,
-                            (None, None) => {
+                        // Мт.4а: материал glTF с именем сплошного материала сцены берёт
+                        // его (так у одной модели разные сплошные материалы по
+                        // треугольникам). Простые материалы сцены с тем же именем — нет:
+                        // иначе сменился бы вид старых сцен.
+                        let named = file
+                            .materials
+                            .iter()
+                            .position(|e| {
+                                !part.material.is_empty()
+                                    && e.name == part.material
+                                    && e.solid.is_some()
+                            })
+                            .map(|at| at as u32);
+                        let index = match (material, seen, named) {
+                            (Some(index), _, _) => index,
+                            (None, Some(index), _) => index,
+                            (None, None, Some(index)) => index,
+                            (None, None, None) => {
+                                // Мт.4а: `matter:oak,burn=0.3` — сплошной материал прямо
+                                // из файла (кисть IsoClay).
+                                let solid = match reyvec_sdf::solid_material::entry_from_model_name(
+                                    &part.material,
+                                ) {
+                                    None => None,
+                                    Some(Ok(e)) => e.resolve().ok(),
+                                    Some(Err(e)) => {
+                                        notes.push(format!(
+                                            "{label}: материал «{}»: {e}",
+                                            part.material
+                                        ));
+                                        None
+                                    }
+                                };
                                 materials.push(Material3 {
                                     color: part.color,
                                     glow: 0.0,
@@ -2859,7 +2888,7 @@ impl SpaceScene {
                                     shine: 0.0,
                                     rough: 0.0,
                                     bulb: false,
-                                    solid: None,
+                                    solid,
                                 });
                                 materials.len() as u32 - 1
                             }
@@ -4254,9 +4283,24 @@ mod tests {
     #[test]
     fn materials_example_reads_solids() {
         let text = include_str!("../../../scenes/3d/materials.rspace");
-        let scene = SpaceScene::parse(text).unwrap();
+        let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+        let scene = SpaceScene::parse_in(text, Some(dir)).unwrap();
         let solids = scene.materials.iter().filter(|m| m.solid.is_some()).count();
         assert_eq!(solids, scene.materials.len());
+        // Ящик, покрашенный кистью IsoClay (Мт.4а): материалы взяты из файла модели.
+        assert!(
+            scene
+                .materials
+                .iter()
+                .any(|m| m.solid.is_some_and(|s| s.burn == 0.7))
+        );
+        assert!(
+            scene
+                .materials
+                .iter()
+                .any(|m| m.solid.is_some_and(|s| s.wet == 1.0))
+        );
+        assert!(scene.notes.is_empty(), "{:?}", scene.notes);
         let board = scene.materials[1].solid.unwrap();
         assert_eq!(board.on, reyvec_sdf::solid_material::SolidOn::Part);
         assert_eq!(board.center, [0.0; 3]);
@@ -4902,6 +4946,21 @@ mod tests {
             .map(|v| v.y)
             .fold(0.0, f32::max);
         assert!((top - 0.75).abs() < 1e-4, "{top}");
+        assert!(scene.notes.is_empty(), "{:?}", scene.notes);
+    }
+
+    /// Мт.4а: материал модели с именем сплошного материала сцены берёт его, без своего
+    /// `material` у модели.
+    #[test]
+    fn model_material_named_like_a_scene_material_takes_it() {
+        let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+        let text = r##"(format: "reyvec-space", version: 1,
+            materials: [(name: "доски", color: "#9a6a3a", solid: (matter: "pine", wet: 0.5))],
+            meshes: [(name: "ящик", mesh: Model(file: "models/crate.glb"))])"##;
+        let scene = SpaceScene::parse_in(text, Some(dir)).unwrap();
+        // Свой материал модели не появился: все её треугольники — материала сцены 0.
+        assert_eq!(scene.materials.len(), 1, "{:?}", scene.materials);
+        assert_eq!(scene.materials[0].solid.map(|s| s.wet), Some(0.5));
         assert!(scene.notes.is_empty(), "{:?}", scene.notes);
     }
 
