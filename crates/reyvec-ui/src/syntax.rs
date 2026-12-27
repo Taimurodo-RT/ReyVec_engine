@@ -1331,6 +1331,12 @@ impl Parser {
             let inner = if *self.peek() == Tok::LBrace {
                 self.next();
                 let inner = self.modifiers()?;
+                // `Button("Да").id(yes) { open(S) }`: действия попали в скобки модификатора.
+                if inner.is_empty() && matches!(self.peek(), Tok::Ident(_)) {
+                    return Err(self.error(format!(
+                        "в фигурных скобках после .{name} — модификаторы состояния (.hover {{ .background(…) }}); действия кнопки пишутся сразу после её скобок, до модификаторов: Button(\"Да\") {{ open(S) }}.{name}(…)"
+                    )));
+                }
                 self.expect(Tok::RBrace, "«}» после модификаторов состояния")?;
                 Some(inner)
             } else {

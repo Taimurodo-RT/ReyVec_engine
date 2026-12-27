@@ -168,7 +168,8 @@ fn events_of(n: &Node) -> Vec<&'static str> {
     if n.kind == "Button" || has("press") {
         out.push("click");
     }
-    if matches!(n.kind.as_str(), "Slider" | "Toggle")
+    // Поле (Вт.15) шлёт `change` на каждую букву и `submit` на Enter.
+    if matches!(n.kind.as_str(), "Slider" | "Toggle" | "TextField")
         || has("toggle")
         || has("expand")
         || has("slide")
