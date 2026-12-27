@@ -14,6 +14,8 @@ pub(crate) enum Source {
     Role(String),
     /// Экран по имени.
     Screen(String),
+    /// Первый экран файла (экран в мире, монитор на уровне: так его показывает игра).
+    First,
 }
 
 /// Экран `.rui` с данными, готовый к рисованию движком.
@@ -135,12 +137,14 @@ impl Preview {
         let name = match &source {
             Source::Role(r) => screen.screen_with_role(r).map(str::to_owned),
             Source::Screen(n) => Some(n.clone()),
+            Source::First => None,
         };
-        let shown = name.as_deref().is_some_and(|n| screen.show(n));
+        let shown = source == Source::First || name.as_deref().is_some_and(|n| screen.show(n));
         if !shown {
             self.problem = Some(match &source {
                 Source::Role(r) => format!("в файле нет экрана с ролью {r}"),
                 Source::Screen(n) => format!("в файле нет экрана {n}"),
+                Source::First => unreachable!("первый экран показан всегда"),
             });
             return;
         }

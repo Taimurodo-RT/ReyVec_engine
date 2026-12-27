@@ -210,6 +210,9 @@ pub struct Resolver<'a> {
     clay: HashMap<String, crate::brick3d::BrickRef>,
     /// Точки крепления моделей (Фб.4) по имени модели.
     sockets: HashMap<String, BTreeMap<String, Socket>>,
+    /// Точки крепления рецептов (Фб.5) по паре «имя, ручки»: у дома с другим числом окон
+    /// другие точки.
+    recipe_sockets: HashMap<ValuesKey, BTreeMap<String, Socket>>,
     /// Файлы прочитанных моделей и глины (для слежки за сохранением).
     pub files: Vec<PathBuf>,
     /// Сетки и формы для тени, которые построили рецепты (Фб.2в), по той же паре
@@ -225,7 +228,10 @@ pub struct RecipeExtras {
     pub shadows: Vec<Shape3>,
 }
 
-fn values_key(name: &str, values: &BTreeMap<String, f32>) -> (String, Vec<(String, u32)>) {
+/// Модель и её ручки как ключ: числа — по битам.
+type ValuesKey = (String, Vec<(String, u32)>);
+
+fn values_key(name: &str, values: &BTreeMap<String, f32>) -> ValuesKey {
     (
         name.to_string(),
         values
@@ -248,6 +254,7 @@ impl<'a> Resolver<'a> {
             files: Vec::new(),
             extras: HashMap::new(),
             sockets: HashMap::new(),
+            recipe_sockets: HashMap::new(),
         }
     }
 
@@ -255,6 +262,19 @@ impl<'a> Resolver<'a> {
     /// формы со ссылкой на неё) и они у неё есть.
     pub fn sockets(&self, model: &str) -> Option<&BTreeMap<String, Socket>> {
         self.sockets.get(model).filter(|s| !s.is_empty())
+    }
+
+    /// Точки крепления ссылки `Use(model, params)`: у рецепта они зависят от ручок
+    /// (Фб.5), у модели из файла — нет.
+    pub fn sockets_with(
+        &self,
+        model: &str,
+        params: &BTreeMap<String, f32>,
+    ) -> Option<&BTreeMap<String, Socket>> {
+        self.recipe_sockets
+            .get(&values_key(model, params))
+            .filter(|s| !s.is_empty())
+            .or_else(|| self.sockets(model))
     }
 
     /// Сетки и формы для тени рецепта `model` с ручками `params` (после [`Self::resolve`]
@@ -343,6 +363,7 @@ impl<'a> Resolver<'a> {
                         m
                     })
                     .collect();
+                self.recipe_sockets.insert(key.clone(), built.sockets);
                 self.extras.insert(
                     key.clone(),
                     RecipeExtras {

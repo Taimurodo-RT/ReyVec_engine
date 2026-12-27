@@ -13,6 +13,8 @@ mlua = { version = "0.12", features = ["luau", "send"] }
 # Таблицы данных игры (Д.3): `data.*` в Luau.
 reyvec-data.workspace = true
 reyvec-story.workspace = true
+# Плавности `ease(имя, t)` — общий набор движка.
+reyvec-ease.workspace = true
 # Узлы «Логики» (ЛВ.1): файл `.rlogic` — RON.
 ron.workspace = true
 serde.workspace = true
