@@ -20,24 +20,34 @@
         // На скате крыши, сзади справа; скат наклонён к −Z.
         "труба": (at: (1.1, 3.65, -0.6)),
     },
+    // Корпус разбит на детали (передняя стена с проёмами, остальной корпус, цоколь,
+    // скаты, фронтон, конёк, перемычка): каждую движок и кукер считают отдельно, у
+    // маленькой детали сетка мельче.
     shape: Union(shapes: [
         Paint(material: 0, shape: Subtract(
-            base: Move(at: (0.0, 1.5, 0.0), shape: Box(size: (4.0, 3.0, 3.0), round: 0.03)),
+            base: Move(at: (0.0, 1.5, 1.3), shape: Box(size: (4.0, 3.0, 0.4), round: 0.03)),
             cut: [
-                Move(at: (0.0, 1.05, 1.5), shape: Box(size: (1.0, 2.1, 0.26))),
-                Move(at: (-1.25, 1.6, 1.5), shape: Box(size: (0.9, 0.9, 0.22))),
-                Move(at: (1.25, 1.6, 1.5), shape: Box(size: (0.9, 0.9, 0.22))),
+                Move(at: (0.0, 1.05, 1.5), shape: Box(size: (1.0, 2.1, 0.26), round: 0.03)),
+                Move(at: (-1.25, 1.6, 1.5), shape: Box(size: (0.9, 0.9, 0.22), round: 0.03)),
+                Move(at: (1.25, 1.6, 1.5), shape: Box(size: (0.9, 0.9, 0.22), round: 0.03)),
             ],
         )),
-        // Крыша — два ската из плит и фронтоны под ними.
-        Paint(material: 1, shape: Union(shapes: [
-            Move(at: (0.0, 3.55, 0.8), turn: (34.0, 0.0, 0.0),
-                shape: Box(size: (4.4, 0.12, 2.1), round: 0.02)),
-            Move(at: (0.0, 3.55, -0.8), turn: (-34.0, 0.0, 0.0),
-                shape: Box(size: (4.4, 0.12, 2.1), round: 0.02)),
-        ])),
+        Paint(material: 0, shape: Move(at: (0.0, 1.5, -0.15),
+            shape: Box(size: (4.0, 3.0, 2.7), round: 0.03))),
+        // Цоколь и перемычка над дверью.
+        Paint(material: 1, shape: Move(at: (0.0, 0.1, 0.0),
+            shape: Box(size: (4.08, 0.2, 3.08), round: 0.02))),
+        Paint(material: 1, shape: Move(at: (0.0, 2.2, 1.52),
+            shape: Box(size: (1.24, 0.12, 0.08), round: 0.02))),
+        // Крыша — два ската из плит, конёк и фронтон под ними.
+        Paint(material: 1, shape: Move(at: (0.0, 3.55, 0.8), turn: (34.0, 0.0, 0.0),
+            shape: Box(size: (4.4, 0.12, 2.1), round: 0.02))),
+        Paint(material: 1, shape: Move(at: (0.0, 3.55, -0.8), turn: (-34.0, 0.0, 0.0),
+            shape: Box(size: (4.4, 0.12, 2.1), round: 0.02))),
+        Paint(material: 1, shape: Move(at: (0.0, 4.15, 0.0),
+            shape: Box(size: (4.5, 0.1, 0.2), round: 0.03))),
         Paint(material: 0, shape: Intersect(shapes: [
-            Move(at: (0.0, 3.6, 0.0), shape: Box(size: (3.96, 1.4, 2.96))),
+            Move(at: (0.0, 3.6, 0.0), shape: Box(size: (3.96, 1.4, 2.96), round: 0.03)),
             Plane(normal: (0.0, 0.829, 0.559), offset: 3.33),
             Plane(normal: (0.0, 0.829, -0.559), offset: 3.33),
         ])),
