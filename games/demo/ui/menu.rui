@@ -120,6 +120,12 @@ screen Showcase {
             .class(menu_button)
         Text("Предметы без скриптов: материал из таблицы сам горит, тает, мокнет и ведёт ток")
             .class(corner)
+        Button("Двор: случайные события", icon: "cloud-lightning") {
+            start_scene("scenes/vitrina/dvor-1.rscene")
+        }
+            .class(menu_button)
+        Text("Режиссёр событий: гроза, ворона, ветер и молния из таблицы с весами и паузами")
+            .class(corner)
         Button("Мастерская задачек", icon: "box") { open(Puzzles) }
             .class(menu_button)
         Text("Ящики по клеткам, плиты и рычаг: ходы, отмена хода, звёзды").class(corner)

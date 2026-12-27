@@ -198,6 +198,14 @@ impl SceneWorld {
             };
             labels.push((center(g), format!("{who}: {what}, {on}")));
         }
+        let now = self.world.resource::<SceneTime>().0;
+        let mut q = self
+            .world
+            .query::<(&super::director::Director, &GlobalPlacement, Option<&Name>)>();
+        for (d, g, name) in q.iter(&self.world) {
+            let who = name.map_or("режиссёр", Name::as_str);
+            labels.push((center(g), format!("{who}: {}", d.describe(now))));
+        }
         let mut q = self
             .world
             .query::<(&super::signals::Checkpoint, &GlobalPlacement, Option<&Name>)>();

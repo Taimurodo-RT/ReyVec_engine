@@ -395,7 +395,7 @@ pub(super) fn resolve(world: &mut World) -> Result<(), SceneError> {
 }
 
 /// Годится ли предмет `t` для действия `a`: у двери есть `door`, у скрипта `script`…
-fn fits(world: &World, t: Entity, a: WireAction) -> bool {
+pub(super) fn fits(world: &World, t: Entity, a: WireAction) -> bool {
     match a.needs() {
         None => true,
         Some("door") => world.get::<Door>(t).is_some(),
@@ -413,7 +413,7 @@ fn fits(world: &World, t: Entity, a: WireAction) -> bool {
 }
 
 /// Почему предмет `t` не годится для действия `a`.
-fn unfit(a: WireAction, t: &str) -> String {
+pub(super) fn unfit(a: WireAction, t: &str) -> String {
     let need = a.needs().unwrap_or("?");
     let what = match need {
         "door" => "двери",
@@ -687,6 +687,7 @@ pub(super) fn signals(world: &mut World) {
 
     // Материалы (Тв.2): огонь, вода, холод, ток и удары по таблице взаимодействий.
     fired.extend(super::matter::matter(world, dt));
+    super::director::direct(world, now);
 
     // Датчики уровня воды (10.12): перемену заметил шаг воды.
     let mut q = world.query::<(Entity, &mut super::water::Sensor)>();

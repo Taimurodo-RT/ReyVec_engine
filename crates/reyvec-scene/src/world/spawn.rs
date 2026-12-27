@@ -521,6 +521,35 @@ impl Spawner<'_> {
                 start: d.run,
             });
         }
+        if let Some(d) = &n.director {
+            let (a, b) = d.every;
+            if !(a > 0.0 && b > 0.0 && a.is_finite() && b.is_finite()) {
+                return Err(SceneError::new(format!(
+                    "{name}: director — every (от, до) в секундах, оба больше 0"
+                )));
+            }
+            let all = self.world.resource::<super::director::Happenings>();
+            let Some(rows) = all.0.get(&d.table).cloned() else {
+                let have: Vec<&str> = all.0.keys().map(String::as_str).collect();
+                return Err(SceneError::new(format!(
+                    "{name}: director — таблицы событий «{}» нет в «Данных» (нужны столбцы ves, komu, delat){}",
+                    d.table,
+                    if have.is_empty() {
+                        String::new()
+                    } else {
+                        format!("; есть: {}", have.join(", "))
+                    }
+                )));
+            };
+            self.world
+                .entity_mut(me)
+                .insert(super::director::Director::new(
+                    &d.table,
+                    rows,
+                    [a, b],
+                    d.seed,
+                ));
+        }
         if let Some(d) = n.light_sensor {
             self.world.entity_mut(me).insert(super::lit::LightSensor {
                 at: [d.at.0 as f32, d.at.1 as f32],
