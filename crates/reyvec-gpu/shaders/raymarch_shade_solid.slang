@@ -3,4 +3,7 @@
 // материал и галочка «Материалы Matsynth» включена: у остальных сцен шейдер прежний.
 
 #define REYVEC_SOLID 1
+// Где рисунок плавный, материал пикселя — один расчёт с рельефом по соседям 2×2
+// (solid_quad_prepare); остальное — три пробы.
+#define REYVEC_SOLID_QUAD 1
 #include "raymarch_shade.slang"

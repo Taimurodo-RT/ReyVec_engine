@@ -182,7 +182,7 @@ impl StoryScreen {
 
     /// Раз в кадр: что сюжет показывает сейчас.
     pub(crate) fn sync(&mut self, host: &SharedStory) {
-        self.sync_at(host, Instant::now());
+        self.sync_at(host, crate::clock::now());
     }
 
     fn sync_at(&mut self, host: &SharedStory, now: Instant) {
@@ -393,7 +393,7 @@ impl StoryScreen {
             Action::Auto => {
                 self.auto = !self.auto;
                 self.skip = false;
-                self.since = Some(Instant::now());
+                self.since = Some(crate::clock::now());
                 return true;
             }
             Action::Back => {

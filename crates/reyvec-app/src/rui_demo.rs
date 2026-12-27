@@ -884,7 +884,7 @@ impl Page {
                 self.name_problems = host.name_problems();
             }
         }
-        let now = Instant::now();
+        let now = crate::clock::now();
         let dt = self
             .stepped
             .map_or(0.0, |t| now.duration_since(t).as_secs_f64().min(0.1));
@@ -932,7 +932,7 @@ impl Page {
         self.follow_file(dir, choice);
         self.poll(dir, false, choice);
         // Плавные переходы: время с прошлого кадра (не больше 0.1 с, если экран прятали).
-        let now = Instant::now();
+        let now = crate::clock::now();
         let dt = self
             .drawn
             .map_or(0.0, |t| now.duration_since(t).as_secs_f32().min(0.1));
@@ -1213,7 +1213,7 @@ impl RuiDemo {
             spots: Vec::new(),
             space: Page::new("space.rui", 4),
             machines: None,
-            started: Instant::now(),
+            started: crate::clock::now(),
             ui_scale: 1.0,
             key_names: Default::default(),
             player_name: String::new(),
@@ -2764,7 +2764,7 @@ impl RuiDemo {
         if let Some(machines) = &self.machines
             && let Some(s) = self.space.host.as_mut().map(ScreenHost::ui_mut)
         {
-            let time = self.started.elapsed().as_secs_f32();
+            let time = crate::clock::since(self.started).as_secs_f32();
             show_machines(s, machines, time);
         }
         if let Some(hero) = hero

@@ -1,0 +1,33 @@
+# Общая подготовка задач Windows: Rust, кэш сборки, Slang (см. setup-linux).
+name: Windows setup
+description: Rust toolchain, build cache, Slang shader compiler
+runs:
+  using: composite
+  steps:
+    - name: Install toolchain from rust-toolchain.toml
+      shell: pwsh
+      run: rustup show active-toolchain || rustup toolchain install
+    # Кэш сборки сохраняет только main (см. setup-linux).
+    - uses: Swatinem/rust-cache@v2
+      with:
+        save-if: ${{ github.ref == 'refs/heads/main' }}
+    - name: Cache Slang shader compiler
+      id: slang-cache
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/slang
+        key: slang-${{ env.SLANG_VERSION }}-windows-x86_64
+    - name: Install Slang shader compiler
+      if: steps.slang-cache.outputs.cache-hit != 'true'
+      shell: pwsh
+      run: |
+        $url = "https://github.com/shader-slang/slang/releases/download/v$env:SLANG_VERSION/slang-$env:SLANG_VERSION-windows-x86_64.zip"
+        # До 8 повторов скачивания с паузой 15 с.
+        Invoke-WebRequest -Uri $url -OutFile slang.zip -MaximumRetryCount 8 -RetryIntervalSec 15
+        Expand-Archive slang.zip -DestinationPath "$env:RUNNER_TEMP\slang"
+        Remove-Item slang.zip
+    - name: Slang shader compiler on PATH
+      shell: pwsh
+      run: |
+        "$env:RUNNER_TEMP\slang\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+        & "$env:RUNNER_TEMP\slang\bin\slangc.exe" -v

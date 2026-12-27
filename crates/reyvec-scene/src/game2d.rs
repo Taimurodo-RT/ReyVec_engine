@@ -26,6 +26,9 @@ use crate::{
     SceneWorld, ShapeCache,
 };
 
+/// Сколько кадр ведомых часов ждёт логику (Бп.1), прежде чем рисовать без неё.
+const LOCKSTEP_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// Сценарий в работе.
 struct PlayState {
     script: PlayScript,
@@ -76,6 +79,10 @@ pub struct Game2d {
     /// Ответ на загрузку игры: из потока логики или готовый.
     game_reply: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
     game_result: Option<Result<String, String>>,
+    /// Ведомые часы (Бп.1): поток логики шагает по времени кадров, кадр его ждёт.
+    lockstep: bool,
+    /// Время прошлого кадра при ведомых часах.
+    driven_at: Option<f32>,
 }
 
 impl Game2d {
@@ -86,11 +93,29 @@ impl Game2d {
         }
     }
 
+    /// Ведомые часы (Бп.1, прогон быстрее жизни): поток логики шагает ровно по времени
+    /// кадров ([`Self::update`]), и кадр ждёт его. Без них — по настенным часам.
+    pub fn set_lockstep(&mut self, on: bool) {
+        self.lockstep = on;
+        self.driven_at = None;
+        if let Some(logic) = &self.logic {
+            logic.drive(on);
+        }
+    }
+
+    fn start_logic(&self, world: SceneWorld) -> SceneLogic {
+        let logic = SceneLogic::start(world, 0.0);
+        if self.lockstep {
+            logic.drive(true);
+        }
+        logic
+    }
+
     /// Окно: логика в своём потоке, файл сцены разбирается в потоке загрузки.
     pub fn use_threads(&mut self, library: &ShapeLibrary) {
         self.threads = true;
         if let Some(world) = self.world.take() {
-            let logic = SceneLogic::start(world, 0.0);
+            let logic = self.start_logic(world);
             logic.set_level(self.levels.level());
             self.logic = Some(logic);
             tracing::info!("Логика сцены из файла: свой поток, 60 шагов в секунду");
@@ -307,7 +332,7 @@ impl Game2d {
                 None => logic.replace(world),
             },
             None if self.threads => {
-                let logic = SceneLogic::start(world, 0.0);
+                let logic = self.start_logic(world);
                 logic.set_level(&level);
                 self.logic = Some(logic);
             }
@@ -362,6 +387,13 @@ impl Game2d {
         if let Some(logic) = &self.logic {
             // Выкопанная земля (10.7): нарезанные логикой фигуры — в набор.
             logic.exchange_shapes(library);
+            if self.lockstep {
+                let before = self.driven_at.replace(time).unwrap_or(time);
+                logic.advance(f64::from(time - before));
+                if !logic.catch_up(LOCKSTEP_WAIT) {
+                    tracing::warn!("Логика сцены не успела за кадром ведомых часов");
+                }
+            }
             self.scene = Arc::new(logic.frame(Instant::now()));
             // Первый снимок, где логика уже взяла нажатие: замер задержки.
             let stamp = self.scene.input_stamp;
@@ -571,6 +603,33 @@ mod tests {
         assert!(!game.scene().items.is_empty());
         assert!(game.scene().player.is_some(), "в первой комнате есть герой");
         assert!(!lib.is_empty());
+    }
+
+    /// Ведомые часы (Бп.1): шагов ровно столько, сколько кадров, и итог не зависит от
+    /// того, быстро или медленно шли кадры на самом деле.
+    #[test]
+    fn lockstep_steps_with_frames_whatever_the_wall_clock() {
+        let run = |pause: Option<std::time::Duration>| {
+            let mut lib = ShapeLibrary::new(0.0005);
+            let mut game = Game2d::new();
+            game.set_lockstep(true);
+            example(&mut game, &mut lib).expect("мир сразу");
+            game.use_threads(&lib);
+            game.action(Action::Right, true);
+            for k in 0..=90u32 {
+                game.update(k as f32 / 60.0, &mut lib);
+                if let Some(p) = pause {
+                    std::thread::sleep(p);
+                }
+            }
+            let steps = game.logic().unwrap().steps();
+            (steps, game.scene().player.unwrap().at)
+        };
+        let (fast, at_fast) = run(None);
+        let (slow, at_slow) = run(Some(std::time::Duration::from_millis(30)));
+        assert_eq!(fast, 90, "кадр — ровно шаг");
+        assert_eq!(slow, 90, "медленные кадры — те же шаги");
+        assert_eq!(at_fast, at_slow, "скорость прогона не меняет игру");
     }
 
     #[test]

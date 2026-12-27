@@ -1050,6 +1050,50 @@ fn logic_thread_takes_input() {
     logic.set_action(reyvec_game::Action::Right, false);
 }
 
+/// Ведомые часы (Бп.1): поток шагает ровно по данному времени игры, а не по настенным
+/// часам; на паузе время уходит без шагов.
+#[test]
+fn driven_logic_steps_by_given_time() {
+    let logic = SceneLogic::start(world(&minimal(LEVEL)), 0.0);
+    logic.drive(true);
+    // Настенное время идёт, а шагов без данного времени нет.
+    std::thread::sleep(Duration::from_millis(100));
+    let before = logic.steps();
+    assert!(before <= 6, "до ведомых часов успело {before} шагов");
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(
+        logic.steps(),
+        before,
+        "без данного времени поток шагает сам"
+    );
+    let step = crate::logic::STEP.as_secs_f64();
+    // Десять кадров по полтора шага — пятнадцать шагов, остаток копится.
+    for _ in 0..10 {
+        logic.advance(step * 1.5);
+        assert!(
+            logic.catch_up(Duration::from_secs(5)),
+            "поток не догнал часы"
+        );
+    }
+    assert_eq!(logic.steps(), before + 15);
+    // Пауза: время уходит, шагов нет, и после неё поток не догоняет пропущенное.
+    logic.set_paused(true);
+    logic.advance(step * 30.0);
+    assert!(logic.catch_up(Duration::from_secs(5)));
+    assert_eq!(logic.steps(), before + 15);
+    logic.set_paused(false);
+    logic.advance(step);
+    assert!(logic.catch_up(Duration::from_secs(5)));
+    assert_eq!(logic.steps(), before + 16);
+    // Снова живые часы: поток шагает сам.
+    logic.drive(false);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while logic.steps() < before + 20 {
+        assert!(Instant::now() < deadline, "живые часы не вернулись");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// Простой «игрок» для проверки уровня: бежит к `x`, прыгает, когда упёрся. Возвращает
 /// место героя, когда он остановился у цели (или после `limit` шагов).
 fn walk_to(w: &mut SceneWorld, t: &mut usize, x: f32, limit: usize) -> PlayerView {

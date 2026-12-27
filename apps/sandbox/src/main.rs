@@ -48,6 +48,13 @@
 //! - `--scenario <файл>`: игра играет сама по шагам из файла (меню, клавиши, снимки,
 //!   проверки героя, замеры), итоги — в папку `--out <папка>`; шаги описаны в
 //!   `crates/reyvec-app/src/scenario.rs`;
+//! - `--fixed-fps <N>`: ровный шаг (Бп.1): каждый кадр — ровно 1/N секунды игры, логика
+//!   идёт с кадрами шаг в шаг;
+//! - `--fast`: быстрый прогон (Бп.1): ровный шаг 60, без vsync и без звука — игра идёт
+//!   так быстро, как рисует видеокарта;
+//! - `--hidden`: окно не показывается (Бп.2), игра рисуется и проходит сценарий как обычно;
+//! - `--movie <файл.avi>`: записать каждый кадр в ролик (Рл.1); включает ровный шаг 60
+//!   (или `--fixed-fps`), выключает vsync; звук игры идёт в ролик, а не в колонки;
 //! - `--snapshot <файл.png>`: нарисовать кадр без окна и сохранить его в файл
 //!   (`--time <S>`: момент сцены, `--size <ШxВ>`: размер, по умолчанию 1280x720;
 //!   `--level-view sdf|field|triangles`: сцена из файла в 2.5D-виде, рисуется так);
@@ -79,6 +86,11 @@ const HELP: &str = "\
                          (пример: --bots scenes\\vitrina\\arena-1.rscene 200); после N —
                          привычка бота: агрессор, исследователь, собиратель, спидраннер,
                          ломатель или «все» — строка отчёта на каждую и где застревал
+  --economy <проект> [дни]  без окна: прогон экономики — рынок по таблицам «Товары» и
+                         «Участники рынка» на столько игровых дней (по умолчанию 100):
+                         цены, запасы, нехватки, кто разоряется (пример: --economy games\\demo)
+  --craft <проект>       без окна: цепочки крафта — дерево рецептов до сырья, сколько
+                         сырья на штуку, круги и где цепочка рвётся (пример: --craft games\\demo)
   --balance <сцена> [N]  без окна: лаборатория баланса — бот проходит уровень с каждым
                          оружием таблицы «Предметы» N раз (по умолчанию 50): строка на
                          оружие и какое лучше (пример: --balance scenes\\vitrina\\arena-1.rscene)
@@ -139,6 +151,15 @@ const HELP: &str = "\
                          клавиши, снимает кадры, проверяет героя, меряет скорость
   --out <папка>          для --scenario: куда сложить снимки и result.json
                          (по умолчанию snapshots\\scenario)
+  --fixed-fps <N>        ровный шаг: каждый кадр — ровно 1/N секунды игры, сколько бы он
+                         ни рисовался (логика идёт с кадрами шаг в шаг)
+  --fast                 быстрый прогон: ровный шаг 60, без vsync и без звука — игра идёт
+                         так быстро, как рисует видеокарта (пример: --scenario
+                         scenarios\\demo.txt --fast); в result.json — во сколько раз быстрее
+  --hidden               окно не показывается: игра рисуется и проходит сценарий как обычно,
+                         но не мешает за компьютером
+  --movie <файл.avi>     записать каждый кадр в ролик (кадр — картинка JPEG, открывается
+                         VLC и «Кино и ТВ», со звуком игры); ровный шаг 60 (или --fixed-fps), без vsync
   --snapshot <файл.png>  без окна: нарисовать кадр и сохранить в PNG
   --time <S>             для --snapshot: момент сцены в секундах (по умолчанию 0)
   --size <ШxВ>           для --snapshot: размер картинки (по умолчанию 1280x720)
@@ -161,6 +182,10 @@ struct Args {
     bots: Option<(String, u64, String)>,
     /// Лаборатория баланса (Пв.3): сцена и сколько забегов на оружие.
     balance: Option<(String, u64)>,
+    /// Прогон экономики (Иг.5): папка проекта и сколько игровых дней.
+    economy: Option<(String, u32)>,
+    /// `--craft <проект>`: цепочки крафта без окна (Иг.4).
+    craft: Option<String>,
     video: Option<String>,
     gpu: Option<String>,
     no_vsync: bool,
@@ -175,6 +200,10 @@ struct Args {
     seconds: Option<f64>,
     scenario: Option<String>,
     out: Option<String>,
+    fixed_fps: Option<u32>,
+    fast: bool,
+    hidden: bool,
+    movie: Option<String>,
     snapshot: Option<String>,
     time: Option<f32>,
     size: Option<(u32, u32)>,
@@ -217,6 +246,17 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                     .unwrap_or_default();
                 out.bots = Some((scene, n, habit));
             }
+            "--economy" => {
+                let dir = it.next().ok_or("после --economy нужна папка проекта")?;
+                let days = it
+                    .next_if(|x| x.parse::<u32>().is_ok())
+                    .and_then(|x| x.parse::<u32>().ok())
+                    .map_or(100, |n| n.clamp(1, 100_000));
+                out.economy = Some((dir, days));
+            }
+            "--craft" => {
+                out.craft = Some(it.next().ok_or("после --craft нужна папка проекта")?);
+            }
             "--balance" => {
                 let scene = it.next().ok_or("после --balance нужен файл сцены")?;
                 let n = it
@@ -246,6 +286,26 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                 out.scenario = Some(it.next().ok_or("после --scenario нужен файл с шагами")?);
             }
             "--out" => out.out = Some(it.next().ok_or("после --out нужна папка")?),
+            "--fast" => out.fast = true,
+            "--hidden" => out.hidden = true,
+            "--movie" => {
+                let file = it.next().ok_or("после --movie нужен файл ролика .avi")?;
+                if !file.to_lowercase().ends_with(".avi") {
+                    return Err(format!(
+                        "--movie: «{file}» — пока пишется только .avi (сжатые .webm и .mp4 — позже)"
+                    ));
+                }
+                out.movie = Some(file);
+            }
+            "--fixed-fps" => {
+                let n = it.next().ok_or("после --fixed-fps нужно число кадров")?;
+                out.fixed_fps = Some(
+                    n.parse()
+                        .ok()
+                        .filter(|n: &u32| (1..=1000).contains(n))
+                        .ok_or_else(|| format!("--fixed-fps: «{n}» не число от 1 до 1000"))?,
+                );
+            }
             "--seconds" => {
                 let n = it.next().ok_or("после --seconds нужно число")?;
                 out.seconds = Some(
@@ -426,6 +486,70 @@ fn user_file(
             }
         }
     }
+}
+
+/// Прогон экономики (Иг.5): рынок по таблицам `tovary` и `uchastniki` папки `data`
+/// проекта на `days` игровых дней, отчёт в консоль.
+/// Папка проекта с папкой `data`: как дали или найденная по `project.ron`.
+fn data_root(dir: &str) -> Option<std::path::PathBuf> {
+    let given = std::path::PathBuf::from(dir);
+    if given.join("data").is_dir() {
+        Some(given)
+    } else {
+        project_file(&format!("{dir}/project.ron"))
+            .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
+    }
+}
+
+/// Цепочки крафта (Иг.4): дерево рецептов, ошибки таблицы рецептов и где цепочка
+/// рвётся (сырья нет на уровнях).
+fn craft(dir: &str) -> ExitCode {
+    let Some(root) = data_root(dir) else {
+        println!("Не нашлась папка проекта {dir} с папкой data (пример: --craft games\\demo).");
+        return ExitCode::FAILURE;
+    };
+    let data = reyvec_app::crafting::load(&root.join("data"));
+    println!("Цепочки крафта:");
+    println!("{}", reyvec_app::crafting::chains(&data));
+    let mut calm = true;
+    for p in reyvec_app::crafting::check(&data) {
+        calm = false;
+        println!("Ошибка: {} {}: {}", p.file, p.place, p.text);
+    }
+    for n in reyvec_app::passage::check(&root) {
+        if n.text.starts_with("цепочка рвётся") {
+            calm = false;
+            println!("{}: {}", n.file, n.text);
+        }
+    }
+    if calm {
+        println!("Цепочки целы: всё сырьё лежит на уровнях.");
+    }
+    ExitCode::SUCCESS
+}
+
+fn economy(dir: &str, days: u32) -> ExitCode {
+    let Some(root) = data_root(dir) else {
+        println!("Не нашлась папка проекта {dir} с папкой data (пример: --economy games\\demo).");
+        return ExitCode::FAILURE;
+    };
+    let (read, market) = reyvec_app::economy::load(&root.join("data"));
+    for p in &read {
+        println!("Данные: {p}");
+    }
+    let Some((market, problems)) = market else {
+        println!(
+            "В папке data проекта нет таблицы {} (товары).",
+            reyvec_app::economy::GOODS
+        );
+        return ExitCode::FAILURE;
+    };
+    for p in &problems {
+        println!("Ошибка: {p}");
+    }
+    let run = market.run(days);
+    println!("{}", run.report(&market));
+    ExitCode::SUCCESS
 }
 
 /// Лаборатория баланса (Пв.3): бот проходит уровень с каждым оружием таблицы предметов
@@ -793,6 +917,12 @@ pub(crate) fn run(player: bool) -> ExitCode {
     if let Some((scene, n, habit)) = &args.bots {
         return bots(scene, *n, habit);
     }
+    if let Some(dir) = &args.craft {
+        return craft(dir);
+    }
+    if let Some((dir, days)) = &args.economy {
+        return economy(dir, *days);
+    }
     if let Some((scene, n)) = &args.balance {
         return balance(scene, *n);
     }
@@ -996,7 +1126,7 @@ pub(crate) fn run(player: bool) -> ExitCode {
             validation,
             gpu: args.gpu,
         },
-        vsync: !args.no_vsync,
+        vsync: !args.no_vsync && !args.fast && args.movie.is_none(),
         hot_reload: !args.no_hot_reload,
         tracy: !args.no_tracy,
         scene: args.scene.unwrap_or_default(),
@@ -1033,6 +1163,10 @@ pub(crate) fn run(player: bool) -> ExitCode {
             let out = args.out.as_deref().unwrap_or("snapshots/scenario");
             (file.into(), out.into())
         }),
+        fixed_fps: args.fixed_fps.or(args.fast.then_some(60)),
+        mute: args.fast,
+        hidden: args.hidden,
+        movie: args.movie.as_ref().map(Into::into),
     };
 
     if args.isoclay_bench.is_some() && args.space_file.is_none() {
@@ -1177,6 +1311,21 @@ mod tests {
     }
 
     #[test]
+    fn fast_run_flags() {
+        let a = parse("--scenario s.txt --fast").unwrap();
+        assert!(a.fast);
+        assert_eq!(a.fixed_fps, None);
+        let a = parse("--fixed-fps 30").unwrap();
+        assert_eq!(a.fixed_fps, Some(30));
+        assert!(parse("--fixed-fps 0").is_err());
+        let a = parse("--movie прогон.avi --hidden").unwrap();
+        assert_eq!(a.movie.as_deref(), Some("прогон.avi"));
+        assert!(a.hidden);
+        assert!(parse("--movie прогон.mp4").is_err());
+        assert!(parse("--fixed-fps").is_err());
+    }
+
+    #[test]
     fn scenario_flags() {
         let a = parse("--scenario шаги.txt --out итог").unwrap();
         assert_eq!(a.scenario.as_deref(), Some("шаги.txt"));
@@ -1211,6 +1360,22 @@ mod tests {
             Some(("арена.rscene".into(), 100, "ломатель".into()))
         );
         assert!(parse("--bots").is_err());
+    }
+
+    #[test]
+    fn economy_flag() {
+        let a = parse("--economy games/demo 30").unwrap();
+        assert_eq!(a.economy, Some(("games/demo".into(), 30)));
+        let a = parse("--economy games/demo").unwrap();
+        assert_eq!(a.economy, Some(("games/demo".into(), 100)));
+        assert!(parse("--economy").is_err());
+    }
+
+    #[test]
+    fn craft_flag() {
+        let a = parse("--craft games/demo").unwrap();
+        assert_eq!(a.craft, Some("games/demo".into()));
+        assert!(parse("--craft").is_err());
     }
 
     #[test]
