@@ -2250,6 +2250,8 @@ fn place_on_sockets(
     objects: &mut [ObjectEntry],
     uses: &[Option<(String, std::collections::BTreeMap<String, f32>)>],
     resolver: &reyvec_sdf::shape_model::Resolver,
+    meshes: &[MeshEntry],
+    dir: Option<&Path>,
 ) -> Result<(), String> {
     let mut placed: Vec<bool> = objects.iter().map(|o| o.on.is_none()).collect();
     loop {
@@ -2264,35 +2266,55 @@ fn place_on_sockets(
                 .on
                 .clone()
                 .expect("не поставлен — значит, есть on");
-            let Some(p) = objects.iter().position(|o| o.name == on.object) else {
-                return Err(format!("{label}: on: предмета «{}» нет в сцене", on.object));
+            // Предмет с точками: другой предмет сцены (модель `Use`) или модель glTF из
+            // `meshes` с узлами `SOCKET_<имя>`.
+            let (parent_at, parent_turn, model, sockets) = match objects
+                .iter()
+                .position(|o| o.name == on.object)
+            {
+                Some(p) => {
+                    if p == i {
+                        return Err(format!("{label}: on: предмет не встанет сам на себя"));
+                    }
+                    if !placed[p] {
+                        waiting = Some(label);
+                        continue;
+                    }
+                    let parent = &objects[p];
+                    if moves(&parent.bob, &parent.circle, &parent.spin) || parent.body.is_some() {
+                        return Err(still_only(&label, &on.object));
+                    }
+                    let model = uses[p].as_ref().map(|(m, _)| m.clone()).ok_or_else(|| {
+                        format!(
+                            "{label}: on: у «{}» форма не Use(model: ...) — точек \
+                                 крепления нет",
+                            on.object
+                        )
+                    })?;
+                    let sockets = resolver.sockets(&model).cloned().unwrap_or_default();
+                    (parent.at, parent.turn, model, sockets)
+                }
+                None => {
+                    let Some(m) = meshes.iter().find(|m| m.name == on.object) else {
+                        return Err(format!("{label}: on: предмета «{}» нет в сцене", on.object));
+                    };
+                    let Mesh3::Model { file, scale } = &m.mesh else {
+                        return Err(format!(
+                            "{label}: on: «{}» — не модель из файла glTF, точек \
+                                 крепления нет",
+                            on.object
+                        ));
+                    };
+                    if moves(&m.bob, &m.circle, &m.spin) || m.held {
+                        return Err(still_only(&label, &on.object));
+                    }
+                    let sockets = gltf_sockets(dir, file, *scale)
+                        .map_err(|e| format!("{label}: on: «{}»: {e}", on.object))?;
+                    (m.at, m.turn, file.clone(), sockets)
+                }
             };
-            if p == i {
-                return Err(format!("{label}: on: предмет не встанет сам на себя"));
-            }
-            if !placed[p] {
-                waiting = Some(label);
-                continue;
-            }
-            let parent = &objects[p];
-            if moves(&parent.bob, &parent.circle, &parent.spin) || parent.body.is_some() {
-                return Err(format!(
-                    "{label}: on: «{}» движется или падает, а детали на точках пока \
-                     ставятся только на неподвижные предметы",
-                    on.object
-                ));
-            }
-            let model = uses[p].as_ref().map(|(m, _)| m.as_str()).ok_or_else(|| {
-                format!(
-                    "{label}: on: у «{}» форма не Use(model: ...) — точек крепления нет",
-                    on.object
-                )
-            })?;
-            let sockets = resolver.sockets(model);
-            let Some(socket) = sockets.and_then(|s| s.get(&on.socket)) else {
-                let names: Vec<&str> = sockets
-                    .map(|s| s.keys().map(String::as_str).collect())
-                    .unwrap_or_default();
+            let Some(socket) = sockets.get(&on.socket) else {
+                let names: Vec<&str> = sockets.keys().map(String::as_str).collect();
                 return Err(format!(
                     "{label}: on: у модели «{model}» нет точки «{}» (есть: {})",
                     on.socket,
@@ -2303,7 +2325,7 @@ fn place_on_sockets(
                     }
                 ));
             };
-            let (at, turn) = socket.place(parent.at, parent.turn, objects[i].at, objects[i].turn);
+            let (at, turn) = socket.place(parent_at, parent_turn, objects[i].at, objects[i].turn);
             objects[i].at = at;
             objects[i].turn = turn;
             placed[i] = true;
@@ -2317,6 +2339,28 @@ fn place_on_sockets(
             }
         }
     }
+}
+
+/// Деталь на точке движущегося предмета: пока нельзя.
+fn still_only(label: &str, object: &str) -> String {
+    format!(
+        "{label}: on: «{object}» движется или падает, а детали на точках пока \
+         ставятся только на неподвижные предметы"
+    )
+}
+
+/// Точки крепления модели glTF `file` (узлы `SOCKET_<имя>`) с размером из сцены и из
+/// записки импорта, как у самой модели.
+fn gltf_sockets(
+    dir: Option<&Path>,
+    file: &str,
+    scale: f32,
+) -> Result<std::collections::BTreeMap<String, reyvec_sdf::shape_model::Socket>, String> {
+    let full = reyvec_files::path_of(dir, file);
+    let note = model_settings(&full)?;
+    let z_up = note.up == reyvec_files::import::Up::Z;
+    let data = std::fs::read(&full).map_err(|e| format!("файл {}: {e}", full.display()))?;
+    reyvec_sdf::model3d::sockets_from_bytes(&data, scale * note.scale, z_up)
 }
 
 fn moves(bob: &Bob, circle: &Circle, spin: &[f32; 3]) -> bool {
@@ -2383,7 +2427,7 @@ impl SpaceScene {
                 .resolve(&mut o.shape)
                 .map_err(|e| format!("{label}: {e}"))?;
         }
-        place_on_sockets(&mut file.objects, &uses, &resolver)?;
+        place_on_sockets(&mut file.objects, &uses, &resolver, &file.meshes, dir)?;
         let extras: Vec<(usize, reyvec_sdf::shape_model::RecipeExtras)> = uses
             .iter()
             .enumerate()
@@ -4181,6 +4225,47 @@ mod tests {
                 assert_ne!(a, b);
             }
         }
+    }
+
+    /// Фб.4: деталь встаёт и на точку модели glTF (узел `SOCKET_<имя>`), с поворотом
+    /// модели; незнакомая точка — ошибка со списком.
+    #[test]
+    fn details_stand_on_sockets_of_gltf_models() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/3d");
+        let text = std::fs::read_to_string(dir.join("sockets.rspace")).unwrap();
+        let scene = SpaceScene::parse_in(&text, Some(&dir)).unwrap();
+        let find = |n: &str| {
+            scene
+                .objects()
+                .iter()
+                .find(|o| o.name == n)
+                .unwrap_or_else(|| panic!("нет «{n}»"))
+        };
+        // Ящик в (0.3, 0, 3.0), повёрнут на 20°; узел ящика на 0,35, верх — ещё на 0,35.
+        let pipe = find("труба 3");
+        assert!(
+            (Vec3::from(pipe.at) - Vec3::new(0.3, 0.7, 3.0)).length() < 1e-4,
+            "{:?}",
+            pipe.at
+        );
+        assert!((pipe.turn[1] - 20.0).abs() < 1e-3, "{:?}", pipe.turn);
+        let lamp = find("фонарь 3");
+        // Ящик на 20° и точка на 90°: фонарь смотрит туда же, куда поворот на 110° по Y
+        // (углы могут записаться и иначе, например (180, 70, 180)).
+        let r = reyvec_sdf::shape3d::rotation(lamp.turn);
+        let want = glam::Mat3::from_rotation_y(110f32.to_radians());
+        assert!(
+            (r * Vec3::Z - want * Vec3::Z).length() < 1e-4,
+            "{:?}",
+            lamp.turn
+        );
+        assert!((r * Vec3::Y - Vec3::Y).length() < 1e-4, "{:?}", lamp.turn);
+        let wrong = text.replace("socket: \"бок\"", "socket: \"низ\"");
+        let e = SpaceScene::parse_in(&wrong, Some(&dir)).unwrap_err();
+        assert!(
+            e.contains("нет точки «низ»") && e.contains("бок, верх"),
+            "{e}"
+        );
     }
 
     #[test]
