@@ -928,12 +928,15 @@ impl SpaceFile {
                 let piece = &kit.pieces[p.piece];
                 let at = origin + Vec3::from(p.at);
                 let turn = [0.0, p.turn, 0.0];
-                let solid = piece.solid.as_ref().unwrap_or(&piece.shape);
-                if !crate::block_solids::boxes(solid, at, turn, &mut boxes) {
+                // Правило-ряд (Кб.7б): деталь на весь ряд клеток.
+                let long = |s: &Shape3| crate::block_solids::stretch(s, kit.cell[0], p.length);
+                let shape = long(&piece.shape);
+                let solid = long(piece.solid.as_ref().unwrap_or(&piece.shape));
+                if !crate::block_solids::boxes(&solid, at, turn, &mut boxes) {
                     self.block_solids.push(crate::block_solids::Solid {
                         at: at.to_array(),
                         turn,
-                        shape: solid.clone(),
+                        shape: solid,
                     });
                 }
                 let mut o = sample.clone();
@@ -945,7 +948,7 @@ impl SpaceFile {
                 o.material.clone_from(&piece.material);
                 o.at = (origin + Vec3::from(p.at)).to_array();
                 o.turn = [0.0, p.turn, 0.0];
-                o.shape = piece.shape.clone();
+                o.shape = shape;
                 self.objects.push(o);
             }
             self.block_solids.extend(
@@ -4332,8 +4335,8 @@ mod tests {
         }
         assert!(rails.iter().any(|o| o.name.ends_with("8·2·2")));
         // Физика (Кб.2): детали — призраки, в мир столкновений идут слитые коробки и два
-        // пандуса. Коробок много меньше, чем деталей (с мостиком, Кб.7: 111 на 406 —
-        // решётка и перила мостика сливаются хуже пола).
+        // пандуса. Коробок много меньше, чем деталей (с мостиком, Кб.7: 111 тел; деталей
+        // 406, а с рядами Кб.7б — 365: мостик и прямые перила — по детали на ряд).
         let ghosts = scene.objects.iter().filter(|o| o.ghost).count();
         let solids = scene.solids();
         let ramps = solids
@@ -4341,6 +4344,8 @@ mod tests {
             .filter(|s| !matches!(s.shape, Shape3::Box { .. }))
             .count();
         assert_eq!(ramps, 2, "пандусы лестниц");
+        // Кб.7б: мостик — один настил на весь ряд из шести клеток.
+        assert_eq!(count("блоки: мостик "), 1);
         assert!(
             solids.len() * 3 < ghosts,
             "{} тел на {ghosts} деталей",

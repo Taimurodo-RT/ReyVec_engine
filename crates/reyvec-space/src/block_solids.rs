@@ -130,9 +130,92 @@ pub fn merge(mut list: Vec<(Vec3, Vec3)>) -> Vec<(Vec3, Vec3)> {
     }
 }
 
+/// Деталь на `n` клеток вдоль своей x (Кб.7б, правило-ряд): середина — в середине ряда.
+/// Коробка во всю ширину клетки (`size.x` не меньше `cell` и по середине) вытягивается
+/// на весь ряд — одна длинная плита, один поручень; всё остальное (стойки перил, наклон,
+/// модель) повторяется в каждой клетке ряда.
+pub fn stretch(shape: &Shape3, cell: f32, n: u32) -> Shape3 {
+    if n <= 1 {
+        return shape.clone();
+    }
+    let long = (n - 1) as f32 * cell;
+    let spans = |size: &[f32; 3], at: [f32; 3]| size[0] >= cell - 1e-3 && at[0].abs() < 1e-3;
+    match shape {
+        Shape3::Box { size, round } if spans(size, [0.0; 3]) => Shape3::Box {
+            size: [size[0] + long, size[1], size[2]],
+            round: *round,
+        },
+        Shape3::Move {
+            at,
+            turn,
+            scale,
+            shape: inner,
+        } if *turn == [0.0; 3]
+            && *scale == 1.0
+            && matches!(inner.as_ref(), Shape3::Box { size, .. } if spans(size, *at)) =>
+        {
+            Shape3::Move {
+                at: *at,
+                turn: *turn,
+                scale: *scale,
+                shape: Box::new(stretch(inner, cell, n)),
+            }
+        }
+        Shape3::Union { shapes, smooth } if *smooth == 0.0 => Shape3::Union {
+            shapes: shapes.iter().map(|s| stretch(s, cell, n)).collect(),
+            smooth: 0.0,
+        },
+        Shape3::Paint { material, shape } => Shape3::Paint {
+            material: *material,
+            shape: Box::new(stretch(shape, cell, n)),
+        },
+        other => Shape3::Union {
+            shapes: (0..n)
+                .map(|i| Shape3::Move {
+                    at: [(i as f32 - (n - 1) as f32 * 0.5) * cell, 0.0, 0.0],
+                    turn: [0.0; 3],
+                    scale: 1.0,
+                    shape: Box::new(other.clone()),
+                })
+                .collect(),
+            smooth: 0.0,
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Кб.7б: поручень во всю клетку вытягивается, стойка повторяется.
+    #[test]
+    fn stretch_makes_long_bars_and_repeats_posts() {
+        let rail: Shape3 = ron::from_str(
+            "Union(shapes: [
+                Move(at: (0.0, 1.1, -0.45), shape: Box(size: (1.0, 0.05, 0.05))),
+                Move(at: (-0.45, 0.6, -0.45), shape: Box(size: (0.05, 1.1, 0.05))),
+            ])",
+        )
+        .unwrap();
+        let long = stretch(&rail, 1.0, 4);
+        let mut b = Vec::new();
+        assert!(boxes(&long, Vec3::ZERO, [0.0; 3], &mut b));
+        // Поручень от −2 до 2 по x и четыре стойки.
+        assert_eq!(b.len(), 5);
+        let bar = b.iter().find(|(lo, hi)| hi.x - lo.x > 3.0).unwrap();
+        assert!(
+            (bar.0.x + 2.0).abs() < 1e-5 && (bar.1.x - 2.0).abs() < 1e-5,
+            "{bar:?}"
+        );
+        let posts: Vec<f32> = b
+            .iter()
+            .filter(|(lo, hi)| hi.x - lo.x < 0.1)
+            .map(|(lo, hi)| (lo.x + hi.x) * 0.5)
+            .collect();
+        assert_eq!(posts.len(), 4);
+        assert!(posts.iter().any(|x| (x + 1.95).abs() < 1e-4), "{posts:?}");
+        assert_eq!(stretch(&rail, 1.0, 1), rail);
+    }
 
     fn cube(at: [f32; 3]) -> Shape3 {
         Shape3::Move {

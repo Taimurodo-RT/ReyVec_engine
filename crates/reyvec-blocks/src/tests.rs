@@ -351,3 +351,61 @@ fn conditions_pick_levels_every_nth_and_edges() {
     assert!(!w.fits([0, 0, 1], [0, 2, 0, 2]));
     assert!(When::default().is_empty());
 }
+
+/// Кб.7б: правило-ряд ставит одну деталь на весь прямой ряд — в середину, с длиной;
+/// ряд вдоль z берёт поворот на четверть; перила-ряд по каждому открытому краю.
+#[test]
+fn runs_place_one_long_piece_per_straight_row() {
+    let text = r##"(
+        format: "reyvec-kit",
+        version: 1,
+        labels: [(name: "мост", char: "=")],
+        pieces: [(name: "настил", shape: "н"), (name: "перила", shape: "п")],
+        rules: [
+            (name: "перила", on: "мост", near: ["* _ *", "* @ *", "* * *"],
+                all_turns: true, keep_going: true, run: true,
+                place: [(piece: "перила", at: (0.0, 0.0, -0.45))]),
+            (name: "настил", on: "мост", run: true, place: [(piece: "настил")]),
+        ],
+    )"##;
+    let kit: TestKit = ron::from_str(text).unwrap();
+    let rules = kit.rules().unwrap();
+    // Ряд из пяти по x и отдельный ряд из трёх по z.
+    let g = grid(
+        &rules,
+        &[(0, &["=====", "", "      =", "      =", "      ="])],
+    );
+    let layout = rules.layout(&g, 0, &[]).unwrap();
+    assert!(layout.missing.is_empty());
+    let decks: Vec<&Placed> = layout
+        .placed
+        .iter()
+        .filter(|p| rules.pieces()[p.piece] == "настил")
+        .collect();
+    assert_eq!(decks.len(), 2, "{decks:?}");
+    let x = decks.iter().find(|p| p.length == 5).expect("ряд по x");
+    assert_eq!(x.cell, [0, 0, 0]);
+    assert!(
+        (x.at[0] - 2.5).abs() < 1e-5 && (x.at[2] - 0.5).abs() < 1e-5,
+        "{x:?}"
+    );
+    assert_eq!(x.turn.rem_euclid(360.0), 0.0);
+    let z = decks.iter().find(|p| p.length == 3).expect("ряд по z");
+    assert!(
+        (z.at[0] - 6.5).abs() < 1e-5 && (z.at[2] - 3.5).abs() < 1e-5,
+        "{z:?}"
+    );
+    assert_eq!(z.turn.rem_euclid(180.0), 90.0);
+    // Перила: у ряда по x — два длинных края и два торца; у ряда по z — так же.
+    let rails: Vec<u32> = layout
+        .placed
+        .iter()
+        .filter(|p| rules.pieces()[p.piece] == "перила")
+        .map(|p| p.length)
+        .collect();
+    let mut sorted = rails.clone();
+    sorted.sort_unstable();
+    assert_eq!(sorted, [1, 1, 1, 1, 3, 3, 5, 5], "{rails:?}");
+    // Хиты — по поставленным рядам, а не по клеткам.
+    assert_eq!(layout.hits, vec![8, 2]);
+}
