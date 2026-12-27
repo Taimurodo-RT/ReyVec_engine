@@ -9,7 +9,8 @@ use std::sync::Arc;
 use glam::{Quat, Vec3};
 use reyvec_files::import::{MeshSettings, Up};
 use reyvec_mesh_import::edit::{
-    Edits, Material, MaterialEdit, Normals, Piece, PieceKey, Source, Texture,
+    Cut, Deform, Edits, Figure, Material, MaterialEdit, Normals, Piece, PieceKey, Pull, Reshape,
+    Source, Texture,
 };
 use reyvec_mesh_import::picture;
 use reyvec_sdf::model3d::from_bytes_turned;
@@ -29,6 +30,15 @@ pub enum Pivot {
     Center,
 }
 
+/// Фигура, которую вырезают или прибавляют, в осях и метрах подставки.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StandCut {
+    pub figure: Figure,
+    pub add: bool,
+    pub center: Vec3,
+    pub size: Vec3,
+}
+
 /// Правки, как их видит человек.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Edit {
@@ -44,6 +54,28 @@ pub struct Edit {
     pub normals: Normals,
     /// Убранные куски.
     pub hidden: BTreeSet<PieceKey>,
+    /// Пересобрать сетку ровной.
+    pub remesh: bool,
+    /// Подробность новой сетки: вокселей вдоль самой длинной стороны.
+    pub detail: u32,
+    /// Толще (меньше нуля — тоньше), метры.
+    pub grow: f32,
+    pub cuts: Vec<StandCut>,
+    /// Скрутка вокруг вертикали снизу доверху, градусы.
+    pub twist: f32,
+    /// Изгиб вправо снизу доверху, градусы.
+    pub bend: f32,
+    /// Во сколько раз верх уже низа.
+    pub taper: f32,
+    /// Потянули мышью (оси и метры подставки), по порядку.
+    pub pulls: Vec<Pull>,
+}
+
+impl Edit {
+    /// Будет ли сетка строиться заново через объём.
+    pub fn reshaped(&self) -> bool {
+        self.remesh || self.grow != 0.0 || !self.cuts.is_empty()
+    }
 }
 
 impl Default for Edit {
@@ -57,6 +89,14 @@ impl Default for Edit {
             mirror: [false; 3],
             normals: Normals::Keep,
             hidden: BTreeSet::new(),
+            remesh: false,
+            detail: reyvec_mesh_import::edit::DETAIL,
+            grow: 0.0,
+            cuts: Vec::new(),
+            twist: 0.0,
+            bend: 0.0,
+            taper: 1.0,
+            pulls: Vec::new(),
         }
     }
 }
@@ -194,6 +234,55 @@ impl Base {
         if e.turn == Quat::IDENTITY {
             edits.turn = Quat::IDENTITY;
         }
+        // Подставка = записка × узел правки × прежний узел × сетка: фигуры, толщина и
+        // размер картинки «кубом» идут обратным путём в оси сетки.
+        let stand = glam::Mat4::from_scale(Vec3::splat(self.note.scale))
+            * glam::Mat4::from_quat(note)
+            * glam::Mat4::from_translation(edits.shift)
+            * glam::Mat4::from_scale(edits.mirror)
+            * glam::Mat4::from_quat(edits.turn)
+            * glam::Mat4::from_scale(Vec3::splat(edits.scale))
+            * self.source.place_matrix();
+        let k = stand.determinant().abs().cbrt().max(1e-12);
+        for m in edits.materials.values_mut() {
+            m.cube = m.cube.map(|tile| tile / k);
+        }
+        let deformed = (e.twist, e.bend, e.taper) != (0.0, 0.0, 1.0) || !e.pulls.is_empty();
+        if e.reshaped() || deformed {
+            let back = stand.inverse();
+            edits.deform = Deform {
+                to_space: stand,
+                twist: e.twist,
+                bend: e.bend,
+                taper: e.taper,
+                pulls: e.pulls.clone(),
+            };
+            if !e.reshaped() {
+                return Ok(edits);
+            }
+            edits.reshape = Reshape {
+                detail: e.detail,
+                grow: e.grow / k,
+                remesh: e.remesh,
+                cuts: e
+                    .cuts
+                    .iter()
+                    .map(|c| {
+                        let m = back
+                            * glam::Mat4::from_translation(c.center)
+                            * glam::Mat4::from_scale((c.size * 0.5).max(Vec3::splat(1e-6)));
+                        let (half, turn, center) = m.to_scale_rotation_translation();
+                        Cut {
+                            figure: c.figure,
+                            add: c.add,
+                            center,
+                            turn,
+                            half: half.abs(),
+                        }
+                    })
+                    .collect(),
+            };
+        }
         Ok(edits)
     }
 }
@@ -226,6 +315,12 @@ pub struct Tools {
     /// Рамка выбранного куска для правок, что на подставке.
     pub outline: Option<(PieceKey, Edit, Result<Box3, String>)>,
     outline_job: Option<(Job<Box3>, PieceKey, Edit)>,
+    /// Левая кнопка тянет модель, а не вращает камеру.
+    pub pull_mode: bool,
+    /// Размер области, доля размера модели.
+    pub pull_size: f32,
+    /// Тянут сейчас: точка, за которую взялись (на подставке).
+    pub dragging: Option<Vec3>,
 }
 
 impl Tools {
@@ -246,6 +341,9 @@ impl Tools {
             picked: None,
             outline: None,
             outline_job: None,
+            pull_mode: false,
+            pull_size: 0.15,
+            dragging: None,
         }
     }
 
@@ -527,6 +625,162 @@ mod tests {
             "{plo} {phi}"
         );
         assert!(piece.max_element() <= (hi - lo).max_element() + 1e-3);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Фигура встаёт туда, где её видно на подставке, при любых записке, повороте и размере.
+    #[test]
+    fn figures_land_where_shown() {
+        let dir = dir("figures");
+        let file = dir.join("a.glb");
+        std::fs::copy(repo("scenes/3d/models/machine.glb"), &file).unwrap();
+        let note = MeshSettings {
+            scale: 0.5,
+            up: Up::Z,
+        };
+        let settings = reyvec_files::import::ImportSettings::Mesh(note);
+        reyvec_files::import::write_settings(&file, &settings).unwrap();
+        let mut m = MeshView::open(&file).unwrap();
+        let t = tools(&mut m);
+        t.turn(Vec3::Y, 90.0);
+        t.edit.scale = 2.0;
+        t.edit.mirror = [true, false, false];
+        m.finish().unwrap();
+        let (lo, hi) = placed(&m, note);
+        let top = Vec3::new((lo.x + hi.x) * 0.5, hi.y + 0.5, lo.z + 0.3);
+        let t = tools(&mut m);
+        t.edit.detail = 96;
+        t.edit.cuts.push(StandCut {
+            figure: Figure::Box,
+            add: true,
+            center: top,
+            size: Vec3::new(0.4, 1.0, 0.4),
+        });
+        m.finish().unwrap();
+        let (lo2, hi2) = placed(&m, note);
+        let voxel = (hi - lo).max_element() / 96.0 * 1.5;
+        assert!((hi2.y - (top.y + 0.5)).abs() < voxel, "{hi2} {top}");
+        assert!(
+            (lo2.z - lo.z).abs() < voxel && (lo2.x - lo.x).abs() < voxel,
+            "{lo2} {lo}"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Сужение идёт вдоль высоты подставки и с запиской «вверх смотрит Z».
+    #[test]
+    fn taper_follows_stand_height() {
+        let dir = dir("taper");
+        let file = dir.join("a.glb");
+        std::fs::copy(repo("scenes/3d/models/crate.glb"), &file).unwrap();
+        let note = MeshSettings {
+            scale: 2.0,
+            up: Up::Z,
+        };
+        let settings = reyvec_files::import::ImportSettings::Mesh(note);
+        reyvec_files::import::write_settings(&file, &settings).unwrap();
+        let mut m = MeshView::open(&file).unwrap();
+        tools(&mut m).edit.taper = 0.5;
+        m.finish().unwrap();
+        let bytes = std::fs::read(&m.path).unwrap();
+        let model = from_bytes_turned(&bytes, None, note.scale, true).unwrap();
+        let all: Vec<Vec3> = model
+            .parts
+            .iter()
+            .flat_map(|p| p.triangles.iter().flatten().copied())
+            .collect();
+        let (lo, hi) = bounds(all.iter().copied());
+        let width = |top: bool| {
+            let row = all.iter().filter(|p| (p.y > (lo.y + hi.y) * 0.5) == top);
+            let (a, b) = bounds(row.copied());
+            b.x - a.x
+        };
+        let (bottom, top) = (width(false), width(true));
+        assert!((top / bottom - 0.5).abs() < 0.05, "{bottom} {top}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Потянутая вершина едет туда, куда тянули на подставке.
+    #[test]
+    fn pull_moves_the_shown_point() {
+        let dir = dir("pull");
+        let file = dir.join("a.glb");
+        std::fs::copy(repo("scenes/3d/models/machine.glb"), &file).unwrap();
+        let note = MeshSettings {
+            scale: 0.5,
+            up: Up::Z,
+        };
+        let settings = reyvec_files::import::ImportSettings::Mesh(note);
+        reyvec_files::import::write_settings(&file, &settings).unwrap();
+        let mut m = MeshView::open(&file).unwrap();
+        let points = |m: &MeshView| -> Vec<Vec3> {
+            let bytes = std::fs::read(&m.path).unwrap();
+            let model = from_bytes_turned(&bytes, None, note.scale, true).unwrap();
+            let all = model
+                .parts
+                .iter()
+                .flat_map(|p| p.triangles.iter().flatten());
+            all.copied().collect()
+        };
+        let top = points(&m)
+            .into_iter()
+            .max_by(|a, b| a.y.total_cmp(&b.y))
+            .unwrap();
+        let t = tools(&mut m);
+        t.turn(Vec3::Y, 90.0);
+        m.finish().unwrap();
+        let top = points(&m)
+            .into_iter()
+            .find(|p| (p.y - top.y).abs() < 1e-4)
+            .unwrap();
+        // Луч сверху задевает модель на её верху (оси подставки).
+        let (lo, hi) = m.real_bounds();
+        let above = ((lo + hi) * 0.5).with_y(hi.y + 10.0) * m.view_scale + m.at.shift;
+        let hit = m.pick(above, -Vec3::Y).unwrap();
+        assert!(
+            ((hit.y - m.at.shift.y) / m.view_scale - hi.y).abs() < 0.2,
+            "{hit}"
+        );
+        assert!(m.pick(above, Vec3::Y).is_none());
+        tools(&mut m).edit.pulls.push(Pull {
+            at: top,
+            radius: 0.01,
+            by: Vec3::new(0.0, 0.3, 0.1),
+        });
+        m.finish().unwrap();
+        let moved = top + Vec3::new(0.0, 0.3, 0.1);
+        assert!(
+            points(&m).iter().any(|p| p.distance(moved) < 1e-3),
+            "{moved}"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Размер картинки «кубом» — в метрах подставки, при любых записке и размере.
+    #[test]
+    fn cube_tile_is_in_stand_metres() {
+        let dir = dir("cube");
+        let file = dir.join("a.glb");
+        std::fs::copy(repo("scenes/3d/models/crate.glb"), &file).unwrap();
+        let note = MeshSettings {
+            scale: 0.25,
+            up: Up::Z,
+        };
+        let settings = reyvec_files::import::ImportSettings::Mesh(note);
+        reyvec_files::import::write_settings(&file, &settings).unwrap();
+        let mut m = MeshView::open(&file).unwrap();
+        let t = tools(&mut m);
+        t.edit.scale = 3.0;
+        let key = t.base.materials[0].index;
+        t.edit.material(key, |e| e.cube = Some(0.2));
+        m.finish().unwrap();
+        let bytes = std::fs::read(&m.path).unwrap();
+        let model = from_bytes_turned(&bytes, None, note.scale, true).unwrap();
+        let part = model.parts.iter().find(|p| !p.uvs.is_empty()).unwrap();
+        for (t, uv) in part.triangles.iter().zip(&part.uvs) {
+            let (dp, du) = ((t[1] - t[0]).length(), (uv[1] - uv[0]).length());
+            assert!((du * 0.2 - dp).abs() < 1e-3, "{dp} {du}");
+        }
         std::fs::remove_dir_all(&dir).ok();
     }
 

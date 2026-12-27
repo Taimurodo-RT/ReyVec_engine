@@ -89,6 +89,15 @@ style Bar.boss {
 }
 
 // Плашки над целями (И.9).
+// Полоска опыта героя (Иг.6) под сердцами.
+style Bar.xp {
+    .size(120, 8)
+    .radius(4)
+    .background(#00000090)
+    .fill(#7CC8FF)
+    .border(#00000060, 1)
+}
+
 style Bar.plate {
     .size(90, 8)
     .radius(4)

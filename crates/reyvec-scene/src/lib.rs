@@ -4139,6 +4139,8 @@ mod tests_bridge;
 #[cfg(test)]
 mod tests_catalog;
 #[cfg(test)]
+mod tests_combat_table;
+#[cfg(test)]
 mod tests_craft;
 #[cfg(test)]
 mod tests_director;
@@ -4157,6 +4159,13 @@ mod tests_saves;
 pub fn project_combos(scene_dir: &std::path::Path) -> Vec<reyvec_data::items::Combo> {
     world::find_data_dir(scene_dir)
         .map(|d| reyvec_data::items::combos(&reyvec_data::Data::load_dir(&d).0))
+        .unwrap_or_default()
+}
+
+/// Уровни героя проекта (Иг.6, таблица `urovni`) для полоски опыта на экране.
+pub fn project_levels(scene_dir: &std::path::Path) -> Vec<reyvec_data::progression::Level> {
+    world::find_data_dir(scene_dir)
+        .map(|d| reyvec_data::progression::levels(&reyvec_data::Data::load_dir(&d).0))
         .unwrap_or_default()
 }
 
