@@ -292,9 +292,12 @@ pub(crate) fn convex_proxy(triangles: &[[Vec3; 3]]) -> Option<Shape3> {
             n = -n;
         }
         let d = n.dot(t[0]);
-        if !planes
-            .iter()
-            .any(|(m, e)| m.dot(n) > 0.9999 && (e - d).abs() < 1e-4)
+        // Когда плоскостей уже больше предела, ответ — шар внутри: нужны только
+        // ближняя плоскость и дальняя вершина, а не поиск повторов (он квадратичный).
+        if planes.len() > MAX_PROXY_PLANES
+            || !planes
+                .iter()
+                .any(|(m, e)| m.dot(n) > 0.9999 && (e - d).abs() < 1e-4)
         {
             planes.push((n, d));
         }

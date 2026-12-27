@@ -100,7 +100,13 @@ impl Game3d {
     /// Иначе `None` (рисуется прежняя), текст ошибки в [`Self::error`]. Шаг Д.7в: файл
     /// читает мир, графика получает готовую сцену.
     pub fn load(&mut self, text: &str, dir: Option<&std::path::Path>) -> Option<SpaceScene> {
-        let space = match SpaceScene::parse_in(text, dir) {
+        self.loaded(SpaceScene::parse_in(text, dir))
+    }
+
+    /// Как [`Self::load`], но файл уже прочитан (в фоновом потоке, пока окно рисует
+    /// ход загрузки): принимает ответ [`SpaceScene::parse_in`].
+    pub fn loaded(&mut self, parsed: Result<SpaceScene, String>) -> Option<SpaceScene> {
+        let space = match parsed {
             Ok(space) => space,
             Err(e) => {
                 self.reject(e);
