@@ -90,7 +90,10 @@ impl Genre {
                  идёт следом в обход бревна (npc: (act: Follow)). Стражи — модель glTF со\n\
                  скелетом (modeli/strazh.glb), play — какая анимация играет. В редакторе F5\n\
                  ставит героя под камерой.",
-                &BASHNYA.replace("../../modeli/", "../modeli/"),
+                &BASHNYA.replace("../../modeli/", "../modeli/").replace(
+                    "../../scripts/vitrina-flag-kamera.luau",
+                    "../scripts/flag-kamera.luau",
+                ),
             ),
         }
     }
@@ -133,7 +136,9 @@ impl Genre {
                 }
                 out
             }
-            Genre::Quest | Genre::Puzzle | Genre::Adventure3d => Vec::new(),
+            // Скрипт флажка (Кам.1): сундук показывает флажок камерой уровня.
+            Genre::Adventure3d => vec![("scripts/flag-kamera.luau", FLAG_KAMERA.to_owned())],
+            Genre::Quest | Genre::Puzzle => Vec::new(),
         }
     }
 
@@ -181,6 +186,7 @@ const MASTERSKAYA: &str =
 const ARENA: &str = include_str!("../../../../games/demo/scenes/vitrina/arena-1.rscene");
 const BASHNYA: &str = include_str!("../../../../games/demo/scenes/vitrina/bashnya-1.rspace");
 const ITEMS: &str = include_str!("../../../../games/demo/data/predmety.rtable");
+const FLAG_KAMERA: &str = include_str!("../../../../games/demo/scripts/vitrina-flag-kamera.luau");
 const STRAZH: &[u8] = include_bytes!("../../../../games/demo/modeli/strazh.glb");
 /// Герой демо: описание и листы кадров. Сцены витрины ссылаются на `../../geroy/…`,
 /// в проекте он лежит в `geroy/` рядом с `scenes/`.

@@ -28,6 +28,9 @@
 //! `scene.sound("hit", x, y, сила)` и `scene.shake(размах, секунды)` (С.6в) — те же звуки
 //! и та же тряска камеры, что на листе (размах — в метрах).
 //!
+//! `scene.camera("имя", секунды)` (Кам.1) — кадр показывает камеру уровня из `cameras`
+//! сцены, переход за столько секунд; `scene.camera()` — обратно к камере героя.
+//!
 //! `scene.spawn("образец", x, y, z, vx, vy, vz)` (С.6г) бросает в мир копию предмета с
 //! телом и полем `spawn` в файле.
 //!
@@ -568,6 +571,9 @@ impl SpacePhysics {
                     if time > 0.0 && power > 0.0 {
                         self.shake = [power as f32, time as f32, time as f32];
                     }
+                }
+                SceneCommand::Camera { name, time } => {
+                    self.shot = name.map(|n| (n, time.map(|t| t as f32)));
                 }
                 SceneCommand::Dig { .. } => {
                     sys.warn_once("scene.dig и scene.fill с тремя числами (в 3D — x, y, z, радиус)")
