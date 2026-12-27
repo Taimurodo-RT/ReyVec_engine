@@ -33,6 +33,7 @@ pub mod colors;
 pub mod cost;
 pub mod data;
 pub mod edit;
+pub mod effect;
 pub mod facts;
 pub mod fonts;
 pub mod image;
@@ -124,7 +125,15 @@ pub enum QuadKind {
     Shadow { radius: f32, blur: f32 },
     /// Живой фон (И.6г): `effect` — номер в [`UiDraw::effects`]; рисует его своя
     /// программа видеокарты. `color` — белый с прозрачностью блока.
-    Effect { effect: u32, radius: f32 },
+    ///
+    /// `numbers` и `tint` (Эф.1) — настройки из шапки файла эффекта: по умолчанию, поверх
+    /// названные в экране; в шейдере — `fx_numbers`, `fx_tint`.
+    Effect {
+        effect: u32,
+        radius: f32,
+        numbers: [f32; effect::MAX_NUMBERS],
+        tint: [f32; 3],
+    },
     /// Картинка (И.6б): `image` — номер в [`UiDraw::images`], `uv` — её часть в долях
     /// (у рамки из девяти частей — своя часть на каждый прямоугольник), `radius` —
     /// скругление углов (у частей рамки 0). `color` — множитель (белый с прозрачностью).
@@ -846,6 +855,8 @@ pub struct UiScreen {
     fx_live: std::cell::Cell<bool>,
     /// Видны буквы со своим шейдером (ТК.7б): раскладка та же, но кадр нужен каждый раз.
     gpu_live: std::cell::Cell<bool>,
+    /// Замечания к живым фонам (Эф.1): незнакомая настройка, ошибка шапки файла.
+    fx_notes: std::cell::RefCell<Vec<String>>,
     /// Во сколько раз подробнее собирать картинки SVG и значки, чем их размер в пикселях
     /// окна (`set_detail`): редактор увеличивает экран лупой после раскладки.
     detail: f32,
@@ -1870,6 +1881,7 @@ impl UiScreen {
             text_time: 0.0,
             fx_live: std::cell::Cell::new(false),
             gpu_live: std::cell::Cell::new(false),
+            fx_notes: Default::default(),
             detail: 1.0,
             focus_layer: None,
             links: std::cell::RefCell::new(std::collections::HashMap::new()),
@@ -3979,6 +3991,12 @@ impl UiScreen {
 
     /// Ошибка последнего пересчёта по данным игры: путь, которого игра не даёт, или
     /// формула, которая не считается. `None` — всё хорошо.
+    /// Замечания к живым фонам экрана (Эф.1): настройка, которой у эффекта нет, или
+    /// ошибка в шапке его файла. Экран при этом рисуется дальше.
+    pub fn effect_notes(&self) -> Vec<String> {
+        self.fx_notes.borrow().clone()
+    }
+
     pub fn problem(&self) -> Option<&UiError> {
         self.built_problem.as_ref().or(self.problem.as_ref())
     }
@@ -5151,6 +5169,20 @@ impl UiScreen {
         {
             // Живой фон двигается по времени видеокарты: экран не «успокоился».
             self.gpu_live.set(true);
+            let (numbers, tint, unknown) = fx.spec.resolve(&look.effect_args);
+            let mut notes = self.fx_notes.borrow_mut();
+            let mut note = |text: String| {
+                if !notes.contains(&text) {
+                    notes.push(text);
+                }
+            };
+            for u in unknown {
+                note(format!("{}: настройки «{u}» у эффекта нет", fx.path));
+            }
+            if let Some(e) = &fx.spec_error {
+                note(format!("{}: шапка эффекта: {e}", fx.path));
+            }
+            drop(notes);
             if opacity > 0.0 {
                 out.solid.push(rect);
             }
@@ -5169,6 +5201,8 @@ impl UiScreen {
                 kind: QuadKind::Effect {
                     effect: index,
                     radius: look.radius * scale,
+                    numbers,
+                    tint,
                 },
             });
         }

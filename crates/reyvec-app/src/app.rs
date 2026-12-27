@@ -99,6 +99,9 @@ pub struct AppConfig {
     /// Окно не показывается (Бп.2, прогон без окна): кадры рисуются как обычно, только
     /// на экране их нет.
     pub hidden: bool,
+    /// Сразу открыть окно «Эффекты экрана» (Эф.1): `all` — все плитками, имя файла
+    /// эффекта (`ogon`) — он на всё окно.
+    pub fx_lab: Option<String>,
     /// Записать кадры в ролик `.avi` (Рл.1). Нужен ровный шаг: иначе ролик шёл бы рывками.
     /// Для `.mp4` и `.webm` сначала пишется `.avi` рядом, после прогона его пережимает
     /// ffmpeg (Рл.3).
@@ -182,6 +185,7 @@ pub fn run_with(
         )
     });
     let project_dir = config.project_dir.clone();
+    let fx_lab = config.fx_lab.clone();
     let save_path = game_save_path(config.game_name.as_deref());
     let first_level_name = config
         .scene_file
@@ -319,6 +323,9 @@ pub fn run_with(
                 if let Some(dir) = save_path.parent() {
                     ui.set_saves(crate::save_slots::read_all(dir));
                 }
+            }
+            if let Some(which) = &fx_lab {
+                ui.fx_lab.open_with(which);
             }
             ui
         },
@@ -758,6 +765,7 @@ impl App {
                     }
                 );
             }
+            PanelAction::FxLab => self.rui_demo.fx_lab.toggle(),
             PanelAction::Glow(on) => {
                 r.settings_mut().glow = on;
                 tracing::info!(
@@ -1728,6 +1736,7 @@ impl App {
                 &info,
                 show_ui.then_some((game_ui, &game_view)),
                 debug_frame.as_ref().map(|d| (d, debug_rect)),
+                Some(&mut self.rui_demo.fx_lab),
             )
         });
         if self.game_ui.take_quit() {
