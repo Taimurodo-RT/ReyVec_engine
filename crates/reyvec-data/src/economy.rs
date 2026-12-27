@@ -152,8 +152,11 @@ pub fn market(data: &Data) -> Option<(Market, Vec<String>)> {
 /// Рынок из папки `data` проекта: ошибки чтения таблиц и сам рынок (если есть товары).
 pub fn load(dir: &std::path::Path) -> (Vec<String>, Option<(Market, Vec<String>)>) {
     let (data, problems) = Data::load_dir(dir);
+    // Находки самого рынка (`check`) отчёт и так скажет — без повторов.
+    let own = check(&data);
     let problems = problems
         .iter()
+        .filter(|p| !own.contains(p))
         .map(|p| format!("{} {}: {}", p.file, p.place, p.text))
         .collect();
     (problems, market(&data))
@@ -305,12 +308,53 @@ impl Run {
             }
         }
         if warn.is_empty() {
-            lines.push("Цены держатся, нехватки нет.".into());
+            lines.push(CALM.into());
         } else {
             lines.extend(warn);
         }
         lines.join("\n")
     }
+
+    /// Только предупреждения отчёта (без строк товаров и участников).
+    pub fn warnings(&self, start: &Market) -> Vec<String> {
+        let text = self.report(start);
+        let skip = 1 + self.goods.len() + self.traders.len();
+        text.lines()
+            .skip(skip)
+            .filter(|l| *l != CALM)
+            .map(str::to_owned)
+            .collect()
+    }
+}
+
+/// Последняя строка отчёта, когда всё спокойно.
+const CALM: &str = "Цены держатся, нехватки нет.";
+
+/// Сколько игровых дней считает «Проверить проект».
+pub const CHECK_DAYS: u32 = 100;
+
+/// Проверка рынка для «Проверить проект»: товар, которого нет, — ошибка; предупреждения
+/// прогона на [`CHECK_DAYS`] дней — предупреждения.
+pub fn check(data: &Data) -> Vec<crate::Problem> {
+    let Some((m, problems)) = market(data) else {
+        return Vec::new();
+    };
+    let file = data.file(TRADERS);
+    let mut out: Vec<crate::Problem> = problems
+        .into_iter()
+        .map(|p| crate::Problem::error(&file, "", p))
+        .collect();
+    if m.traders.is_empty() {
+        return out;
+    }
+    for w in m.run(CHECK_DAYS).warnings(&m) {
+        out.push(crate::Problem::warning(
+            &file,
+            "",
+            format!("прогон экономики на {CHECK_DAYS} дней: {w}"),
+        ));
+    }
+    out
 }
 
 #[cfg(test)]
@@ -333,7 +377,12 @@ mod tests {
             rows: [{traders}])"#
         );
         let (d, p) = Data::from_texts(&[("tovary.rtable", &g), ("uchastniki.rtable", &t)]);
-        assert!(p.is_empty(), "{p:?}");
+        // Свои находки рынка (проверка `check`) тут ждём, чужих — нет.
+        let other: Vec<_> = p
+            .iter()
+            .filter(|p| !p.text.contains("прогон экономики") && !p.text.contains("такого товара"))
+            .collect();
+        assert!(other.is_empty(), "{other:?}");
         d
     }
 
@@ -386,6 +435,20 @@ mod tests {
         assert_eq!(run.goods[1].stock, 0.0, "муки нет");
         let text = run.report(&m);
         assert!(text.contains("«Зерно» не хватает 30 дней из 30"), "{text}");
+        // «Проверить проект» видит то же: ошибка товара и предупреждения прогона.
+        let found = check(&d);
+        assert!(
+            found
+                .iter()
+                .any(|p| !p.warning && p.text.contains("«drova»")),
+            "{found:?}"
+        );
+        assert!(
+            found.iter().any(|p| p.warning
+                && p.text.contains("прогон экономики")
+                && p.text.contains("не хватает")),
+            "{found:?}"
+        );
     }
 }
 
@@ -405,7 +468,7 @@ mod demo {
             ("tovary.rtable", goods.as_str()),
             ("uchastniki.rtable", traders.as_str()),
         ]);
-        assert!(problems.is_empty(), "{problems:?}");
+        assert!(problems.iter().all(|p| p.warning), "{problems:?}");
         let (m, problems) = super::market(&data).unwrap();
         assert!(problems.is_empty(), "{problems:?}");
         m
@@ -419,6 +482,7 @@ mod demo {
         let m = demo(None);
         let text = m.run(100).report(&m);
         assert!(text.ends_with("Цены держатся, нехватки нет."), "{text}");
+        assert!(m.run(100).warnings(&m).is_empty());
         let m = demo(Some((r#""kolvo": 25.0"#, r#""kolvo": 10.0"#)));
         let text = m.run(100).report(&m);
         assert!(text.contains("«Хлеб» почти ничего не стоит"), "{text}");
