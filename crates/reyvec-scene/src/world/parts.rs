@@ -36,6 +36,7 @@ impl Placement {
 
 /// Итоговое место сущности в сцене (считает система `propagate`).
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
+#[require(PlaceMemo)]
 pub struct GlobalPlacement {
     pub affine: Affine,
     pub depth: f64,
@@ -56,6 +57,22 @@ pub struct GlobalPlacement {
     pub hidden: bool,
     /// Дальность (Дм.8ж): своя [`Parallax`] или ближайшего предка с ней, иначе `[1, 1]`.
     pub parallax: [f32; 2],
+}
+
+/// Метки, с которыми итоговое место сущности посчитано в прошлый раз (`propagate`).
+/// Место не считается заново, если не поменялись ни своё место (`Placement`, по меткам
+/// изменения ECS), ни место родителя, ни сам родитель, ни эти метки: те же входы дают
+/// то же место до бита. 2 000 спящих ящиков — это 2 000 поворотов и умножений матриц
+/// дважды за шаг, которые иначе считались бы впустую.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct PlaceMemo(pub(crate) Option<PlaceFlags>);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PlaceFlags {
+    pub(crate) root: bool,
+    pub(crate) dynamic: bool,
+    pub(crate) hidden: bool,
+    pub(crate) parallax: Option<[f32; 2]>,
 }
 
 /// Дальность предмета с детьми (Дм.8ж, поле `parallax`): какую долю движения камеры он
@@ -236,6 +253,11 @@ pub enum DebugCommand {
     Samples,
     /// Отдать управление боту с привычкой и зерном (Пв.2); `None` — вернуть игроку.
     Bot(Option<(crate::bots::Habit, u64)>),
+    /// Инспектор мира (Пв.5): что с предметом и почему; `None` — сводка мира.
+    Inspect(Option<String>),
+    /// Какие решения игрок уже принял (Сц.3): выбранные варианты и переменные сюжета,
+    /// которые уже не такие, как в начале.
+    Decisions,
 }
 
 #[derive(Component, Clone, Debug, PartialEq)]

@@ -130,6 +130,11 @@ pub struct Rule {
     /// Условия по месту клетки (Кб.7): этаж, каждая N-я клетка, край сетки.
     #[serde(default)]
     pub when: When,
+    /// Ряд (Кб.7б): правило берёт сразу весь прямой ряд подходящих клеток вдоль x
+    /// образца и ставит детали один раз, в его начале, длиной во весь ряд
+    /// ([`Placed::length`]). Остальные клетки ряда считаются подошедшими, без деталей.
+    #[serde(default)]
+    pub run: bool,
 }
 
 /// Условия правила по месту клетки (Кб.7). Заданные — все сразу; пустое — всегда.
@@ -297,6 +302,9 @@ pub struct Placed {
     pub cell: [i32; 3],
     /// Какое правило поставило (номер в наборе); `None` — ручное исключение.
     pub rule: Option<usize>,
+    /// Длина в клетках вдоль x детали (Кб.7б, правило-ряд); обычно 1. `at` — середина
+    /// ряда.
+    pub length: u32,
 }
 
 /// Итог раскладки: детали и клетки, для которых не нашлось правила.
@@ -359,6 +367,9 @@ enum Token {
     Not(Vec<u16>),
 }
 
+/// Самый длинный ряд правила-ряда (Кб.7б), клеток.
+const MAX_RUN: u32 = 256;
+
 /// Номер метки «земля» в разобранных словах.
 const GROUND_ID: u16 = u16::MAX;
 
@@ -375,6 +386,7 @@ struct Compiled {
     keep_going: bool,
     variants: Vec<(f32, Vec<Put>)>,
     when: When,
+    run: bool,
 }
 
 /// Набор, разобранный для раскладки: имена меток и деталей, правила.
@@ -535,6 +547,7 @@ impl<P, M> Kit<P, M> {
                 keep_going: r.keep_going,
                 variants,
                 when: r.when.clone(),
+                run: r.run,
             });
         }
         Ok(Rules {
@@ -660,6 +673,7 @@ impl Rules {
                         turn: p.turn,
                         cell,
                         rule: None,
+                        length: 1,
                     });
                 }
                 continue;
@@ -675,41 +689,91 @@ impl Rules {
                     &[false]
                 };
                 let quarters = if r.turns == Turns::One { 1 } else { 4 };
-                let mut hit = false;
-                'orient: for &m in mirrors {
-                    for k in 0..quarters {
-                        let ok = r.pattern.iter().all(|(d, t)| {
+                // Подходит ли клетка `c` правилу в повороте (m, k).
+                let fits_at = |c: [i32; 3], m: bool, k: u32| -> bool {
+                    grid.get(c).is_some_and(|l| r.on.contains(&l))
+                        && r.when.fits(c, edges)
+                        && r.pattern.iter().all(|(d, t)| {
                             let [dx, dz] = turn_cells([if m { -d[0] } else { d[0] }, d[2]], k);
-                            let c = [cell[0] + dx, cell[1] + d[1], cell[2] + dz];
-                            Self::fits(t, Self::label_at(grid, low, c))
-                        });
-                        if !ok {
-                            continue;
-                        }
-                        hit = true;
-                        out.hits[ri] += 1;
-                        let v = pick(&r.variants, seed, cell, ri);
-                        for &(piece, at, turn) in &r.variants[v].1 {
-                            let ax = if m { -at[0] } else { at[0] };
-                            let [ox, oz] = turn_point([ax, at[2]], k);
-                            out.placed.push(Placed {
-                                piece,
-                                at: [base[0] + ox, base[1] + at[1], base[2] + oz],
-                                turn: (if m { -turn } else { turn }) + 90.0 * k as f32,
-                                cell,
-                                rule: Some(ri),
-                            });
-                        }
-                        if !r.all_turns {
-                            break 'orient;
+                            let q = [c[0] + dx, c[1] + d[1], c[2] + dz];
+                            Self::fits(t, Self::label_at(grid, low, q))
+                        })
+                };
+                let mut fits: Vec<(bool, u32)> = Vec::new();
+                for &m in mirrors {
+                    for k in 0..quarters {
+                        if fits_at(cell, m, k) {
+                            fits.push((m, k));
                         }
                     }
                 }
-                if hit {
-                    matched = true;
-                    if !r.keep_going {
-                        break;
+                if fits.is_empty() {
+                    continue;
+                }
+                // Что ставить: (поворот, длина ряда). Обычное правило — каждый
+                // подошедший поворот (или первый), длина 1.
+                let mut puts: Vec<(bool, u32, u32)> = Vec::new();
+                if r.run {
+                    // Ряд вдоль x образца: сколько подходящих клеток назад и вперёд.
+                    let walk = |m: bool, k: u32, sign: i32| -> u32 {
+                        let [dx, dz] = turn_cells([if m { -sign } else { sign }, 0], k);
+                        let mut n = 0;
+                        while n < MAX_RUN {
+                            let i = n as i32 + 1;
+                            if !fits_at([cell[0] + dx * i, cell[1], cell[2] + dz * i], m, k) {
+                                break;
+                            }
+                            n += 1;
+                        }
+                        n
+                    };
+                    let runs: Vec<(bool, u32, u32, u32)> = fits
+                        .iter()
+                        .map(|&(m, k)| (m, k, walk(m, k, -1), walk(m, k, 1)))
+                        .collect();
+                    let chosen: Vec<(bool, u32, u32, u32)> = if r.all_turns {
+                        runs
+                    } else {
+                        // Самый длинный ряд через клетку; при равных — первый поворот, у
+                        // всех клеток ряда он один и тот же.
+                        let best = runs.iter().map(|x| x.2 + x.3).max().unwrap_or(0);
+                        runs.into_iter()
+                            .filter(|x| x.2 + x.3 == best)
+                            .take(1)
+                            .collect()
+                    };
+                    for (m, k, back, fwd) in chosen {
+                        if back == 0 {
+                            puts.push((m, k, fwd + 1));
+                        }
                     }
+                } else if r.all_turns {
+                    puts.extend(fits.iter().map(|&(m, k)| (m, k, 1)));
+                } else {
+                    puts.push((fits[0].0, fits[0].1, 1));
+                }
+                for (m, k, length) in puts {
+                    out.hits[ri] += 1;
+                    let v = pick(&r.variants, seed, cell, ri);
+                    // Середина ряда: сдвиг вдоль x образца до поворота и зеркала.
+                    let along = (length as f32 - 1.0) * 0.5 * cx;
+                    for &(piece, at, turn) in &r.variants[v].1 {
+                        let lx = at[0] + along;
+                        let ax = if m { -lx } else { lx };
+                        let [ox, oz] = turn_point([ax, at[2]], k);
+                        out.placed.push(Placed {
+                            piece,
+                            at: [base[0] + ox, base[1] + at[1], base[2] + oz],
+                            turn: (if m { -turn } else { turn }) + 90.0 * k as f32,
+                            cell,
+                            rule: Some(ri),
+                            length,
+                        });
+                    }
+                }
+                matched = true;
+                if !r.keep_going {
+                    break;
                 }
             }
             if !matched {

@@ -1,0 +1,21 @@
+// Окно (Фб.4): деталь для точек «окно …». Начало — середина рамы, лицо — к +Z.
+// Рама 0,88 × 0,88 м с крестом и стеклом. Своя работа, CC0.
+(
+    format: "reyvec-shape",
+    version: 1,
+    materials: [
+        (name: "рама", color: "#e8e4da"),
+        (name: "стекло", color: "#2c4a5c"),
+    ],
+    shape: Union(shapes: [
+        Paint(material: 1, shape: Box(size: (0.82, 0.82, 0.02))),
+        Paint(material: 0, shape: Union(shapes: [
+            Subtract(
+                base: Box(size: (0.88, 0.88, 0.08), round: 0.008),
+                cut: [Box(size: (0.76, 0.76, 0.2))],
+            ),
+            Box(size: (0.05, 0.8, 0.05)),
+            Box(size: (0.8, 0.05, 0.05)),
+        ])),
+    ]),
+)

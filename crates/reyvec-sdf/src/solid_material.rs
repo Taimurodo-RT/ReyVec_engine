@@ -83,6 +83,10 @@ pub struct SolidEntry {
     pub source: SolidSource,
     #[serde(default)]
     pub face: SolidFace,
+    /// Чем стала грань выреза (Мт.3): там, где поверхность дала вырезающая часть
+    /// (вычитание) или ограничивающая (пересечение). По умолчанию — распилено.
+    #[serde(default = "sawn")]
+    pub cut: SolidFace,
     /// Огонь: 0 — нет, 0,3 — подпалено, 1 — обуглено насквозь.
     #[serde(default)]
     pub burn: f32,
@@ -119,6 +123,10 @@ fn one() -> u32 {
     1
 }
 
+fn sawn() -> SolidFace {
+    SolidFace::Sawn
+}
+
 /// Полуразмер куска без `size` (м).
 const ENDLESS: f32 = 50.0;
 
@@ -129,6 +137,8 @@ pub struct Solid3 {
     /// Номер материала источника (у Matsynth — `Matter::id`).
     pub matter: u32,
     pub face: SolidFace,
+    /// Грань выреза (Мт.3).
+    pub cut: SolidFace,
     pub along: SolidAlong,
     pub on: SolidOn,
     pub center: [f32; 3],
@@ -177,6 +187,7 @@ impl SolidEntry {
             source: self.source,
             matter: m.id(),
             face: self.face,
+            cut: self.cut,
             along: self.along,
             on: self.on,
             center: self.center,
@@ -239,7 +250,7 @@ pub struct SolidLook {
 /// Процессорный эталон куска в мире (`on: World`).
 pub fn look_world(s: &Solid3, p: [f32; 3], n: [f32; 3], px: f32) -> SolidLook {
     let (q, qn) = piece_point(s, p, n);
-    let l = look_piece(s, q, qn, s.half, s.seed, px);
+    let l = look_piece(s, s.face, q, qn, s.half, s.seed, px);
     SolidLook {
         normal: world_vector(l.normal, s.along),
         ..l
@@ -253,11 +264,13 @@ pub fn part_key(object: u32, word: u32) -> u32 {
 }
 
 /// Процессорный эталон куска в осях детали (`on: Part`, Мт.2): `frame` — оси детали
-/// ([`crate::shape3d::part_frame`]), `key` — [`part_key`]. Нормаль — в осях мира.
+/// ([`crate::shape3d::part_frame`]), `key` — [`part_key`], `cut` — точка на грани выреза
+/// ([`crate::shape3d::PartHit::cut`], Мт.3): у неё грань `s.cut`. Нормаль — в осях мира.
 pub fn look_part(
     s: &Solid3,
     frame: &crate::shape3d::PartFrame,
     key: u32,
+    cut: bool,
     p: [f32; 3],
     n: [f32; 3],
     px: f32,
@@ -272,7 +285,8 @@ pub fn look_part(
     };
     let q = piece_vector(lp.to_array(), s.along);
     let qn = piece_vector(ln.to_array(), s.along);
-    let l = look_piece(s, q, qn, half, s.seed ^ key, px);
+    let face = if cut { s.cut } else { s.face };
+    let l = look_piece(s, face, q, qn, half, s.seed ^ key, px);
     let local = Vec3::from(world_vector(l.normal, s.along));
     // Поворот строками: обратно — транспонированным.
     let r = frame.rot;
@@ -286,6 +300,7 @@ pub fn look_part(
 /// Что видно в точке куска `q` с нормалью `qn` (оба в осях куска). Нормаль — в осях куска.
 fn look_piece(
     s: &Solid3,
+    face: SolidFace,
     q: [f32; 3],
     qn: [f32; 3],
     half: [f32; 3],
@@ -299,7 +314,7 @@ fn look_piece(
         half,
         seed,
         px,
-        face: match s.face {
+        face: match face {
             SolidFace::Finished => Face::Finished,
             SolidFace::Sawn => Face::Sawn,
             SolidFace::Broken => Face::Broken,
@@ -324,15 +339,17 @@ pub const SOLID_WORDS: usize = 12;
 /// Запись для буфера сцены (12 слов): середина, полуразмер, краска — по три числа;
 /// слово 9 — огонь, вода, износ по 10 бит (доли 0…1023); слово 10 — номер материала
 /// (биты 0–7), грань (8–9), ось волокна (10–11), источник (12–15), бит 16 — кусок в
-/// осях детали (`on: Part`); слово 11 — случайное число. У `on: Part` середина — сдвиг в
+/// осях детали (`on: Part`), грань выреза (17–18, Мт.3); слово 11 — случайное число. У `on: Part` середина — сдвиг в
 /// осях детали, нулевой полуразмер — размер детали. Читает `solid_surface` в `include/solid_material.slang`.
 pub fn solid_words(s: &Solid3) -> [u32; SOLID_WORDS] {
     let unit = |v: f32| (v.clamp(0.0, 1.0) * 1023.0).round() as u32;
-    let face = match s.face {
-        SolidFace::Finished => 0,
+    let face_bits = |f: SolidFace| match f {
+        SolidFace::Finished => 0u32,
         SolidFace::Sawn => 1,
         SolidFace::Broken => 2,
     };
+    let face = face_bits(s.face);
+    let cut = face_bits(s.cut);
     let along = match s.along {
         SolidAlong::X => 0,
         SolidAlong::Y => 1,
@@ -357,7 +374,8 @@ pub fn solid_words(s: &Solid3) -> [u32; SOLID_WORDS] {
             | face << 8
             | along << 10
             | source << 12
-            | u32::from(s.on == SolidOn::Part) << 16,
+            | u32::from(s.on == SolidOn::Part) << 16
+            | cut << 17,
         s.seed,
     ]
 }
@@ -447,10 +465,22 @@ mod tests {
         let pa = back(&fa, local - fa.shift);
         let pb = back(&fb, local - fb.shift);
         assert!(b.distance(pb).0.abs() < 1e-4, "точка на доске");
-        assert_eq!((a.part_at(pa), b.part_at(pb)), (Some(0), Some(0)));
+        let index = |h: Option<crate::shape3d::PartHit>| h.map(|h| (h.index, h.cut));
+        assert_eq!(
+            (index(a.part_at(pa)), index(b.part_at(pb))),
+            (Some((0, false)), Some((0, false)))
+        );
         let up = Vec3::Y;
-        let la = look_part(&s, &fa, 7, pa.to_array(), up.to_array(), 0.0005);
-        let lb = look_part(&s, &fb, 7, pb.to_array(), back(&fb, up).to_array(), 0.0005);
+        let la = look_part(&s, &fa, 7, false, pa.to_array(), up.to_array(), 0.0005);
+        let lb = look_part(
+            &s,
+            &fb,
+            7,
+            false,
+            pb.to_array(),
+            back(&fb, up).to_array(),
+            0.0005,
+        );
         for k in 0..3 {
             assert!((la.albedo[k] - lb.albedo[k]).abs() < 1e-3, "{la:?} {lb:?}");
         }
@@ -462,6 +492,7 @@ mod tests {
             &s,
             &fa,
             part_key(3, 0),
+            false,
             pa.to_array(),
             up.to_array(),
             0.0005,
@@ -482,10 +513,69 @@ mod tests {
             smooth: 0.0,
         })
         .unwrap();
-        // Дно выреза — поверхность шара, а кусок — доски (первая команда).
+        // Дно выреза — поверхность шара, а кусок — доски (первая команда), и это срез.
         let p = Vec3::new(0.3, -0.02, 0.0);
         assert!(cut.distance(p).0.abs() < 1e-4);
-        assert_eq!(cut.part_at(p), Some(0));
+        let hit = cut.part_at(p).unwrap();
+        assert_eq!((hit.index, hit.cut), (0, true));
+        // Верх доски вдали от выреза — её собственная грань.
+        let top = cut.part_at(Vec3::new(-0.3, 0.1, 0.0)).unwrap();
+        assert_eq!((top.index, top.cut), (0, false));
+    }
+
+    #[test]
+    fn the_cut_face_is_sawn_or_broken_as_the_material_says() {
+        use crate::shape3d::{Shape3, compile, part_frame};
+        use glam::Vec3;
+        let shape = compile(&Shape3::Intersect {
+            shapes: vec![
+                Shape3::Box {
+                    size: [0.9, 0.2, 0.3],
+                    round: 0.0,
+                },
+                // Торец доски срезан плоской стенкой большого бруса.
+                Shape3::Box {
+                    size: [0.8, 1.0, 1.0],
+                    round: 0.0,
+                }
+                .at([-0.05, 0.0, 0.0]),
+            ],
+            smooth: 0.0,
+        })
+        .unwrap();
+        // Торец x = 0,35 дал второй брус: это срез.
+        let p = Vec3::new(0.35, 0.03, 0.04);
+        assert!(shape.distance(p).0.abs() < 1e-4);
+        let hit = shape.part_at(p).unwrap();
+        assert!(hit.cut);
+        let frame = part_frame(&shape.words, hit.index);
+        let n = [1.0, 0.0, 0.0];
+        let look = |cut: SolidFace, on_cut: bool| {
+            let mut e = entry("pine");
+            e.cut = cut;
+            let s = e.resolve().unwrap();
+            look_part(&s, &frame, 5, on_cut, p.to_array(), n, 0.0005)
+        };
+        // По умолчанию срез распилен, а «сломано» выглядит иначе.
+        assert_eq!(entry("pine").resolve().unwrap().cut, SolidFace::Sawn);
+        let sawn = look(SolidFace::Sawn, true);
+        assert_ne!(sawn, look(SolidFace::Broken, true));
+        assert_ne!(sawn, look(SolidFace::Sawn, false), "своя грань — строганая");
+        // Точно как сама библиотека с гранью «распилено».
+        let mut e = entry("pine");
+        e.face = SolidFace::Sawn;
+        assert_eq!(
+            sawn,
+            look_part(
+                &e.resolve().unwrap(),
+                &frame,
+                5,
+                false,
+                p.to_array(),
+                n,
+                0.0005
+            )
+        );
     }
 
     #[test]
@@ -521,6 +611,7 @@ mod tests {
         assert_eq!(w[10] & 0xff, Matter::MillSteel.id());
         assert_eq!((w[10] >> 8) & 3, 1);
         assert_eq!((w[10] >> 10) & 3, 2);
+        assert_eq!((w[10] >> 17) & 3, 1, "грань выреза по умолчанию распилена");
         assert_eq!(w[11], 77);
         assert_eq!(f32::from_bits(w[6]), Matter::MillSteel.tint()[0]);
     }

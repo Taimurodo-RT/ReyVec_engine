@@ -53,6 +53,16 @@ impl ObjectEntry {
     }
 }
 
+/// На какую точку крепления какого предмета встаёт деталь (Фб.4).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OnSocket {
+    /// Имя предмета, у модели которого есть точка.
+    pub object: String,
+    /// Имя точки в `sockets` файла модели.
+    pub socket: String,
+}
+
 /// Предмет: форма, её материал, место, поворот (градусы вокруг X, Y, Z) и движение.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -117,6 +127,12 @@ pub struct ObjectEntry {
     /// Метки предмета (С.2д): `me.tags.метка`, `scene.tagged("метка")`.
     #[serde(default)]
     pub tags: Vec<String>,
+    /// Деталь на точке крепления (Фб.4): `on: (object: "дом", socket: "дверь")` — предмет
+    /// встаёт на точку `sockets` модели предмета «дом», а его `at` и `turn` — сдвиг и
+    /// поворот от точки. Предмет с точкой должен стоять на месте (без `bob`, `circle`,
+    /// `spin` и тела): деталь за ним не едет.
+    #[serde(default)]
+    pub on: Option<OnSocket>,
     /// Деталь уровня из блоков (Кб.2): видна, но в мире столкновений её нет — там
     /// слитые коробки [`SpaceScene::solids`]. В файле не пишется.
     #[serde(skip)]
@@ -912,12 +928,15 @@ impl SpaceFile {
                 let piece = &kit.pieces[p.piece];
                 let at = origin + Vec3::from(p.at);
                 let turn = [0.0, p.turn, 0.0];
-                let solid = piece.solid.as_ref().unwrap_or(&piece.shape);
-                if !crate::block_solids::boxes(solid, at, turn, &mut boxes) {
+                // Правило-ряд (Кб.7б): деталь на весь ряд клеток.
+                let long = |s: &Shape3| crate::block_solids::stretch(s, kit.cell[0], p.length);
+                let shape = long(&piece.shape);
+                let solid = long(piece.solid.as_ref().unwrap_or(&piece.shape));
+                if !crate::block_solids::boxes(&solid, at, turn, &mut boxes) {
                     self.block_solids.push(crate::block_solids::Solid {
                         at: at.to_array(),
                         turn,
-                        shape: solid.clone(),
+                        shape: solid,
                     });
                 }
                 let mut o = sample.clone();
@@ -929,7 +948,7 @@ impl SpaceFile {
                 o.material.clone_from(&piece.material);
                 o.at = (origin + Vec3::from(p.at)).to_array();
                 o.turn = [0.0, p.turn, 0.0];
-                o.shape = piece.shape.clone();
+                o.shape = shape;
                 self.objects.push(o);
             }
             self.block_solids.extend(
@@ -1668,7 +1687,82 @@ pub struct MeshEntry {
     /// "Walk"`). Пусто — модель стоит в позе покоя. Тень — от позы покоя.
     #[serde(default)]
     pub play: String,
+    /// Твёрдая ли модель (С.9п): по умолчанию — формами столкновений из файла (узлы
+    /// `UCX_…`), если они там есть. Твёрдой бывает только неподвижная модель без скелета.
+    #[serde(default)]
+    pub solid: MeshSolid,
 }
+
+/// Чем модель сталкивается (С.9п).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+pub enum MeshSolid {
+    /// Формы столкновений из файла (узлы `UCX_…`), а если их нет — ничем.
+    #[default]
+    Auto,
+    /// Не твёрдая: сквозь неё проходят.
+    None,
+    /// Коробка по краям модели.
+    Box,
+    /// Выпуклая оболочка всей модели.
+    Hull,
+    /// Сами треугольники модели (точно, но дороже всего).
+    Mesh,
+}
+
+/// Форма столкновений модели в её координатах (размер уже учтён).
+#[derive(Clone, Debug, PartialEq)]
+pub enum MeshSolidShape {
+    /// Выпуклые оболочки точек: у каждого списка своя.
+    Hulls(Vec<Vec<Vec3>>),
+    /// Коробка от `lo` до `hi`.
+    Box { lo: Vec3, hi: Vec3 },
+    /// Треугольники.
+    Mesh {
+        vertices: Vec<Vec3>,
+        triangles: Vec<[u32; 3]>,
+    },
+}
+
+/// Твёрдая модель сцены (С.9п): где стоит, как повёрнута (градусы, как у модели) и чем
+/// сталкивается.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MeshSolidPlace {
+    pub mesh: usize,
+    pub at: [f32; 3],
+    pub turn: [f32; 3],
+    pub shape: std::sync::Arc<MeshSolidShape>,
+}
+
+/// Упрощённые версии модели (С.9п): где в общих частях лежит каждая подробность
+/// (`levels[0]` — полная модель, дальше `_LOD1`…) и шар модели, по которому
+/// подробность выбирается от расстояния до глаза.
+#[derive(Clone, Debug, PartialEq)]
+struct MeshLods {
+    levels: Vec<(usize, usize)>,
+    center: Vec3,
+    radius: f32,
+}
+
+/// Какая подробность модели видна (С.9п): 0 — полная. Видимый размер — радиус шара
+/// модели, делённый на расстояние: каждый раз, как он вдвое меньше прошлой границы
+/// (первая — [`LOD_SIZE`]), — следующая версия, сколько их есть.
+pub fn lod_for(radius: f32, distance: f32, levels: usize) -> usize {
+    if levels <= 1 || radius <= 0.0 {
+        return 0;
+    }
+    let size = radius / distance.max(1e-3);
+    let mut k = 0;
+    let mut edge = LOD_SIZE;
+    while k + 1 < levels && size < edge {
+        k += 1;
+        edge *= 0.5;
+    }
+    k
+}
+
+/// Видимый размер (радиус / расстояние), меньше которого модель показывается первой
+/// упрощённой версией: модель радиусом 1 м — дальше 10 м, второй — дальше 20 м.
+pub const LOD_SIZE: f32 = 0.1;
 
 /// Модель со скелетом в сцене (Жн.25): скелет, играющая анимация и части с привязкой к
 /// костям (в том же порядке, что части [`SceneMesh::parts`]).
@@ -1715,6 +1809,11 @@ struct SceneMesh {
     /// (на видеокарту грузятся один раз, кадр выбирает часть, [`ModelPlace::only`]) —
     /// и середина куп в координатах модели: по ней подробность от расстояния до глаза.
     lod: Option<(SharedParts, Vec3)>,
+    /// Упрощённые версии модели из файла (С.9п): лежат в тех же общих частях
+    /// [`SceneMesh::shared`] после полной.
+    lods: Option<MeshLods>,
+    /// Форма столкновений (С.9п), если модель твёрдая.
+    solid: Option<std::sync::Arc<MeshSolidShape>>,
 }
 
 /// Экран интерфейса в мире (И.7): какой экран `ui/<ui>.rui`, в картинку какого размера и
@@ -1899,9 +1998,10 @@ pub struct ModelPlace {
     /// Поворот (без увеличения: размер уже в частях).
     pub rot: glam::Mat3,
     pub at: Vec3,
-    /// Рисовать только часть с этим номером (Фб.2в: купы листвы — три подробности в
-    /// одних частях, кадр выбирает одну). `None` — все части.
-    pub only: Option<usize>,
+    /// Рисовать только части с номерами от первого до второго, не включая его (Фб.2в:
+    /// купы листвы — три подробности в одних частях, кадр выбирает одну; С.9п: упрощённые
+    /// версии модели из файла). `None` — все части.
+    pub only: Option<(usize, usize)>,
 }
 
 impl PartialEq for ModelPlace {
@@ -1918,7 +2018,7 @@ impl PartialEq for ModelPlace {
 impl ModelPlace {
     /// Шар части `k` в мире (середина, радиус).
     pub fn part_sphere(&self, k: usize) -> Option<(Vec3, f32)> {
-        if self.only.is_some_and(|o| o != k) {
+        if self.only.is_some_and(|(a, b)| k < a || k >= b) {
             return None;
         }
         let &(c, r) = self.bounds.get(k)?;
@@ -1932,7 +2032,7 @@ impl ModelPlace {
         self.parts
             .iter()
             .enumerate()
-            .filter(move |(k, _)| only.is_none_or(|o| o == *k))
+            .filter(move |(k, _)| only.is_none_or(|(a, b)| (a..b).contains(k)))
             .map(|(_, p)| MeshFrame {
                 triangles: p
                     .triangles
@@ -2095,6 +2195,130 @@ fn no_clip(label: &str, name: &str, skeleton: &reyvec_sdf::model3d::Skeleton) ->
     format!("{label}: нет анимации «{name}» (есть: {})", list.join(", "))
 }
 
+/// Форма столкновений модели (С.9п) по её `solid`: из файла (`Auto`), коробка, оболочка
+/// или сами треугольники. Движущаяся модель и модель со скелетом твёрдыми не бывают —
+/// если просили, в заметки идёт почему.
+fn mesh_solid(
+    m: &MeshEntry,
+    parts: &[MeshFrame],
+    hulls: Vec<Vec<Vec3>>,
+    still_shape: bool,
+    label: &str,
+    notes: &mut Vec<String>,
+) -> Option<std::sync::Arc<MeshSolidShape>> {
+    let points = || {
+        parts
+            .iter()
+            .flat_map(|p| p.triangles.iter().flatten().copied())
+    };
+    let shape = match m.solid {
+        MeshSolid::None => return None,
+        MeshSolid::Auto if hulls.is_empty() => return None,
+        MeshSolid::Auto => MeshSolidShape::Hulls(hulls),
+        MeshSolid::Box => {
+            let lo = points().fold(Vec3::splat(f32::MAX), Vec3::min);
+            let hi = points().fold(Vec3::splat(f32::MIN), Vec3::max);
+            if !(lo.cmple(hi).all()) {
+                return None;
+            }
+            MeshSolidShape::Box { lo, hi }
+        }
+        MeshSolid::Hull => MeshSolidShape::Hulls(vec![points().collect()]),
+        MeshSolid::Mesh => {
+            let vertices: Vec<Vec3> = points().collect();
+            let triangles = (0..vertices.len() as u32 / 3)
+                .map(|t| [3 * t, 3 * t + 1, 3 * t + 2])
+                .collect();
+            MeshSolidShape::Mesh {
+                vertices,
+                triangles,
+            }
+        }
+    };
+    if !still_shape || m.held || moves(&m.bob, &m.circle, &m.spin) {
+        notes.push(format!(
+            "{label}: твёрдой бывает только неподвижная модель без скелета — столкновений нет"
+        ));
+        return None;
+    }
+    Some(std::sync::Arc::new(shape))
+}
+
+/// Ставит детали с `on` на точки крепления (Фб.4). Деталь может стоять на детали: порядок
+/// — от тех, кто стоит сам, к тем, кто на них; круг из `on` — ошибка.
+fn place_on_sockets(
+    objects: &mut [ObjectEntry],
+    uses: &[Option<(String, std::collections::BTreeMap<String, f32>)>],
+    resolver: &reyvec_sdf::shape_model::Resolver,
+) -> Result<(), String> {
+    let mut placed: Vec<bool> = objects.iter().map(|o| o.on.is_none()).collect();
+    loop {
+        let mut progress = false;
+        let mut waiting = None;
+        for i in 0..objects.len() {
+            if placed[i] {
+                continue;
+            }
+            let label = object_label(&objects[i], i);
+            let on = objects[i]
+                .on
+                .clone()
+                .expect("не поставлен — значит, есть on");
+            let Some(p) = objects.iter().position(|o| o.name == on.object) else {
+                return Err(format!("{label}: on: предмета «{}» нет в сцене", on.object));
+            };
+            if p == i {
+                return Err(format!("{label}: on: предмет не встанет сам на себя"));
+            }
+            if !placed[p] {
+                waiting = Some(label);
+                continue;
+            }
+            let parent = &objects[p];
+            if moves(&parent.bob, &parent.circle, &parent.spin) || parent.body.is_some() {
+                return Err(format!(
+                    "{label}: on: «{}» движется или падает, а детали на точках пока \
+                     ставятся только на неподвижные предметы",
+                    on.object
+                ));
+            }
+            let model = uses[p].as_ref().map(|(m, _)| m.as_str()).ok_or_else(|| {
+                format!(
+                    "{label}: on: у «{}» форма не Use(model: ...) — точек крепления нет",
+                    on.object
+                )
+            })?;
+            let sockets = resolver.sockets(model);
+            let Some(socket) = sockets.and_then(|s| s.get(&on.socket)) else {
+                let names: Vec<&str> = sockets
+                    .map(|s| s.keys().map(String::as_str).collect())
+                    .unwrap_or_default();
+                return Err(format!(
+                    "{label}: on: у модели «{model}» нет точки «{}» (есть: {})",
+                    on.socket,
+                    if names.is_empty() {
+                        "никаких".to_string()
+                    } else {
+                        names.join(", ")
+                    }
+                ));
+            };
+            let (at, turn) = socket.place(parent.at, parent.turn, objects[i].at, objects[i].turn);
+            objects[i].at = at;
+            objects[i].turn = turn;
+            placed[i] = true;
+            progress = true;
+        }
+        match (progress, waiting) {
+            (_, None) => return Ok(()),
+            (true, Some(_)) => {}
+            (false, Some(label)) => {
+                return Err(format!("{label}: on: детали стоят друг на друге по кругу"));
+            }
+        }
+    }
+}
+
 fn moves(bob: &Bob, circle: &Circle, spin: &[f32; 3]) -> bool {
     bob.period != 0.0 && bob.by != [0.0; 3]
         || circle.period != 0.0 && circle.radius != [0.0; 2]
@@ -2159,6 +2383,7 @@ impl SpaceScene {
                 .resolve(&mut o.shape)
                 .map_err(|e| format!("{label}: {e}"))?;
         }
+        place_on_sockets(&mut file.objects, &uses, &resolver)?;
         let extras: Vec<(usize, reyvec_sdf::shape_model::RecipeExtras)> = uses
             .iter()
             .enumerate()
@@ -2191,6 +2416,7 @@ impl SpaceScene {
                     shadow: false,
                     held: false,
                     play: String::new(),
+                    solid: MeshSolid::None,
                 });
             }
             if !e.shadows.is_empty() {
@@ -2392,6 +2618,9 @@ impl SpaceScene {
                 mesh => format!("{mesh:?}"),
             };
             let mut pose = None;
+            // Упрощённые версии и формы столкновений из файла (С.9п).
+            let mut file_lods: Vec<Vec<MeshFrame>> = Vec::new();
+            let mut file_hulls: Vec<Vec<Vec3>> = Vec::new();
             let (parts, proxies) = match &m.mesh {
                 Mesh3::Model { file: path, scale } => {
                     let full = reyvec_files::path_of(dir, path);
@@ -2423,9 +2652,9 @@ impl SpaceScene {
                             parts: model.parts.clone(),
                         });
                     }
-                    let mut parts = Vec::new();
-                    let mut all = Vec::new();
-                    for part in model.parts {
+                    // Материал части по имени: у упрощённых версий те же, что у полной.
+                    let mut made: Vec<(String, u32)> = Vec::new();
+                    let mut frame = |part: reyvec_sdf::model3d::ModelPart| -> MeshFrame {
                         // Текстура: одна картинка одного файла — одна на сцену, сколько бы
                         // моделей её ни брали.
                         let texture = part.texture.map(|t| {
@@ -2440,9 +2669,11 @@ impl SpaceScene {
                                 }
                             }
                         });
-                        let index = match material {
-                            Some(index) => index,
-                            None => {
+                        let seen = made.iter().find(|(n, _)| *n == part.material).map(|m| m.1);
+                        let index = match (material, seen) {
+                            (Some(index), _) => index,
+                            (None, Some(index)) => index,
+                            (None, None) => {
                                 materials.push(Material3 {
                                     color: part.color,
                                     glow: 0.0,
@@ -2456,15 +2687,17 @@ impl SpaceScene {
                                 materials.len() as u32 - 1
                             }
                         };
-                        if part.texture.is_some() && material.is_some() {
+                        if part.texture.is_some() && material.is_some() && seen.is_none() {
                             notes.push(format!(
                                 "{label}: у материала «{}» есть текстура, но задан свой материал — \
                                  текстура не рисуется",
                                 part.material
                             ));
                         }
-                        all.extend_from_slice(&part.triangles);
-                        parts.push(MeshFrame {
+                        if seen.is_none() {
+                            made.push((part.material.clone(), index));
+                        }
+                        MeshFrame {
                             triangles: part.triangles,
                             material: index,
                             normals: part.normals,
@@ -2473,8 +2706,19 @@ impl SpaceScene {
                             } else {
                                 part.uvs
                             },
-                        });
-                    }
+                        }
+                    };
+                    let parts: Vec<MeshFrame> = model.parts.into_iter().map(&mut frame).collect();
+                    file_lods = model
+                        .lods
+                        .into_iter()
+                        .map(|l| l.into_iter().map(&mut frame).collect())
+                        .collect();
+                    file_hulls = model.hulls;
+                    let all: Vec<[Vec3; 3]> = parts
+                        .iter()
+                        .flat_map(|p| p.triangles.iter().copied())
+                        .collect();
                     let (proxies, skipped) = if m.shadow {
                         reyvec_sdf::model3d::convex_proxies(&all)
                     } else {
@@ -2636,11 +2880,12 @@ impl SpaceScene {
                 match shared_keys.iter().find(|(k, _)| *k == key) {
                     Some((_, p)) => p.clone(),
                     None => {
-                        let bounds = parts.iter().map(|p| sphere_of(&p.triangles)).collect();
-                        let p = (
-                            std::sync::Arc::new(parts.clone()),
-                            std::sync::Arc::new(bounds),
-                        );
+                        // Упрощённые версии (С.9п) — после полной, в тех же частях: смена
+                        // подробности не перестраивает буфер видеокарты.
+                        let mut all = parts.clone();
+                        all.extend(file_lods.iter().flatten().cloned());
+                        let bounds = all.iter().map(|p| sphere_of(&p.triangles)).collect();
+                        let p = (std::sync::Arc::new(all), std::sync::Arc::new(bounds));
                         shared_keys.push((key, p.clone()));
                         p
                     }
@@ -2667,6 +2912,25 @@ impl SpaceScene {
                 }
                 _ => None,
             };
+            let lods = (resident && !file_lods.is_empty()).then(|| {
+                let mut levels = vec![(0, parts.len())];
+                for l in &file_lods {
+                    let start = levels.last().map_or(0, |r| r.1);
+                    levels.push((start, start + l.len()));
+                }
+                let (center, radius) = sphere_of(
+                    &parts
+                        .iter()
+                        .flat_map(|p| p.triangles.iter().copied())
+                        .collect::<Vec<_>>(),
+                );
+                MeshLods {
+                    levels,
+                    center,
+                    radius,
+                }
+            });
+            let solid = mesh_solid(m, &parts, file_hulls, pose.is_none(), &label, &mut notes);
             meshes.push(SceneMesh {
                 entry: m.clone(),
                 shared,
@@ -2676,6 +2940,8 @@ impl SpaceScene {
                 top,
                 pose,
                 lod,
+                lods,
+                solid,
             });
         }
         let mut lamp_colors = Vec::new();
@@ -2854,6 +3120,22 @@ impl SpaceScene {
                 .count()
     }
 
+    /// Твёрдые модели сцены (С.9п): неподвижные модели с формой столкновений.
+    pub fn mesh_solids(&self) -> Vec<MeshSolidPlace> {
+        self.meshes
+            .iter()
+            .enumerate()
+            .filter_map(|(k, m)| {
+                Some(MeshSolidPlace {
+                    mesh: k,
+                    at: m.entry.at,
+                    turn: m.entry.turn,
+                    shape: m.solid.clone()?,
+                })
+            })
+            .collect()
+    }
+
     /// Сколько полигональных моделей в сцене.
     pub fn mesh_count(&self) -> usize {
         self.meshes.len()
@@ -3007,13 +3289,22 @@ impl SpaceScene {
                 None => p.clip.map(|c| p.skeleton.matrices(Some(c), time)),
             });
             let shared = mesh.shared.as_ref().filter(|_| !self.models_per_frame);
+            // Упрощённая версия (С.9п) по видимому размеру модели; без глаза — полная.
+            let level = match (&mesh.lods, self.view) {
+                (Some(l), Some(eye)) => {
+                    let k = lod_for(l.radius, eye.distance(at + r * l.center), l.levels.len());
+                    Some(l.levels[k])
+                }
+                (Some(l), None) => Some(l.levels[0]),
+                _ => None,
+            };
             if let Some((parts, bounds)) = shared {
                 models.push(ModelPlace {
                     parts: std::sync::Arc::clone(parts),
                     bounds: std::sync::Arc::clone(bounds),
                     rot: r,
                     at,
-                    only: None,
+                    only: level,
                 });
             }
             // Купы листвы (Фб.2в): подробность по расстоянию от глаза до середины куп.
@@ -3032,13 +3323,18 @@ impl SpaceScene {
                         bounds: std::sync::Arc::clone(bounds),
                         rot: r,
                         at,
-                        only: Some(k),
+                        only: Some((k, k + 1)),
                     });
                 }
                 std::slice::from_ref(&frames[k])
             });
             let resident = shared.is_some() || (near.is_some() && !self.models_per_frame);
-            let parts = near.unwrap_or(&mesh.parts);
+            // На процессоре (models_per_frame) — та же подробность из общих частей.
+            let far = level
+                .filter(|(a, _)| *a > 0)
+                .zip(mesh.shared.as_ref())
+                .map(|((a, b), (all, _))| &all[a..b]);
+            let parts = near.or(far).unwrap_or(&mesh.parts);
             for (k, part) in parts.iter().enumerate().filter(|_| !resident) {
                 let posed =
                     mesh.pose.as_ref().zip(bones.as_ref()).and_then(|(p, b)| {
@@ -3888,6 +4184,70 @@ mod tests {
     }
 
     #[test]
+    fn details_stand_on_the_sockets_of_their_model() {
+        // Фб.4: дверь встаёт на точку «дверь» домика и поворачивается вместе с ним;
+        // сдвиг детали считается от точки.
+        let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+        let text = include_str!("../../../scenes/3d/sockets.rspace");
+        let scene = SpaceScene::parse_in(text, Some(dir)).unwrap();
+        let get = |name: &str| scene.objects().iter().find(|o| o.name == name).unwrap();
+        let near = |a: [f32; 3], b: [f32; 3]| (Vec3::from(a) - Vec3::from(b)).length() < 1e-3;
+        // Домик стоит прямо в (−3.2, 0, 0): дверь — ровно на точке (0, 0, 1.42).
+        assert!(
+            near(get("дверь").at, [-3.2, 0.0, 1.42]),
+            "{:?}",
+            get("дверь").at
+        );
+        assert!(near(get("дверь").turn, [0.0, 0.0, 0.0]));
+        // Второй повёрнут на −35°: дверь повёрнута так же и стоит на повёрнутой точке.
+        let house = get("дом 2");
+        let door = get("дверь 2");
+        let expect = Vec3::from(house.at)
+            + reyvec_sdf::shape3d::rotation(house.turn) * Vec3::new(0.0, 0.0, 1.42);
+        assert!(
+            near(door.at, expect.to_array()),
+            "{:?} vs {expect}",
+            door.at
+        );
+        assert!((door.turn[1] + 35.0).abs() < 1e-3, "{:?}", door.turn);
+        // Труба 2 поднята на 0.3 м от точки.
+        assert!((get("труба 2").at[1] - (3.65 + 0.3)).abs() < 1e-3);
+    }
+
+    #[test]
+    fn wrong_socket_says_which_ones_exist() {
+        let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+        let scene = |objects: &str| {
+            SpaceScene::parse_in(
+                &format!(
+                    "(format: \"reyvec-space\", version: 1, materials: [(name: \"м\", color: (0.5, 0.5, 0.5))], objects: [{objects}])"
+                ),
+                Some(dir),
+            )
+        };
+        let house = "(name: \"дом\", material: \"м\", shape: Use(model: \"детали/домик\")),";
+        let err = scene(&format!(
+            "{house} (name: \"д\", material: \"м\", on: (object: \"дом\", socket: \"крыльцо\"), shape: Sphere(radius: 0.1))"
+        ))
+        .unwrap_err();
+        assert!(
+            err.contains("нет точки «крыльцо»") && err.contains("дверь"),
+            "{err}"
+        );
+        let err = scene(
+            "(name: \"а\", material: \"м\", on: (object: \"б\", socket: \"x\"), shape: Sphere(radius: 0.1)), \
+             (name: \"б\", material: \"м\", on: (object: \"а\", socket: \"x\"), shape: Sphere(radius: 0.1))",
+        )
+        .unwrap_err();
+        assert!(err.contains("по кругу"), "{err}");
+        let err = scene(&format!(
+            "{house} (name: \"д\", material: \"м\", on: (object: \"нет\", socket: \"дверь\"), shape: Sphere(radius: 0.1))"
+        ))
+        .unwrap_err();
+        assert!(err.contains("предмета «нет» нет"), "{err}");
+    }
+
+    #[test]
     fn blocks_scene_builds_a_warehouse_from_letters() {
         // Кб.1: склад сцены «блоки» собирают правила набора из букв по этажам.
         let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
@@ -3975,8 +4335,8 @@ mod tests {
         }
         assert!(rails.iter().any(|o| o.name.ends_with("8·2·2")));
         // Физика (Кб.2): детали — призраки, в мир столкновений идут слитые коробки и два
-        // пандуса. Коробок много меньше, чем деталей (с мостиком, Кб.7: 111 на 406 —
-        // решётка и перила мостика сливаются хуже пола).
+        // пандуса. Коробок много меньше, чем деталей (с мостиком, Кб.7: 111 тел; деталей
+        // 406, а с рядами Кб.7б — 365: мостик и прямые перила — по детали на ряд).
         let ghosts = scene.objects.iter().filter(|o| o.ghost).count();
         let solids = scene.solids();
         let ramps = solids
@@ -3984,6 +4344,8 @@ mod tests {
             .filter(|s| !matches!(s.shape, Shape3::Box { .. }))
             .count();
         assert_eq!(ramps, 2, "пандусы лестниц");
+        // Кб.7б: мостик — один настил на весь ряд из шести клеток.
+        assert_eq!(count("блоки: мостик "), 1);
         assert!(
             solids.len() * 3 < ghosts,
             "{} тел на {ghosts} деталей",
@@ -4184,6 +4546,81 @@ mod tests {
             .fold(0.0, f32::max);
         assert!((top - 0.75).abs() < 1e-4, "{top}");
         assert!(scene.notes.is_empty(), "{:?}", scene.notes);
+    }
+
+    /// С.9п: дальние версии из файла (`_LOD1`, `_LOD2`) лежат в тех же частях после
+    /// полной, кадр выбирает версию по видимому размеру; формы `UCX_` делают модель
+    /// твёрдой, а движущуюся — нет.
+    #[test]
+    fn file_lods_and_solids() {
+        let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+        let text = r#"(format: "reyvec-space", version: 1,
+            meshes: [
+                (name: "станок", mesh: Model(file: "models/machine-lod.glb")),
+                (name: "крутится", at: (3.0, 0.0, 0.0), spin: (0.0, 30.0, 0.0),
+                    mesh: Model(file: "models/machine-lod.glb")),
+                (name: "коробкой", at: (-3.0, 0.0, 0.0), solid: Box,
+                    mesh: Model(file: "models/machine.glb")),
+                (name: "сквозь", at: (0.0, 0.0, 3.0), solid: None,
+                    mesh: Model(file: "models/machine-lod.glb")),
+            ],
+        )"#;
+        let mut scene = SpaceScene::parse_in(text, Some(dir)).unwrap();
+        let triangles = |f: &SpaceFrame| {
+            f.models
+                .iter()
+                .take(1)
+                .flat_map(ModelPlace::world)
+                .map(|m| m.triangles.len())
+                .sum::<usize>()
+        };
+        let full = triangles(&scene.frame(0.0));
+        assert_eq!(full, 212, "без глаза — полная модель");
+        scene.set_view(Vec3::new(0.0, 1.0, 2.0));
+        let near = scene.frame(0.0);
+        assert_eq!(triangles(&near), full);
+        scene.set_view(Vec3::new(0.0, 1.0, 16.0));
+        let mid = scene.frame(0.0);
+        assert!(triangles(&mid) < full, "{}", triangles(&mid));
+        scene.set_view(Vec3::new(0.0, 1.0, 60.0));
+        let far = scene.frame(0.0);
+        assert!(triangles(&far) < triangles(&mid), "{}", triangles(&far));
+        // Части те же: на видеокарте ничего не перегружается.
+        assert!(std::sync::Arc::ptr_eq(
+            &near.models[0].parts,
+            &far.models[0].parts
+        ));
+        // На процессоре — та же версия.
+        let mut cpu = scene.clone();
+        cpu.models_per_frame = true;
+        let per_frame: usize = cpu
+            .frame(0.0)
+            .meshes
+            .iter()
+            .take(4)
+            .map(|m| m.triangles.len())
+            .sum();
+        assert_eq!(per_frame, triangles(&far));
+        // Твёрдые: станок (формы из файла) и станок коробкой; крутящийся — нет.
+        let solids = scene.mesh_solids();
+        assert_eq!(solids.iter().map(|s| s.mesh).collect::<Vec<_>>(), [0, 2]);
+        let MeshSolidShape::Hulls(h) = solids[0].shape.as_ref() else {
+            panic!("у станка из файла — оболочки");
+        };
+        assert_eq!(h.len(), 6);
+        let MeshSolidShape::Box { lo, hi } = solids[1].shape.as_ref() else {
+            panic!("коробкой");
+        };
+        assert!((hi.y - 1.5).abs() < 1e-4 && lo.y.abs() < 1e-4, "{lo} {hi}");
+        assert!(
+            scene.notes.iter().any(|n| n.contains("крутится")),
+            "{:?}",
+            scene.notes
+        );
+        assert_eq!(lod_for(1.0, 5.0, 3), 0);
+        assert_eq!(lod_for(1.0, 15.0, 3), 1);
+        assert_eq!(lod_for(1.0, 50.0, 3), 2);
+        assert_eq!(lod_for(1.0, 50.0, 1), 0);
     }
 
     #[test]

@@ -54,6 +54,40 @@ pub struct Model {
     pub textures: Vec<Arc<ModelTexture>>,
     /// Скелет и анимации (Жн.25), если в файле есть сетка со `skin`.
     pub skeleton: Option<Arc<Skeleton>>,
+    /// Упрощённые версии для дали (С.9п): части узлов с именем на `_LOD1`, `_LOD2`,
+    /// `_LOD3` (как у Unreal и Unity), по порядку, без пустых. В [`Model::parts`] их нет.
+    pub lods: Vec<Vec<ModelPart>>,
+    /// Простые формы столкновений (С.9п): точки каждой сетки узла с именем на `UCX_`
+    /// (как у Unreal) — у каждой своя выпуклая оболочка. В [`Model::parts`] их нет.
+    pub hulls: Vec<Vec<Vec3>>,
+}
+
+/// Что делает узел файла (С.9п): видимая модель, её упрощённая версия номер `k` (1…3)
+/// или форма столкновения. Узлы внутри узла с таким именем делают то же.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NodeRole {
+    Main,
+    Lod(usize),
+    Hull,
+}
+
+/// Сколько упрощённых версий модели читается.
+pub const MAX_LODS: usize = 3;
+
+impl NodeRole {
+    /// Роль по имени узла; `None` — имя ничего не говорит (роль как у родителя).
+    pub fn of(name: &str) -> Option<Self> {
+        let upper = name.to_uppercase();
+        if upper.starts_with("UCX_") {
+            return Some(Self::Hull);
+        }
+        let (_, tail) = upper.rsplit_once("_LOD")?;
+        match tail.parse::<usize>().ok()? {
+            0 => Some(Self::Main),
+            k if k <= MAX_LODS => Some(Self::Lod(k)),
+            _ => None,
+        }
+    }
 }
 
 /// Кости одной вершины: до четырёх номеров костей скелета и их веса (сумма 1). Номер
@@ -385,12 +419,43 @@ pub fn from_bytes_turned(
         .map(|s| s.matrices(None, 0.0))
         .unwrap_or_default();
     // Части по номеру материала (None — материал по умолчанию), в порядке появления.
-    let mut parts: Vec<(Option<usize>, ModelPart)> = Vec::new();
-    let mut stack: Vec<(gltf::Node, Mat4)> = scene.nodes().map(|n| (n, root)).collect();
-    while let Some((node, parent)) = stack.pop() {
+    let mut main_parts: Vec<(Option<usize>, ModelPart)> = Vec::new();
+    let mut lod_parts: [Vec<(Option<usize>, ModelPart)>; MAX_LODS] = Default::default();
+    let mut hulls: Vec<Vec<Vec3>> = Vec::new();
+    let role_of =
+        |n: &gltf::Node, parent: NodeRole| n.name().and_then(NodeRole::of).unwrap_or(parent);
+    let mut stack: Vec<(gltf::Node, Mat4, NodeRole)> = scene
+        .nodes()
+        .map(|n| {
+            let role = role_of(&n, NodeRole::Main);
+            (n, root, role)
+        })
+        .collect();
+    while let Some((node, parent, role)) = stack.pop() {
         let world = parent * Mat4::from_cols_array_2d(&node.transform().matrix());
-        stack.extend(node.children().map(|c| (c, world)));
+        stack.extend(node.children().map(|c| {
+            let r = role_of(&c, role);
+            (c, world, r)
+        }));
         let Some(mesh) = node.mesh() else { continue };
+        if role == NodeRole::Hull {
+            // Форма столкновения: только точки (оболочку строит физика).
+            let mut points = Vec::new();
+            for primitive in mesh.primitives() {
+                let reader = primitive.reader(|b| buffers.get(b.index()).map(Vec::as_slice));
+                if let Some(p) = reader.read_positions() {
+                    points.extend(p.map(|p| world.transform_point3(Vec3::from(p))));
+                }
+            }
+            if points.len() >= 4 {
+                hulls.push(points);
+            }
+            continue;
+        }
+        let parts = match role {
+            NodeRole::Lod(k) => &mut lod_parts[k - 1],
+            _ => &mut main_parts,
+        };
         for primitive in mesh.primitives() {
             if primitive.mode() != gltf::mesh::Mode::Triangles {
                 continue;
@@ -600,14 +665,27 @@ pub fn from_bytes_turned(
             }
         }
     }
-    parts.retain(|(_, p)| !p.triangles.is_empty());
+    let clean = |parts: Vec<(Option<usize>, ModelPart)>| -> Vec<ModelPart> {
+        parts
+            .into_iter()
+            .map(|(_, p)| p)
+            .filter(|p| !p.triangles.is_empty())
+            .collect()
+    };
+    let parts = clean(main_parts);
     if parts.is_empty() {
         return Err("в файле нет треугольников".into());
     }
     Ok(Model {
-        parts: parts.into_iter().map(|(_, p)| p).collect(),
+        parts,
         textures,
         skeleton: skeleton.map(Arc::new),
+        lods: lod_parts
+            .into_iter()
+            .map(clean)
+            .filter(|l| !l.is_empty())
+            .collect(),
+        hulls,
     })
 }
 
@@ -1173,6 +1251,21 @@ mod tests {
         tris.extend(block(Vec3::new(0.0, 1.0, 0.0), Vec3::splat(0.5)));
         assert_eq!(pieces(&tris).len(), 1);
         assert_eq!(convex_proxies(&tris), (Vec::new(), 1));
+    }
+
+    /// С.9п: роль узла по имени, как у Unreal и Unity.
+    #[test]
+    fn node_roles_by_name() {
+        assert_eq!(NodeRole::of("UCX_Box_01"), Some(NodeRole::Hull));
+        assert_eq!(NodeRole::of("ucx_stol"), Some(NodeRole::Hull));
+        assert_eq!(NodeRole::of("Chair_LOD1"), Some(NodeRole::Lod(1)));
+        assert_eq!(NodeRole::of("IsoClay_LOD3"), Some(NodeRole::Lod(3)));
+        assert_eq!(NodeRole::of("Chair_LOD0"), Some(NodeRole::Main));
+        assert_eq!(NodeRole::of("Chair_LOD7"), None);
+        assert_eq!(NodeRole::of("Chair"), None);
+        // Обычные модели читаются как раньше: ни версий, ни форм.
+        let m = machine();
+        assert!(m.lods.is_empty() && m.hulls.is_empty());
     }
 
     #[test]

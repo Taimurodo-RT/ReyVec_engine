@@ -629,7 +629,10 @@ bool bricks_cell(uint* code, uint start, uint h, float3 p, inout SdfWalk walk, o
 // части. Тот же обход, что у sdf_program (по программе или по списку кирпича, Мт.4), и то
 // же правило, что у материала: у объединения — ближайшей части, иначе — основы. Зеркало
 // shape3d::listed_part / Program::part_at. Только в вариантах со сплошными материалами.
-uint sdf_part(uint* code, SdfWalk walk, float3 p)
+// Бит 31 у детали на стеке — срез (Мт.3, как shape3d::part_combine): у вычитания
+// поверхность дал вырез (−b > a), у пересечения — вторая часть (b > a), у объединения —
+// что было у ближайшей. Граница пропущенной части — 0x7fffffff.
+uint sdf_part(uint* code, SdfWalk walk, float3 p, out bool cut)
 {
     float dist[SDF_STACK];
     uint part[SDF_STACK];
@@ -669,7 +672,7 @@ uint sdf_part(uint* code, SdfWalk walk, float3 p)
             if (skip)
             {
                 dist[top] = d;
-                part[top] = 0xffffffffu;
+                part[top] = 0x7fffffffu;
                 top++;
                 i += word >> 16;
             }
@@ -690,6 +693,8 @@ uint sdf_part(uint* code, SdfWalk walk, float3 p)
             else
                 d = op3_intersect(dist[a], dist[b], s);
             uint winner = (op == OP_UNION && dist[b] < dist[a]) ? part[b] : part[a];
+            if ((op == OP_SUBTRACT && -dist[b] > dist[a]) || (op == OP_INTERSECT && dist[b] > dist[a]))
+                winner |= 0x80000000u;
             dist[a] = d;
             part[a] = winner;
             i += OP_WORDS;
@@ -700,16 +705,21 @@ uint sdf_part(uint* code, SdfWalk walk, float3 p)
             i = k <= walk.count ? sdf_walk_at(code, walk, k) : from;
         }
     }
-    return top > 0 ? part[0] : 0xffffffffu;
+    uint r = top > 0 ? part[0] : 0x7fffffffu;
+    cut = (r >> 31) != 0;
+    r &= 0x7fffffffu;
+    return r == 0x7fffffffu ? 0xffffffffu : r;
 }
 
 // Деталь в точке `p` у объекта со словами с `start` (как sdf_object): у модели
 // кирпичами (Мт.4) — по списку того размера кирпичей, где `p` в полосе поля модели.
-uint sdf_object_part(uint* code, uint start, uint len, bool bricks, float3 p)
+// `cut` — точка на грани выреза (Мт.3).
+uint sdf_object_part(uint* code, uint start, uint len, bool bricks, float3 p, out bool cut)
 {
+    cut = false;
     SdfWalk walk = sdf_walk(start, len);
     if (!bricks)
-        return sdf_part(code, walk, p);
+        return sdf_part(code, walk, p, cut);
     uint levels = code[start];
     walk.commands = start + code[start + 1];
     walk.program = start + code[start + 2];
@@ -721,7 +731,7 @@ uint sdf_object_part(uint* code, uint start, uint len, bool bricks, float3 p)
             continue;
         r = sdf_program(code, walk, p);
         if (abs(r.x) < reach)
-            return sdf_part(code, walk, p);
+            return sdf_part(code, walk, p, cut);
     }
     return 0xffffffffu;
 }

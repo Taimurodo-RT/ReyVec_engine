@@ -50,6 +50,7 @@ mod kit_window;
 mod level_parts;
 mod ortho;
 mod projects;
+mod sockets;
 mod space;
 mod spline;
 mod terrain;
@@ -5168,6 +5169,140 @@ mod tests {
         ui.world.shape_selected = vec![0];
         ui.shape_command(text, PartCmd::Up);
         assert!(ui.take_actions().is_empty(), "первую выше не поднять");
+    }
+
+    /// Фб.4, «Тяни и прилипай»: в «Формах» «+ Точка» ставит точку крепления на модель,
+    /// её кружок тянут мышью; в уровне модель, которую тянут из «Ассетов» к точке
+    /// домика, встаёт на эту точку (`on: (…)`).
+    #[test]
+    fn sockets_are_added_dragged_and_catch_dropped_details() {
+        use glam::Vec3;
+        let camera =
+            reyvec_sdf::Camera3D::looking_at(Vec3::new(0.0, 1.0, 5.0), Vec3::new(0.0, 0.5, 0.0));
+        let screen_of = |vp: Rect, p: Vec3| {
+            let n = camera.project(p, vp.width() / vp.height()).unwrap();
+            Pos2::new(
+                vp.left() + (n.x * 0.5 + 0.5) * vp.width(),
+                vp.top() + (0.5 - n.y * 0.5) * vp.height(),
+            )
+        };
+        let shape = |text: &'static str, scene: bool, root: &'static Path| ShapeInfo {
+            name: "домик",
+            spin: false,
+            free: false,
+            hidden: &[],
+            scale: reyvec_gpu::SpaceScale::Full,
+            triangles: false,
+            post_aa: false,
+            in_view: true,
+            passes: &[],
+            camera,
+            shift: [0.0; 3],
+            error: None,
+            text,
+            preview: &NO_PREVIEW,
+            cost: None,
+            scene,
+            root,
+            live: None,
+            terrain: None,
+        };
+        // «Формы»: новая точка — на поверхности модели посреди окна.
+        let model: &'static str = "(\n    format: \"reyvec-shape\",\n    version: 1,\n    shape: Move(at: (0.0, 0.5, 0.0), shape: Box(size: (1.0, 1.0, 1.0))),\n)\n";
+        let ctx = new_ctx();
+        let mut ui = EditorUi::new(None);
+        let mut info_m = info(None, PlayState::Edit);
+        info_m.shape = Some(shape(model, false, Path::new(".")));
+        frame(&ctx, &mut ui, &info_m, Vec::new());
+        frame(&ctx, &mut ui, &info_m, Vec::new());
+        let vp = ui.viewport().expect("окно подставки");
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0))),
+            ..Default::default()
+        };
+        let _ = ctx.run_ui(input, |u| ui.add_socket(u, info_m.shape.as_ref().unwrap()));
+        let Some(Action::ShapeText { text, commit: true }) = ui.take_actions().pop() else {
+            panic!("нет новой точки");
+        };
+        let added = crate::editor::socket_edit::sockets(&text);
+        let p = added["точка"].at;
+        assert!((p[2] - 0.5).abs() < 0.02, "точка на передней грани: {p:?}");
+        assert_eq!(ui.world.sockets.selected.as_deref(), Some("точка"));
+        // Кружок точки тянут вправо: точка едет по грани, правка без записи в историю.
+        let text: &'static str = Box::leak(text.into_boxed_str());
+        info_m.shape = Some(shape(text, false, Path::new(".")));
+        frame(&ctx, &mut ui, &info_m, Vec::new());
+        let dot = screen_of(vp, Vec3::from(p));
+        frame(&ctx, &mut ui, &info_m, pointer(dot, Some(true)));
+        for k in 1..=4 {
+            frame(
+                &ctx,
+                &mut ui,
+                &info_m,
+                pointer(dot + vec2(10.0 * k as f32, 0.0), None),
+            );
+        }
+        let moved = ui.take_actions().into_iter().rev().find_map(|a| match a {
+            Action::ShapeText {
+                text,
+                commit: false,
+            } => Some(text),
+            _ => None,
+        });
+        let moved = crate::editor::socket_edit::sockets(&moved.expect("точку тянут"));
+        assert!(moved["точка"].at[0] > p[0] + 0.05, "{:?}", moved["точка"]);
+        frame(
+            &ctx,
+            &mut ui,
+            &info_m,
+            pointer(dot + vec2(40.0, 0.0), Some(false)),
+        );
+        frame(&ctx, &mut ui, &info_m, Vec::new());
+        assert!(ui.take_actions().contains(&Action::EndEdit));
+
+        // Уровень: дверь из «Ассетов» отпускают у точки «дверь» первого домика.
+        let root: &'static Path = Box::leak(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../scenes/3d")
+                .into_boxed_path(),
+        );
+        let level: &'static str = Box::leak(
+            std::fs::read_to_string(root.join("sockets.rspace"))
+                .unwrap()
+                .into_boxed_str(),
+        );
+        let target = crate::editor::socket_edit::scene_sockets(level, root)
+            .into_iter()
+            .find(|p| p.socket == "дверь")
+            .unwrap();
+        let ctx = new_ctx();
+        let mut ui = EditorUi::new(None);
+        let mut info_l = info(None, PlayState::Edit);
+        info_l.shape = Some(shape(level, true, root));
+        frame(&ctx, &mut ui, &info_l, Vec::new());
+        frame(&ctx, &mut ui, &info_l, Vec::new());
+        let vp = ui.viewport().expect("окно уровня");
+        let near = screen_of(vp, target.at) + vec2(12.0, -8.0);
+        let door = crate::editor::assets::AssetFile(root.join("models/детали/дверь.rshape"));
+        egui::DragAndDrop::set_payload(&ctx, door);
+        frame(&ctx, &mut ui, &info_l, pointer(near, None));
+        frame(&ctx, &mut ui, &info_l, pointer(near, Some(false)));
+        let dropped = ui.take_actions().into_iter().find_map(|a| match a {
+            Action::ShapeText { text, commit: true } => Some(text),
+            _ => None,
+        });
+        let dropped = dropped.expect("деталь встала");
+        let objects: Vec<_> = crate::editor::space_edit::objects(&dropped)
+            .into_iter()
+            .flatten()
+            .collect();
+        let last = objects.last().unwrap();
+        let on = last.on.as_ref().expect("деталь на точке");
+        assert_eq!(
+            (on.object.as_str(), on.socket.as_str()),
+            (target.object.as_str(), "дверь")
+        );
+        assert_eq!(last.at, [0.0; 3]);
     }
 
     #[test]

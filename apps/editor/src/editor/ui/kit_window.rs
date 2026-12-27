@@ -521,6 +521,18 @@ fn rule_editor(ui: &mut Ui, index: usize, r: &Rule, kit: &SceneKit) -> Option<Ed
     {
         edit = Some(Edit::Field("keep_going", keep.to_string()));
     }
+    let mut run = r.run;
+    if ui
+        .checkbox(&mut run, "Весь ряд одной деталью")
+        .on_hover_text(
+            "Прямой ряд таких клеток (вдоль x образца) получает детали один раз, длиной во \
+             весь ряд: настил мостика одной плитой, поручень одним брусом. Стойки и прочее \
+             повторяются в каждой клетке",
+        )
+        .changed()
+    {
+        edit = Some(Edit::Field("run", run.to_string()));
+    }
     if let Some(w) = when_rows(ui, &r.when) {
         edit = Some(Edit::Field("when", kit_edit::when_value(&w)));
     }

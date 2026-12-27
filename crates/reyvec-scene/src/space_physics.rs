@@ -19,6 +19,7 @@ use reyvec_frame::{Signal, WireAction};
 use reyvec_game::physics3d::{Body3D, BodyId3, Physics3D, Shape3D, WalkerId, WalkerSize};
 use reyvec_sdf::Shape3;
 use reyvec_sdf::shape_mesh::MeshSettings;
+use reyvec_space::space_file::MeshSolidShape;
 use reyvec_space::{ObjectPlace, SpaceScene};
 
 /// Тяжесть, м/с².
@@ -37,6 +38,9 @@ const COLLISION_MESH: MeshSettings = MeshSettings {
 
 /// Сколько вершин сетки берёт выпуклая оболочка тела (остальные прорежены).
 const HULL_POINTS: usize = 256;
+/// Больше точек на одну оболочку модели из файла не берётся (С.9п): у «Оболочки» всей
+/// модели их сотни тысяч, а форма от каждой сотой почти не меняется.
+const MODEL_HULL_POINTS: usize = 4096;
 
 /// Раз в столько шагов физики (полсекунды) уснувшие тела уходят в неподвижное (9.16).
 /// Каждый такой уход — пересборка готового у рисования (сетка, кэш солнца, тени), и
@@ -843,6 +847,50 @@ impl SpacePhysics {
                 .map_err(here)?;
             out.fixed += 1;
             out.meshes += 1;
+        }
+        // Твёрдые модели из файлов (С.9п): оболочки из файла, коробка или сетка.
+        for sp in scene.mesh_solids() {
+            let here = |e: String| format!("модель {}: {e}", sp.mesh + 1);
+            let at = Vec3::from(sp.at);
+            let rot = quat(sp.turn);
+            let m = Mat3::from_quat(rot);
+            let shapes: Vec<(Shape3D, Vec3, Quat)> = match sp.shape.as_ref() {
+                MeshSolidShape::Hulls(hulls) => hulls
+                    .iter()
+                    .map(|h| {
+                        let step = h.len().div_ceil(MODEL_HULL_POINTS).max(1);
+                        let points = h.iter().step_by(step).map(|p| p.to_array()).collect();
+                        (Shape3D::Convex(points), at, rot)
+                    })
+                    .collect(),
+                MeshSolidShape::Box { lo, hi } => vec![(
+                    Shape3D::Cuboid {
+                        half: ((*hi - *lo) * 0.5).to_array(),
+                    },
+                    at + m * ((*lo + *hi) * 0.5),
+                    rot,
+                )],
+                MeshSolidShape::Mesh {
+                    vertices,
+                    triangles,
+                } => {
+                    out.meshes += 1;
+                    vec![(
+                        Shape3D::Mesh {
+                            vertices: vertices.iter().map(|p| (at + m * *p).to_array()).collect(),
+                            triangles: triangles.clone(),
+                        },
+                        Vec3::ZERO,
+                        Quat::IDENTITY,
+                    )]
+                }
+            };
+            for (shape, place, turn) in shapes {
+                out.world
+                    .add_fixed(&shape, place.to_array(), xyzw(turn))
+                    .map_err(here)?;
+                out.fixed += 1;
+            }
         }
         // Земля картой высот (10.16): кусок — неподвижная карта высот Rapier.
         if let Some(map) = scene.terrain() {

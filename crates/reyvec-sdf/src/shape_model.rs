@@ -76,7 +76,48 @@ pub struct ModelFile {
     /// Следующий свободный номер правки стопки ([`crate::shape3d::Edit::id`]).
     #[serde(default)]
     pub next_id: u32,
+    /// Точки крепления (Фб.4): `sockets: {"дверь": (at: (0.0, 0.0, 1.5), turn: (0.0, 0.0, 0.0))}`.
+    /// Предмет сцены с `on: (object: "дом", socket: "дверь")` встаёт на эту точку.
+    #[serde(default)]
+    pub sockets: BTreeMap<String, Socket>,
     pub shape: Shape3,
+}
+
+/// Точка крепления модели (Фб.4): место и поворот (градусы вокруг X, Y, Z, как у
+/// предмета) в координатах модели. Деталь, поставленная на точку, смотрит своей осью +Z
+/// туда, куда точка повёрнута.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Socket {
+    pub at: [f32; 3],
+    pub turn: [f32; 3],
+}
+
+impl Socket {
+    /// Место и поворот детали в мире: модель с точкой стоит в `at` с поворотом `turn`,
+    /// деталь сдвинута от точки на `offset` и повёрнута ещё на `offset_turn`.
+    pub fn place(
+        &self,
+        at: [f32; 3],
+        turn: [f32; 3],
+        offset: [f32; 3],
+        offset_turn: [f32; 3],
+    ) -> ([f32; 3], [f32; 3]) {
+        use crate::shape3d::rotation;
+        let parent = rotation(turn);
+        let socket = rotation(self.turn);
+        let r = parent * socket * rotation(offset_turn);
+        let world = glam::Vec3::from(at)
+            + parent * (glam::Vec3::from(self.at) + socket * glam::Vec3::from(offset));
+        // rotation = Rz · Ry · Rx, то есть порядок ZYX.
+        let (z, y, x) = glam::Quat::from_mat3(&r).to_euler(glam::EulerRot::ZYX);
+        let deg = |a: f32| {
+            let d = a.to_degrees();
+            // −0 и шум округления не нужны в файлах и подписях.
+            if d.abs() < 1e-4 { 0.0 } else { d }
+        };
+        (world.to_array(), [deg(x), deg(y), deg(z)])
+    }
 }
 
 /// Стиль модели: от него зависят умолчания редактора (шов новой правки) и то, где кукер
@@ -167,6 +208,8 @@ pub struct Resolver<'a> {
     done: HashMap<(String, Vec<(String, u32)>), Shape3>,
     /// Глина (М.9) по имени файла: один кирпич на файл, сколько бы копий ни было.
     clay: HashMap<String, crate::brick3d::BrickRef>,
+    /// Точки крепления моделей (Фб.4) по имени модели.
+    sockets: HashMap<String, BTreeMap<String, Socket>>,
     /// Файлы прочитанных моделей и глины (для слежки за сохранением).
     pub files: Vec<PathBuf>,
     /// Сетки и формы для тени, которые построили рецепты (Фб.2в), по той же паре
@@ -204,7 +247,14 @@ impl<'a> Resolver<'a> {
             clay: HashMap::new(),
             files: Vec::new(),
             extras: HashMap::new(),
+            sockets: HashMap::new(),
         }
+    }
+
+    /// Точки крепления модели `model` (Фб.4), если она уже прочитана ([`Self::resolve`]
+    /// формы со ссылкой на неё) и они у неё есть.
+    pub fn sockets(&self, model: &str) -> Option<&BTreeMap<String, Socket>> {
+        self.sockets.get(model).filter(|s| !s.is_empty())
     }
 
     /// Сетки и формы для тени рецепта `model` с ручками `params` (после [`Self::resolve`]
@@ -350,6 +400,7 @@ impl<'a> Resolver<'a> {
             }
             let mut shape = file.shape;
             shift_paint(&mut shape, base);
+            self.sockets.insert(name.to_string(), file.sockets);
             self.read
                 .insert(name.to_string(), Source::Model(shape, file.params));
         }
@@ -441,5 +492,60 @@ fn max_paint(shape: &Shape3, worst: &mut Option<u32>) {
         | Shape3::Repeat { shape, .. } => max_paint(shape, worst),
         Shape3::Stack { edits } => edits.iter().for_each(|e| max_paint(&e.shape, worst)),
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod socket_tests {
+    use super::*;
+    use glam::Vec3;
+
+    #[test]
+    fn socket_place_follows_the_turn_of_the_model() {
+        // Модель повёрнута на 90° вокруг Y: точка (1, 0, 0) уходит в (0, 0, −1).
+        let s = Socket {
+            at: [1.0, 0.0, 0.0],
+            turn: [0.0, 0.0, 0.0],
+        };
+        let (at, turn) = s.place([5.0, 0.0, 0.0], [0.0, 90.0, 0.0], [0.0; 3], [0.0; 3]);
+        assert!(
+            (Vec3::from(at) - Vec3::new(5.0, 0.0, -1.0)).length() < 1e-5,
+            "{at:?}"
+        );
+        assert!((turn[1] - 90.0).abs() < 1e-3, "{turn:?}");
+        // Сдвиг детали — в осях точки: точка повёрнута на 90° вокруг X, сдвиг по Y
+        // уходит в +Z.
+        let s = Socket {
+            at: [0.0, 1.0, 0.0],
+            turn: [90.0, 0.0, 0.0],
+        };
+        let (at, turn) = s.place([0.0; 3], [0.0; 3], [0.0, 0.5, 0.0], [0.0, 0.0, 0.0]);
+        assert!(
+            (Vec3::from(at) - Vec3::new(0.0, 1.0, 0.5)).length() < 1e-5,
+            "{at:?}"
+        );
+        assert!((turn[0] - 90.0).abs() < 1e-3, "{turn:?}");
+        // Повороты складываются в один, которым поворачивается деталь.
+        let s = Socket {
+            at: [0.0; 3],
+            turn: [0.0, 30.0, 0.0],
+        };
+        let (_, turn) = s.place([0.0; 3], [20.0, 0.0, 0.0], [0.0; 3], [0.0, 0.0, 15.0]);
+        let r = crate::shape3d::rotation(turn);
+        let expect = crate::shape3d::rotation([20.0, 0.0, 0.0])
+            * crate::shape3d::rotation([0.0, 30.0, 0.0])
+            * crate::shape3d::rotation([0.0, 0.0, 15.0]);
+        for k in 0..3 {
+            assert!((r.col(k) - expect.col(k)).length() < 1e-4);
+        }
+    }
+
+    #[test]
+    fn sockets_are_read_from_the_model_file() {
+        let text = "(format: \"reyvec-shape\", version: 1, \
+                    sockets: {\"дверь\": (at: (0.0, 0.0, 1.5))}, shape: Sphere(radius: 1.0))";
+        let file = ModelFile::parse(text).unwrap();
+        assert_eq!(file.sockets["дверь"].at, [0.0, 0.0, 1.5]);
+        assert_eq!(file.sockets["дверь"].turn, [0.0; 3]);
     }
 }

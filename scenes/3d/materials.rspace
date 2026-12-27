@@ -22,6 +22,11 @@
 // свой рисунок (номер детали смешан со случайным числом). Справа доска крутится, и кольца
 // крутятся с ней, а не плывут по ней. `on: World` — кусок в мире (`center`, `size` —
 // середина и размер в мире). Имена всех 27 материалов — в docs/guide/07-3d-i-25d.md.
+//
+// Грань выреза (Мт.3, поле `cut` материала, по умолчанию `Sawn`): где поверхность дал
+// вырез, грань сама распилена — у бруса с шаром и у крутящейся доски следы пилы. Слева
+// с краю — сосна с отломанным правым концом (`cut: Broken`): рваные светлые волокна; у сухого
+// кирпича сколот угол — свежая шершавая глина.
 (
     format: "reyvec-space",
     version: 1,
@@ -39,9 +44,11 @@
             solid: (matter: "pine", burn: 0.35, seed: 5)),
         (name: "сосна обуглена", color: "#1a1410",
             solid: (matter: "pine", burn: 1.0, seed: 6)),
+        (name: "сосна сломана", color: "#b07a45",
+            solid: (matter: "pine", cut: Broken, seed: 9)),
 
         (name: "кирпич", color: "#8a3a22",
-            solid: (matter: "brick", along: X)),
+            solid: (matter: "brick", along: X, cut: Broken)),
         (name: "кирпич мокрый", color: "#5a2414",
             solid: (matter: "brick", wet: 1.0, along: X, seed: 2)),
         (name: "бетон", color: (0.55, 0.55, 0.53),
@@ -74,8 +81,13 @@
                 cut: [Move(at: (0.3, 0.12, 0.12), shape: Sphere(radius: 0.22))])),
         (name: "сосна подпалена", material: "сосна подпалена", at: (0.45, 0.1, 0.4), shape: Box(size: (0.9, 0.2, 0.3), round: 0.004)),
         (name: "сосна обуглена", material: "сосна обуглена", at: (1.5, 0.1, 0.4), shape: Box(size: (0.9, 0.2, 0.3), round: 0.01)),
+        (name: "сосна сломана", material: "сосна сломана", at: (-2.75, 0.1, 0.4),
+            shape: Subtract(base: Box(size: (0.6, 0.2, 0.2), round: 0.004),
+                cut: [Move(at: (0.36, 0.0, 0.0), turn: (0.0, -25.0, 35.0), shape: Box(size: (0.2, 0.6, 0.6)))])),
 
-        (name: "кирпич", material: "кирпич", at: (-1.8, 0.3, -0.6), shape: Box(size: (0.7, 0.6, 0.25), round: 0.0)),
+        (name: "кирпич", material: "кирпич", at: (-1.8, 0.3, -0.6),
+            shape: Subtract(base: Box(size: (0.7, 0.6, 0.25), round: 0.0),
+                cut: [Move(at: (0.35, 0.3, 0.0), turn: (0.0, 0.0, 45.0), shape: Box(size: (0.26, 0.26, 0.4)))])),
         (name: "кирпич мокрый", material: "кирпич мокрый", at: (-1.0, 0.3, -0.6), shape: Box(size: (0.7, 0.6, 0.25), round: 0.0)),
         (name: "бетон", material: "бетон", at: (-0.15, 0.25, -0.6), shape: Box(size: (0.6, 0.5, 0.5), round: 0.01)),
         (name: "бетон мокрый", material: "бетон мокрый", at: (0.6, 0.25, -0.6), shape: Box(size: (0.6, 0.5, 0.5), round: 0.01)),
