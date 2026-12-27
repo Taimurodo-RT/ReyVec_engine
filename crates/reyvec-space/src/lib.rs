@@ -17,6 +17,7 @@ pub fn is_space_file(path: &std::path::Path) -> bool {
 }
 
 pub mod block_solids;
+pub mod effects;
 pub mod space_file;
 pub mod view3d;
 

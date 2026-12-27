@@ -321,6 +321,42 @@ impl EffectArgs {
     pub fn is_empty(&self) -> bool {
         self.items.iter().all(Option::is_none)
     }
+
+    /// Настройки, записанные вне экрана (эффект в сцене 3D, Эф.3): число или текст —
+    /// вариант выбора словом или цвет «#RRGGBB». Второй список — что не легло: цвет с
+    /// ошибкой и настройки сверх [`MAX_ARGS`].
+    pub fn named<'a>(
+        items: impl IntoIterator<Item = (&'a str, NamedArg<'a>)>,
+    ) -> (Self, Vec<String>) {
+        let mut out = Self::default();
+        let mut bad = Vec::new();
+        for (name, value) in items {
+            let value = match value {
+                NamedArg::Number(n) => ArgValue::Number(n),
+                NamedArg::Text(t) if t.starts_with('#') => {
+                    match crate::syntax::color_from_text(t) {
+                        Some([r, g, b, _]) => ArgValue::Color(Color::from_srgb8(r, g, b)),
+                        None => {
+                            bad.push(format!("{name}: ждал цвет вида #F5A54A, а здесь «{t}»"));
+                            continue;
+                        }
+                    }
+                }
+                NamedArg::Text(t) => ArgValue::Word(image::intern(t)),
+            };
+            if !out.push(name, value) {
+                bad.push(format!("{name}: настроек не больше {MAX_ARGS}"));
+            }
+        }
+        (out, bad)
+    }
+}
+
+/// Значение настройки вне экрана ([`EffectArgs::named`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum NamedArg<'a> {
+    Number(f32),
+    Text(&'a str),
 }
 
 fn is_ident(s: &str) -> bool {

@@ -70,6 +70,7 @@ mod timing;
 mod ui;
 mod vector;
 mod window;
+mod world_fx;
 
 pub use adapter::{AdapterInfo, AdapterKind, pick_adapter};
 pub use bindless::{MAX_TEXTURES, SamplerKind};

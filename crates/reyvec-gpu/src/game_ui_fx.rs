@@ -15,6 +15,9 @@ const COMMON: &str = include_str!("../shaders/include/game_ui_common.slang");
 const FX_LIB: &str = include_str!("../shaders/include/game_ui_fx_lib.slang");
 const FX_MAIN: &str = include_str!("../shaders/include/game_ui_fx.slang");
 const LETTER_MAIN: &str = include_str!("../shaders/include/game_ui_letter.slang");
+/// Эффект прямо в мире (Эф.3): свой общий кусок и пиксельный шейдер.
+const WORLD_COMMON: &str = include_str!("../shaders/include/world_fx_common.slang");
+const WORLD_MAIN: &str = include_str!("../shaders/include/world_fx.slang");
 
 /// Файл игры — эффект букв (ТК.7б, `{fx=имя}`), а не живой фон: в нём своя функция
 /// `letter(…)` и нет `effect(…)`.
@@ -33,36 +36,67 @@ pub(crate) fn is_letter(user: &str) -> bool {
 /// библиотека эффектов (`include/game_ui_fx_lib.slang`), строки `#define` настроек из
 /// шапки файла (`prelude`, Эф.1), файл игры, пиксельный шейдер.
 pub(crate) fn source(path: &str, prelude: &str, user: &str) -> String {
+    let (main, main_name) = if is_letter(user) {
+        (LETTER_MAIN, "game_ui_letter.slang")
+    } else {
+        (FX_MAIN, "game_ui_fx.slang")
+    };
+    assemble(COMMON, (main, main_name), path, prelude, user)
+}
+
+/// Полный текст программы эффекта прямо в мире (Эф.3): свой общий кусок
+/// (`include/world_fx_common.slang`), та же библиотека и настройки, файл эффекта и
+/// пиксельный шейдер `include/world_fx.slang`.
+pub(crate) fn world_source(path: &str, prelude: &str, user: &str) -> String {
+    assemble(
+        WORLD_COMMON,
+        (WORLD_MAIN, "world_fx.slang"),
+        path,
+        prelude,
+        user,
+    )
+}
+
+fn assemble(
+    common: &str,
+    (main, main_name): (&str, &str),
+    path: &str,
+    prelude: &str,
+    user: &str,
+) -> String {
     // В `#line` имя файла в кавычках: без кавычек и обратных косых черт внутри.
     let name: String = path
         .chars()
         .map(|c| if c == '\\' { '/' } else { c })
         .filter(|&c| c != '"')
         .collect();
-    let (main, main_name) = if is_letter(user) {
-        (LETTER_MAIN, "game_ui_letter.slang")
-    } else {
-        (FX_MAIN, "game_ui_fx.slang")
-    };
     format!(
-        "{COMMON}\n#line 1 \"game_ui_fx_lib.slang\"\n{FX_LIB}\n{prelude}#line 1 \"{name}\"\n{user}\n#line 1 \"{main_name}\"\n{main}"
+        "{common}\n#line 1 \"game_ui_fx_lib.slang\"\n{FX_LIB}\n{prelude}#line 1 \"{name}\"\n{user}\n#line 1 \"{main_name}\"\n{main}"
     )
 }
 
 /// SPIR-V вершинного и пиксельного шейдера живого фона или текст ошибки.
 pub(crate) fn compile(path: &str, prelude: &str, user: &str) -> Result<(Vec<u8>, Vec<u8>), String> {
-    let compiler = slangc::find_slangc().ok_or_else(|| {
-        "не найден компилятор шейдеров slangc (Vulkan SDK или REYVEC_SLANGC)".to_owned()
-    })?;
-    compile_with(&compiler, path, prelude, user)
+    compile_text(&source(path, prelude, user))
 }
 
-fn compile_with(
-    compiler: &Path,
+/// SPIR-V эффекта прямо в мире (Эф.3, [`world_source`]) или текст ошибки.
+pub(crate) fn compile_world(
     path: &str,
     prelude: &str,
     user: &str,
 ) -> Result<(Vec<u8>, Vec<u8>), String> {
+    compile_text(&world_source(path, prelude, user))
+}
+
+fn compile_text(text: &str) -> Result<(Vec<u8>, Vec<u8>), String> {
+    let compiler = slangc::find_slangc().ok_or_else(|| {
+        "не найден компилятор шейдеров slangc (Vulkan SDK или REYVEC_SLANGC)".to_owned()
+    })?;
+    compile_with(&compiler, text)
+}
+
+fn compile_with(compiler: &Path, text: &str) -> Result<(Vec<u8>, Vec<u8>), String> {
     use std::sync::atomic::{AtomicU32, Ordering};
     static COUNTER: AtomicU32 = AtomicU32::new(0);
     let file = std::env::temp_dir().join(format!(
@@ -70,8 +104,7 @@ fn compile_with(
         std::process::id(),
         COUNTER.fetch_add(1, Ordering::Relaxed)
     ));
-    std::fs::write(&file, source(path, prelude, user))
-        .map_err(|e| format!("временный файл: {e}"))?;
+    std::fs::write(&file, text).map_err(|e| format!("временный файл: {e}"))?;
     let result = slangc::compile(compiler, &file, "vs_main", "vertex")
         .and_then(|vs| slangc::compile(compiler, &file, "fs_main", "fragment").map(|fs| (vs, fs)));
     let _ = std::fs::remove_file(&file);
@@ -117,7 +150,8 @@ mod tests {
         assert!(!is_letter("float newsletter(float x) { return x; }"));
     }
 
-    /// Эффекты полки движка (`engine-content/fx`, Эф.1) собираются вместе со своей шапкой.
+    /// Эффекты полки движка (`engine-content/fx`, Эф.1) собираются вместе со своей шапкой —
+    /// и для экрана, и прямо в мире (Эф.3).
     /// Компилятор — тот же, что у шейдеров движка (в CI — настоящий slangc).
     #[test]
     fn engine_effects_compile() {
@@ -146,8 +180,12 @@ mod tests {
             assert!(!spec.title.is_empty(), "{}: нет @name", f.display());
             let name = f.file_name().unwrap().to_string_lossy();
             let prelude = reyvec_ui::effect::prelude(&spec);
-            if let Err(e) = compile_with(&compiler, &name, &prelude, &text) {
+            if let Err(e) = compile_with(&compiler, &source(&name, &prelude, &text)) {
                 errors.push(format!("{name}: {e}"));
+            }
+            // Тот же эффект прямо в мире (Эф.3): свой вершинный и пиксельный шейдер.
+            if let Err(e) = compile_with(&compiler, &world_source(&name, &prelude, &text)) {
+                errors.push(format!("{name} в мире: {e}"));
             }
         }
         assert!(errors.is_empty(), "{}", errors.join("\n"));

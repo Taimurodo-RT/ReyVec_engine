@@ -339,6 +339,19 @@ fn cases() -> Vec<Case> {
                 ..at(DemoScene::Space, 1.0, false)
             },
         },
+        // Эф.3: эффекты прямо в мире (`scenes/3d/world-fx.rspace`) — костёр с дымом, портал в
+        // стене, щит вокруг столба и лужа поверх освещённого кадра, за стеной не видны.
+        Case {
+            name: "space-world-fx-1s",
+            scene: HeadlessScene {
+                files: reyvec_app::UserFiles {
+                    space: Some(include_str!("../../../scenes/3d/world-fx.rspace").into()),
+                    space_dir: Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d").into()),
+                    ..Default::default()
+                },
+                ..at(DemoScene::Space, 1.0, false)
+            },
+        },
         // Фб.7б: скалы по рецептам (`scenes/3d/cliffs.rspace`) — стена песчаника, уступы
         // известняка и гранитный столб генератора «скала» (сетки расстояний кусками).
         Case {
