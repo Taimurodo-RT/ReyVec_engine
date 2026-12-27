@@ -122,6 +122,9 @@ pub struct Look {
     /// `.background(shader("fx/sparks.slang"))` (И.6г): живой фон — своя программа
     /// видеокарты из файла игры. Номер — из того же списка путей, что у картинок.
     pub effect: Option<crate::image::ImageId>,
+    /// Настройки живого фона по именам (Эф.1): `shader("…", speed: 2, tint: #FF8000)`.
+    /// Какие имена есть у эффекта, знает шапка его файла ([`crate::effect`]).
+    pub effect_args: crate::effect::EffectArgs,
     /// `.offset(x: 0, y: -6)` (И.6д): сдвиг блока и всего внутри в пикселях экрана
     /// 1920×1080, без перемены раскладки соседей. Чаще всего — в кадрах анимации.
     pub offset: [f32; 2],
@@ -272,6 +275,7 @@ impl Default for Look {
             glow: None,
             image: None,
             effect: None,
+            effect_args: crate::effect::EffectArgs::default(),
             offset: [0.0, 0.0],
             rotate: 0.0,
             scale: 1.0,
@@ -1351,6 +1355,44 @@ fn number(arg: &Arg, what: &str) -> Result<f32, UiError> {
     }
 }
 
+/// Настройки живого фона после пути (Эф.1): только по именам. Число, цвет или вариант
+/// выбора словом (`"Сетка"` или `Сетка`).
+fn effect_args(args: &[Arg]) -> Result<crate::effect::EffectArgs, UiError> {
+    use crate::effect::ArgValue;
+    let mut out = crate::effect::EffectArgs::default();
+    for a in args {
+        let Some(name) = &a.name else {
+            return Err(meaning(
+                a.pos,
+                "shader(…): настройки после пути пишутся по именам — speed: 2",
+            ));
+        };
+        let value = match &a.value {
+            Value::Number(n) => ArgValue::Number(*n),
+            // Цвет из данных приходит текстом «#RRGGBB».
+            Value::Text(t) if t.starts_with('#') => ArgValue::Color(color(a, "shader")?),
+            Value::Text(t) | Value::Name(t) => ArgValue::Word(crate::image::intern(t)),
+            Value::Color(_) => ArgValue::Color(color(a, "shader")?),
+            v => {
+                return Err(meaning(
+                    a.pos,
+                    format!(
+                        "shader(…) {name}: ждал число, цвет или вариант, а здесь {}",
+                        v.kind()
+                    ),
+                ));
+            }
+        };
+        if !out.push(name, value) {
+            return Err(meaning(
+                a.pos,
+                format!("shader(…): настроек не больше {}", crate::effect::MAX_ARGS),
+            ));
+        }
+    }
+    Ok(out)
+}
+
 fn len(arg: &Arg, what: &str) -> Result<Len, UiError> {
     match &arg.value {
         Value::Number(n) => Ok(Len::Px(*n)),
@@ -1570,10 +1612,11 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
             let a = &m.args[0];
             el.look.image = None;
             el.look.effect = None;
+            el.look.effect_args = Default::default();
             if let Value::Call(f, args) = &a.value
                 && f == "shader"
             {
-                let help = "shader(\"fx/sparks.slang\"): файл с функцией effect(uv, size, time) от папки ui/";
+                let help = "shader(\"fx/sparks.slang\", speed: 2): файл с функцией effect(uv, size, time) от папки ui/ (с полки движка — \"engine:/fx/…\"), дальше настройки из его шапки по именам";
                 match &args[..] {
                     [
                         Arg {
@@ -1581,7 +1624,9 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
                             name: None,
                             ..
                         },
+                        rest @ ..,
                     ] if p.to_ascii_lowercase().ends_with(".slang") => {
+                        el.look.effect_args = effect_args(rest)?;
                         el.look.effect = Some(crate::image::intern(p));
                         el.look.background = None;
                         el.look.gradient = None;
@@ -2857,6 +2902,38 @@ fn run(
             | crate::piece::MARK
     ) || BEHAVIOURS.contains(&m.name.as_str())
     {
+        if origins {
+            record(&mut el.origins, &m.name, from);
+        }
+        return Ok(());
+    }
+    // Настройки живого фона из данных (Эф.1): пути ещё нет — настройка по умолчанию,
+    // а не пропуск всего фона.
+    if m.name == "background"
+        && let [
+            Arg {
+                value: Value::Call(f, args),
+                pos,
+                name,
+            },
+        ] = &m.args[..]
+        && f == "shader"
+        && args.iter().any(|a| is_live(&a.value))
+    {
+        let args = args
+            .iter()
+            .filter_map(|a| {
+                let value = compute(&a.value, a.pos, &env.data).ok()?;
+                Some(Arg { value, ..a.clone() })
+            })
+            .collect();
+        let mut m = m.clone();
+        m.args = vec![Arg {
+            value: Value::Call(f.clone(), args),
+            pos: *pos,
+            name: name.clone(),
+        }];
+        apply(&m, el)?;
         if origins {
             record(&mut el.origins, &m.name, from);
         }

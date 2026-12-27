@@ -40,6 +40,8 @@ pub(crate) enum PanelAction {
     Zoom(bool),
     LightField(bool),
     Glow(bool),
+    /// Окно «Эффекты экрана» (Эф.1): открыть или закрыть.
+    FxLab,
     Dither(bool),
     /// Сглаживание краёв форм сцены «3D» (7.6о).
     SpaceSmooth(bool),
@@ -404,12 +406,15 @@ impl Panel {
         info: &PanelInfo,
         game: Option<(&mut GameUi, &GameView)>,
         debug: Option<(&crate::debug_view::DebugFrame, Option<[u32; 4]>)>,
+        fx_lab: Option<&mut crate::fx_lab::FxLab>,
     ) -> Option<UiFrame> {
         // Меню и консоль забирают мышь и клавиши себе.
         self.menu = game
             .as_ref()
             .is_some_and(|(g, _)| g.menu_open() || g.console.is_open());
-        if !self.visible && game.is_none() && debug.is_none() {
+        let mut fx_lab = fx_lab;
+        let lab_open = fx_lab.as_ref().is_some_and(|l| l.open);
+        if !self.visible && game.is_none() && debug.is_none() && !lab_open {
             return None;
         }
         let visible = self.visible;
@@ -424,6 +429,9 @@ impl Panel {
             }
             if let Some((g, view)) = game.as_mut() {
                 g.draw(ui.ctx(), view);
+            }
+            if let Some(lab) = fx_lab.as_mut() {
+                lab.window(ui.ctx());
             }
             if !visible {
                 return;

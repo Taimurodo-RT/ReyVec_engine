@@ -12,6 +12,7 @@ mod debug_view;
 mod fly;
 pub mod for_editor;
 mod frame_pace;
+mod fx_lab;
 mod game_host;
 mod game_ui;
 pub use game_host::{GameHost, render_headless, render_headless_play, render_headless_world};
