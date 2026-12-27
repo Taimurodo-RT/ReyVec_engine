@@ -49,6 +49,7 @@ mod recipe;
 mod reel;
 mod settings;
 mod shelf;
+mod stages;
 #[cfg(test)]
 mod tests;
 mod tree;

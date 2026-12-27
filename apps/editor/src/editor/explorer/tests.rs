@@ -824,6 +824,56 @@ fn filter_by_kind_label_and_age_looks_into_subfolders() {
     assert_eq!(names(&ex), ["a.png", "b.wav", "e.luau", "sounds"]);
 }
 
+/// Ступень готовности (Фб.6): ставится выбранным, едет с файлом при переименовании,
+/// видна в фильтре «Готовность» (и «без отметки»), снимается.
+#[test]
+fn stages_mark_files_and_filter_them() {
+    use crate::editor::labels::Stage;
+    let t = project(&[
+        ("models/дом.rshape", ""),
+        ("models/ящик.glb", ""),
+        ("models/old/камень.rrecipe", ""),
+    ]);
+    let ctx = ctx();
+    let mut ex = Explorer::new(Some(&t.0));
+    let mut time = 0.0;
+    ex.go(t.0.join("models"));
+    frame(&ctx, &mut ex, &mut time, vec![]);
+    let house = t.0.join("models/дом.rshape");
+    let stone = t.0.join("models/old/камень.rrecipe");
+    ex.selected = vec![house.clone(), stone.clone()];
+    ex.set_stage(Some(Stage::Stub));
+    ex.selected = vec![stone.clone()];
+    ex.set_stage(Some(Stage::Done));
+    assert_eq!(ex.stage(&house), Some(Stage::Stub));
+    assert_eq!(ex.stage(&stone), Some(Stage::Done));
+    let names = |ex: &Explorer| {
+        let mut v: Vec<String> = ex.items.iter().map(|i| i.name.clone()).collect();
+        v.sort();
+        v
+    };
+    // Фильтр ищет и во вложенных папках.
+    ex.filter.stage = Some(Some(Stage::Done));
+    ex.listed_at = None;
+    frame(&ctx, &mut ex, &mut time, vec![]);
+    assert_eq!(names(&ex), ["камень.rrecipe"]);
+    ex.filter.stage = Some(None);
+    ex.listed_at = None;
+    frame(&ctx, &mut ex, &mut time, vec![]);
+    assert_eq!(names(&ex), ["ящик.glb"]);
+    // Переименовали — ступень у нового имени.
+    ex.filter = filter::Filter::default();
+    let busy = Busy::default();
+    ex.rename(house.clone(), "дом2.rshape".into(), &busy);
+    let house2 = t.0.join("models/дом2.rshape");
+    assert_eq!(ex.stage(&house2), Some(Stage::Stub));
+    assert_eq!(ex.stage(&house), None);
+    ex.selected = vec![house2.clone()];
+    ex.set_stage(None);
+    assert_eq!(ex.stage(&house2), None);
+    assert_eq!(ex.labels.stage_counts(), [0, 0, 1]);
+}
+
 /// «Быстрый доступ» (А.6): открытый файл попадает в недавние, закреплённая папка
 /// запоминается в `.dostup.ron`, переименование папки ведёт запись за ней.
 #[test]

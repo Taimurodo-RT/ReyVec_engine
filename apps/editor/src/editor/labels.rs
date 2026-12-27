@@ -1,8 +1,11 @@
 //! Цветные метки файлов (Э.5): у файла или папки может быть несколько меток из семи
 //! цветов, как в проводнике macOS. Названия меток свои у проекта («Готово», «Переделать»).
 //!
-//! Всё лежит одним файлом `.metki.ron` в папке проекта: пути от проекта через «/» и номера
-//! меток. Переименовали, перенесли, удалили в корзину, вернули или скопировали файл —
+//! Там же — ступень готовности (Фб.6): «заглушка», «черновик» или «готово» у модели (и у
+//! любого файла), чтобы в «Ассетах» было видно, что в уровне ещё не доделано.
+//!
+//! Всё лежит одним файлом `.metki.ron` в папке проекта: пути от проекта через «/», номера
+//! меток и ступени. Переименовали, перенесли, удалили в корзину, вернули или скопировали файл —
 //! [`super::project_files`] сам переносит его метки (и отмена тоже).
 
 use std::collections::BTreeMap;
@@ -34,6 +37,45 @@ const NAMES: [&str; COUNT] = [
     "Фиолетовая",
 ];
 
+/// Ступень готовности файла (Фб.6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum Stage {
+    /// Заглушка: стоит на месте будущего, чтобы уровень собирался.
+    Stub,
+    /// Черновик: форма есть, доводки нет.
+    Draft,
+    /// Готово.
+    Done,
+}
+
+impl Stage {
+    pub(crate) const ALL: [Stage; 3] = [Stage::Stub, Stage::Draft, Stage::Done];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Stage::Stub => "Заглушка",
+            Stage::Draft => "Черновик",
+            Stage::Done => "Готово",
+        }
+    }
+
+    pub(crate) fn hint(self) -> &'static str {
+        match self {
+            Stage::Stub => "Стоит на месте будущего, чтобы уровень собирался",
+            Stage::Draft => "Форма есть, доводки ещё нет",
+            Stage::Done => "Доделано",
+        }
+    }
+
+    pub(crate) fn color(self) -> Color32 {
+        match self {
+            Stage::Stub => Color32::from_rgb(150, 156, 170),
+            Stage::Draft => Color32::from_rgb(240, 170, 60),
+            Stage::Done => Color32::from_rgb(98, 200, 106),
+        }
+    }
+}
+
 /// Метки проекта.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Labels {
@@ -43,6 +85,9 @@ pub(crate) struct Labels {
     /// Путь от проекта → номера меток по порядку.
     #[serde(default)]
     files: BTreeMap<String, Vec<u8>>,
+    /// Путь от проекта → ступень готовности (Фб.6).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    stages: BTreeMap<String, Stage>,
 }
 
 impl Labels {
@@ -56,7 +101,10 @@ impl Labels {
 
     pub(crate) fn save(&self, project: &Path) -> Result<(), String> {
         let path = project.join(FILE);
-        if self.files.is_empty() && self.names.iter().all(String::is_empty) {
+        if self.files.is_empty()
+            && self.stages.is_empty()
+            && self.names.iter().all(String::is_empty)
+        {
             if path.exists() {
                 std::fs::remove_file(&path).map_err(|e| format!("Метки не сохранены: {e}"))?;
             }
@@ -144,42 +192,59 @@ impl Labels {
         n
     }
 
-    /// Метки уехали вместе с файлами: `(откуда, куда)`; папка уносит и всё, что в ней.
-    /// С `copy` метки остаются и на старом месте.
+    /// Ступень готовности файла.
+    pub(crate) fn stage(&self, project: &Path, path: &Path) -> Option<Stage> {
+        rel(project, path).and_then(|r| self.stages.get(&r).copied())
+    }
+
+    /// Поставить файлам ступень (`None` — снять).
+    pub(crate) fn set_stage(&mut self, project: &Path, paths: &[PathBuf], stage: Option<Stage>) {
+        for p in paths {
+            let Some(r) = rel(project, p) else {
+                continue;
+            };
+            match stage {
+                Some(s) => self.stages.insert(r, s),
+                None => self.stages.remove(&r),
+            };
+        }
+    }
+
+    /// Сколько файлов на каждой ступени (без корзины), по порядку [`Stage::ALL`].
+    pub(crate) fn stage_counts(&self) -> [usize; 3] {
+        let mut n = [0; 3];
+        for (r, s) in &self.stages {
+            if !r.starts_with('.') {
+                n[Stage::ALL.iter().position(|x| x == s).unwrap_or(0)] += 1;
+            }
+        }
+        n
+    }
+
+    /// Метки и ступени уехали вместе с файлами: `(откуда, куда)`; папка уносит и всё,
+    /// что в ней. С `copy` они остаются и на старом месте.
     fn carry(&mut self, project: &Path, moves: &[(PathBuf, PathBuf)], copy: bool) -> bool {
         let mut changed = false;
         for (from, to) in moves {
             let (Some(f), Some(t)) = (rel(project, from), rel(project, to)) else {
                 continue;
             };
-            let hit: Vec<String> = self
-                .files
-                .keys()
-                .filter(|k| under(k, &f))
-                .cloned()
-                .collect();
-            for k in hit {
-                let v = if copy {
-                    self.files[&k].clone()
-                } else {
-                    self.files.remove(&k).unwrap_or_default()
-                };
-                self.files.insert(format!("{t}{}", &k[f.len()..]), v);
-                changed = true;
-            }
+            changed |= carry_keys(&mut self.files, &f, &t, copy);
+            changed |= carry_keys(&mut self.stages, &f, &t, copy);
         }
         changed
     }
 
-    /// Забыть метки стёртого насовсем.
+    /// Забыть метки и ступени стёртого насовсем.
     fn drop_under(&mut self, project: &Path, paths: &[PathBuf]) -> bool {
-        let before = self.files.len();
+        let before = self.files.len() + self.stages.len();
         for p in paths {
             if let Some(r) = rel(project, p) {
                 self.files.retain(|k, _| !under(k, &r));
+                self.stages.retain(|k, _| !under(k, &r));
             }
         }
-        self.files.len() != before
+        self.files.len() + self.stages.len() != before
     }
 }
 
@@ -208,6 +273,20 @@ fn update(project: &Path, f: impl FnOnce(&mut Labels) -> bool) {
     {
         tracing::warn!("{e}");
     }
+}
+
+/// Ключи `f` и всё под ним переезжают в `t` (с `copy` остаются и на старом месте).
+fn carry_keys<V: Clone>(map: &mut BTreeMap<String, V>, f: &str, t: &str, copy: bool) -> bool {
+    let hit: Vec<String> = map.keys().filter(|k| under(k, f)).cloned().collect();
+    for k in &hit {
+        let v = if copy {
+            map[k].clone()
+        } else {
+            map.remove(k).expect("ключ только что найден")
+        };
+        map.insert(format!("{t}{}", &k[f.len()..]), v);
+    }
+    !hit.is_empty()
 }
 
 /// `k` — это `dir` или лежит в нём.
@@ -275,6 +354,29 @@ mod tests {
         assert_eq!(l4.counts()[4], 2);
         erased(&dir, &[p(".trash/1/a.svg")]);
         assert!(Labels::load(&dir).of(&dir, &p(".trash/1/a.svg")).is_empty());
+
+        // Ступени готовности едут так же и попадают в счёт (корзина — нет).
+        let mut st = Labels::load(&dir);
+        st.set_stage(
+            &dir,
+            &[p("scenes/d2/x.png"), p("assets/dd")],
+            Some(Stage::Stub),
+        );
+        st.set_stage(&dir, &[p("assets/dd")], Some(Stage::Done));
+        st.save(&dir).unwrap();
+        follow(&dir, &[(p("scenes/d2"), p(".trash/2/d2"))]);
+        copied(&dir, &[(p("assets/dd"), p("assets/dd 2"))]);
+        let st = Labels::load(&dir);
+        assert_eq!(st.stage(&dir, &p(".trash/2/d2/x.png")), Some(Stage::Stub));
+        assert_eq!(st.stage(&dir, &p("assets/dd 2")), Some(Stage::Done));
+        assert_eq!(st.stage_counts(), [0, 0, 2]);
+        let mut st = st;
+        st.set_stage(
+            &dir,
+            &[p("assets/dd"), p("assets/dd 2"), p(".trash/2/d2/x.png")],
+            None,
+        );
+        st.save(&dir).unwrap();
 
         // Сняли всё — файл меток пропадает.
         let mut empty = Labels::load(&dir);

@@ -175,6 +175,7 @@
 | Перенос и переименование правят ссылки в сценах, моделях, глине; отмена | `rename_svg_rewrites_scene_and_undo_restores`, `moving_model_folder_fixes_use_and_clay`, `moving_scene_keeps_its_own_links` |
 | Копия, корзина проекта, конфликты имён, восстановление | `copy_trash_undo_and_conflicts`, `trash_lists_restores_and_erases`, `bin_restores_undoes_and_erases` |
 | Метки файлов едут за файлами | `labels_follow_files`, `set_follow_copy_and_erase` |
+| Ступень готовности (Фб.6): поставить, снять, фильтр «Готовность» и «Без отметки», едет за файлом | `stages_mark_files_and_filter_them`, `set_follow_copy_and_erase` |
 | Новые ассеты по шаблонам читаются | `new_asset_texts_parse`, `names_split_and_check` |
 | Конвертер звука, отмена | `convert_sound_and_undo`, `kbps_table` |
 | Ручки рецепта в свойствах (Фб.1б): «Другой», ползунок пишет файл, когда отпустили, «Ручки по умолчанию»; комментарии в начале файла остаются | `recipe_knobs_write_the_file_when_released`, `recipe_text_keeps_comments_and_reads_back` |
