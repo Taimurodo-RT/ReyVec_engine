@@ -98,8 +98,12 @@ jobs:
           $unpack = Join-Path $env:RUNNER_TEMP "igra-check"
           Expand-Archive dist\igra\les-i-masterskaya.zip -DestinationPath $unpack -Force
           $game = Join-Path $unpack "les-i-masterskaya"
-          foreach ($f in "les-i-masterskaya.exe", "README.txt", "game\project.ron", "game\scenes\les-1.rscene", "game\story\vars.rvars", "engine-content\ui\screen.rui") {
+          foreach ($f in "les-i-masterskaya.exe", "README.txt", "game\project.ron", "game\scenes\les-1.rscene", "game\story\vars.rvars", "engine-content\ui\screen.rui", "CREDITS.txt", "engine-content\icons\game-icons\icons.txt") {
             if (-not (Test-Path (Join-Path $game $f))) { Write-Error "zip has no $f"; exit 1 }
+          }
+          # game-icons.net (CC BY 3.0): the authors must be named next to the game.
+          if (-not (Select-String -Path (Join-Path $game "CREDITS.txt") -Pattern "Lorc" -Quiet)) {
+            Write-Error "CREDITS.txt does not name the game-icons authors"; exit 1
           }
           # The player program has no console (GUI subsystem): wait for it explicitly.
           # Start-Process -PassThru fails when the program exits before it looks at it.

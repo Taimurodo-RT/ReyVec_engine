@@ -301,6 +301,7 @@ overlay Hud {
             Text("Роман и Claude").class(credits_name)
             Rect().height(12)
             Text("Шрифт Inter · значки Lucide и Phosphor").class(credits_line)
+            Text("Игровые значки game-icons.net (CC BY 3.0): Lorc, Delapouite и другие — все авторы в CREDITS.txt").class(credits_line)
             Rect().height(36)
             Text("Спасибо за игру!").class(credits_thanks)
             Rect().height(20)
