@@ -4860,6 +4860,8 @@ dependencies = [
  "cpal",
  "fundsp",
  "hound",
+ "ron",
+ "serde",
  "tracing",
  "vorbis_rs",
  "windows",
