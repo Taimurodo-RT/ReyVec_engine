@@ -63,6 +63,8 @@ pub(crate) fn group_of(kind: &str) -> usize {
         ("flow", "each" | "repeat") => 10,
         ("fn", _) => 11,
         ("flow", _) | ("", "wait") => 1,
+        // ease(имя, t) — число по кривой: к значениям.
+        ("", "ease") => 2,
         ("value", "compare" | "not" | "const" | "math" | "pick" | "formula" | "template")
         | ("value", "number" | "text" | "calc") => 2,
         ("value" | "set", "screen") | ("ui" | "game" | "screen", _) => 9,
