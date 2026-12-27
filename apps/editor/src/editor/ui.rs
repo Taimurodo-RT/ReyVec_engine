@@ -576,6 +576,8 @@ pub(crate) struct EditorUi {
     node_step: Option<u64>,
     /// Библиотека значков (Зн.3): окно поверх любой вкладки.
     icon_library: super::icon_library::IconLibrary,
+    /// Окно «Шрифты Google Fonts»: поверх любой вкладки.
+    font_library: super::font_library::FontLibrary,
     /// «Мир»: выбор, ручки, камера окна сцены, дерево, модель (К.2д2, `world.rs`).
     world: world::World,
 }
@@ -650,6 +652,7 @@ impl EditorUi {
             node_pending: Vec::new(),
             node_step: None,
             icon_library: Default::default(),
+            font_library: Default::default(),
             failed: None,
             last_crash: None,
             world: world::World::new(),
@@ -861,6 +864,22 @@ impl EditorUi {
         self.projects_dialog(ctx, info);
         self.backups_dialog(ctx, info);
         self.open_dialog(ctx, info);
+        self.font_window(ctx);
+    }
+
+    /// Окно «Шрифты Google Fonts»: открыть по просьбе, нарисовать, строки — в журнал.
+    fn font_window(&mut self, ctx: &egui::Context) {
+        if super::font_library::take_ask(ctx) {
+            let project = self.explorer.project().map(Path::to_path_buf);
+            self.font_library.open_for(project.as_deref());
+        }
+        for act in self.font_library.show(ctx) {
+            match act {
+                super::font_library::FontAct::Log(color, text) => {
+                    self.push_log(vec![(color, text)]);
+                }
+            }
+        }
     }
 
     /// Библиотека значков (Зн.3, Зн.5): открыть по просьбе, нарисовать панелью внизу
@@ -2265,6 +2284,10 @@ impl EditorUi {
                 });
                 if ui.button("Библиотека значков").clicked() {
                     super::icon_library::ask_open(ui.ctx());
+                    ui.close();
+                }
+                if ui.button("Шрифты Google Fonts").clicked() {
+                    super::font_library::ask_open(ui.ctx());
                     ui.close();
                 }
                 if ui.button("Камера в начало сцены").clicked() {

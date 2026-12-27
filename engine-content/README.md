@@ -24,6 +24,9 @@
 | `ui/story.rui` | Стандартный экран разговора (МС.2): реплика, варианты ответа, «История», «Пропуск», «Авто», журнал заданий (J) и реплики, которые герой слышит от персонажей рядом. Игра показывает его, пока своего `ui/story.rui` у неё нет. Вшит в программу. |
 | `fx/*.slang` | Библиотека живых фонов для экранов (Эф.1): огонь, дым, портал, щит, молния, вода, небо, космос, северное сияние, дождь, градиент. В экране: `.background(shader("engine:/fx/ogon.slang", height: 1))`, настройки — из шапки файла. В песочнице — окно «Эффекты экрана» с ползунками. Код свой: с Shadertoy брались только идеи приёмов, код по умолчанию там под CC BY-NC-SA. |
 | `icons/phosphor/` | Значки [Phosphor](https://phosphoricons.com) 2.1.1 для интерфейсов игры: `Icon("ph:sword")`. По файлу на вес (`thin`, `light`, `regular`, `bold`, `fill`, `duotone`), строка на значок — `имя|<элементы SVG 256×256>`; `tags.txt` — слова для поиска. Около 4 МБ, поэтому не вшиты в программу, а читаются отсюда при первом значке (`reyvec_icons::phosphor`). Лицензия MIT, `icons/phosphor/LICENSE`. Как обновить: пакет `@phosphor-icons/core` с npm, из `assets/<вес>/*.svg` убрать внешний `<svg>`, слова — `tags` из `dist/index.mjs`. |
+| `icons/game-icons/` | Игровые значки [game-icons.net](https://game-icons.net), 4170 силуэтов 36 авторов: `Icon("gi:broadsword")`. `icons.txt` — `имя|<path d=…/>` на клетке 512×512, `authors.txt` — `имя|папка автора`, `people.txt` — `папка|имя|сайт|лицензия`, `CREDITS.txt` — титры. Лицензия **CC BY 3.0** (часть — CC0), `icons/game-icons/LICENSE.txt`: авторов нужно назвать, сборка игры кладёт их в `CREDITS.txt`. Как обновить — `crates/reyvec-icons/tools/game_icons.py`. |
+| `icons/lucide/LICENSE` | Лицензия Lucide (ISC): сами значки вшиты в программу, текст лицензии едет с игрой. Копия `crates/reyvec-icons/lucide/LICENSE`. |
+| `CREDITS.txt` | Авторы и лицензии того, что лежит на полке: начало `CREDITS.txt` готовой игры. |
 
 ## Лицензии шрифтов
 

@@ -18,10 +18,11 @@
 //! Единицы — единицы сцены (герой ростом 0,28). Чтобы допуски `rapier` подходили к
 //! таким мелким телам, задан масштаб длины [`LENGTH_UNIT`].
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::BTreeMap;
 use std::time::Instant;
 
 use rapier2d::prelude::*;
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
 use crate::space::Surface;
 use crate::{Aabb, Collider};
@@ -236,6 +237,9 @@ pub struct Physics {
     forced: bool,
     /// Тела, которые не берутся в руки (9.8).
     no_grab: HashSet<RigidBodyHandle>,
+    /// Поверхности спящих тел с прошлого [`Self::refresh_surfaces`] по месту тела в
+    /// списке: спящее не двигается, и его поверхность та же до бита — не считаем заново.
+    asleep_surfaces: Vec<Option<(RigidBodyHandle, Vec<Surface>)>>,
 }
 
 /// Больше касаний не копим, если их никто не забирает.
@@ -262,23 +266,24 @@ impl Physics {
             params,
             gravity: Vector::new(0.0, -gravity as f32),
             movers: BTreeMap::new(),
-            last: HashMap::new(),
-            last_angle: HashMap::new(),
+            last: HashMap::default(),
+            last_angle: HashMap::default(),
             ground: None,
             joint_extras: Vec::new(),
             breaks: Vec::new(),
             broken: 0,
-            soft_styles: HashMap::new(),
-            soft_last: HashMap::new(),
+            soft_styles: HashMap::default(),
+            soft_last: HashMap::default(),
             grip: None,
             time: 0.0,
             step_ms: 0.0,
             collector: touch::Collector::default(),
-            vel_before: HashMap::new(),
-            mover_keys: HashMap::new(),
+            vel_before: HashMap::default(),
+            mover_keys: HashMap::default(),
             touches: Vec::new(),
             forced: false,
-            no_grab: HashSet::new(),
+            no_grab: HashSet::default(),
+            asleep_surfaces: Vec::new(),
         }
     }
 
@@ -914,37 +919,90 @@ impl Physics {
     pub fn surfaces(&self, ids: &[BodyId], base: u64) -> Vec<Surface> {
         let mut out = Vec::new();
         for (i, id) in ids.iter().enumerate() {
-            let Some(b) = self.bodies.get(id.0) else {
-                continue;
-            };
-            let now = p(b.translation());
-            let was = self.last.get(&id.0).copied().unwrap_or(now);
-            let angle = f64::from(b.rotation().angle());
-            let was_angle = self.last_angle.get(&id.0).copied().unwrap_or(angle);
-            let mut turned = angle - was_angle;
-            // Через ±180° — короткой дорогой.
-            if turned > std::f64::consts::PI {
-                turned -= std::f64::consts::TAU;
-            } else if turned < -std::f64::consts::PI {
-                turned += std::f64::consts::TAU;
-            }
-            for &c in b.colliders() {
-                let Some(col) = self.colliders.get(c) else {
-                    continue;
-                };
-                let mut s =
-                    Surface::of_shape(base + i as u64, col.shared_shape().clone(), *col.position());
-                s.moved = [now[0] - was[0], now[1] - was[1]];
-                s.turned = turned;
-                s.center = now;
-                s.pushable = b.is_dynamic();
-                let g = col.collision_groups();
-                s.layer = g.memberships.bits();
-                s.mask = g.filter.bits();
-                out.push(s);
-            }
+            self.body_surfaces(*id, base + i as u64, &mut out);
         }
         out
+    }
+
+    /// То же, что [`Self::surfaces`], в `out` (старое содержимое стирается), но спящие
+    /// тела берутся из прошлого вызова: у 2 000 спящих ящиков шаг не пересчитывает
+    /// 2 000 поворотов и описанных прямоугольников. Итог тот же до бита: спящее тело не
+    /// двигалось, его прошлое место (`last`) не менялось, а форма, место и слои
+    /// сверяются — если что-то из них поменяли, поверхность считается заново.
+    pub fn refresh_surfaces(&mut self, ids: &[BodyId], base: u64, out: &mut Vec<Surface>) {
+        out.clear();
+        let mut cache = std::mem::take(&mut self.asleep_surfaces);
+        cache.resize_with(ids.len(), || None);
+        for (i, id) in ids.iter().enumerate() {
+            let slot = &mut cache[i];
+            let Some(b) = self.bodies.get(id.0) else {
+                *slot = None;
+                continue;
+            };
+            let key = base + i as u64;
+            if b.is_sleeping()
+                && let Some((h, list)) = slot.as_ref()
+                && *h == id.0
+                && list.first().is_none_or(|s| s.id == key)
+                && self.still_same(b, list)
+            {
+                out.extend(list.iter().cloned());
+                continue;
+            }
+            let from = out.len();
+            self.body_surfaces(*id, key, out);
+            *slot = b.is_sleeping().then(|| (id.0, out[from..].to_vec()));
+        }
+        self.asleep_surfaces = cache;
+    }
+
+    /// Поверхности `list` всё ещё описывают тело `b`: те же части, на том же месте, той
+    /// же формы и в тех же слоях.
+    fn still_same(&self, b: &RigidBody, list: &[Surface]) -> bool {
+        let parts = b.colliders();
+        parts.len() == list.len()
+            && parts.iter().zip(list).all(|(&c, s)| {
+                self.colliders.get(c).is_some_and(|col| {
+                    let g = col.collision_groups();
+                    *col.position() == s.pose
+                        && std::sync::Arc::ptr_eq(&col.shared_shape().0, &s.shape.0)
+                        && g.memberships.bits() == s.layer
+                        && g.filter.bits() == s.mask
+                        && b.is_dynamic() == s.pushable
+                })
+            })
+    }
+
+    /// Поверхности одного тела с номером `key` в `out`.
+    fn body_surfaces(&self, id: BodyId, key: u64, out: &mut Vec<Surface>) {
+        let Some(b) = self.bodies.get(id.0) else {
+            return;
+        };
+        let now = p(b.translation());
+        let was = self.last.get(&id.0).copied().unwrap_or(now);
+        let angle = f64::from(b.rotation().angle());
+        let was_angle = self.last_angle.get(&id.0).copied().unwrap_or(angle);
+        let mut turned = angle - was_angle;
+        // Через ±180° — короткой дорогой.
+        if turned > std::f64::consts::PI {
+            turned -= std::f64::consts::TAU;
+        } else if turned < -std::f64::consts::PI {
+            turned += std::f64::consts::TAU;
+        }
+        for &c in b.colliders() {
+            let Some(col) = self.colliders.get(c) else {
+                continue;
+            };
+            let mut s = Surface::of_shape(key, col.shared_shape().clone(), *col.position());
+            s.moved = [now[0] - was[0], now[1] - was[1]];
+            s.turned = turned;
+            s.center = now;
+            s.pushable = b.is_dynamic();
+            let g = col.collision_groups();
+            s.layer = g.memberships.bits();
+            s.mask = g.filter.bits();
+            out.push(s);
+        }
     }
 
     /// Персонаж толкает тело сбоку, желая идти со скоростью `speed` (со знаком): тело

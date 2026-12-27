@@ -91,8 +91,9 @@ impl Deform {
 }
 
 impl Source {
-    /// Согнуть модель: сетки переходят в одну, вершины — на новые места.
-    pub(super) fn deform(&mut self, d: &Deform) -> Result<(), String> {
+    /// Согнуть модель: сетки переходят в одну, вершины — на новые места. `frames` —
+    /// точки крепления в осях модели: едут и поворачиваются вместе с поверхностью.
+    pub(super) fn deform(&mut self, d: &Deform, frames: &mut [Mat4]) -> Result<(), String> {
         if d.is_empty() {
             return Ok(());
         }
@@ -145,6 +146,37 @@ impl Source {
             return Err("в модели нет вершин".into());
         }
         let back = d.to_space.inverse();
+        let step = (hi - lo).max_element() * 1e-4;
+        let whole =
+            |q: Vec3| back.transform_point3(d.point(d.to_space.transform_point3(q), lo, hi));
+        for f in frames.iter_mut() {
+            let at = f.w_axis.truncate();
+            let to = whole(at);
+            let jacobian = Mat3::from_cols(
+                (whole(at + Vec3::X * step) - to) / step,
+                (whole(at + Vec3::Y * step) - to) / step,
+                (whole(at + Vec3::Z * step) - to) / step,
+            );
+            // Оси точки поворачиваются, как поверхность рядом, но не растягиваются.
+            let (x, y) = (f.x_axis.truncate(), f.y_axis.truncate());
+            let z = f.z_axis.truncate();
+            let nx = (jacobian * x)
+                .try_normalize()
+                .unwrap_or(x.normalize_or_zero());
+            let ny = (jacobian * y - nx * nx.dot(jacobian * y))
+                .try_normalize()
+                .unwrap_or(y.normalize_or_zero());
+            let mut nz = nx.cross(ny);
+            if x.cross(y).dot(z) < 0.0 {
+                nz = -nz;
+            }
+            *f = Mat4::from_cols(
+                (nx * x.length()).extend(0.0),
+                (ny * y.length()).extend(0.0),
+                (nz * z.length()).extend(0.0),
+                to.extend(1.0),
+            );
+        }
         let mut primitives = Vec::with_capacity(parts.len());
         for ((mut p, w), v) in parts.into_iter().zip(points) {
             let map = |q: Vec3| back.transform_point3(d.point(space(&w, q), lo, hi));
@@ -152,7 +184,6 @@ impl Source {
             let tangents = number(&p["attributes"]["TANGENT"]).and_then(|a| self.floats(a, 4));
             let (mut new_points, mut new_normals) = (Vec::new(), Vec::new());
             let mut new_tangents = Vec::new();
-            let step = (hi - lo).max_element() * 1e-4;
             for (i, c) in v.chunks_exact(3).enumerate() {
                 let q = Vec3::new(c[0], c[1], c[2]);
                 let at = map(q);

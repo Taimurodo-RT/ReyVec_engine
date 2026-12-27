@@ -98,38 +98,55 @@ $commit = (git rev-parse --short=9 HEAD).Trim()
 $branchNow = (git rev-parse --abbrev-ref HEAD).Trim()
 Write-Ok "Ветка $branchNow, коммит $commit"
 
-# Песочница и редактор собираются по очереди: ошибка в редакторе не должна мешать
-# обновить песочницу (редактор и графику делают разные потоки работы, decisions/0021).
-Write-Step "Собираю песочницу (первый раз это может занять несколько минут)"
-Invoke-Checked "cargo" @("build", "--release", "-p", "reyvec-sandbox") "сборка песочницы не удалась. Пришли этот текст разработчику"
-
-Write-Step "Собираю редактор"
+# Три программы собираются ОДНОЙ командой cargo: тогда общие библиотеки собираются один раз
+# с одним набором настроек (features). Раньше было три команды подряд, и после правки
+# в глубине движка он пересобирался трижды: 218 с против 105 с на ПК Романа (2026-12-27).
+# --keep-going: ошибка в редакторе не мешает собрать песочницу (decisions/0021).
+# Если что-то не собралось, каждая программа собирается отдельно, чтобы понять, какая.
+Write-Step "Собираю песочницу, редактор и IsoClay (первый раз это может занять несколько минут)"
 $saved = $ErrorActionPreference
 $ErrorActionPreference = "Continue"
 try {
-    & cargo build --release -p reyvec-editor
-    $editorCode = $LASTEXITCODE
+    & cargo build --release --keep-going -p reyvec-sandbox -p reyvec-editor -p isoclay
+    $allCode = $LASTEXITCODE
 } finally {
     $ErrorActionPreference = $saved
 }
-$editorBuilt = ($editorCode -eq 0)
-if (-not $editorBuilt) {
-    Write-Warn "Редактор не собрался (код $editorCode). Песочница обновлена, а в dist остаётся прошлый редактор, если он там был. Пришли этот текст разработчику."
-}
+$editorBuilt = $true
+$isoclayBuilt = $true
+if ($allCode -ne 0) {
+    Write-Warn "Что-то не собралось (код $allCode). Собираю программы по отдельности, чтобы понять, какую."
+    Write-Step "Собираю песочницу"
+    Invoke-Checked "cargo" @("build", "--release", "-p", "reyvec-sandbox") "сборка песочницы не удалась. Пришли этот текст разработчику"
 
-# Редактор моделей IsoClay (decisions/0027) — так же отдельно: его ошибка не мешает остальному.
-Write-Step "Собираю IsoClay (редактор моделей)"
-$saved = $ErrorActionPreference
-$ErrorActionPreference = "Continue"
-try {
-    & cargo build --release -p isoclay
-    $isoclayCode = $LASTEXITCODE
-} finally {
-    $ErrorActionPreference = $saved
-}
-$isoclayBuilt = ($isoclayCode -eq 0)
-if (-not $isoclayBuilt) {
-    Write-Warn "IsoClay не собрался (код $isoclayCode). Песочница обновлена, а в dist остаётся прошлый IsoClay, если он там был. Пришли этот текст разработчику."
+    Write-Step "Собираю редактор"
+    $saved = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        & cargo build --release -p reyvec-editor
+        $editorCode = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $saved
+    }
+    $editorBuilt = ($editorCode -eq 0)
+    if (-not $editorBuilt) {
+        Write-Warn "Редактор не собрался (код $editorCode). Песочница обновлена, а в dist остаётся прошлый редактор, если он там был. Пришли этот текст разработчику."
+    }
+
+    # Редактор моделей IsoClay (decisions/0027) — так же отдельно: его ошибка не мешает остальному.
+    Write-Step "Собираю IsoClay (редактор моделей)"
+    $saved = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        & cargo build --release -p isoclay
+        $isoclayCode = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $saved
+    }
+    $isoclayBuilt = ($isoclayCode -eq 0)
+    if (-not $isoclayBuilt) {
+        Write-Warn "IsoClay не собрался (код $isoclayCode). Песочница обновлена, а в dist остаётся прошлый IsoClay, если он там был. Пришли этот текст разработчику."
+    }
 }
 
 Write-Step "Копирую программу в папку dist"

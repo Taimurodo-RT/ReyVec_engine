@@ -137,7 +137,7 @@ fn wrap_angle(a: f64) -> f64 {
 }
 
 /// Второй расчёт мест: после шага персонажа.
-pub(super) fn propagate_again(roots: Roots, nodes: Nodes, out: Query<&mut GlobalPlacement>) {
+pub(super) fn propagate_again(roots: Roots, nodes: Nodes, out: Outs) {
     propagate(roots, nodes, out);
 }
 
@@ -146,40 +146,69 @@ pub(super) type Nodes<'w, 's> = Query<
     'w,
     's,
     (
-        &'static Placement,
+        Ref<'static, Placement>,
         Option<&'static Children>,
         Has<Dynamic>,
         Has<Hidden>,
         Option<&'static Parallax>,
+        Option<Ref<'static, ChildOf>>,
     ),
 >;
+pub(super) type Outs<'w, 's> =
+    Query<'w, 's, (&'static mut GlobalPlacement, &'static mut PlaceMemo)>;
 
 /// Итоговые места: от корней к листьям.
-pub(super) fn propagate(roots: Roots, nodes: Nodes, mut out: Query<&mut GlobalPlacement>) {
+pub(super) fn propagate(roots: Roots, nodes: Nodes, mut out: Outs) {
     for root in &roots {
-        visit(root, &GlobalPlacement::ROOT, &nodes, &mut out);
+        visit(root, &GlobalPlacement::ROOT, true, &nodes, &mut out);
     }
 }
 
+/// Место сущности `e` и её детей. `parent_moved` — место родителя посчитано заново
+/// (корень — всегда: у него родитель [`GlobalPlacement::ROOT`], но корнем сущность
+/// могла стать только что, это видно по метке `root`).
 pub(super) fn visit(
     e: Entity,
     parent: &GlobalPlacement,
+    parent_moved: bool,
     nodes: &Nodes,
-    out: &mut Query<&mut GlobalPlacement>,
+    out: &mut Outs,
 ) {
-    let Ok((p, children, dynamic, hidden, parallax)) = nodes.get(e) else {
+    let Ok((p, children, dynamic, hidden, parallax, child_of)) = nodes.get(e) else {
         return;
     };
-    let mut g = parent.then(p, e, dynamic, hidden);
-    if let Some(Parallax(f)) = parallax {
-        g.parallax = *f;
-    }
-    if let Ok(mut slot) = out.get_mut(e) {
-        *slot = g;
-    }
+    let root = child_of.is_none();
+    let flags = PlaceFlags {
+        root,
+        dynamic,
+        hidden,
+        parallax: parallax.map(|f| f.0),
+    };
+    // Корню место родителя неизменно (ROOT): важно только, был ли он корнем и раньше.
+    let parent_moved = parent_moved && !root;
+    let still = !parent_moved && !p.is_changed() && !child_of.is_some_and(|c| c.is_changed());
+    let (g, moved) = match out.get_mut(e) {
+        Ok((slot, memo)) if still && memo.0 == Some(flags) => (*slot, false),
+        Ok((mut slot, mut memo)) => {
+            let g = place_of(parent, &p, e, &flags);
+            *slot = g;
+            memo.0 = Some(flags);
+            (g, true)
+        }
+        Err(_) => (place_of(parent, &p, e, &flags), true),
+    };
     if let Some(children) = children {
         for child in children.iter() {
-            visit(child, &g, nodes, out);
+            visit(child, &g, moved, nodes, out);
         }
     }
+}
+
+/// Итоговое место сущности `e` с местом `p` у родителя с местом `parent`.
+fn place_of(parent: &GlobalPlacement, p: &Placement, e: Entity, f: &PlaceFlags) -> GlobalPlacement {
+    let mut g = parent.then(p, e, f.dynamic, f.hidden);
+    if let Some(parallax) = f.parallax {
+        g.parallax = parallax;
+    }
+    g
 }

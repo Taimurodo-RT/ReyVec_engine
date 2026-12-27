@@ -49,14 +49,14 @@ if ($NoBuild) {
     $saved = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
     try {
-        & cargo build --release -p reyvec-sandbox --bin reyvec-igra --target-dir (Join-Path $Root "target\igra")
+        & cargo build --profile igra -p reyvec-sandbox --bin reyvec-igra --target-dir (Join-Path $Root "target\igra")
         $code = $LASTEXITCODE
     } finally {
         $ErrorActionPreference = $saved
         $env:RUSTFLAGS = $savedFlags
     }
     if ($code -ne 0) { Stop-WithError "сборка не удалась (код $code). Пришли этот текст разработчику." }
-    $built = Join-Path $Root "target\igra\release\reyvec-igra.exe"
+    $built = Join-Path $Root "target\igra\igra\reyvec-igra.exe"
 }
 
 Write-Step "Складываю папку игры"
@@ -87,6 +87,26 @@ $readme = @(
     "Сборка: коммит $commit, $stamp"
 )
 [System.IO.File]::WriteAllLines((Join-Path $folder "README.txt"), $readme, (New-Object System.Text.UTF8Encoding($true)))
+
+# Авторы и лицензии (титры): полка движка (шрифты, значки; у игровых значков
+# game-icons.net лицензия CC BY 3.0 требует назвать авторов), потом файл проекта
+# credits.txt, если он есть (его дописывает редактор при импорте шрифтов и прочего).
+Write-Step "Пишу авторов и лицензии (CREDITS.txt)"
+$credits = New-Object System.Collections.Generic.List[string]
+foreach ($part in @("engine-content\CREDITS.txt", "engine-content\icons\game-icons\CREDITS.txt")) {
+    $p = Join-Path $Root $part
+    if (-not (Test-Path $p)) { Stop-WithError "нет $part: без него нельзя назвать авторов." }
+    $credits.AddRange([System.IO.File]::ReadAllLines($p, [System.Text.Encoding]::UTF8))
+    $credits.Add("")
+}
+$own = Join-Path $gameDir "credits.txt"
+if (Test-Path $own) {
+    $credits.Add("Проект игры")
+    $credits.Add("")
+    $credits.AddRange([System.IO.File]::ReadAllLines($own, [System.Text.Encoding]::UTF8))
+}
+[System.IO.File]::WriteAllLines((Join-Path $folder "CREDITS.txt"), $credits, (New-Object System.Text.UTF8Encoding($true)))
+Write-Ok "CREDITS.txt: $($credits.Count) строк"
 
 Write-Step "Упаковываю в архив"
 $zip = Join-Path $outRoot "$ExeName.zip"

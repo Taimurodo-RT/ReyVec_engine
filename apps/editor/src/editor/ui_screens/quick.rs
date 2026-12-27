@@ -482,7 +482,7 @@ fn call_value(name: &str, inside: &str) -> Option<Value> {
                     own: Vec::new(),
                     ui_dir: None,
                     shelf: Default::default(),
-                    prefer_ph: false,
+                    prefer: reyvec_icons::Set::Lucide,
                     kol: Vec::new(),
                 })
             })

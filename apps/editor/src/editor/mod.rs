@@ -38,6 +38,7 @@ mod engine;
 mod explorer;
 mod ext;
 pub(crate) mod files;
+mod font_library;
 mod formula_plates;
 mod genre_templates;
 mod geom;

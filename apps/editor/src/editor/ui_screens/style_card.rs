@@ -1169,6 +1169,14 @@ impl UiScreens {
                                 ));
                             }
                         }
+                        ui.separator();
+                        if ui
+                            .button("Найти в Google Fonts…")
+                            .on_hover_text("Открытые шрифты: образец на своём тексте, добавить в проект")
+                            .clicked()
+                        {
+                            crate::editor::font_library::ask_open(ui.ctx());
+                        }
                     })
                     .response
                     .on_hover_text(

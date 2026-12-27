@@ -1,0 +1,12 @@
+Авторы и лицензии того, что движок ReyVec даёт игре (полка движка, папка engine-content).
+Тексты лицензий лежат в этой же папке рядом с файлами.
+
+Шрифты
+- Inter 4.0, © The Inter Project Authors — SIL OFL 1.1 (fonts/OFL-Inter.txt)
+- JetBrains Mono 2.304, © JetBrains s.r.o. — Apache-2.0
+- Noto Sans JP, Noto Sans Symbols 2, Noto Emoji, © The Noto Project Authors / Google LLC — SIL OFL 1.1 (fonts/OFL-*.txt)
+
+Значки
+- Lucide, https://lucide.dev, © Lucide Icons and Contributors — ISC, часть значков из Feather — MIT (icons/lucide/LICENSE)
+- Phosphor 2.1.1, https://phosphoricons.com, © Phosphor Icons — MIT (icons/phosphor/LICENSE)
+- Игровые значки game-icons.net — CC BY 3.0, авторы ниже (icons/game-icons/LICENSE.txt)
