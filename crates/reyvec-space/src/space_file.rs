@@ -1337,6 +1337,15 @@ impl SceneTerrain {
             };
             reyvec_terrain::erode(&mut map, e, sand, entry.water.as_ref().map(|w| w.level))?;
         }
+        // Почвы (Мт.5) показывают слои по глубине под нетронутой поверхностью: она — как
+        // земля была до лепки кистью (эрозия — природа, лепка — раскоп).
+        let soil = layer_materials.iter().any(|&m| {
+            file_materials[m as usize]
+                .solid
+                .as_ref()
+                .is_some_and(|s| s.source == reyvec_sdf::solid_material::SolidSource::Earth)
+        });
+        let untouched = soil.then(|| map.clone());
         for s in &entry.sculpt {
             for edit in s.edits() {
                 map.apply(&edit);
@@ -1357,7 +1366,15 @@ impl SceneTerrain {
                 .map_err(|e| format!("земля, вырез {}: {e}", i + 1))?;
         }
         map.take_dirty();
-        let mut rays = reyvec_terrain::TerrainRays::new(&map, &layer_materials, TERRAIN_WORDS);
+        let mut rays = match &untouched {
+            Some(u) => reyvec_terrain::TerrainRays::with_untouched(
+                &map,
+                u,
+                &layer_materials,
+                TERRAIN_WORDS,
+            ),
+            None => reyvec_terrain::TerrainRays::new(&map, &layer_materials, TERRAIN_WORDS),
+        };
         if let Some(w) = &entry.water {
             let Some(m) = file_materials.iter().position(|e| e.name == w.material) else {
                 return Err(format!(
@@ -4400,6 +4417,31 @@ mod tests {
             .fold(Vec3::ZERO, |a, v| a + *v)
             / 36.0;
         assert!((body - face.center).dot(face.normal) < 0.0);
+    }
+
+    /// Сцена «почвы» (Мт.5, `scenes/3d/earth.rspace`): земля с почвами хранит
+    /// нетронутые высоты — до лепки траншеи; у земли без почв копии нет.
+    #[test]
+    fn earth_example_keeps_untouched_heights() {
+        let text = include_str!("../../../scenes/3d/earth.rspace");
+        let scene = SpaceScene::parse(text).unwrap();
+        let rays = scene.terrain_rays().unwrap();
+        let map = scene.terrain().unwrap();
+        for x in [-14.0, 0.0, 7.0, 21.0] {
+            let now = rays.height(x, 0.0);
+            let was = rays.untouched_height(x, 0.0);
+            assert!((now + 2.0).abs() < 0.05, "дно траншеи на −2 м: {now}");
+            assert!(
+                was > -0.8 && was - now > 1.2,
+                "до траншеи {was}, теперь {now}"
+            );
+            assert_eq!(map.height(x, 0.0), now);
+        }
+        // Вдали от траншеи — та же земля.
+        assert_eq!(rays.untouched_height(0.0, 20.0), rays.height(0.0, 20.0));
+        let plain = SpaceScene::parse(include_str!("../../../scenes/3d/hills.rspace")).unwrap();
+        let hills = plain.terrain_rays().unwrap();
+        assert_eq!(hills.untouched_height(0.0, 0.0), hills.height(0.0, 0.0));
     }
 
     /// Сцена «материалы» (0028, `scenes/3d/materials.rspace`): у каждого предмета свой
