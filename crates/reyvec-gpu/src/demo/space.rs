@@ -598,8 +598,10 @@ impl Demo {
         res: &mut GpuResources,
         slot: usize,
         slots: u32,
+        extent: vk::Extent2D,
     ) -> Option<super::ClusterFrame> {
-        let size = (4 + 4 * u64::from(slots)) * 4;
+        // Заголовок, команды первого и второго прохода, метки окон (Кл.2).
+        let size = (u64::from(super::CLUSTER_HEADER_WORDS) + 9 * u64::from(slots)) * 4;
         let entry = self.space3d.cluster_lists.get_mut(slot)?;
         if entry.is_some_and(|(_, have)| have < size)
             && let Some((id, _)) = entry.take()
@@ -633,13 +635,13 @@ impl Demo {
         if count.is_none() {
             match res.create_buffer(
                 ctx,
-                16,
+                4 * u64::from(super::CLUSTER_HEADER_WORDS),
                 vk::BufferUsageFlags::TRANSFER_DST,
                 BufferMemory::GpuToCpu,
                 &format!("число кусочков моделей, кадр {slot}"),
             ) {
                 Ok(id) => {
-                    res.write_buffer(id, 0, &[0; 16]);
+                    res.write_buffer(id, 0, &[0; 4 * super::CLUSTER_HEADER_WORDS as usize]);
                     *count = Some(id);
                 }
                 Err(e) => {
@@ -649,31 +651,97 @@ impl Demo {
             }
         }
         let count = (*count)?;
+        let hiz = self.hiz_frame(ctx, res, extent);
         let frame = super::ClusterFrame {
             list: res.buffer_raw(id)?,
             address: res.buffer_address(id),
             counts: res.buffer_raw(count)?,
             slots,
+            hiz,
         };
         if let Some(n) = self.space3d.cluster_slots.get_mut(slot) {
             *n = slots;
         }
+        if let Some(o) = self.space3d.cluster_occlusion.get_mut(slot) {
+            *o = hiz.is_some();
+        }
         Some(frame)
+    }
+
+    /// Пирамида глубины (Кл.2) для кадра `extent`, если отсев закрытых включён: одна на
+    /// все кадры, пересоздаётся, когда стала мала (новая — «не построена»). `None` — отсев
+    /// выключен или буфер не вышел.
+    fn hiz_frame(
+        &mut self,
+        ctx: &GpuContext,
+        res: &mut GpuResources,
+        extent: vk::Extent2D,
+    ) -> Option<super::HizFrame> {
+        if !self.space3d.model_occlusion || self.space3d.space_hiz_build == vk::Pipeline::null() {
+            return None;
+        }
+        let words = crate::hiz::words(extent.width, extent.height);
+        if self.space3d.hiz.is_some_and(|(_, have)| have < words)
+            && let Some((id, _)) = self.space3d.hiz.take()
+        {
+            res.destroy_buffer(id);
+        }
+        let mut reset = false;
+        if self.space3d.hiz.is_none() {
+            match res.create_buffer(
+                ctx,
+                4 * words as u64,
+                vk::BufferUsageFlags::STORAGE_BUFFER
+                    | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS
+                    | vk::BufferUsageFlags::TRANSFER_DST,
+                BufferMemory::GpuOnly,
+                "пирамида глубины",
+            ) {
+                Ok(id) => {
+                    self.space3d.hiz = Some((id, words));
+                    reset = true;
+                }
+                Err(e) => {
+                    tracing::warn!("пирамида глубины: {e}");
+                    return None;
+                }
+            }
+        }
+        let (id, _) = self.space3d.hiz?;
+        Some(super::HizFrame {
+            buffer: res.buffer_raw(id)?,
+            address: res.buffer_address(id),
+            reset,
+        })
     }
 
     /// Счётчики кусочков моделей (Кл.1) последнего законченного кадра ячейки `slot` (его
     /// забор дождались): видно кусков, видно треугольников и кусков проверено; `None` —
     /// тот кадр шёл без кусков.
-    pub(super) fn cluster_counts(&self, res: &GpuResources, slot: usize) -> Option<[u32; 3]> {
+    pub(super) fn cluster_counts(&self, res: &GpuResources, slot: usize) -> Option<ModelClusters> {
         let slots = *self.space3d.cluster_slots.get(slot)?;
         if slots == 0 {
             return None;
         }
         let id = (*self.space3d.cluster_counts.get(slot)?)?;
-        let bytes = res.read_buffer(id, 16)?;
+        let bytes = res.read_buffer(id, 4 * super::CLUSTER_HEADER_WORDS as usize)?;
         let word =
             |k: usize| u32::from_ne_bytes(bytes[4 * k..4 * k + 4].try_into().unwrap_or_default());
-        Some([word(0), word(1), slots])
+        let occlusion = self
+            .space3d
+            .cluster_occlusion
+            .get(slot)
+            .copied()
+            .unwrap_or(false);
+        Some(ModelClusters {
+            seen: word(0) + word(2),
+            triangles: word(1) + word(3),
+            checked: slots,
+            total: 0,
+            // Отложено первым проходом и не открылось во втором.
+            hidden: word(4).saturating_sub(word(2)),
+            occlusion,
+        })
     }
 
     /// То же, что [`Self::cluster_counts`], но ячейка забывается: следующий кадр без кусков
@@ -682,7 +750,7 @@ impl Demo {
         &mut self,
         res: &GpuResources,
         slot: usize,
-    ) -> Option<[u32; 3]> {
+    ) -> Option<ModelClusters> {
         let counts = self.cluster_counts(res, slot);
         if let Some(n) = self.space3d.cluster_slots.get_mut(slot) {
             *n = 0;
@@ -691,17 +759,14 @@ impl Demo {
     }
 
     /// Счётчики кусочков моделей (Кл.1) для панели из счётчиков кадра.
-    pub(super) fn model_cluster_stats(&self, counts: [u32; 3]) -> ModelClusters {
-        let [seen, triangles, checked] = counts;
+    pub(super) fn model_cluster_stats(&self, counts: ModelClusters) -> ModelClusters {
         ModelClusters {
-            seen,
-            triangles,
-            checked,
             total: self
                 .space3d
                 .model_buffer
                 .as_ref()
                 .map_or(0, |b| b.cluster_count),
+            ..counts
         }
     }
 
@@ -709,6 +774,32 @@ impl Demo {
     pub fn model_clusters_of(&self, res: &GpuResources, slot: usize) -> Option<ModelClusters> {
         self.cluster_counts(res, slot)
             .map(|c| self.model_cluster_stats(c))
+    }
+
+    /// Растяжение уменьшенной «3D» через FSR 1 (EASU): включено ли (панель).
+    pub fn space_fsr1(&self) -> bool {
+        self.space3d.space_fsr1
+    }
+
+    /// Растяжение FSR 1: выключено — кривая Катмулла — Рома (7.14), как раньше.
+    pub fn set_space_fsr1(&mut self, on: bool) {
+        self.space3d.space_fsr1 = on;
+    }
+
+    /// Флаги шейдера растяжения (`raymarch_upscale.slang`) от настроек.
+    pub(super) fn upscale_flags(&self) -> u32 {
+        u32::from(self.space3d.space_fsr1) * super::UPSCALE_FLAG_FSR1
+    }
+
+    /// Отсев кусочков, закрытых другими (Кл.2): включён ли (панель).
+    pub fn model_occlusion(&self) -> bool {
+        self.space3d.model_occlusion
+    }
+
+    /// Отсев кусочков, закрытых другими (Кл.2): выключено — куски отсеиваются только по
+    /// кадру и спиной, как в Кл.1 (сравнение времени «полигонов 3D»).
+    pub fn set_model_occlusion(&mut self, on: bool) {
+        self.space3d.model_occlusion = on;
     }
 
     /// Кусочки моделей (Кл.1): включены ли (панель).

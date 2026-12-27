@@ -338,6 +338,22 @@ fn space(ui: &mut egui::Ui, info: &PanelInfo, actions: &mut Vec<PanelAction>) {
             }
         }
     });
+    let mut fsr = info.space_fsr1;
+    if ui
+        .add_enabled(
+            info.space_scale != SpaceScale::Full,
+            egui::Checkbox::new(&mut fsr, "Растяжение FSR 1"),
+        )
+        .on_hover_text(
+            "Как растягивать уменьшенную картинку 3D: способом AMD FSR 1 (следит за \
+             направлением перепадов, края резче и без лесенки) вместо прежней \
+             кривой. Тоже по одному кадру, без сглаживания по времени. Работает, \
+             когда разрешение 3D меньше 100 %",
+        )
+        .changed()
+    {
+        actions.push(PanelAction::SpaceFsr1(fsr));
+    }
 }
 
 /// Опыты и замеры 3D: счётчики лучей, поле, края, лучевые ядра.
@@ -712,6 +728,23 @@ fn space_experiments(ui: &mut egui::Ui, info: &PanelInfo, actions: &mut Vec<Pane
             .changed()
         {
             actions.push(PanelAction::ModelClusters(clusters));
+        }
+        let mut occlusion = info.model_occlusion;
+        if ui
+            .add_enabled(
+                info.model_clusters,
+                egui::Checkbox::new(&mut occlusion, "Отсев закрытых моделей"),
+            )
+            .on_hover_text(
+                "Кусочки моделей, закрытые другими моделями (деревья за деревьями), не \
+             рисуются. Видеокарта проверяет их по глубине уже нарисованного, в два \
+             прохода, как в Nanite: сначала по прошлому кадру, потом заново по этому, \
+             поэтому ничего не пропадает. Вид тот же. Выключите, чтобы сравнить время \
+             «полигонов 3D»",
+            )
+            .changed()
+        {
+            actions.push(PanelAction::ModelOcclusion(occlusion));
         }
         let mut object_boxes = info.object_boxes;
         if ui

@@ -42,7 +42,8 @@ impl Demo {
     ) {
         let layout = bindless.pipeline_layout;
         let flags = (u32::from(self.light2d.dither) * SPACE_FLAG_DITHER)
-            | (u32::from(bloom.is_some()) * UPSCALE_FLAG_GLOW);
+            | (u32::from(bloom.is_some()) * UPSCALE_FLAG_GLOW)
+            | self.upscale_flags();
         let mut uses = vec![(color, Access::Sampled), (target, Access::ColorAttachment)];
         if let Some(b) = bloom {
             uses.push((b, Access::Sampled));
@@ -409,6 +410,8 @@ impl Demo {
         if let Some(c) = clusters {
             let pipeline = self.space3d.space_model_cull;
             graph.add_pass("кусочки моделей", &[], move |p| {
+                // Пирамида глубины прошлого кадра (Кл.2): адрес половинками в двух словах.
+                let hiz = c.hiz.map_or(0, |h| h.address);
                 let push = space_push(
                     &camera,
                     ext,
@@ -416,17 +419,24 @@ impl Demo {
                     frame.space_address,
                     SpaceSlots {
                         edges: c.address,
+                        gbuffer: hiz as u32,
+                        shadows: (hiz >> 32) as u32,
                         ..SpaceSlots::default()
                     },
                     0,
                 );
-                // Список этой ячейки в прошлый раз читали рисование и копия заголовка.
+                // Список этой ячейки в прошлый раз читали рисование и копия заголовка;
+                // пирамиду (Кл.2) в прошлом кадре строил вычислительный шейдер.
                 let before_reset = [vk::MemoryBarrier2::default()
                     .src_stage_mask(
-                        vk::PipelineStageFlags2::DRAW_INDIRECT | vk::PipelineStageFlags2::COPY,
+                        vk::PipelineStageFlags2::DRAW_INDIRECT
+                            | vk::PipelineStageFlags2::COPY
+                            | vk::PipelineStageFlags2::COMPUTE_SHADER,
                     )
                     .src_access_mask(
-                        vk::AccessFlags2::INDIRECT_COMMAND_READ | vk::AccessFlags2::TRANSFER_READ,
+                        vk::AccessFlags2::INDIRECT_COMMAND_READ
+                            | vk::AccessFlags2::TRANSFER_READ
+                            | vk::AccessFlags2::SHADER_STORAGE_WRITE,
                     )
                     .dst_stage_mask(
                         vk::PipelineStageFlags2::CLEAR | vk::PipelineStageFlags2::COMPUTE_SHADER,
@@ -451,7 +461,7 @@ impl Demo {
                     .dst_access_mask(
                         vk::AccessFlags2::INDIRECT_COMMAND_READ | vk::AccessFlags2::TRANSFER_READ,
                     )];
-                let copy = [vk::BufferCopy::default().size(16)];
+                let copy = [vk::BufferCopy::default().size(4 * u64::from(CLUSTER_HEADER_WORDS))];
                 let to_host = [vk::BufferMemoryBarrier2::default()
                     .buffer(c.counts)
                     .size(vk::WHOLE_SIZE)
@@ -470,7 +480,11 @@ impl Demo {
                         cmd,
                         &vk::DependencyInfo::default().memory_barriers(&before_reset),
                     );
-                    d.cmd_fill_buffer(cmd, c.list, 0, 16, 0);
+                    d.cmd_fill_buffer(cmd, c.list, 0, 4 * u64::from(CLUSTER_HEADER_WORDS), 0);
+                    if let Some(h) = c.hiz.filter(|h| h.reset) {
+                        // Новый буфер пирамиды: «не построена», пока её не построят.
+                        d.cmd_fill_buffer(cmd, h.buffer, 0, 4 * crate::hiz::HEADER_WORDS as u64, 0);
+                    }
                     d.cmd_pipeline_barrier2(
                         cmd,
                         &vk::DependencyInfo::default().memory_barriers(&after_reset),
@@ -483,11 +497,14 @@ impl Demo {
                         cmd,
                         &vk::DependencyInfo::default().memory_barriers(&after),
                     );
-                    d.cmd_copy_buffer(cmd, c.list, c.counts, &copy);
-                    d.cmd_pipeline_barrier2(
-                        cmd,
-                        &vk::DependencyInfo::default().buffer_memory_barriers(&to_host),
-                    );
+                    // С отсевом закрытых заголовок копирует второй проход.
+                    if c.hiz.is_none() {
+                        d.cmd_copy_buffer(cmd, c.list, c.counts, &copy);
+                        d.cmd_pipeline_barrier2(
+                            cmd,
+                            &vk::DependencyInfo::default().buffer_memory_barriers(&to_host),
+                        );
+                    }
                 }
             });
         }
@@ -531,24 +548,21 @@ impl Demo {
                     unsafe {
                         // Нули: бит попадания упакованной точки — 0 (pack_mesh). Цвет
                         // полигонов читается только там, где полигоны есть.
-                        match colors {
-                            Some(c) => begin_depth_pass_targets(
-                                d,
-                                cmd,
-                                &[p.view(meshes), p.view(c)],
-                                p.view(depth),
-                                ext,
-                                [0.0, 0.0, 0.0, 0.0],
-                            ),
-                            None => begin_depth_pass(
-                                d,
-                                cmd,
-                                p.view(meshes),
-                                p.view(depth),
-                                ext,
-                                [0.0, 0.0, 0.0, 0.0],
-                            ),
-                        }
+                        let views: &[vk::ImageView] = match colors {
+                            Some(c) => &[p.view(meshes), p.view(c)],
+                            None => &[p.view(meshes)],
+                        };
+                        // С отсевом закрытых (Кл.2) глубину прочитает «пирамида глубины».
+                        let keep = clusters.is_some_and(|c| c.hiz.is_some());
+                        crate::pipeline::begin_depth_rendering(
+                            d,
+                            cmd,
+                            views,
+                            p.view(depth),
+                            ext,
+                            Some([0.0, 0.0, 0.0, 0.0]),
+                            keep,
+                        );
                         bindless.bind(d, cmd);
                         d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, mesh_pipeline);
                         d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
@@ -566,7 +580,8 @@ impl Demo {
                                 let mut done = 0u32;
                                 while done < c.slots {
                                     let n = (c.slots - done).min(65_535);
-                                    let offset = 16 + 16 * u64::from(done);
+                                    let offset =
+                                        4 * u64::from(CLUSTER_HEADER_WORDS) + 16 * u64::from(done);
                                     d.cmd_draw_indirect(cmd, c.list, offset, n, 16);
                                     done += n;
                                 }
@@ -580,6 +595,22 @@ impl Demo {
                         d.cmd_end_rendering(cmd);
                     }
                 });
+                if let Some((c, hiz)) = clusters.and_then(|c| c.hiz.map(|h| (c, h))) {
+                    self.add_model_late_passes(
+                        graph,
+                        bindless,
+                        frame,
+                        &camera,
+                        ext,
+                        c,
+                        hiz,
+                        depth,
+                        meshes,
+                        colors,
+                        mesh_pipeline,
+                        mesh_msaa.samples(),
+                    );
+                }
                 (meshes, colors)
             });
         // Полигоны и их цвет (8.14б2), если в кадре есть текстуры.
