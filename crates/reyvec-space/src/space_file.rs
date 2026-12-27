@@ -1709,9 +1709,10 @@ struct SceneMesh {
     top: Vec3,
     /// Скелет и анимация (Жн.25).
     pose: Option<MeshPose>,
-    /// Купы листвы (Фб.2в): сетки подробностью 1, 2, 3 и середина куп в координатах
-    /// модели — по ней кадр выбирает подробность от расстояния до глаза.
-    lod: Option<(Vec<MeshFrame>, Vec3)>,
+    /// Купы листвы (Фб.2в): сетки подробностью 1, 2, 3 — три части одних общих частей
+    /// (на видеокарту грузятся один раз, кадр выбирает часть, [`ModelPlace::only`]) —
+    /// и середина куп в координатах модели: по ней подробность от расстояния до глаза.
+    lod: Option<(SharedParts, Vec3)>,
 }
 
 /// Экран интерфейса в мире (И.7): какой экран `ui/<ui>.rui`, в картинку какого размера и
@@ -1896,6 +1897,9 @@ pub struct ModelPlace {
     /// Поворот (без увеличения: размер уже в частях).
     pub rot: glam::Mat3,
     pub at: Vec3,
+    /// Рисовать только часть с этим номером (Фб.2в: купы листвы — три подробности в
+    /// одних частях, кадр выбирает одну). `None` — все части.
+    pub only: Option<usize>,
 }
 
 impl PartialEq for ModelPlace {
@@ -1905,12 +1909,16 @@ impl PartialEq for ModelPlace {
         std::sync::Arc::ptr_eq(&self.parts, &other.parts)
             && self.rot == other.rot
             && self.at == other.at
+            && self.only == other.only
     }
 }
 
 impl ModelPlace {
     /// Шар части `k` в мире (середина, радиус).
     pub fn part_sphere(&self, k: usize) -> Option<(Vec3, f32)> {
+        if self.only.is_some_and(|o| o != k) {
+            return None;
+        }
         let &(c, r) = self.bounds.get(k)?;
         Some((self.at + self.rot * c, r))
     }
@@ -1918,16 +1926,21 @@ impl ModelPlace {
     /// Части в мире — для тех, кому нужны сами треугольники на процессоре (луч до
     /// экрана, зеркала, тесты). Каждый кадр так не делается.
     pub fn world(&self) -> impl Iterator<Item = MeshFrame> + '_ {
-        self.parts.iter().map(|p| MeshFrame {
-            triangles: p
-                .triangles
-                .iter()
-                .map(|t| t.map(|v| self.at + self.rot * v))
-                .collect(),
-            material: p.material,
-            normals: p.normals.iter().map(|t| t.map(|n| self.rot * n)).collect(),
-            uvs: p.uvs.clone(),
-        })
+        let only = self.only;
+        self.parts
+            .iter()
+            .enumerate()
+            .filter(move |(k, _)| only.is_none_or(|o| o == *k))
+            .map(|(_, p)| MeshFrame {
+                triangles: p
+                    .triangles
+                    .iter()
+                    .map(|t| t.map(|v| self.at + self.rot * v))
+                    .collect(),
+                material: p.material,
+                normals: p.normals.iter().map(|t| t.map(|n| self.rot * n)).collect(),
+                uvs: p.uvs.clone(),
+            })
     }
 }
 
@@ -2645,7 +2658,10 @@ impl SpaceScene {
                         })
                         .collect();
                     let sum: Vec3 = spheres.iter().map(|s| Vec3::new(s[0], s[1], s[2])).sum();
-                    Some((frames, sum / spheres.len() as f32))
+                    let frames: Vec<MeshFrame> = frames;
+                    let bounds = frames.iter().map(|p| sphere_of(&p.triangles)).collect();
+                    let shared = (std::sync::Arc::new(frames), std::sync::Arc::new(bounds));
+                    Some((shared, sum / spheres.len() as f32))
                 }
                 _ => None,
             };
@@ -2995,19 +3011,33 @@ impl SpaceScene {
                     bounds: std::sync::Arc::clone(bounds),
                     rot: r,
                     at,
+                    only: None,
                 });
             }
             // Купы листвы (Фб.2в): подробность по расстоянию от глаза до середины куп.
-            let near = mesh
-                .lod
-                .as_ref()
-                .zip(self.view)
-                .map(|((frames, center), eye)| {
-                    let d = Mesh3::clumps_detail_for(eye.distance(at + r * *center));
-                    std::slice::from_ref(&frames[(d.clamp(1, 3) - 1) as usize])
-                });
+            // Все три лежат на видеокарте, кадр даёт только место и номер части; без глаза —
+            // подробность из файла.
+            let near = mesh.lod.as_ref().map(|((frames, bounds), center)| {
+                let d = match (self.view, &m.mesh) {
+                    (Some(eye), _) => Mesh3::clumps_detail_for(eye.distance(at + r * *center)),
+                    (None, Mesh3::Clumps { detail, .. }) => *detail,
+                    _ => 2,
+                };
+                let k = (d.clamp(1, 3) - 1) as usize;
+                if !self.models_per_frame {
+                    models.push(ModelPlace {
+                        parts: std::sync::Arc::clone(frames),
+                        bounds: std::sync::Arc::clone(bounds),
+                        rot: r,
+                        at,
+                        only: Some(k),
+                    });
+                }
+                std::slice::from_ref(&frames[k])
+            });
+            let resident = shared.is_some() || (near.is_some() && !self.models_per_frame);
             let parts = near.unwrap_or(&mesh.parts);
-            for (k, part) in parts.iter().enumerate().filter(|_| shared.is_none()) {
+            for (k, part) in parts.iter().enumerate().filter(|_| !resident) {
                 let posed =
                     mesh.pose.as_ref().zip(bones.as_ref()).and_then(|(p, b)| {
                         Some(reyvec_sdf::model3d::pose_part(p.parts.get(k)?, b))
@@ -4039,20 +4069,40 @@ mod tests {
             shadowed.len(),
             "тени крон — среди невидимых форм"
         );
-        let triangles = |f: &SpaceFrame| f.meshes.iter().map(|m| m.triangles.len()).sum::<usize>();
+        // Купы лежат на видеокарте (как модели из файлов): кадр несёт только места.
+        assert!(
+            far.meshes.is_empty(),
+            "листва не перекладывается каждый кадр"
+        );
+        let triangles = |f: &SpaceFrame| {
+            f.models
+                .iter()
+                .flat_map(ModelPlace::world)
+                .map(|m| m.triangles.len())
+                .sum::<usize>()
+        };
         // Глаз у самого дуба: его купы подробнее, чем без глаза (подробность из файла).
         scene.set_view(Vec3::new(-2.0, 4.0, 5.0));
         let near = scene.frame(0.0);
         assert!(triangles(&near) > triangles(&far));
         scene.set_view(Vec3::new(0.0, 4.0, 200.0));
         assert!(triangles(&scene.frame(0.0)) < triangles(&far));
-        for m in &near.meshes {
+        for m in near.models.iter().flat_map(ModelPlace::world) {
             assert_eq!(
                 m.normals.len(),
                 m.triangles.len(),
                 "купы с гладкими нормалями"
             );
         }
+        // Две подробности одной сетки — одни и те же части: на видеокарте ничего не
+        // перегружается, когда глаз подходит ближе.
+        let parts = |f: &SpaceFrame| {
+            f.models
+                .iter()
+                .map(|m| std::sync::Arc::as_ptr(&m.parts) as usize)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(parts(&near), parts(&far));
     }
 
     #[test]
