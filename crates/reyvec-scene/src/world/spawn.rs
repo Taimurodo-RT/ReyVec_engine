@@ -727,6 +727,7 @@ impl Spawner<'_> {
                     look: [1.0, 0.0],
                     shot: 0.0,
                     arm: p.weapon.clone(),
+                    held: None,
                 },
                 Dynamic,
             ));

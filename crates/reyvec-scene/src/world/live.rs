@@ -190,10 +190,12 @@ pub(super) fn live_files(
     mut items: ResMut<Items>,
     mut materials: ResMut<super::matter::Materials>,
     mut happenings: ResMut<super::director::Happenings>,
-    // Рецепты (Иг.4) и уровни героя (Иг.6) — одним параметром (у системы их много).
-    (mut recipes, mut levels): (
+    // Рецепты (Иг.4), уровни героя (Иг.6) и герои с оружием (Иг.3) — одним параметром
+    // (у системы их много).
+    (mut recipes, mut levels, mut players): (
         ResMut<super::craft::Recipes>,
         ResMut<super::levelup::HeroLevels>,
+        Query<&mut super::Player>,
     ),
 ) {
     let live = &mut *live;
@@ -215,6 +217,15 @@ pub(super) fn live_files(
         // Режиссёры уровня берут строки событий при сборке: новая таблица событий —
         // со следующего открытия уровня.
         (*items, *materials, *happenings, *recipes, *levels) = load_data(&mut res.scripts, w.dir());
+        // Бой таблицей (Иг.3): удар оружия в руках — по новой строке сразу.
+        for mut p in &mut players {
+            let Some((id, _)) = p.held.clone() else {
+                continue;
+            };
+            if let Some(w) = items.0.get(&*id).and_then(|i| i.weapon) {
+                p.take_weapon(&id, w);
+            }
+        }
         live.reloads += 1;
     }
     if let Some(w) = live.story.as_mut()
