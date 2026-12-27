@@ -4459,6 +4459,51 @@ mod tests {
     }
 
     #[test]
+    fn second_kit_turns_the_warehouse_into_a_mine() {
+        // Кб.9: тот же уровень с другим набором — те же детали в тех же клетках (имена
+        // деталей у наборов общие), другие формы и материалы.
+        let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+        let parse = |text: &str| SpaceScene::parse_in(text, Some(dir)).unwrap();
+        let store = parse(include_str!("../../../scenes/3d/blocks.rspace"));
+        let mine = parse(include_str!("../../../scenes/3d/blocks-shakhta.rspace"));
+        let blocks = |s: &SpaceScene| {
+            let mut v: Vec<String> = s
+                .objects()
+                .iter()
+                .filter(|o| o.name.starts_with("блоки: "))
+                .map(|o| o.name.clone())
+                .collect();
+            v.sort();
+            v
+        };
+        assert_eq!(blocks(&store), blocks(&mine));
+        assert!(
+            !blocks(&mine)
+                .iter()
+                .any(|n| n.starts_with("блоки: нет правила"))
+        );
+        let material = |s: &SpaceScene, name: &str| {
+            let o = s
+                .objects()
+                .iter()
+                .find(|o| o.name.starts_with(name))
+                .unwrap();
+            o.material.clone()
+        };
+        assert_eq!(material(&store, "блоки: плита "), "бетон-светлый");
+        assert_eq!(material(&mine, "блоки: плита "), "доски");
+        assert_eq!(material(&mine, "блоки: опора "), "дерево-тёмное");
+        // Физика так же сливает детали в коробки: доски с щелями идут плитой, тел
+        // намного меньше, чем деталей.
+        let pieces = blocks(&mine).len();
+        assert!(
+            mine.solids().len() * 2 < pieces,
+            "{} тел на {pieces} деталей",
+            mine.solids().len()
+        );
+    }
+
+    #[test]
     fn blocks_scene_builds_a_warehouse_from_letters() {
         // Кб.1: склад сцены «блоки» собирают правила набора из букв по этажам.
         let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
