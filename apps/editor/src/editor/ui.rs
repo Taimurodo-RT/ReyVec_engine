@@ -4754,10 +4754,10 @@ mod tests {
             let mut out = ctx.run_ui(input, |u| ui.draw(u, &level));
             out.textures_delta.clear();
         }
-        let why = ui.world.build.why.clone().expect("почему тут это").unwrap();
+        let cell = ui.world.build.why.expect("почему тут это");
         // Этаж 2 выше: камера чуть наклонена, клетка под той же точкой экрана сдвинута.
-        assert_eq!((why.cell[0], why.cell[1]), (6, 2), "{:?}", why.cell);
-        assert!((3..=4).contains(&why.cell[2]), "{:?}", why.cell);
+        assert_eq!((cell[0], cell[1]), (6, 2), "{cell:?}");
+        assert!((3..=4).contains(&cell[2]), "{cell:?}");
         assert!(ui.world.build.kit_window.is_some(), "окно набора открылось");
         assert!(
             !ui.take_actions()
@@ -4876,6 +4876,68 @@ mod tests {
         assert_eq!(added.len(), n + 1);
         assert_eq!(added[n].on, "лестница");
         assert!(added[n].name.starts_with("лестница: "), "{}", added[n].name);
+        // Кб.6: закрепить в углу склада опору, потом «научить»: правило в начале набора,
+        // закрепление снято.
+        ui.kit_apply(&mut w, kit_window::Edit::Undo);
+        let cell = [0, 0, 0];
+        ui.take_actions();
+        ui.level_apply(
+            &mut w,
+            level.shape.as_ref().unwrap(),
+            0,
+            kit_window::LevelEdit::Pin(cell, Some(("опора".into(), 90.0))),
+        );
+        let pinned = ui
+            .take_actions()
+            .into_iter()
+            .find_map(|a| match a {
+                Action::ShapeText { text, commit: true } => Some(text),
+                _ => None,
+            })
+            .expect("закрепление — шаг истории уровня");
+        let entry = super::super::blocks_edit::entries(&pinned).remove(0);
+        assert_eq!(entry.pinned.len(), 1);
+        let lessons = super::super::blocks_cases::lessons(&kit, &entry);
+        assert_eq!(lessons.len(), 1);
+        let shape2 = ShapeInfo {
+            name: "уровень",
+            spin: false,
+            free: false,
+            hidden: &[],
+            scale: reyvec_gpu::SpaceScale::Full,
+            triangles: false,
+            post_aa: false,
+            in_view: true,
+            passes: &[],
+            camera: reyvec_sdf::Camera3D::default(),
+            shift: [0.0; 3],
+            error: None,
+            text: &pinned,
+            preview: &NO_PREVIEW,
+            cost: None,
+            scene: true,
+            root: &root,
+            live: None,
+            terrain: None,
+        };
+        ui.level_apply(&mut w, &shape2, 0, kit_window::LevelEdit::Teach(lessons));
+        let taught = rules(&std::fs::read_to_string(&kit_path).unwrap());
+        assert_eq!(taught.len(), n + 1);
+        assert!(taught[0].name.contains("по примеру"), "{}", taught[0].name);
+        assert_eq!(taught[0].place[0].piece, "опора");
+        let level_now = ui
+            .take_actions()
+            .into_iter()
+            .find_map(|a| match a {
+                Action::ShapeText { text, commit: true } => Some(text),
+                _ => None,
+            })
+            .expect("закрепления сняты");
+        assert!(
+            super::super::blocks_edit::entries(&level_now)[0]
+                .pinned
+                .is_empty()
+        );
         // Закрыли окно — окно уровня снова показывает уровень.
         frame(&ctx, &mut ui, &level, Vec::new());
         assert!(

@@ -201,14 +201,21 @@ pub(crate) fn copy_rule(text: &str, rule: usize) -> Result<(String, usize), Stri
 
 /// Новое правило в конец: для метки `on`, без деталей.
 pub(crate) fn add_rule(text: &str, on: &str) -> Result<(String, usize), String> {
+    let (_, it) = rule_list(text)?;
+    add_rule_at(text, it.len(), on)
+}
+
+/// Новое правило на место `at` (дальше конца — в конец): для метки `on`, без деталей.
+pub(crate) fn add_rule_at(text: &str, at: usize, on: &str) -> Result<(String, usize), String> {
     let (list, it) = rule_list(text)?;
+    let at = at.min(it.len());
     let item = format!(
         "(name: {}, on: {})",
         super::ron_edit::string(&format!("новое: {on}")),
         super::ron_edit::string(on)
     );
-    let t = insert_item_at(text, list, it.len(), &item).map_err(|e| e.0)?;
-    Ok((t, it.len()))
+    let t = insert_item_at(text, list, at, &item).map_err(|e| e.0)?;
+    Ok((t, at))
 }
 
 /// Сдвигает правило на одно место вверх (`up`) или вниз. Комментарии над правилами
