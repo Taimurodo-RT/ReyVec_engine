@@ -130,6 +130,7 @@ impl Ui {
             );
         });
         widgets::card(ui, "tools-form", "Форма", |ui| form(ui, t, shown));
+        widgets::card(ui, "tools-bend", "Изгиб", |ui| bend(ui, t));
         widgets::card(ui, "tools-normals", "Сглаживание", |ui| {
             normals(ui, t)
         });
@@ -412,6 +413,48 @@ fn turn(ui: &mut egui::Ui, t: &mut Tools) {
     {
         t.edit.turn = glam::Quat::IDENTITY;
     }
+}
+
+fn bend(ui: &mut egui::Ui, t: &mut Tools) {
+    let rows = [
+        (
+            "Скрутка",
+            &mut t.edit.twist,
+            -720.0..=720.0,
+            "Повернуть верх вокруг вертикали",
+        ),
+        (
+            "Изгиб",
+            &mut t.edit.bend,
+            -180.0..=180.0,
+            "Согнуть модель вбок дугой",
+        ),
+    ];
+    for (name, v, range, hint) in rows {
+        ui.horizontal(|ui| {
+            widgets::prop(ui, name);
+            let slider = egui::Slider::new(v, range).fixed_decimals(0).suffix("°");
+            ui.add(slider).on_hover_text(hint);
+        });
+    }
+    ui.horizontal(|ui| {
+        widgets::prop(ui, "Сужение");
+        let slider = egui::Slider::new(&mut t.edit.taper, 0.05..=3.0)
+            .logarithmic(true)
+            .max_decimals(2)
+            .prefix("×");
+        ui.add(slider)
+            .on_hover_text("Во сколько раз верх уже (меньше 1) или шире (больше 1) низа");
+    });
+    let any = (t.edit.twist, t.edit.bend, t.edit.taper) != (0.0, 0.0, 1.0);
+    if any && ui.add(widgets::mini("Без изгиба")).clicked() {
+        (t.edit.twist, t.edit.bend, t.edit.taper) = (0.0, 0.0, 1.0);
+    }
+    note(
+        ui,
+        "Вдоль высоты: низ на месте, к верху сильнее. Вершины те же, картинка едет вместе с ними. \
+         Модель из крупных граней гнётся гранями: сначала «Выровнять сетку» в «Форме»",
+    );
 }
 
 /// Новая фигура: доля размера модели.

@@ -9,7 +9,8 @@ use std::sync::Arc;
 use glam::{Quat, Vec3};
 use reyvec_files::import::{MeshSettings, Up};
 use reyvec_mesh_import::edit::{
-    Cut, Edits, Figure, Material, MaterialEdit, Normals, Piece, PieceKey, Reshape, Source, Texture,
+    Cut, Deform, Edits, Figure, Material, MaterialEdit, Normals, Piece, PieceKey, Reshape, Source,
+    Texture,
 };
 use reyvec_mesh_import::picture;
 use reyvec_sdf::model3d::from_bytes_turned;
@@ -60,6 +61,12 @@ pub struct Edit {
     /// Толще (меньше нуля — тоньше), метры.
     pub grow: f32,
     pub cuts: Vec<StandCut>,
+    /// Скрутка вокруг вертикали снизу доверху, градусы.
+    pub twist: f32,
+    /// Изгиб вправо снизу доверху, градусы.
+    pub bend: f32,
+    /// Во сколько раз верх уже низа.
+    pub taper: f32,
 }
 
 impl Edit {
@@ -84,6 +91,9 @@ impl Default for Edit {
             detail: reyvec_mesh_import::edit::DETAIL,
             grow: 0.0,
             cuts: Vec::new(),
+            twist: 0.0,
+            bend: 0.0,
+            taper: 1.0,
         }
     }
 }
@@ -221,7 +231,8 @@ impl Base {
         if e.turn == Quat::IDENTITY {
             edits.turn = Quat::IDENTITY;
         }
-        if e.reshaped() {
+        let deformed = (e.twist, e.bend, e.taper) != (0.0, 0.0, 1.0);
+        if e.reshaped() || deformed {
             // Подставка = записка × узел правки × прежний узел × сетка: фигуры и толщина
             // идут обратным путём в оси сетки.
             let stand = glam::Mat4::from_scale(Vec3::splat(self.note.scale))
@@ -233,6 +244,15 @@ impl Base {
                 * self.source.place_matrix();
             let back = stand.inverse();
             let k = stand.determinant().abs().cbrt().max(1e-12);
+            edits.deform = Deform {
+                to_space: stand,
+                twist: e.twist,
+                bend: e.bend,
+                taper: e.taper,
+            };
+            if !e.reshaped() {
+                return Ok(edits);
+            }
             edits.reshape = Reshape {
                 detail: e.detail,
                 grow: e.grow / k,
@@ -628,6 +648,39 @@ mod tests {
             (lo2.z - lo.z).abs() < voxel && (lo2.x - lo.x).abs() < voxel,
             "{lo2} {lo}"
         );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Сужение идёт вдоль высоты подставки и с запиской «вверх смотрит Z».
+    #[test]
+    fn taper_follows_stand_height() {
+        let dir = dir("taper");
+        let file = dir.join("a.glb");
+        std::fs::copy(repo("scenes/3d/models/crate.glb"), &file).unwrap();
+        let note = MeshSettings {
+            scale: 2.0,
+            up: Up::Z,
+        };
+        let settings = reyvec_files::import::ImportSettings::Mesh(note);
+        reyvec_files::import::write_settings(&file, &settings).unwrap();
+        let mut m = MeshView::open(&file).unwrap();
+        tools(&mut m).edit.taper = 0.5;
+        m.finish().unwrap();
+        let bytes = std::fs::read(&m.path).unwrap();
+        let model = from_bytes_turned(&bytes, None, note.scale, true).unwrap();
+        let all: Vec<Vec3> = model
+            .parts
+            .iter()
+            .flat_map(|p| p.triangles.iter().flatten().copied())
+            .collect();
+        let (lo, hi) = bounds(all.iter().copied());
+        let width = |top: bool| {
+            let row = all.iter().filter(|p| (p.y > (lo.y + hi.y) * 0.5) == top);
+            let (a, b) = bounds(row.copied());
+            b.x - a.x
+        };
+        let (bottom, top) = (width(false), width(true));
+        assert!((top / bottom - 0.5).abs() < 0.05, "{bottom} {top}");
         std::fs::remove_dir_all(&dir).ok();
     }
 

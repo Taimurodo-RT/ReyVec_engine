@@ -10,9 +10,11 @@ use serde_json::{Map, Value, json};
 use crate::glb::pack_glb;
 use crate::picture;
 
+mod deform;
 mod shape;
 mod volume;
 
+pub use deform::Deform;
 pub use shape::{Normals, Piece, PieceKey};
 pub use volume::{Cut, DETAIL, Figure, MAX_DETAIL, Reshape, figure_distance};
 
@@ -59,6 +61,8 @@ pub struct Edits {
     pub normals: Normals,
     /// Правки через объём: ровная сетка, толщина, вырезать и прибавить.
     pub reshape: Reshape,
+    /// Изгиб, скрутка, сужение.
+    pub deform: Deform,
 }
 
 impl Default for Edits {
@@ -73,6 +77,7 @@ impl Default for Edits {
             hidden: Default::default(),
             normals: Normals::Keep,
             reshape: Reshape::default(),
+            deform: Deform::default(),
         }
     }
 }
@@ -237,6 +242,7 @@ impl Source {
         }
         out.remove(edits);
         out.reshape(&edits.reshape)?;
+        out.deform(&edits.deform)?;
         if edits.keep < 1.0 {
             out.reduce(edits.keep.max(0.0))?;
         }
@@ -1249,6 +1255,78 @@ mod tests {
         };
         let glb = std::fs::read(path).unwrap();
         assert!(Source::parse(&glb).unwrap().apply(&e).is_err());
+    }
+
+    #[test]
+    fn twist_bend_and_taper_move_vertices_only() {
+        let glb = two_cubes();
+        let before = load(&glb);
+        let bent = |d: Deform| {
+            let e = Edits {
+                deform: d,
+                ..Default::default()
+            };
+            load(&Source::parse(&glb).unwrap().apply(&e).unwrap())
+        };
+        // Сужение вдвое: низ как был, верх уже.
+        let m = bent(Deform {
+            taper: 0.5,
+            ..Default::default()
+        });
+        assert_eq!(m.triangle_count(), before.triangle_count());
+        let width = |m: &reyvec_sdf::model3d::Model, top: bool| {
+            let all = m.parts.iter().flat_map(|p| p.triangles.iter().flatten());
+            let row = all.filter(|p| (p.y > 0.5) == top);
+            let (lo, hi) = row.fold((f32::INFINITY, f32::NEG_INFINITY), |(a, b), p| {
+                (a.min(p.x), b.max(p.x))
+            });
+            hi - lo
+        };
+        assert!((width(&m, false) - 4.0).abs() < 1e-3);
+        assert!((width(&m, true) - 2.0).abs() < 1e-3, "{}", width(&m, true));
+        // Изгиб столбика на 90°: верх лёг вбок на высоте дуги.
+        let mut t = String::from("usemtl a\n");
+        for c in 0..8 {
+            let v = [c & 1, (c >> 1) & 1, (c >> 2) & 1].map(|b| b as f32);
+            t += &format!("v {} {} {}\n", v[0] * 0.2, v[1] * 2.0, v[2] * 0.2);
+        }
+        for q in [
+            [0, 2, 3, 1],
+            [4, 5, 7, 6],
+            [0, 1, 5, 4],
+            [2, 6, 7, 3],
+            [0, 4, 6, 2],
+            [1, 3, 7, 5],
+        ] {
+            t += &format!("f {} {} {} {}\n", q[0] + 1, q[1] + 1, q[2] + 1, q[3] + 1);
+        }
+        let column = convert_bytes(t.as_bytes(), &Red).unwrap().glb;
+        let e = Edits {
+            deform: Deform {
+                bend: 90.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let m = load(&Source::parse(&column).unwrap().apply(&e).unwrap());
+        let (lo, hi) = edge(&m);
+        let r = 2.0 / std::f32::consts::FRAC_PI_2;
+        assert!(
+            (hi.y - (r + 0.1)).abs() < 0.05 && (hi.x - (r + 0.1)).abs() < 0.05,
+            "{lo} {hi}"
+        );
+        // Скрутка: нормали поворачиваются вместе с гранями и смотрят наружу.
+        let m = bent(Deform {
+            twist: 20.0,
+            ..Default::default()
+        });
+        for (t, n) in m.parts[0].triangles.iter().zip(&m.parts[0].normals) {
+            let face = (t[1] - t[0]).cross(t[2] - t[0]).normalize();
+            assert!(
+                (n[0] + n[1] + n[2]).normalize().dot(face) > 0.8,
+                "{n:?} {face}"
+            );
+        }
     }
 
     #[test]

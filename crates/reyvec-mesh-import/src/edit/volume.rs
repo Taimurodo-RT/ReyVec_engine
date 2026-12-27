@@ -56,7 +56,7 @@ pub const DETAIL: u32 = 128;
 /// Больше вокселей вдоль стороны не берём: память и минуты.
 pub const MAX_DETAIL: u32 = 512;
 
-fn node_matrix(n: &Value) -> Mat4 {
+pub(super) fn node_matrix(n: &Value) -> Mat4 {
     let floats = |name: &str| -> Vec<f32> {
         list(n, name)
             .iter()
@@ -364,7 +364,7 @@ impl Source {
     }
 
     /// С каких узлов собирать треугольники: под узлом `IsoClay` или корни сцены.
-    fn shape_roots(&self) -> Vec<usize> {
+    pub(super) fn shape_roots(&self) -> Vec<usize> {
         let scene = number(&self.root["scene"]).unwrap_or(0);
         let roots = match self.place_node() {
             Some(p) => &self.root["nodes"][p]["children"],
@@ -503,7 +503,13 @@ impl Source {
             }
             primitives.push(p);
         }
-        // Узлы остаются (на них могут держаться анимации), а сетки у них пропадают.
+        self.install(primitives);
+        Ok(())
+    }
+
+    /// Новая единственная сетка модели: прежние уходят, узлы остаются (на них могут
+    /// держаться анимации). Сетка ложится под узел `IsoClay` или в корень сцены.
+    pub(super) fn install(&mut self, primitives: Vec<Value>) {
         for n in items(&mut self.root, "nodes") {
             if let Some(n) = n.as_object_mut() {
                 n.remove("mesh");
@@ -527,10 +533,9 @@ impl Source {
         if let Some(list) = parent.as_array_mut() {
             list.push(json!(node));
         }
-        Ok(())
     }
 
-    fn float_accessor(&mut self, values: &[f32], parts: usize) -> usize {
+    pub(super) fn float_accessor(&mut self, values: &[f32], parts: usize) -> usize {
         let bytes: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
         let view = self.append(&bytes);
         let kind = ["", "SCALAR", "VEC2", "VEC3", "VEC4"][parts];
