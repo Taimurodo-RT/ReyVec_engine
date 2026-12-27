@@ -781,6 +781,9 @@ pub struct SpaceFile {
     /// Название сцены для игрока (как `title` сцены 2D): сверху экрана у героя 3D.
     #[serde(default)]
     pub title: Option<String>,
+    /// Эффекты прямо в мире (Эф.3): огонь, портал, щит из библиотеки эффектов.
+    #[serde(default)]
+    pub effects: Vec<crate::effects::EffectEntry>,
 }
 
 /// Земля картой высот в файле (10.13): какая земля (`land`), её материалы по высоте и
@@ -2141,6 +2144,8 @@ pub struct SpaceScene {
     mark_copies: Vec<u32>,
     /// Сколько выемок на ходу у каждого предмета (по номеру предмета).
     mark_holes: Vec<usize>,
+    /// Эффекты прямо в мире (Эф.3) с прочитанными файлами.
+    pub effects: Vec<crate::effects::SceneEffect>,
 }
 
 /// Камера и руки для моделей «в руке» (И.7г, [`MeshEntry::held`]).
@@ -3321,6 +3326,21 @@ impl SpaceScene {
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
+        // Эффекты прямо в мире (Эф.3): файлы читаются сейчас, правка файла перечитывает
+        // сцену, как правка модели.
+        let mut effects = Vec::with_capacity(file.effects.len());
+        for (i, e) in file.effects.iter().enumerate() {
+            let label = if e.name.is_empty() {
+                format!("эффект {}", i + 1)
+            } else {
+                format!("эффект «{}»", e.name)
+            };
+            let fx = crate::effects::SceneEffect::load(e, dir, &label)?;
+            if !model_files.contains(&fx.file) {
+                model_files.push(fx.file.clone());
+            }
+            effects.push(fx);
+        }
         let mut scene = Self {
             materials,
             lamps: file.lamps,
@@ -3365,6 +3385,7 @@ impl SpaceScene {
             view: None,
             mark_copies: Vec::new(),
             mark_holes: Vec::new(),
+            effects,
         };
         scene.check_hero_model()?;
         scene.hero_idle();

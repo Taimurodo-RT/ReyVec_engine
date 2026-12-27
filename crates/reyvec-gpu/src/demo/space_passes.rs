@@ -1499,8 +1499,12 @@ impl Demo {
         let post_aa = frame.scene == DemoScene::Space && self.post_aa_on();
         // Свечение 3D (8.16) тоже читает освещённую картинку.
         let glow = frame.scene == DemoScene::Space && self.light2d.glow;
-        let window = direct.filter(|_| ext == frame.extent && !post_aa && !glow);
-        let lit = (direct.is_some() || ext != frame.extent || post_aa).then(|| {
+        // Эффекты прямо в мире (Эф.3) рисуются поверх освещённой картинки.
+        let fx = frame
+            .space_fx
+            .filter(|_| frame.scene == DemoScene::Space && !self.space3d.fx_draws.is_empty());
+        let window = direct.filter(|_| ext == frame.extent && !post_aa && !glow && fx.is_none());
+        let lit = (direct.is_some() || ext != frame.extent || post_aa || fx.is_some()).then(|| {
             let color = window.unwrap_or_else(|| graph.create("цвет 3D", ext, SPACE_COLOR_FORMAT));
             let mut uses = vec![
                 (gbuffer, Access::Sampled),
@@ -1591,6 +1595,37 @@ impl Demo {
             }
             other => other,
         };
+        if let (Some(lit), Some(words)) = (lit, fx) {
+            let draws = self.space3d.fx_draws.clone();
+            let uses = [(gbuffer, Access::Sampled), (lit, Access::ColorAttachment)];
+            graph.add_pass("эффекты 3D", &uses, move |p| {
+                let push = space_push(
+                    &camera,
+                    ext,
+                    frame.time,
+                    words,
+                    SpaceSlots {
+                        gbuffer: p.texture(gbuffer),
+                        ..SpaceSlots::default()
+                    },
+                    0,
+                );
+                let (d, cmd) = (p.device, p.cmd);
+                // SAFETY: граф перевёл буфер геометрии в чтение, а освещённую картинку в
+                // цель рисования; слова эффектов лежат в буфере сцены этого кадра, их
+                // программы живут до пересборки шейдеров (после ожидания видеокарты).
+                unsafe {
+                    crate::pipeline::begin_color_pass_load(d, cmd, p.view(lit), ext);
+                    bindless.bind(d, cmd);
+                    d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
+                    for (i, &pipeline) in draws.iter().enumerate() {
+                        d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, pipeline);
+                        d.cmd_draw(cmd, 6, 1, 0, i as u32);
+                    }
+                    d.cmd_end_rendering(cmd);
+                }
+            });
+        }
         let color = lit.filter(|_| window.is_none());
         (
             gbuffer,

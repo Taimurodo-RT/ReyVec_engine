@@ -396,6 +396,7 @@ impl Demo {
         let mut space_counters = None;
         let mut space_ray = None;
         let mut space_sun = None;
+        let mut space_fx = None;
         let mut space_reuse = None;
         let mut space_clusters = None;
         let space_bench = if scene == DemoScene::Space {
@@ -1100,6 +1101,26 @@ impl Demo {
                     &mut packed.words,
                 );
             }
+            // Эффекты прямо в мире (Эф.3): слова — в конец слов сцены, если влезают.
+            self.space3d.fx_draws.clear();
+            if !level && world_sheet.is_none() && !self.space3d.space.effects.is_empty() {
+                let _zone = crate::cpu_zone!("эффекты в мире");
+                let fx = self.space3d.world_fx.prepare(
+                    ctx,
+                    res,
+                    &self.space3d.space.effects,
+                    view_proj,
+                    space_camera.eye,
+                    SPACE_COLOR_FORMAT,
+                );
+                let start = packed.words.len().next_multiple_of(2);
+                if !fx.pipelines.is_empty() && start + fx.words.len() <= crate::space::MAX_WORDS {
+                    packed.words.resize(start, 0);
+                    packed.words.extend(&fx.words);
+                    space_fx = Some(res.buffer_address(space_buffer) + (start * 4) as u64);
+                    self.space3d.fx_draws = fx.pipelines;
+                }
+            }
             res.write_words(space_buffer, 0, &packed.words);
             // Запекание поля уровня прямо в кадре (снимки, тесты) — не сборка кадра.
             let build_ms = (built - started).saturating_sub(baked_inline).as_secs_f64() * 1000.0;
@@ -1174,6 +1195,7 @@ impl Demo {
             space_ray,
             space_sun,
             space_clusters,
+            space_fx,
             space_reuse,
             space_bench,
             space_field,

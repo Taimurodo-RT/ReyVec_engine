@@ -277,6 +277,8 @@ impl Demo {
                 .destroy_pipeline(self.space3d.space_post_aa, None);
             ctx.device
                 .destroy_pipeline(self.space3d.space_reflect, None);
+            self.space3d.world_fx.destroy(ctx);
+            self.space3d.fx_draws.clear();
             ctx.device
                 .destroy_pipeline(self.space3d.space_reflect_blur, None);
             ctx.device.destroy_pipeline(self.space3d.space_path, None);

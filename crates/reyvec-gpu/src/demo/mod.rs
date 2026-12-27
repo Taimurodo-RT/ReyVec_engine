@@ -853,6 +853,9 @@ pub(crate) struct FrameData {
     /// Кусочки моделей (Кл.1): модели из файлов глазу рисуются списком, который пишет
     /// видеокарта; `None` — как раньше, своими вызовами (`model_draws`).
     space_clusters: Option<ClusterFrame>,
+    /// Эффекты прямо в мире (Эф.3): адрес их слов в буфере сцены; `None` — эффектов нет.
+    /// Программы — в `space3d.fx_draws`.
+    space_fx: Option<vk::DeviceAddress>,
     /// Тени из прошлого кадра (опыт Р3); `None` — опыт выключен.
     space_reuse: Option<crate::shadow_reuse::ReuseFrame>,
     /// Замер фильтра на тензорных ядрах (опыт Р4); `None` — выключен.
@@ -1229,6 +1232,10 @@ pub(crate) struct Space3dPass {
     /// Вызовы рисования моделей из файлов этого кадра для глаза: первая вершина, число
     /// вершин, мест, первое место (с битом `space::MODEL_INSTANCE`).
     model_draws: Vec<[u32; 4]>,
+    /// Эффекты прямо в мире (Эф.3): собранные программы файлов эффектов и программа
+    /// каждого эффекта этого кадра (по порядку их слов).
+    world_fx: crate::world_fx::WorldFx,
+    fx_draws: Vec<vk::Pipeline>,
     /// Те же вызовы для квадратов карт теней: сначала лампы, потом солнце.
     model_map_draws: Vec<Vec<[u32; 4]>>,
     /// Сколько фигур последнего кадра сцены «3D» нарисовано через поле слоя и сколько
@@ -1663,6 +1670,8 @@ impl Demo {
                 space_models_per_frame: false,
                 model_buffer_failed: None,
                 model_draws: Vec::new(),
+                world_fx: Default::default(),
+                fx_draws: Vec::new(),
                 model_map_draws: Vec::new(),
                 field_shapes: (0, 0),
                 space_field: crate::field::SpaceField::new(
