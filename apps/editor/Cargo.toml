@@ -50,6 +50,8 @@ skrifa.workspace = true
 reyvec-gpu.workspace = true
 # Значки редактора (И.14в): Lucide по имени, рисуются через SVG, а не кодом.
 reyvec-icons.workspace = true
+# Рабочая папка пака из IsoClay в проект (С.9и): её описание и модели.
+reyvec-mesh-import.workspace = true
 reyvec-scene.workspace = true
 reyvec-script.workspace = true
 # Скрипт экрана в «Симуляции» — тот же хозяин логики, что в игре (ЛЭ.4).
