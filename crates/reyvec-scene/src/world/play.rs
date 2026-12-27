@@ -19,6 +19,15 @@ pub(super) fn switch_hero(players: &mut Query<(Entity, &mut Player, &mut Placeme
 
 /// Персонаж игрока и манекены: шаги контроллера за время с прошлого шага логики, удар
 /// «Место» с местом в мире: для щелчка по нему (Жн.14).
+/// Ещё ресурсы шага героя: в одном кортеже, чтобы у системы хватило мест.
+type PlayMore<'w, 's> = (
+    Res<'w, super::walking::WalkRes>,
+    ResMut<'w, super::walking::ClickUse>,
+    Query<'w, 's, SpotItem>,
+    ResMut<'w, super::shots::Shots>,
+    ResMut<'w, super::matter::Swings>,
+);
+
 type SpotItem = (
     Entity,
     &'static super::signals::Spot,
@@ -41,13 +50,9 @@ pub(super) fn play(
     scripts: Res<ScriptRes>,
     mut zones: Query<(&mut Zone, &GlobalPlacement)>,
     water: Res<super::water::WaterRes>,
-    (walk, mut click_use, spots, mut shots): (
-        Res<super::walking::WalkRes>,
-        ResMut<super::walking::ClickUse>,
-        Query<SpotItem>,
-        ResMut<super::shots::Shots>,
-    ),
+    (walk, mut click_use, spots, mut shots, mut matter_hits): PlayMore,
 ) {
+    matter_hits.0.clear();
     phys.dt = 0.0;
     phys.presses.clear();
     let dt = (time.0 - last.0).clamp(0.0, 0.25);
@@ -344,6 +349,8 @@ pub(super) fn play(
                 .hitbox(&p.attack, p.body.pos, p.tuning.half())
                 .filter(|_| melee)
             {
+                // Удар по предметам с материалом (Тв.2): их шаг сам решит, что сломалось.
+                matter_hits.0.push((hero as u64, p.fighter.swings, hitbox));
                 for (e, mut t) in &mut targets {
                     if t.dummy.alive()
                         && hitbox.overlaps(&t.dummy.bounds())

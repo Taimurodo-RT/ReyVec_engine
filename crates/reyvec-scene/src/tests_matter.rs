@@ -1,0 +1,236 @@
+//! Таблица взаимодействий (Тв.2–Тв.5): предметы с `material` горят, мокнут, тают,
+//! замерзают, проводят ток и ломаются по строкам полки движка.
+
+use super::*;
+
+/// Сцена с полом, героем вдали и предметами `nodes`.
+fn scene(nodes: &str) -> Result<SceneWorld, String> {
+    let text = format!(
+        r##"(format: "reyvec-scene", version: 1, nodes: [
+            (name: "герой", at: (-1.8, -0.5), player: (size: (0.14, 0.28))),
+            (name: "пол", solids: [(at: (0.0, -0.88), size: (4.4, 0.2))]),
+            {nodes}
+        ])"##
+    );
+    let file = SceneFile::parse(&text).map_err(|e| e.to_string())?;
+    SceneWorld::new(&file, &mut ShapeLibrary::new(0.001), &mut ShapeCache::new())
+        .map_err(|e| e.to_string())
+}
+
+/// Секунды мира шагами по 1/60.
+fn run(w: &mut SceneWorld, from: f64, seconds: f64) -> f64 {
+    let mut t = from;
+    for _ in 0..(seconds * 60.0).round() as usize {
+        t += 1.0 / 60.0;
+        w.update_at(t);
+    }
+    t
+}
+
+/// Ящик из дерева у факела загорается, светит, сгорает и пропадает; провод `Burnt`
+/// показывает приз. Камень рядом с тем же огнём цел.
+#[test]
+fn wood_by_a_torch_burns_down_and_stone_stays() {
+    let mut w = scene(
+        r##"(name: "факел", at: (0.0, -0.6), emit: (what: Fire, size: (0.2, 0.3))),
+           (name: "ящик", at: (0.2, -0.68), material: "derevo", touch: (0.2, 0.2),
+            shapes: [Rect(at: (0.0, 0.0), size: (0.2, 0.2), color: "#a06030")],
+            wires: [(on: Ignited, to: "дым", do: Show), (on: Burnt, to: "приз", do: Show)]),
+           (name: "камень", at: (-0.2, -0.68), material: "kamen", touch: (0.2, 0.2)),
+           (name: "дым", props: { "hidden": true }),
+           (name: "приз", props: { "hidden": true })"##,
+    )
+    .unwrap();
+    let lights = |w: &mut SceneWorld| w.snapshot().lights.len();
+    let mut t = run(&mut w, 0.0, 0.5);
+    assert_eq!(w.is_hidden("дым"), Some(true), "за полсекунды не загорелся");
+    let before = lights(&mut w);
+    t = run(&mut w, t, 1.5);
+    assert_eq!(w.is_hidden("дым"), Some(false), "через 1,5 с горит");
+    assert_eq!(lights(&mut w), before + 1, "огонь светит лампой");
+    t = run(&mut w, t, 4.0);
+    assert_eq!(w.is_hidden("ящик"), Some(false), "горит ещё 6 секунд");
+    run(&mut w, t, 3.0);
+    assert_eq!(w.is_hidden("ящик"), Some(true), "сгорел");
+    assert_eq!(w.is_hidden("приз"), Some(false));
+    assert_eq!(lights(&mut w), before, "лампа огня погасла");
+    assert_eq!(w.is_hidden("камень"), Some(false), "камень не горит");
+}
+
+/// Огонь идёт по касающимся доскам, через камень с зазором не перескакивает.
+#[test]
+fn fire_spreads_along_touching_planks_only() {
+    let plank = |name: &str, x: f64| {
+        format!(
+            r##"(name: "{name}", at: ({x}, -0.7), material: "derevo", touch: (0.2, 0.16),
+            wires: [(on: Ignited, to: "горит {name}", do: Show)]),
+           (name: "горит {name}", props: {{ "hidden": true }}),"##
+        )
+    };
+    let mut w = scene(&format!(
+        r##"(name: "факел", at: (-0.6, -0.6), emit: (what: Fire, size: (0.2, 0.3))),
+           {}{}
+           (name: "стена", at: (0.05, -0.7), material: "kamen", touch: (0.1, 0.3)),
+           {}"##,
+        plank("доска 1", -0.45),
+        plank("доска 2", -0.25),
+        plank("доска 3", 0.45),
+    ))
+    .unwrap();
+    run(&mut w, 0.0, 6.0);
+    assert_eq!(w.is_hidden("горит доска 1"), Some(false));
+    assert_eq!(w.is_hidden("горит доска 2"), Some(false), "огонь перешёл");
+    assert_eq!(
+        w.is_hidden("горит доска 3"),
+        Some(true),
+        "за камнем не горит"
+    );
+}
+
+/// Вода мочит дерево: мокрое у огня не загорается, пока не высохнет; горящее вода
+/// тушит.
+#[test]
+fn water_soaks_wood_and_puts_out_fire() {
+    let mut w = scene(
+        r##"(name: "лужа", at: (0.0, -0.76), material: "voda", touch: (0.6, 0.04)),
+           (name: "мокрый", at: (-0.1, -0.68), material: "derevo", touch: (0.2, 0.2),
+            wires: [(on: Soaked, to: "намок", do: Show), (on: Ignited, to: "загорелся", do: Show)]),
+           (name: "факел", at: (-0.3, -0.6), emit: (what: Fire, size: (0.2, 0.3))),
+           (name: "намок", props: { "hidden": true }),
+           (name: "загорелся", props: { "hidden": true })"##,
+    )
+    .unwrap();
+    run(&mut w, 0.0, 4.0);
+    assert_eq!(w.is_hidden("намок"), Some(false));
+    assert_eq!(w.is_hidden("загорелся"), Some(true), "мокрое не горит");
+}
+
+/// Лёд у огня тает и пропадает; вода у холода замерзает.
+#[test]
+fn ice_melts_by_fire_and_water_freezes_by_cold() {
+    let mut w = scene(
+        r##"(name: "лёд", at: (-0.5, -0.68), material: "led", touch: (0.2, 0.2),
+            wires: [(on: Melted, to: "проход", do: Show)]),
+           (name: "факел", at: (-0.3, -0.6), emit: (what: Fire, size: (0.2, 0.3))),
+           (name: "пруд", at: (0.5, -0.76), material: "voda", touch: (0.4, 0.04),
+            wires: [(on: Frozen, to: "каток", do: Show)]),
+           (name: "мороз", at: (0.5, -0.6), emit: (what: Cold, size: (0.3, 0.4))),
+           (name: "проход", props: { "hidden": true }),
+           (name: "каток", props: { "hidden": true })"##,
+    )
+    .unwrap();
+    run(&mut w, 0.0, 3.0);
+    assert_eq!(w.is_hidden("лёд"), Some(true), "растаял");
+    assert_eq!(w.is_hidden("проход"), Some(false));
+    assert_eq!(w.is_hidden("каток"), Some(false), "пруд замёрз");
+}
+
+/// Ток идёт по касающимся металлическим прутьям от источника; выключили источник
+/// проводом — ток пропал.
+#[test]
+fn power_runs_through_touching_metal() {
+    let mut w = scene(
+        r##"(name: "батарея", at: (-0.6, -0.7), emit: (what: Power, size: (0.1, 0.1))),
+           (name: "прут 1", at: (-0.4, -0.7), material: "metall", touch: (0.3, 0.04)),
+           (name: "прут 2", at: (-0.1, -0.7), material: "metall", touch: (0.3, 0.04),
+            wires: [(on: Powered, to: "лампа", do: Show), (on: Unpowered, to: "лампа", do: Hide)]),
+           (name: "доска", at: (0.3, -0.7), material: "derevo", touch: (0.4, 0.04),
+            wires: [(on: Powered, to: "искра", do: Show)]),
+           (name: "таймер", timer: (every: 1.0), wires: [(on: Timer, to: "батарея", do: Stop)]),
+           (name: "лампа", props: { "hidden": true }),
+           (name: "искра", props: { "hidden": true })"##,
+    )
+    .unwrap();
+    let t = run(&mut w, 0.0, 0.3);
+    assert_eq!(w.is_hidden("лампа"), Some(false), "ток дошёл по прутьям");
+    assert_eq!(
+        w.is_hidden("искра"),
+        Some(true),
+        "сухое дерево ток не ведёт"
+    );
+    run(&mut w, t, 1.0);
+    assert_eq!(w.is_hidden("лампа"), Some(true), "батарею выключили");
+}
+
+/// Деревянный ящик ломается за три удара героя (прочность строки `derevo`).
+#[test]
+fn wooden_crate_breaks_after_three_hits() {
+    use reyvec_game::Action::Attack;
+    use reyvec_game::InputFrame;
+    let mut w = scene(
+        r##"(name: "ящик", at: (-1.6, -0.68), material: "derevo", touch: (0.16, 0.2),
+            wires: [(on: Broken, to: "щепки", do: Show)]),
+           (name: "щепки", props: { "hidden": true })"##,
+    )
+    .unwrap();
+    let mut t = run(&mut w, 0.0, 0.5);
+    let mut b = reyvec_game::Body::new([-1.8, -0.64]);
+    b.facing = 1.0;
+    w.set_player_body(b);
+    for k in 0..3 {
+        assert_eq!(
+            w.is_hidden("ящик"),
+            Some(false),
+            "цел перед ударом {}",
+            k + 1
+        );
+        w.set_input(InputFrame::new(&[Attack], &[Attack]));
+        t = run(&mut w, t, 1.0 / 60.0);
+        w.set_input(InputFrame::new(&[], &[]));
+        t = run(&mut w, t, 0.7);
+    }
+    assert_eq!(w.is_hidden("ящик"), Some(true), "сломан");
+    assert_eq!(w.is_hidden("щепки"), Some(false));
+}
+
+/// Незнакомый материал — ошибка чтения уровня со списком знакомых.
+#[test]
+fn unknown_material_is_an_error() {
+    let err = scene(r##"(name: "ящик", material: "plastmass")"##)
+        .err()
+        .unwrap();
+    assert!(err.contains("plastmass") && err.contains("derevo"), "{err}");
+    let err = scene(r##"(name: "x", wires: [(on: Burnt, to: "x", do: Hide)])"##)
+        .err()
+        .unwrap();
+    assert!(err.contains("material"), "{err}");
+}
+
+/// Сарай витрины: жаровня сжигает баррикаду, печь растапливает лёд, вода на доске
+/// пропускает ток к лампе и воротам, а высохшая доска — уже нет.
+#[test]
+fn the_barn_of_the_showcase_works_by_the_table() {
+    use reyvec_game::{Action, InputFrame};
+    let dir = std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../games/demo/scenes/vitrina"
+    ));
+    let text = std::fs::read_to_string(dir.join("saray-1.rscene")).unwrap();
+    let file = SceneFile::parse_in(&text, Some(dir)).unwrap();
+    let mut w =
+        SceneWorld::new(&file, &mut ShapeLibrary::new(0.001), &mut ShapeCache::new()).unwrap();
+    let mut t = run(&mut w, 0.0, 0.5);
+    let use_at = |w: &mut SceneWorld, t: &mut f64, x: f64| {
+        w.set_player_body(reyvec_game::Body::new([x, -0.64]));
+        *t = run(w, *t, 0.1);
+        w.set_input(InputFrame::new(&[], &[Action::Grab]));
+        *t = run(w, *t, 1.0 / 60.0);
+        w.set_input(InputFrame::new(&[], &[]));
+    };
+    use_at(&mut w, &mut t, -2.05);
+    assert_eq!(w.is_hidden("пламя"), Some(false), "жаровня разожжена");
+    t = run(&mut w, t, 9.0);
+    assert_eq!(w.is_hidden("баррикада"), Some(true), "баррикада сгорела");
+    assert_eq!(w.is_hidden("камень"), Some(false));
+    use_at(&mut w, &mut t, -0.5);
+    t = run(&mut w, t, 3.0);
+    assert_eq!(w.is_hidden("лёд"), Some(true), "печь растопила лёд");
+    use_at(&mut w, &mut t, 0.75);
+    t = run(&mut w, t, 0.5);
+    assert_eq!(w.is_hidden("лампа"), Some(true), "сухая доска ток не ведёт");
+    use_at(&mut w, &mut t, 1.95);
+    t = run(&mut w, t, 0.5);
+    assert_eq!(w.is_hidden("лампа"), Some(false), "мокрая доска ведёт ток");
+    run(&mut w, t, 15.0);
+    assert_eq!(w.is_hidden("лампа"), Some(true), "доска высохла");
+}

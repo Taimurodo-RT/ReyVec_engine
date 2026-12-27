@@ -45,10 +45,24 @@ pub enum Signal {
     Lit,
     /// Датчик света в тени (Жн.18).
     Dark,
+    /// Предмет с материалом загорелся (Тв.2).
+    Ignited,
+    /// Предмет с материалом сгорел и пропал (Тв.2).
+    Burnt,
+    /// Предмет с материалом растаял и пропал (Тв.2).
+    Melted,
+    /// Предмет с материалом замёрз (Тв.2).
+    Frozen,
+    /// Предмет с материалом намок (Тв.2).
+    Soaked,
+    /// По предмету с материалом пошёл ток (Тв.3).
+    Powered,
+    /// Ток по предмету с материалом пропал (Тв.3).
+    Unpowered,
 }
 
 impl Signal {
-    pub const ALL: [Signal; 19] = [
+    pub const ALL: [Signal; 26] = [
         Self::Pressed,
         Self::Released,
         Self::Touched,
@@ -68,6 +82,13 @@ impl Signal {
         Self::Used,
         Self::Lit,
         Self::Dark,
+        Self::Ignited,
+        Self::Burnt,
+        Self::Melted,
+        Self::Frozen,
+        Self::Soaked,
+        Self::Powered,
+        Self::Unpowered,
     ];
 
     /// Имя, как в файле сцены и в сюжете (`Pressed`).
@@ -92,6 +113,13 @@ impl Signal {
             Self::Used => "Used",
             Self::Lit => "Lit",
             Self::Dark => "Dark",
+            Self::Ignited => "Ignited",
+            Self::Burnt => "Burnt",
+            Self::Melted => "Melted",
+            Self::Frozen => "Frozen",
+            Self::Soaked => "Soaked",
+            Self::Powered => "Powered",
+            Self::Unpowered => "Unpowered",
         }
     }
 

@@ -604,6 +604,33 @@ pub struct NodeDesc {
     /// снимают поведение детали, не трогая её файл.
     #[serde(default = "yes")]
     pub brain: bool,
+    /// Материал (Тв.1): имя строки таблицы `materialy` из «Данных» (`"derevo"`) или полки
+    /// движка. Предмет сам горит, мокнет, тает, замерзает, проводит ток и ломается, как
+    /// сказано в таблице; размер — прямоугольник касания (`touch`, без него — по
+    /// фигурам). Сигналы `Ignited`, `Burnt`, `Melted`, `Frozen`, `Soaked`, `Powered`,
+    /// `Unpowered`, `Broken`.
+    #[serde(default)]
+    pub material: Option<String>,
+    /// Источник воздействия (Тв.2): `emit: (what: Fire, size: (0.3, 0.4))` — огонь, вода,
+    /// холод или ток в прямоугольнике `size` вокруг места предмета. Провода `Start` и
+    /// `Stop` включают и выключают его.
+    #[serde(default)]
+    pub emit: Option<EmitDesc>,
+}
+
+/// Источник воздействия (Тв.2): что, где и работает ли с начала.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EmitDesc {
+    pub what: reyvec_data::materials::Effect,
+    #[serde(default = "emit_size")]
+    pub size: P,
+    #[serde(default = "yes")]
+    pub run: bool,
+}
+
+fn emit_size() -> P {
+    (0.3, 0.3)
 }
 
 /// Насос: откуда и куда (сдвиги от места предмета), сколько м² воды в секунду, работает
@@ -2012,6 +2039,8 @@ impl NodeDesc {
             block: None,
             station: None,
             light_sensor: None,
+            material: None,
+            emit: None,
             beam: None,
             mirror: None,
             lens: None,
@@ -2259,7 +2288,6 @@ impl NodeDesc {
             let has = match w.on {
                 Signal::Pressed | Signal::Released => self.button.is_some(),
                 Signal::Entered | Signal::Left => self.zone.is_some(),
-                Signal::Broken => self.dummy.is_some(),
                 Signal::Timer => self.timer.is_some(),
                 Signal::Arrived => self.path.is_some(),
                 Signal::Reached => self.checkpoint.is_some(),
@@ -2268,6 +2296,14 @@ impl NodeDesc {
                 Signal::Taken => self.body.is_some(),
                 Signal::Flooded | Signal::Drained => self.sensor.is_some(),
                 Signal::Lit | Signal::Dark => self.light_sensor.is_some(),
+                Signal::Broken => self.dummy.is_some() || self.material.is_some(),
+                Signal::Ignited
+                | Signal::Burnt
+                | Signal::Melted
+                | Signal::Frozen
+                | Signal::Soaked
+                | Signal::Powered
+                | Signal::Unpowered => self.material.is_some(),
                 Signal::Touched => true,
                 Signal::Used => self.spot.is_some(),
             };
@@ -2275,7 +2311,14 @@ impl NodeDesc {
                 let what = match w.on {
                     Signal::Pressed | Signal::Released => "button",
                     Signal::Entered | Signal::Left => "zone",
-                    Signal::Broken => "dummy",
+                    Signal::Broken => "dummy или material",
+                    Signal::Ignited
+                    | Signal::Burnt
+                    | Signal::Melted
+                    | Signal::Frozen
+                    | Signal::Soaked
+                    | Signal::Powered
+                    | Signal::Unpowered => "material",
                     Signal::Arrived => "path",
                     Signal::Reached => "checkpoint",
                     Signal::Unlocked | Signal::Locked => "counter",
@@ -2305,7 +2348,9 @@ impl NodeDesc {
                 }
                 let has = match a.needs() {
                     Some("door") => self.door.is_some(),
-                    Some("path") => self.path.is_some() || self.pump.is_some(),
+                    Some("path") => {
+                        self.path.is_some() || self.pump.is_some() || self.emit.is_some()
+                    }
                     Some("counter") => self.counter.is_some(),
                     Some("exit") => self.exit.is_some(),
                     Some("sound") => self.sound.is_some(),
@@ -4053,6 +4098,8 @@ mod tests_bridge;
 mod tests_catalog;
 #[cfg(test)]
 mod tests_logic;
+#[cfg(test)]
+mod tests_matter;
 #[cfg(test)]
 mod tests_phys;
 #[cfg(test)]
