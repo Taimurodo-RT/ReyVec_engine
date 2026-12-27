@@ -305,3 +305,23 @@ fn the_save_keeps_burning_and_wet_items() {
         "догорел после загрузки"
     );
 }
+
+/// Отладочный показ (F6, Тв.6) подписывает материал и его числа, источник — что даёт.
+#[test]
+fn the_debug_view_tells_heat_and_wetness() {
+    let mut w = scene(
+        r##"(name: "факел", at: (0.0, -0.6), emit: (what: Fire, size: (0.2, 0.3))),
+           (name: "ящик", at: (0.2, -0.68), material: "derevo", touch: (0.2, 0.2))"##,
+    )
+    .unwrap();
+    run(&mut w, 0.0, 0.75);
+    let labels: Vec<String> = w.debug_view().labels.into_iter().map(|l| l.1).collect();
+    assert!(
+        labels.iter().any(|l| l.starts_with("ящик: дерево, жар")),
+        "{labels:?}"
+    );
+    assert!(
+        labels.contains(&"факел: огонь, включён".to_owned()),
+        "{labels:?}"
+    );
+}

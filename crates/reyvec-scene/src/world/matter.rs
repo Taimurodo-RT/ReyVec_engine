@@ -165,6 +165,39 @@ impl Matter {
         self.seen.clear();
     }
 
+    /// Подпись для отладочного показа (F6): материал, состояние и ненулевые числа.
+    pub(super) fn describe(&self) -> String {
+        let name = if self.mat.name.is_empty() {
+            self.mat.id.as_str()
+        } else {
+            self.mat.name.as_str()
+        };
+        let mut out = name.to_lowercase();
+        match self.state {
+            State::Burning => out += &format!(", горит {:.0} %", self.burnt * 100.0),
+            State::Frozen => out += ", замёрз",
+            State::Gone => out += ", нет",
+            State::Calm => {}
+        }
+        let pct = |v: f64| (v.min(1.0) * 100.0).round();
+        if self.heat > 0.005 && self.state != State::Burning {
+            out += &format!(", жар {:.0} %", pct(self.heat));
+        }
+        if self.cold > 0.005 && self.state != State::Frozen {
+            out += &format!(", холод {:.0} %", pct(self.cold));
+        }
+        if self.wet > 0.005 {
+            out += &format!(", мокрый {:.0} %", pct(self.wet));
+        }
+        if self.powered {
+            out += ", ток";
+        }
+        if self.mat.breaks && self.hits < self.mat.strength.max(1) {
+            out += &format!(", ударов осталось {}", self.hits);
+        }
+        out
+    }
+
     fn conducts(&self) -> bool {
         match self.mat.power {
             Conducts::Always => true,
