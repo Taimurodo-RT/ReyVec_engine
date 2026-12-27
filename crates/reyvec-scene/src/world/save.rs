@@ -213,6 +213,41 @@ pub struct ItemState {
     /// Датчик уровня мокрый (10.12).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sensor: Option<bool>,
+    /// Предмет из материала (Тв): горит ли, жар, холод, влажность, прочность.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matter: Option<MatterState>,
+    /// Источник `emit` работает (Тв).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emit: Option<bool>,
+}
+
+/// Что с предметом из материала (Тв): только то, что отличается от начала уровня.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct MatterState {
+    /// `burning`, `frozen`, `gone` или пусто (спокоен).
+    #[serde(default)]
+    pub state: MatterMode,
+    #[serde(default)]
+    pub heat: f64,
+    #[serde(default)]
+    pub cold: f64,
+    #[serde(default)]
+    pub wet: f64,
+    /// Сколько уже сгорело (0…1).
+    #[serde(default)]
+    pub burnt: f64,
+    /// Сколько ударов ещё выдержит.
+    pub hits: u32,
+}
+
+/// Состояние предмета из материала в сохранении.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MatterMode {
+    #[default]
+    Calm,
+    Burning,
+    Frozen,
+    Gone,
 }
 
 /// Тело физики по порядку тел предметов: место, поворот (градусы), скорость.
@@ -341,6 +376,10 @@ impl SceneWorld {
                 more_scripts: states.iter().skip(1).cloned().collect(),
                 pump: w.get::<super::water::Pump>(e).map(|p| p.run),
                 sensor: w.get::<super::water::Sensor>(e).map(|s| s.wet),
+                matter: w.get::<super::matter::Matter>(e).and_then(|m| m.save()),
+                emit: w
+                    .get::<super::matter::Emitter>(e)
+                    .and_then(|s| s.changed().then_some(s.run)),
             };
             let interesting = item.hidden
                 || item.place.is_some()
@@ -352,7 +391,9 @@ impl SceneWorld {
                 || item.enemy.is_some()
                 || item.script.is_some()
                 || item.pump.is_some()
-                || item.sensor.is_some();
+                || item.sensor.is_some()
+                || item.matter.is_some()
+                || item.emit.is_some();
             if interesting {
                 items.push(item);
             }
@@ -656,6 +697,12 @@ impl SceneWorld {
             if let (Some(wet), Some(mut s)) = (i.sensor, ent.get_mut::<super::water::Sensor>()) {
                 s.wet = wet;
                 s.changed = None;
+            }
+            if let Some(mut m) = ent.get_mut::<super::matter::Matter>() {
+                m.load(i.matter);
+            }
+            if let (Some(run), Some(mut s)) = (i.emit, ent.get_mut::<super::matter::Emitter>()) {
+                s.run = run;
             }
             // Поля `me` по поведениям (ЛА.2): первое — `script`, дальше — `more_scripts`.
             let states: Vec<&BTreeMap<String, Prop>> =

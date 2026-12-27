@@ -33,7 +33,7 @@ pub use logic::{
 pub use place::{Bend, Place3, SECTION_IDS, SHEET_SCALE, Sheet, SheetPart};
 pub use play::{Accepted, PlayInput, PlayScript, PlayStep, SceneLoadTime};
 pub use scene::{
-    Background, BossView, Cue, EarthInfo, GameActionDesc, GameEvent, LightKind, Material,
+    Background, BossView, Cue, EarthInfo, GameActionDesc, GameEvent, LightKind, Material, MatterFx,
     PlayerView, SOUND_EXTENSIONS, Scene, SceneLight, SceneObject, ScenePart, ScriptInfo, SpotView,
     TalkerView, TargetView, Travel, WaterInfo, is_sound_file,
 };

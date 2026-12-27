@@ -1,0 +1,156 @@
+// Витрина (Сц.5, docs/roadmap/posle-fabriki.md), Двор: режиссёр событий. Предмет
+// «режиссёр двора» с деталью `director` раз в 3–6 секунд берёт случайное событие из
+// таблицы sobytiya (games/demo/data/sobytiya.rtable): гроза, ворона, ветер хлопает
+// калиткой, молния бьёт в стог. Чаще выпадает событие с большим весом; одно и то же
+// подряд не бывает; у каждого своя пауза. Торговец приходит, только когда уже была
+// гроза (условие памяти dvor.grozy). F6 — над режиссёром подпись: что было и когда
+// следующее. Скриптов здесь нет.
+// Запуск: главное меню демо → «Витрина» → «Двор: случайные события».
+(
+    format: "reyvec-scene",
+    version: 1,
+    title: "Двор: случайные события",
+    background: Plain,
+    ambient: "#3a4050",
+    lights: [
+        Point(at: (0.0, 1.0), color: "#dfe8ff", power: 0.8, reach: 4.0, size: 0.08),
+    ],
+    nodes: [
+        (
+            name: "фон: небо",
+            depth: -6.0,
+            shadow: false,
+            shapes: [
+                Rect(at: (0.0, 0.2), size: (7.6, 3.0), color: "#3a4a64"),
+                Rect(at: (0.0, -0.55), size: (7.6, 0.5), color: "#2e3a2a"),
+            ],
+        ),
+        (
+            name: "стены",
+            solids: [
+                (at: (0.0, -1.08), size: (7.6, 0.6)),
+                (at: (-4.2, 0.0), size: (1.6, 3.0)),
+                (at: (4.2, 0.0), size: (1.6, 3.0)),
+            ],
+            shapes: [
+                Rect(at: (0.0, -1.08), size: (7.6, 0.6), color: "#3c3428"),
+                Rect(at: (0.0, -0.8), size: (7.6, 0.04), color: "#5a6a3a"),
+                Rect(at: (-4.2, 0.0), size: (1.6, 3.0), color: "#20242c"),
+                Rect(at: (4.2, 0.0), size: (1.6, 3.0), color: "#20242c"),
+            ],
+        ),
+        (
+            name: "герой",
+            at: (-2.9, -0.64),
+            depth: 3,
+            shadow: true,
+            player: (size: (0.14, 0.28), speed: 1.6, jump: 0.5, jump_time: 0.34, air_jumps: 0, hp: 5,
+                sprite: "../../geroy/geroy.rsprite"),
+        ),
+        (
+            name: "табличка: двор",
+            at: (-2.4, -0.56),
+            depth: -1,
+            touch: (0.5, 0.6),
+            hint: "Постой и посмотри: во дворе само что-то случается — гроза, ворона, ветер, молния. Торговец приходит после грозы",
+            shapes: [
+                Rect(at: (0.0, -0.12), size: (0.04, 0.22), color: "#4a505a"),
+                Rect(at: (0.0, 0.02), size: (0.3, 0.16), corner: 0.02, color: "#7a8494"),
+            ],
+        ),
+        (
+            name: "режиссёр двора",
+            at: (0.0, 1.0),
+            director: (table: "sobytiya", every: (3.0, 6.0), seed: 1),
+        ),
+
+        // Гроза: две тучи поливают двор и стог.
+        (
+            name: "туча над стогом",
+            at: (-0.9, 0.9),
+            depth: -2,
+            tags: ["гроза"],
+            emit: (what: Water, size: (1.2, 3.4), run: false),
+            shapes: [
+                Circle(at: (-0.2, 0.0), r: 0.18, color: "#5a6270"),
+                Circle(at: (0.1, 0.05), r: 0.22, color: "#646c7a"),
+                Circle(at: (0.35, -0.02), r: 0.15, color: "#5a6270"),
+            ],
+        ),
+        (
+            name: "туча над двором",
+            at: (1.1, 0.95),
+            depth: -2,
+            tags: ["гроза"],
+            emit: (what: Water, size: (1.2, 3.4), run: false),
+            shapes: [
+                Circle(at: (-0.15, 0.0), r: 0.16, color: "#5a6270"),
+                Circle(at: (0.15, 0.03), r: 0.2, color: "#646c7a"),
+            ],
+        ),
+        (
+            name: "стог",
+            at: (-0.9, -0.58),
+            depth: 1,
+            material: "tkan",
+            touch: (0.6, 0.4),
+            shapes: [
+                Rect(at: (0.0, -0.04), size: (0.6, 0.36), corner: 0.12, color: "#c8a44a"),
+                Rect(at: (0.0, 0.12), size: (0.36, 0.12), corner: 0.06, color: "#d8b860"),
+            ],
+        ),
+        (
+            name: "молния",
+            at: (-0.9, -0.5),
+            emit: (what: Fire, size: (0.3, 0.3), run: false),
+        ),
+        (
+            name: "ворона",
+            at: (0.4, 0.15),
+            depth: 2,
+            props: {"hidden": true},
+            shapes: [
+                Circle(at: (0.0, 0.0), r: 0.07, color: "#15161a"),
+                Circle(at: (0.06, 0.04), r: 0.035, color: "#15161a"),
+                Rect(at: (0.11, 0.04), size: (0.05, 0.015), color: "#d0a030"),
+            ],
+        ),
+        (
+            name: "забор",
+            at: (0.4, -0.55),
+            depth: 0,
+            shapes: [
+                Rect(at: (0.0, 0.0), size: (0.04, 0.5), color: "#6a5238"),
+                Rect(at: (0.0, 0.08), size: (0.9, 0.04), color: "#6a5238"),
+            ],
+        ),
+        (
+            name: "калитка",
+            at: (1.0, -0.5),
+            depth: 1,
+            door: (by: (0.0, 0.6), time: 0.3),
+            solids: [(at: (0.0, 0.0), size: (0.06, 0.6))],
+            shapes: [Rect(at: (0.0, 0.0), size: (0.06, 0.6), color: "#8a6a44")],
+        ),
+        (
+            name: "торговец",
+            at: (1.8, -0.6),
+            depth: 2,
+            props: {"hidden": true},
+            shapes: [
+                Rect(at: (0.0, -0.04), size: (0.2, 0.3), corner: 0.06, color: "#6a3a5a"),
+                Circle(at: (0.0, 0.17), r: 0.07, color: "#e0b890"),
+                Rect(at: (0.16, -0.08), size: (0.14, 0.12), corner: 0.02, color: "#8a6a3a"),
+            ],
+        ),
+        (
+            name: "выход",
+            at: (3.05, -0.5),
+            exit: (finish: true, size: (0.3, 0.6)),
+            shapes: [
+                Rect(at: (0.0, 0.0), size: (0.34, 0.6), corner: 0.04, color: "#7a8494"),
+                Rect(at: (0.0, -0.02), size: (0.26, 0.52), corner: 0.03, color: "#15171c"),
+            ],
+        ),
+    ],
+)

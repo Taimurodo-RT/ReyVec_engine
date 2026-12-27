@@ -18,9 +18,9 @@
 use bevy_ecs::hierarchy::Children;
 use bevy_ecs::prelude::*;
 use reyvec_data::materials::{Conducts, Effect, Material, OnFire};
-use reyvec_frame::{LightKind, Signal};
+use reyvec_frame::{GameEvent, LightKind, MatterFx, Signal};
 
-use super::props::area_in;
+use super::props::{Hazard, area_in};
 use super::{
     Dynamic, GlobalPlacement, Hidden, LightSource, Placement, SceneTime, TouchArea, VectorShape,
 };
@@ -58,6 +58,14 @@ pub(super) struct Emitter {
     pub(super) what: Effect,
     pub(super) half: [f64; 2],
     pub(super) run: bool,
+    /// Как было в файле уровня: сохранение пишет только перемену.
+    pub(super) start: bool,
+}
+
+impl Emitter {
+    pub(super) fn changed(&self) -> bool {
+        self.run != self.start
+    }
 }
 
 /// Что сейчас с предметом.
@@ -89,6 +97,8 @@ pub(super) struct Matter {
     tints: Option<Vec<(Entity, Color)>>,
     /// Лампа огня поставлена этим кодом (у предмета не было своей).
     lamp: bool,
+    /// Опасность огня (`Hazard`) поставлена этим кодом.
+    hurts: bool,
 }
 
 impl Matter {
@@ -106,7 +116,86 @@ impl Matter {
             flash: 0.0,
             tints: None,
             lamp: false,
+            hurts: false,
         }
+    }
+
+    /// Для сохранения: `None`, если предмет как в начале уровня.
+    pub(super) fn save(&self) -> Option<super::save::MatterState> {
+        use super::save::{MatterMode, MatterState};
+        let s = MatterState {
+            state: match self.state {
+                State::Calm => MatterMode::Calm,
+                State::Burning => MatterMode::Burning,
+                State::Frozen => MatterMode::Frozen,
+                State::Gone => MatterMode::Gone,
+            },
+            heat: self.heat,
+            cold: self.cold,
+            wet: self.wet,
+            burnt: self.burnt,
+            hits: self.hits,
+        };
+        let fresh = MatterState {
+            hits: self.mat.strength.max(1),
+            ..MatterState::default()
+        };
+        (s != fresh).then_some(s)
+    }
+
+    /// Из сохранения (`None` — как в начале уровня).
+    pub(super) fn load(&mut self, s: Option<super::save::MatterState>) {
+        use super::save::MatterMode;
+        let s = s.unwrap_or(super::save::MatterState {
+            hits: self.mat.strength.max(1),
+            ..Default::default()
+        });
+        self.state = match s.state {
+            MatterMode::Calm => State::Calm,
+            MatterMode::Burning => State::Burning,
+            MatterMode::Frozen => State::Frozen,
+            MatterMode::Gone => State::Gone,
+        };
+        self.heat = s.heat;
+        self.cold = s.cold;
+        self.wet = s.wet;
+        self.burnt = s.burnt;
+        self.hits = s.hits.max(1).min(self.mat.strength.max(1));
+        self.powered = false;
+        self.seen.clear();
+    }
+
+    /// Подпись для отладочного показа (F6): материал, состояние и ненулевые числа.
+    pub(super) fn describe(&self) -> String {
+        let name = if self.mat.name.is_empty() {
+            self.mat.id.as_str()
+        } else {
+            self.mat.name.as_str()
+        };
+        let mut out = name.to_lowercase();
+        match self.state {
+            State::Burning => out += &format!(", горит {:.0} %", self.burnt * 100.0),
+            State::Frozen => out += ", замёрз",
+            State::Gone => out += ", нет",
+            State::Calm => {}
+        }
+        let pct = |v: f64| (v.min(1.0) * 100.0).round();
+        if self.heat > 0.005 && self.state != State::Burning {
+            out += &format!(", жар {:.0} %", pct(self.heat));
+        }
+        if self.cold > 0.005 && self.state != State::Frozen {
+            out += &format!(", холод {:.0} %", pct(self.cold));
+        }
+        if self.wet > 0.005 {
+            out += &format!(", мокрый {:.0} %", pct(self.wet));
+        }
+        if self.powered {
+            out += ", ток";
+        }
+        if self.mat.breaks && self.hits < self.mat.strength.max(1) {
+            out += &format!(", ударов осталось {}", self.hits);
+        }
+        out
     }
 
     fn conducts(&self) -> bool {
@@ -124,6 +213,8 @@ const DRY: f64 = 20.0;
 const FLAME_REACH: f64 = 0.12;
 /// Касание соседей: зазор, при котором предметы ещё «трогают» друг друга.
 const TOUCH: f64 = 0.03;
+/// Как часто горящее пускает язычки огня (секунд).
+const FLAME_EVERY: f64 = 0.08;
 
 /// Что одно воздействие откуда-то: прямоугольник и чей (свой огонь себя не жжёт).
 struct Source {
@@ -219,6 +310,8 @@ pub(super) fn matter(world: &mut World, dt: f64) -> Vec<(Entity, Signal)> {
     let swings = std::mem::take(&mut world.resource_mut::<Swings>().0);
     let mut fired = Vec::new();
     let mut gone = Vec::new();
+    let mut fx: Vec<(Aabb, MatterFx)> = Vec::new();
+    let flame_tick = (now / FLAME_EVERY).floor() != ((now - dt) / FLAME_EVERY).floor();
     for (i, &(e, area, _, _)) in items.iter().enumerate() {
         let touches = |what: Effect| {
             sources
@@ -250,6 +343,7 @@ pub(super) fn matter(world: &mut World, dt: f64) -> Vec<(Entity, Signal)> {
             if m.state == State::Burning {
                 m.state = State::Calm;
                 m.heat = 0.0;
+                fx.push((area, MatterFx::Steam));
             }
         } else {
             let dry = if fire { DRY * 0.1 } else { DRY };
@@ -268,6 +362,7 @@ pub(super) fn matter(world: &mut World, dt: f64) -> Vec<(Entity, Signal)> {
                     if m.heat >= 1.0 {
                         m.state = State::Burning;
                         fired.push((e, Signal::Ignited));
+                        fx.push((area, MatterFx::Flame));
                     }
                 }
                 OnFire::Heats => m.heat = (m.heat + dt / react).min(1.5),
@@ -276,6 +371,7 @@ pub(super) fn matter(world: &mut World, dt: f64) -> Vec<(Entity, Signal)> {
                     if m.heat >= 1.0 {
                         m.state = State::Gone;
                         fired.push((e, Signal::Melted));
+                        fx.push((area, MatterFx::Steam));
                     }
                 }
                 _ => {}
@@ -305,6 +401,9 @@ pub(super) fn matter(world: &mut World, dt: f64) -> Vec<(Entity, Signal)> {
             if m.burnt >= 1.0 {
                 m.state = State::Gone;
                 fired.push((e, Signal::Burnt));
+                fx.push((area, MatterFx::Smoke));
+            } else if flame_tick {
+                fx.push((area, MatterFx::Flame));
             }
         }
 
@@ -324,15 +423,20 @@ pub(super) fn matter(world: &mut World, dt: f64) -> Vec<(Entity, Signal)> {
                     m.state = State::Gone;
                     fired.push((e, Signal::Broken));
                 }
+                fx.push((area, MatterFx::Chips));
             }
         }
         m.flash = (m.flash - dt as f32 * 6.0).max(0.0);
 
         if !was_wet && m.wet >= 0.5 {
             fired.push((e, Signal::Soaked));
+            fx.push((area, MatterFx::Splash));
         }
         if m.powered != powered[i] {
             m.powered = powered[i];
+            if powered[i] {
+                fx.push((area, MatterFx::Spark));
+            }
             fired.push((
                 e,
                 if powered[i] {
@@ -346,6 +450,21 @@ pub(super) fn matter(world: &mut World, dt: f64) -> Vec<(Entity, Signal)> {
             gone.push(e);
         }
         look(world, e, now);
+    }
+    if !fx.is_empty() {
+        let mut events = world.resource_mut::<super::Events>();
+        let step = events.step;
+        for (a, fx) in fx {
+            let c = a.center();
+            let at = [c[0] as f32, c[1] as f32];
+            let half = [
+                ((a.max[0] - a.min[0]) * 0.5) as f32,
+                ((a.max[1] - a.min[1]) * 0.5) as f32,
+            ];
+            events
+                .list
+                .push_back((step, GameEvent::Matter { at, half, fx }));
+        }
     }
     for e in gone {
         let lamp = world.get::<Matter>(e).is_some_and(|m| m.lamp);
@@ -433,6 +552,27 @@ fn look(world: &mut World, e: Entity, now: f64) {
         world.entity_mut(e).remove::<LightSource>();
         if let Some(mut m) = world.get_mut::<Matter>(e) {
             m.lamp = false;
+        }
+    }
+    // Огонь ранит героя (как `damage` у жаровни), пока горит.
+    let had_hazard = world.get::<Matter>(e).is_some_and(|m| m.hurts);
+    if burning && !had_hazard && world.get::<Hazard>(e).is_none() {
+        let (center, half) = world
+            .get::<TouchArea>(e)
+            .map_or(([0.0, 0.0], [0.05, 0.05]), |t| (t.0, t.1));
+        world.entity_mut(e).insert(Hazard {
+            damage: 1,
+            burns: false,
+            center,
+            half: [half[0] + FLAME_REACH * 0.5, half[1] + FLAME_REACH * 0.5],
+        });
+        if let Some(mut m) = world.get_mut::<Matter>(e) {
+            m.hurts = true;
+        }
+    } else if !burning && had_hazard {
+        world.entity_mut(e).remove::<Hazard>();
+        if let Some(mut m) = world.get_mut::<Matter>(e) {
+            m.hurts = false;
         }
     }
 }
