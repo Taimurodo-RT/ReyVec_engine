@@ -48,6 +48,10 @@ pub struct MaterialEdit {
     /// Наложить картинку заново «кубом»: каждая грань берёт её с ближайшей стороны
     /// куба; число — сторона одной картинки в единицах файла.
     pub cube: Option<f32>,
+    /// Развернуть модель заново (С.9р): поверхность режется на куски, каждый ложится
+    /// плоско без растяжек, картинка повторяется плиткой; число — сторона одной картинки
+    /// в единицах файла. Есть и это, и `cube` — побеждает развёртка.
+    pub unwrap: Option<f32>,
 }
 
 /// Что сделать с моделью.
@@ -263,7 +267,7 @@ impl Source {
             || edits
                 .materials
                 .values()
-                .any(|e| e.remove || e.cube.is_some());
+                .any(|e| e.remove || e.cube.is_some() || e.unwrap.is_some());
         // Куски знают свои сетки по номерам исходника — первыми, пока номера те же.
         out.cut(&edits.hidden)?;
         for (index, e) in &edits.materials {
@@ -280,7 +284,12 @@ impl Source {
             out.reduce(edits.keep.max(0.0))?;
         }
         for (index, e) in &edits.materials {
-            if let (Some(tile), false) = (e.cube, e.remove) {
+            if e.remove {
+                continue;
+            }
+            if let Some(tile) = e.unwrap {
+                out.unwrap(*index, tile)?;
+            } else if let Some(tile) = e.cube {
                 out.cube(*index, tile)?;
             }
         }
@@ -964,6 +973,7 @@ mod tests {
                 texture: Texture::New(picture.clone().into()),
                 remove: false,
                 cube: None,
+                unwrap: None,
             },
         );
         let hide = MaterialEdit {
@@ -1517,6 +1527,81 @@ mod tests {
             let (dp, du) = ((t[1] - t[0]).length(), (uv[1] - uv[0]).length());
             assert!((du - dp * 2.0).abs() < 1e-3, "{dp} {du}");
         }
+    }
+
+    /// Шар радиуса 1: `n` делений по кругу, `n / 2` от полюса до полюса.
+    fn ball(n: usize) -> Vec<u8> {
+        let mut t = String::from("usemtl a\n");
+        let rings = n / 2;
+        for r in 0..=rings {
+            let phi = std::f32::consts::PI * r as f32 / rings as f32;
+            for k in 0..n {
+                let a = std::f32::consts::TAU * k as f32 / n as f32;
+                let (x, y, z) = (phi.sin() * a.cos(), phi.cos(), phi.sin() * a.sin());
+                t += &format!("v {x} {y} {z}\n");
+            }
+        }
+        let at = |r: usize, k: usize| r * n + (k % n) + 1;
+        for r in 0..rings {
+            for k in 0..n {
+                let (a, b, c, d) = (at(r, k), at(r + 1, k), at(r + 1, k + 1), at(r, k + 1));
+                if r > 0 {
+                    t += &format!("f {a} {d} {c}\n");
+                }
+                if r + 1 < rings {
+                    t += &format!("f {a} {c} {b}\n");
+                }
+            }
+        }
+        convert_bytes(t.as_bytes(), &Red).unwrap().glb
+    }
+
+    #[test]
+    fn unwrap_lays_the_picture_without_stretching() {
+        // На шаре «кубом» тянет картинку у рёбер куба; развёртка кладёт её ровно.
+        let glb = ball(32);
+        let s = Source::parse(&glb).unwrap();
+        let tile = 0.5;
+        let mut e = Edits::default();
+        e.materials.insert(
+            s.materials()[0].index,
+            MaterialEdit {
+                texture: Texture::New(png(8).into()),
+                cube: Some(tile),
+                unwrap: Some(tile),
+                ..Default::default()
+            },
+        );
+        let out = s.apply(&e).unwrap();
+        let m = load(&out);
+        let part = &m.parts[0];
+        assert!(part.texture.is_some());
+        assert_eq!(part.uvs.len(), part.triangles.len());
+        assert_eq!(m.triangle_count(), load(&glb).triangle_count());
+        // Площадь на картинке (в плитках) против площади на модели: около 1:1.
+        let mut ratios: Vec<f32> = part
+            .triangles
+            .iter()
+            .zip(&part.uvs)
+            .map(|(t, uv)| {
+                let a = (t[1] - t[0]).cross(t[2] - t[0]).length();
+                let (p, q) = (uv[1] - uv[0], uv[2] - uv[0]);
+                let b = (p.x * q.y - p.y * q.x).abs() * tile * tile;
+                b / a
+            })
+            .collect();
+        ratios.sort_by(f32::total_cmp);
+        let median = ratios[ratios.len() / 2];
+        let (low, high) = (ratios[ratios.len() / 20], ratios[ratios.len() * 19 / 20]);
+        assert!((0.8..1.25).contains(&median), "{median}");
+        assert!(low > 0.5 && high < 2.0, "{low} {high}");
+        // Касательных нет: движок строит рамку рельефа по новым точкам картинки.
+        let again = Source::parse(&out).unwrap();
+        assert!(
+            again
+                .primitives()
+                .all(|p| p["attributes"].get("TANGENT").is_none())
+        );
     }
 
     /// Дальние версии и формы столкновений (С.9п) пишутся узлами с именами, которые
