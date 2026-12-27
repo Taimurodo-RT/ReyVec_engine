@@ -271,7 +271,11 @@ impl Source {
         }
         out.remove(edits);
         out.reshape(&edits.reshape)?;
-        out.deform(&edits.deform)?;
+        let mut sockets = out.socket_frames(&special);
+        if !edits.deform.is_empty() {
+            out.deform(&edits.deform, &mut sockets)?;
+            out.set_socket_frames(&special, &sockets);
+        }
         if edits.keep < 1.0 {
             out.reduce(edits.keep.max(0.0))?;
         }
@@ -290,6 +294,7 @@ impl Source {
         out.attach_special(special, |role| match role {
             special::Role::Lod => edits.lods == Lods::Keep && !reshaped,
             special::Role::Hull => edits.collision == Collision::Keep,
+            special::Role::Socket => true,
         });
         out.place(edits)?;
         out.sweep();
@@ -1550,6 +1555,138 @@ mod tests {
         assert_eq!(
             again.pieces().len(),
             Source::parse(&glb).unwrap().pieces().len()
+        );
+    }
+
+    /// Модель с точкой крепления `SOCKET_дверь` под узлом сетки.
+    fn with_socket(glb: &[u8], at: Vec3) -> Vec<u8> {
+        let mut s = Source::parse(glb).unwrap();
+        let node = json!({ "name": "SOCKET_дверь", "translation": at.to_array() });
+        let k = push(&mut s.root, "nodes", node);
+        let owner = list(&s.root, "nodes")
+            .iter()
+            .position(|n| n.get("mesh").is_some())
+            .unwrap();
+        let mut children = list(&s.root["nodes"][owner], "children").to_vec();
+        children.push(json!(k));
+        s.root["nodes"][owner]["children"] = json!(children);
+        pack_glb(s.root, s.data).unwrap()
+    }
+
+    /// Где в сцене точка `SOCKET_дверь` (у каждого узла — его матрица над ней).
+    fn socket_at(glb: &[u8]) -> Option<Vec3> {
+        let s = Source::parse(glb).unwrap();
+        let scene = number(&s.root["scene"]).unwrap_or(0);
+        let mut stack: Vec<(usize, Mat4)> = list(&s.root["scenes"][scene], "nodes")
+            .iter()
+            .filter_map(number)
+            .map(|n| (n, Mat4::IDENTITY))
+            .collect();
+        let mut found = Vec::new();
+        while let Some((n, parent)) = stack.pop() {
+            let node = &s.root["nodes"][n];
+            let world = parent * volume::node_matrix(node);
+            if node["name"] == "SOCKET_дверь" {
+                found.push(world.transform_point3(Vec3::ZERO));
+            }
+            for c in list(node, "children").iter().filter_map(number) {
+                stack.push((c, world));
+            }
+        }
+        assert!(found.len() <= 1, "точка одна: {found:?}");
+        found.pop()
+    }
+
+    #[test]
+    fn sockets_survive_every_edit() {
+        let at = Vec3::new(0.5, 0.2, 0.5);
+        let glb = with_socket(&hills(12), at);
+        assert_eq!(socket_at(&glb), Some(at));
+        let source = Source::parse(&glb).unwrap();
+        // Точка — не кусок модели и не материал.
+        assert_eq!(
+            source.pieces().len(),
+            Source::parse(&hills(12)).unwrap().pieces().len()
+        );
+        let ball = Cut {
+            figure: Figure::Ball,
+            add: false,
+            center: Vec3::new(0.5, 0.0, 0.5),
+            turn: Quat::IDENTITY,
+            half: Vec3::splat(0.2),
+        };
+        let edits = [
+            Edits {
+                reshape: Reshape {
+                    detail: 32,
+                    remesh: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            Edits {
+                reshape: Reshape {
+                    detail: 32,
+                    cuts: vec![ball],
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            Edits {
+                keep: 0.5,
+                lods: Lods::Make(2),
+                collision: Collision::Hull,
+                ..Default::default()
+            },
+            Edits {
+                hidden: source.pieces().iter().skip(1).map(|p| p.key).collect(),
+                ..Default::default()
+            },
+        ];
+        for e in &edits {
+            let out = source.apply(e).unwrap();
+            let got = socket_at(&out).unwrap_or_else(|| panic!("точка пропала: {e:?}"));
+            assert!(got.distance(at) < 1.0e-5, "{got} {e:?}");
+            // И после второй правки поверх первой.
+            let again = Source::parse(&out).unwrap().apply(e).unwrap();
+            assert!(socket_at(&again).unwrap().distance(at) < 1.0e-5);
+        }
+        // Изгиб везёт точку вместе с поверхностью: точка на вершине остаётся на ней.
+        let top = Vec3::new(0.0, 2.0, 0.0);
+        let on_top = Source::parse(&with_socket(&hills(12), top)).unwrap();
+        let twisted = on_top
+            .apply(&Edits {
+                deform: Deform {
+                    twist: 90.0,
+                    bend: 20.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+            .unwrap();
+        let got = socket_at(&twisted).unwrap();
+        let near = load(&twisted)
+            .parts
+            .iter()
+            .flat_map(|p| p.triangles.iter().flatten())
+            .map(|p| p.distance(got))
+            .fold(f32::INFINITY, f32::min);
+        assert!(got.distance(top) > 0.1, "точка уехала: {got}");
+        assert!(near < 1.0e-4, "точка на вершине: {near}");
+        // «Размер» везёт точку вместе с моделью.
+        let bigger = source
+            .apply(&Edits {
+                scale: 2.0,
+                ..Default::default()
+            })
+            .unwrap();
+        let (lo, _) = edge(&load(&glb));
+        let (lo2, _) = edge(&load(&bigger));
+        let got = socket_at(&bigger).unwrap();
+        // Точка там же относительно модели: от её угла вдвое дальше.
+        assert!(
+            (got - lo2).distance((at - lo) * 2.0) < 1.0e-4,
+            "{got} {lo2}"
         );
     }
 

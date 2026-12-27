@@ -242,6 +242,13 @@ impl Explorer {
         {
             crate::editor::icon_library::ask_open(&m.ctx());
         }
+        if crate::editor::font_library::is_fonts_place(&item.path)
+            && m.item("type", "Шрифты Google Fonts…")
+                .hint("Найти открытый шрифт, посмотреть на своём тексте и добавить в проект")
+                .clicked()
+        {
+            crate::editor::font_library::ask_open(&m.ctx());
+        }
         m.sub("tag", "Метки", |m| self.label_menu(m));
         if m.item("folder-search", "Показать в проводнике Windows")
             .clicked()

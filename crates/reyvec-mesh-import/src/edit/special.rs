@@ -2,6 +2,7 @@
 //! Unreal и Unity: `…_LOD1`…`…_LOD3` — упрощённая модель для дали, `UCX_…` — выпуклая
 //! оболочка для физики. Правки модели их не трогают: на время правок они снимаются со
 //! сцены, а потом либо возвращаются как были, либо строятся заново из готовой модели.
+//! Так же снимаются и всегда возвращаются точки крепления `SOCKET_…` (Фб.4).
 
 use std::collections::{HashMap, HashSet};
 
@@ -45,6 +46,9 @@ pub enum Collision {
 pub(super) enum Role {
     Lod,
     Hull,
+    /// Точка крепления `SOCKET_…` (Фб.4): узел без сетки, на него встаёт деталь.
+    /// Правки её не двигают и не убирают, а «Где» и «Размер» везут вместе с моделью.
+    Socket,
 }
 
 /// Роль узла по имени; `None` — обычный узел модели.
@@ -52,6 +56,9 @@ pub(super) fn role(node: &Value) -> Option<Role> {
     let upper = node["name"].as_str()?.to_uppercase();
     if upper.starts_with("UCX_") {
         return Some(Role::Hull);
+    }
+    if upper.starts_with("SOCKET_") {
+        return Some(Role::Socket);
     }
     let (_, tail) = upper.rsplit_once("_LOD")?;
     match tail.parse::<u32>().ok()? {
@@ -272,6 +279,29 @@ impl Source {
             });
         }
         out
+    }
+
+    /// Где стоят снятые точки крепления в осях модели (по порядку в `detached`).
+    pub(super) fn socket_frames(&self, detached: &[Detached]) -> Vec<Mat4> {
+        detached
+            .iter()
+            .filter(|d| d.role == Role::Socket)
+            .map(|d| d.matrix * node_matrix(&self.root["nodes"][d.node]))
+            .collect()
+    }
+
+    /// Поставить точки крепления на новые места (после изгиба) в осях модели.
+    pub(super) fn set_socket_frames(&mut self, detached: &[Detached], frames: &[Mat4]) {
+        let sockets = detached.iter().filter(|d| d.role == Role::Socket);
+        for (d, frame) in sockets.zip(frames) {
+            let local = d.matrix.inverse() * *frame;
+            if let Some(node) = self.root["nodes"][d.node].as_object_mut() {
+                for k in ["translation", "rotation", "scale"] {
+                    node.remove(k);
+                }
+                node.insert("matrix".into(), json!(local.to_cols_array()));
+            }
+        }
     }
 
     /// Вернуть снятые узлы, которые `keep` оставляет: их сетки — как были.
