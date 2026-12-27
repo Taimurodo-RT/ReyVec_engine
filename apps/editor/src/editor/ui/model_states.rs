@@ -70,7 +70,7 @@ impl EditorUi {
                         _ => name.clone(),
                     };
                     let mut b = buf.clone();
-                    let r = ui.add(egui::TextEdit::singleline(&mut b).desired_width(140.0));
+                    let r = ui.add(crate::editor::widgets::line(&mut b).desired_width(140.0));
                     if r.changed() {
                         st.rename = Some((name.clone(), b.clone()));
                     }
