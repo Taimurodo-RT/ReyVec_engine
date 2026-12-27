@@ -42,9 +42,11 @@ use super::tool::{self as tab, Request};
 use super::viewport::{self, TOOLBAR_HEIGHT, Tool, View, Viewport};
 
 mod backups;
+mod build;
 mod clay;
 mod docks;
 mod foliage;
+mod kit_window;
 mod level_parts;
 mod ortho;
 mod projects;
@@ -258,6 +260,9 @@ pub(crate) enum Action {
     ShapeCamera(ShapeCam),
     /// Спрятать деталь модели на подставке (`true`) или показать (в файл не пишется).
     ShapeHide(Vec<usize>, bool),
+    /// Срез уровня из блоков (Кб.3): в окне этажи выше этого спрятаны (`None` — все
+    /// этажи). В файл не пишется.
+    ShapeSlice(Option<i32>),
     /// Ручки модели на подставке (М.6, «Посмотреть»): имя → значение, в файл не пишется.
     ShapePreview(std::collections::BTreeMap<String, f32>),
     /// Разрешение 3D-кадра (во «Формах» — меню «Качество»).
@@ -4551,6 +4556,255 @@ mod tests {
             (width - RIGHT_WIDTH).abs() < 30.0,
             "ширина панели {width}, а не {RIGHT_WIDTH}"
         );
+    }
+
+    /// Кб.3: в режиме «стройка» щелчок по клетке уровня из блоков ставит метку кисти
+    /// в строку этажа, «комната» тянет стены по краю; мазок — один шаг истории, срез
+    /// уходит окну.
+    #[test]
+    fn build_mode_paints_cells_of_the_block_level() {
+        let ctx = new_ctx();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/3d");
+        let text = std::fs::read_to_string(root.join("blocks.rspace")).unwrap();
+        let mut ui = EditorUi::new(None);
+        let mut level = info(None, PlayState::Edit);
+        let camera = reyvec_sdf::Camera3D {
+            eye: glam::Vec3::new(0.0, 30.0, 0.0),
+            yaw: 0.0,
+            pitch: -reyvec_sdf::camera3d::MAX_PITCH,
+            ..reyvec_sdf::Camera3D::default()
+        };
+        level.shape = Some(ShapeInfo {
+            name: "уровень",
+            spin: false,
+            free: false,
+            hidden: &[],
+            scale: reyvec_gpu::SpaceScale::Full,
+            triangles: false,
+            post_aa: false,
+            in_view: true,
+            passes: &[],
+            camera,
+            shift: [0.0; 3],
+            error: None,
+            text: &text,
+            preview: &NO_PREVIEW,
+            cost: None,
+            scene: true,
+            root: &root,
+            live: None,
+            terrain: None,
+        });
+        ui.open_workspace("Мир");
+        frame(&ctx, &mut ui, &level, Vec::new());
+        ui.world.build.on = true;
+        frame(&ctx, &mut ui, &level, Vec::new());
+        let seen = labels(&ctx, &mut ui, &level);
+        assert!(
+            seen.iter().any(|l| l == "Срез: этажи выше спрятаны"),
+            "карточка стройки: {seen:?}"
+        );
+        assert!(
+            seen.iter().any(|l| l.contains("лестница")),
+            "метки набора: {seen:?}"
+        );
+        let actions = ui.take_actions();
+        assert!(
+            actions
+                .iter()
+                .any(|a| matches!(a, Action::ShapeSlice(Some(0)))),
+            "срез по этажу 0"
+        );
+        let view = ui.viewport().unwrap();
+        let at = view.center();
+        let press = |pressed: bool| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let mut t = 0.0;
+        let mut step = |ui: &mut EditorUi, events: Vec<egui::Event>| {
+            t += 0.05;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0))),
+                time: Some(t),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |u| ui.draw(u, &level));
+            out.textures_delta.clear();
+        };
+        // Кисть: метка «опора» (P) в клетку под серединой окна.
+        ui.world.build.label = 'P';
+        step(&mut ui, vec![egui::Event::PointerMoved(at)]);
+        step(&mut ui, vec![press(true)]);
+        step(&mut ui, Vec::new());
+        step(&mut ui, vec![press(false)]);
+        step(&mut ui, Vec::new());
+        let actions = ui.take_actions();
+        let stroke = actions
+            .iter()
+            .find_map(|a| match a {
+                Action::TerrainStroke { text, label } => Some((text.clone(), label.clone())),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("мазок: {actions:?}"));
+        assert!(stroke.1.contains("стройка"), "{}", stroke.1);
+        let before = crate::editor::blocks_edit::entries(&text);
+        let after = crate::editor::blocks_edit::entries(&stroke.0);
+        let rows = |e: &[reyvec_blocks::BlocksEntry]| e[0].floors[0].rows.clone();
+        let changed: Vec<(usize, usize)> = rows(&before)
+            .iter()
+            .zip(rows(&after))
+            .enumerate()
+            .flat_map(|(z, (a, b))| {
+                a.chars()
+                    .zip(b.chars())
+                    .enumerate()
+                    .filter(|(_, (x, y))| x != y)
+                    .map(move |(x, _)| (x, z))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        assert_eq!(changed.len(), 1, "одна клетка: {changed:?}");
+        let (x, z) = changed[0];
+        assert_eq!(rows(&after)[z].chars().nth(x), Some('P'));
+        // Под камерой над (0, 0) — клетка 6·3 первого этажа (сетка с −6,5; −4,5).
+        assert_eq!((x, z), (6, 3));
+        assert_eq!(after[0].floors.len(), before[0].floors.len());
+        // Комната на третьем этаже (Page Up дважды): стены по краю, пол внутри — новый
+        // этаж в файле.
+        ui.world.build.tool = build::BuildTool::Room;
+        let up = egui::Event::Key {
+            key: egui::Key::PageUp,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        step(&mut ui, vec![up.clone()]);
+        step(&mut ui, vec![up]);
+        assert_eq!(ui.world.build.level, 2);
+        let far = at + vec2(120.0, 120.0);
+        step(&mut ui, vec![press(true)]);
+        for k in 1..=6 {
+            step(
+                &mut ui,
+                vec![egui::Event::PointerMoved(
+                    at + (far - at) * (k as f32 / 6.0),
+                )],
+            );
+        }
+        step(
+            &mut ui,
+            vec![egui::Event::PointerButton {
+                pos: far,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        step(&mut ui, Vec::new());
+        let actions = ui.take_actions();
+        let (room, label) = actions
+            .iter()
+            .find_map(|a| match a {
+                Action::TerrainStroke { text, label } => Some((text.clone(), label.clone())),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("комната: {actions:?}"));
+        assert!(label.contains("комната"), "{label}");
+        let e = crate::editor::blocks_edit::entries(&room);
+        let top = e[0].floors.iter().find(|f| f.level == 2).unwrap();
+        let walls = top
+            .rows
+            .iter()
+            .flat_map(|r| r.chars())
+            .filter(|c| *c == '#')
+            .count();
+        let floor = top
+            .rows
+            .iter()
+            .flat_map(|r| r.chars())
+            .filter(|c| *c == '.')
+            .count();
+        assert!(walls >= 8 && floor >= 1, "{:?}", top.rows);
+    }
+
+    /// Кб.4: окно набора показывает правила с числом срабатываний, правка пишется в файл
+    /// набора и перечитывает уровень, «Отменить» возвращает прошлый текст.
+    #[test]
+    fn kit_window_lists_rules_and_writes_the_kit() {
+        let ctx = new_ctx();
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/3d");
+        let root = std::env::temp_dir().join(format!("reyvec-kit-window-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("наборы")).unwrap();
+        let kit_path = root.join("наборы/бетонный-склад.rkit");
+        let original = std::fs::read_to_string(src.join("наборы/бетонный-склад.rkit")).unwrap();
+        std::fs::write(&kit_path, &original).unwrap();
+        let text = std::fs::read_to_string(src.join("blocks.rspace")).unwrap();
+        let mut ui = EditorUi::new(None);
+        let mut level = info(None, PlayState::Edit);
+        level.shape = Some(ShapeInfo {
+            name: "уровень",
+            spin: false,
+            free: false,
+            hidden: &[],
+            scale: reyvec_gpu::SpaceScale::Full,
+            triangles: false,
+            post_aa: false,
+            in_view: true,
+            passes: &[],
+            camera: reyvec_sdf::Camera3D::default(),
+            shift: [0.0; 3],
+            error: None,
+            text: &text,
+            preview: &NO_PREVIEW,
+            cost: None,
+            scene: true,
+            root: &root,
+            live: None,
+            terrain: None,
+        });
+        ui.open_workspace("Мир");
+        ui.world.build.on = true;
+        ui.world.build.kit_window = Some(kit_window::KitWindow::open(kit_path.clone()).unwrap());
+        frame(&ctx, &mut ui, &level, Vec::new());
+        let seen = labels(&ctx, &mut ui, &level);
+        assert!(
+            seen.iter()
+                .any(|l| l.starts_with("1. ") && l.contains(" · ")),
+            "правила с числом срабатываний: {seen:?}"
+        );
+        assert!(
+            seen.iter().any(|l| l == "Этот этаж"),
+            "сетки образца: {seen:?}"
+        );
+        let rules = |t: &str| super::super::kit_edit::rules(t);
+        let n = rules(&original).len();
+        ui.take_actions();
+        let mut w = ui.world.build.kit_window.take().unwrap();
+        ui.kit_apply(&mut w, kit_window::Edit::Move(false));
+        assert_eq!(w.rule, 1);
+        let moved = std::fs::read_to_string(&kit_path).unwrap();
+        assert_eq!(rules(&moved)[1].name, rules(&original)[0].name);
+        assert_eq!(rules(&moved).len(), n);
+        assert!(
+            ui.take_actions()
+                .iter()
+                .any(|a| matches!(a, Action::ShapeSlice(_))),
+            "уровень перечитывается"
+        );
+        ui.kit_apply(&mut w, kit_window::Edit::Field("turns", "Mirror".into()));
+        assert_eq!(
+            rules(&std::fs::read_to_string(&kit_path).unwrap())[1].turns,
+            reyvec_blocks::Turns::Mirror
+        );
+        ui.kit_apply(&mut w, kit_window::Edit::Undo);
+        ui.kit_apply(&mut w, kit_window::Edit::Undo);
+        assert_eq!(std::fs::read_to_string(&kit_path).unwrap(), original);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// Роман (2026-12-01): с открытым 3D-уровнем «Интерфейс» показывал уровень и писал

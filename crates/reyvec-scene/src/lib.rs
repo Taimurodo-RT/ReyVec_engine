@@ -3965,6 +3965,8 @@ impl SceneWatcher {
                         }) || p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
                             reyvec_sdf::shape_model::is_model_file(n)
                                 || reyvec_sdf::recipe::is_recipe_file(n)
+                                // Набор блоков (Кб.4): правка правил перестраивает уровень.
+                                || reyvec_space::space_file::is_kit_file(n)
                         }))
                 };
                 // Готовые детали (9.11б) из папки `parts` рядом со сценой.
