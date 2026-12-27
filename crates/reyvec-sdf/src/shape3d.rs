@@ -1162,6 +1162,29 @@ pub fn compile_long(shape: &Shape3, part_bounds: bool) -> Result<Program, Compil
     })
 }
 
+/// Программа для счёта поля на процессоре (сетка столкновений, сетка для слабых
+/// видеокарт): как [`compile_long`] без границ частей, но кирпич (скала, глина) пишется,
+/// даже если видеокарта ещё не загрузила его картинку — у [`compile`] такой кирпич
+/// становится точкой, и сетки у формы не выходило (скала у воды не загружала сцену).
+pub fn compile_cpu(shape: &Shape3) -> Result<Program, CompileError> {
+    let mut out = Emit {
+        cpu: true,
+        ..Emit::default()
+    };
+    emit(shape, Placement::IDENTITY, 0, 0, &mut out)?;
+    Ok(Program {
+        words: out.words,
+        bounds: shape.bounds(),
+        bounds_box: tight_box(shape),
+        shadow_only: false,
+        no_shadow: false,
+        still: false,
+        fields: out.fields,
+        bricks: out.bricks,
+        bricked: false,
+    })
+}
+
 /// Деталей не меньше стольких — форма делится на детали-предметы ([`compile_parts`]).
 pub const SPLIT_MIN_PARTS: usize = 8;
 /// Деталей больше стольких — форма не делится (предел предметов сцены шейдера).
@@ -1339,6 +1362,9 @@ struct Emit {
     bricks: Vec<BrickRef>,
     /// Писать ли границы частей ([`op::SKIP`]).
     part_bounds: bool,
+    /// Программа только для счёта на процессоре ([`compile_cpu`]): кирпич пишется и
+    /// без картинки на видеокарте, его числа берутся из [`Program::bricks`].
+    cpu: bool,
     /// Сколько итогов жёстких объединений лежит на стеке прямо под пишущейся формой
     /// (М.1, [`union_slots`]).
     hard: usize,
@@ -1437,7 +1463,7 @@ fn emit(
             Ok(1)
         }
         // Кирпич без картинки (видеокарта её не загрузила) — тени нет: точка.
-        Shape3::Brick { brick } => match brick.0.texture() {
+        Shape3::Brick { brick } => match brick.0.texture().or(out.cpu.then_some(0)) {
             Some(_) => {
                 let b = &brick.0;
                 prim_with(
