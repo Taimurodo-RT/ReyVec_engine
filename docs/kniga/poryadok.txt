@@ -4,6 +4,8 @@
 03-ustroystvo-igra.md
 04-ustroystvo-3d.md
 05-ustroystvo-igrok.md
+06-recepty-igra.md
+07-recepty-mir.md
 90-spravochnik.md
 gen:luau.md
 gen:polya-2d.md
