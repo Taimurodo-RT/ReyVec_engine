@@ -927,6 +927,12 @@ impl SpacePhysics {
                 }
             }
         }
+        // Копии состояний (Сс.4) ждут своей очереди спрятанными.
+        for (i, o) in scene.objects().iter().enumerate() {
+            if o.start_hidden {
+                out.set_hidden(i, true);
+            }
+        }
         Ok(out)
     }
 

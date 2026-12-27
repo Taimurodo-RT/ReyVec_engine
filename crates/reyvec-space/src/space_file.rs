@@ -166,6 +166,15 @@ pub struct ObjectEntry {
     /// одна на выбор (награды — «Места»: E у одной, остальные пропадают).
     #[serde(default)]
     pub arena: Option<Arena3Entry>,
+    /// Переходы состояний по «Месту» (Сс.4): у предмета-ссылки `Use` со `spot` —
+    /// следующие состояния модели. E у предмета — он прячется, виден предмет в
+    /// следующем состоянии; после последнего — снова первый. При чтении каждое состояние
+    /// встаёт отдельным предметом «<имя> · <состояние>» в конец списка, спрятанным.
+    #[serde(default)]
+    pub states: Vec<String>,
+    /// Спрятан с начала (копия состояния Сс.4). В файле не пишется.
+    #[serde(skip)]
+    pub start_hidden: bool,
 }
 
 /// Арена объёма (Жн.17 в 3D).
@@ -899,6 +908,69 @@ pub(crate) fn sample_object() -> Result<ObjectEntry, String> {
 impl SpaceFile {
     /// Копии растительности и всё вдоль сплайнов — предметы в конце списка (номера
     /// предметов из файла не сдвигаются). `ground` — земля для сплайнов «по земле».
+    /// Переходы состояний (Сс.4): предмет с `states` и его копии в каждом состоянии,
+    /// связанные проводами по кругу — `Used` прячет этот и показывает следующий.
+    fn expand_states(&mut self) -> Result<(), String> {
+        let count = self.objects.len();
+        for i in 0..count {
+            if self.objects[i].states.is_empty() {
+                continue;
+            }
+            let label = object_label(&self.objects[i], i);
+            let o = &mut self.objects[i];
+            if !matches!(o.shape, Shape3::Use { .. }) {
+                return Err(format!(
+                    "{label}: states — только у ссылки на модель Use(...)"
+                ));
+            }
+            if o.spot.is_none() {
+                return Err(format!(
+                    "{label}: states переключает «Место» — нужен spot: (say: \"открыть\")"
+                ));
+            }
+            if o.name.is_empty() {
+                return Err(format!("{label}: у предмета с states нужно имя"));
+            }
+            if o.body.is_some() || o.on.is_some() {
+                return Err(format!(
+                    "{label}: states пока только у неподвижного предмета (без body и on)"
+                ));
+            }
+            let states = std::mem::take(&mut o.states);
+            let base = o.clone();
+            let names: Vec<String> = std::iter::once(base.name.clone())
+                .chain(states.iter().map(|s| format!("{} · {s}", base.name)))
+                .collect();
+            let link = |o: &mut ObjectEntry, k: usize| {
+                let next = &names[(k + 1) % names.len()];
+                o.wires.push(Wire3Entry {
+                    on: Signal::Used,
+                    to: names[k].clone(),
+                    action: WireAction::Hide,
+                    after: 0.0,
+                });
+                o.wires.push(Wire3Entry {
+                    on: Signal::Used,
+                    to: next.clone(),
+                    action: WireAction::Show,
+                    after: 0.0,
+                });
+            };
+            link(&mut self.objects[i], 0);
+            for (k, state) in states.iter().enumerate() {
+                let mut copy = base.clone();
+                copy.name = names[k + 1].clone();
+                copy.start_hidden = true;
+                if let Shape3::Use { state: s, .. } = &mut copy.shape {
+                    *s = state.clone();
+                }
+                link(&mut copy, k + 1);
+                self.objects.push(copy);
+            }
+        }
+        Ok(())
+    }
+
     fn expand_copies(&mut self, ground: Option<&reyvec_terrain::HeightMap>) -> Result<(), String> {
         if self.foliage.is_empty() && self.splines.is_empty() {
             return Ok(());
@@ -2527,6 +2599,7 @@ impl SpaceScene {
         file.expand_copies(terrain.as_ref().map(|t| &t.map))?;
         file.expand_blocks(dir, true)?;
         file.expand_parts(dir, &mut Vec::new())?;
+        file.expand_states()?;
         let streams = std::mem::take(&mut file.streams);
         // Модели (М.0): ссылки Use раскрываются в деревья, их материалы ложатся в конец
         // списка материалов сцены.
@@ -3483,6 +3556,14 @@ impl SpaceScene {
     /// Предметы и лампы в момент `time` (секунды).
     pub fn frame(&self, time: f32) -> SpaceFrame {
         self.frame_with(time, &[])
+    }
+
+    /// Предметы, спрятанные с начала (копии состояний Сс.4): кадр без логики игры
+    /// (редактор, снимок) их не показывает.
+    pub fn start_hidden(&self) -> Vec<usize> {
+        (0..self.objects.len())
+            .filter(|&i| self.objects[i].start_hidden)
+            .collect()
     }
 
     /// Кадр, в котором предметы с телом стоят там, где их держит физика (`places`, 9.15).
@@ -4728,6 +4809,49 @@ mod tests {
         .unwrap();
         // 25 деталей рядами, 24 плитки пола и ряд из 6 стен.
         assert_eq!(dungeon.mesh_count(), 25 + 24 + 6);
+    }
+
+    #[test]
+    fn states_become_hidden_copies_linked_by_wires() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../games/demo/scenes/vitrina");
+        let text = std::fs::read_to_string(dir.join("bashnya-1.rspace")).unwrap();
+        let scene = SpaceScene::parse_in(&text, Some(&dir)).unwrap();
+        let objects = scene.objects();
+        let find = |n: &str| objects.iter().position(|o| o.name == n).unwrap();
+        let first = find("шкаф");
+        assert!(!objects[first].start_hidden);
+        let names = ["шкаф · открыт", "шкаф · пустой", "шкаф · заполненный"];
+        for n in names {
+            let o = &objects[find(n)];
+            assert!(o.start_hidden, "{n}");
+            assert!(o.spot.is_some(), "{n}");
+        }
+        // Провода по кругу: закрыт → открыт → … → заполненный → закрыт.
+        let next = |k: usize| {
+            objects[k]
+                .wires
+                .iter()
+                .find(|w| w.action == WireAction::Show)
+                .map(|w| w.to.clone())
+                .unwrap()
+        };
+        assert_eq!(next(first), "шкаф · открыт");
+        assert_eq!(next(find("шкаф · заполненный")), "шкаф");
+        // Ошибки: states без «Места», не у модели.
+        let bad = |obj: &str| {
+            let t = format!(
+                "(format: \"reyvec-space\", version: 1, materials: [(name: \"м\", color: (1.0, 1.0, 1.0))], objects: [{obj}])"
+            );
+            SpaceScene::parse_in(&t, Some(&dir)).unwrap_err()
+        };
+        let e = bad(
+            r#"(name: "ш", material: "м", shape: Use(model: "мебель/шкаф"), states: ["открыт"])"#,
+        );
+        assert!(e.contains("spot"), "{e}");
+        let e = bad(
+            r#"(name: "ш", material: "м", shape: Sphere(radius: 1.0), spot: (say: "x"), states: ["a"])"#,
+        );
+        assert!(e.contains("Use"), "{e}");
     }
 
     #[test]
