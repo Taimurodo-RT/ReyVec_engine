@@ -2083,3 +2083,23 @@ fn models_far_scene_crates_rest_on_machines() {
     assert!(heights[0] > 1.0 && heights[1] > 1.0, "{heights:?}");
     assert!((heights[2] - 1.65).abs() < 0.05, "{heights:?}");
 }
+
+/// Сцена «Фабрика»: скала из генератора (кирпичи без картинки на видеокарте) получает
+/// сетку столкновений, ящик ложится на неё, а не проваливается и не роняет загрузку.
+#[test]
+fn crate_lands_on_a_generated_cliff() {
+    let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+    let text = r#"(format: "reyvec-space", version: 1,
+        materials: [(name: "м", color: (0.5, 0.5, 0.5))],
+        objects: [
+            (name: "пол", material: "м", shape: Plane(normal: (0.0, 1.0, 0.0), offset: 0.0)),
+            (name: "скала", material: "м", shape: Use(model: "фабрика/столб-гранит")),
+            (name: "ящик", material: "м", at: (0.0, 12.0, 0.0), shape: Box(size: (0.3, 0.3, 0.3)), body: ()),
+        ])"#;
+    let s = SpaceScene::parse_in(text, Some(dir)).unwrap();
+    let mut p = SpacePhysics::new(&s).unwrap().unwrap();
+    assert_eq!(p.stats().meshes, 1, "у скалы сетка столкновений");
+    run(&mut p, 3.0);
+    let at = p.places()[0].at;
+    assert!(at[1] > 1.0, "ящик провалился сквозь скалу: {at:?}");
+}

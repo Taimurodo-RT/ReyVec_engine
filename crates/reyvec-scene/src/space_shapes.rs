@@ -136,7 +136,7 @@ pub(super) fn pieces(shape: &Shape3) -> Option<Vec<(Shape3D, Vec3, Quat)>> {
 
 /// Сетка формы в её координатах: вершины и треугольники.
 pub(super) fn mesh(shape: &Shape3) -> Result<(Vec<Vec3>, Vec<[u32; 3]>), String> {
-    let program = reyvec_sdf::shape3d::compile(shape).map_err(|e| e.to_string())?;
+    let program = reyvec_sdf::shape3d::compile_cpu(shape).map_err(|e| e.to_string())?;
     let m = mesh_program(&program, &COLLISION_MESH)
         .ok_or_else(|| "у формы нет поверхности для сетки столкновений".to_string())?;
     let triangles = m
