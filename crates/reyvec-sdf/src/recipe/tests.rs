@@ -261,3 +261,92 @@ fn clump_detail_grows_near_the_eye() {
     assert_eq!(Mesh3::clumps_detail_for(15.0), 2);
     assert_eq!(Mesh3::clumps_detail_for(60.0), 1);
 }
+
+fn stones(params: &str, seed: u64) -> Built {
+    RecipeFile::parse(&format!(
+        "(format: \"reyvec-recipe\", version: 1, generator: \"камни\", \
+         generator_version: 1, seed: {seed}, params: {{{params}}})"
+    ))
+    .unwrap()
+    .build()
+    .unwrap()
+}
+
+#[test]
+fn every_rock_and_kind_of_stone_builds_on_the_ground() {
+    // Фб.7: все сочетания породы и вида строятся, камень лежит на земле (чуть утоплен)
+    // и не улетает вверх.
+    for rock in ["песчаник", "известняк", "гранит"] {
+        for kind in ["валун", "плита", "обломок"] {
+            for carried in [0.0, 1.0] {
+                let b = stones(
+                    &format!(
+                        "\"порода\": \"{rock}\", \"вид\": \"{kind}\", \
+                         \"обкатанность\": {carried:.1}"
+                    ),
+                    3,
+                );
+                assert_eq!(parts_of(&b), 1, "{rock} {kind}");
+                assert_eq!(b.materials.len(), 3);
+                let (lo, hi) = b.shape.bounds_box().unwrap();
+                assert!(lo.y < 0.0 && lo.y > -0.4, "{rock} {kind}: низ {}", lo.y);
+                assert!(hi.y > 0.1 && hi.y < 1.5, "{rock} {kind}: верх {}", hi.y);
+                // Над серединой камня есть камень, а высоко над ним — пусто.
+                assert!(b.shape.distance(glam::Vec3::new(0.0, 0.05, 0.0)) < 0.0);
+                assert!(b.shape.distance(glam::Vec3::new(0.0, 3.0, 0.0)) > 0.0);
+            }
+        }
+    }
+}
+
+#[test]
+fn scattered_stones_keep_the_first_one_and_do_not_pile_up() {
+    let one = stones("\"порода\": \"песчаник\"", 4);
+    let many = stones(
+        "\"порода\": \"песчаник\", \"камней\": 18, \"разброс\": 3",
+        4,
+    );
+    assert_eq!(parts_of(&many), 18);
+    let first = |b: &Built| match &b.shape {
+        Shape3::Union { shapes, .. } => shapes[0].clone(),
+        _ => unreachable!(),
+    };
+    // Россыпь не меняет первый камень: у мест свой поток случайности.
+    assert_eq!(first(&one), first(&many));
+    // Остальные лежат в круге «разброса» (с запасом на свой размер).
+    let Shape3::Union { shapes, .. } = &many.shape else {
+        unreachable!()
+    };
+    for s in &shapes[1..] {
+        let (c, _) = s.bounds().unwrap();
+        assert!(
+            glam::Vec2::new(c.x, c.z).length() < 3.0 + 1.0,
+            "камень в {c}"
+        );
+    }
+    // Другое число случайности — другие камни.
+    assert_ne!(
+        stones("\"порода\": \"песчаник\"", 5).shape,
+        stones("\"порода\": \"песчаник\"", 4).shape
+    );
+}
+
+#[test]
+fn weathering_and_rolling_round_the_stone_edges() {
+    // Свежий скол: острые рёбра (шов пересечения тонкий); обкатанный — толстый шов.
+    let seam = |b: &Built| -> f32 {
+        fn find(s: &Shape3) -> Option<f32> {
+            match s {
+                Shape3::Intersect { smooth, .. } => Some(*smooth),
+                Shape3::Move { shape, .. } | Shape3::Paint { shape, .. } => find(shape),
+                Shape3::Union { shapes, .. } => shapes.iter().find_map(find),
+                Shape3::Subtract { base, .. } => find(base),
+                _ => None,
+            }
+        }
+        find(&b.shape).unwrap()
+    };
+    let fresh = stones("\"выветривание\": 0, \"обкатанность\": 0", 1);
+    let rolled = stones("\"выветривание\": 1, \"обкатанность\": 1", 1);
+    assert!(seam(&rolled) > seam(&fresh) * 4.0);
+}
