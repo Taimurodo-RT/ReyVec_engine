@@ -166,7 +166,7 @@ pub(crate) fn set_rule_field(
     let default = matches!(
         (name, value),
         ("near" | "below" | "above" | "place" | "variants", "[]")
-            | ("all_turns" | "keep_going", "false")
+            | ("all_turns" | "keep_going" | "run", "false")
             | ("turns", "Four")
             | ("when", "()")
     );
