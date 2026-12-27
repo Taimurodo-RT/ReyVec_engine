@@ -1740,6 +1740,34 @@ mod tests {
             "{e:?}"
         );
         assert!(s.memory() < MEMORY_LIMIT + (1 << 20), "{}", s.memory());
+        // Запись полей кончилась ошибкой (скрипт заморозил `me`): потолок всё равно
+        // вернулся, и жадный обработчик касания (он идёт без записи полей) обрывается.
+        let mut s = Scripts::new();
+        let frozen = s.load_text("frozen.luau", "function update(me) table.freeze(me) end");
+        let greedy = s.load_text(
+            "greedy.luau",
+            "local keep = {} function update(me) end function on_touch(me) for i = 1, 1e9 do keep[i] = string.rep('x', 4096) .. i end end",
+        );
+        let (f, g) = (s.actor(frozen).unwrap(), s.actor(greedy).unwrap());
+        s.run(&f, &input(), &HeroIn::default(), 0.016);
+        assert!(s.errors().is_empty(), "{:?}", s.errors());
+        s.run(&f, &input(), &HeroIn::default(), 0.016);
+        assert!(
+            s.errors()
+                .first()
+                .is_some_and(|e| e.contains("read-only") || e.contains("readonly")),
+            "{:?}",
+            s.errors()
+        );
+        s.event(&g, &ScriptEvent::Touch, &HeroIn::default(), 0.0);
+        assert!(
+            s.errors()
+                .iter()
+                .any(|e| e.contains("memory") || e.contains("памят")),
+            "{:?}",
+            s.errors()
+        );
+        assert!(s.memory() < MEMORY_LIMIT + (1 << 20), "{}", s.memory());
     }
 
     /// Предел вызова считается проверками Luau, а не часами (CI 2026-11-11: под нагрузкой
