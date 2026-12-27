@@ -217,7 +217,7 @@ impl Card<'_> {
                         path,
                         "icon",
                         &now,
-                        "sword, ph:gear…",
+                        "sword, ph:gear, gi:anvil…",
                         "Имя значка",
                         170.0,
                     ) && !t.is_empty()
@@ -226,9 +226,11 @@ impl Card<'_> {
                     }
                 });
                 ui.label(
-                    RichText::new("Значки Lucide по имени; ph: — Phosphor")
-                        .small()
-                        .color(MUTED),
+                    RichText::new(
+                        "Значки Lucide по имени; ph: — Phosphor, gi: — игровые game-icons.net",
+                    )
+                    .small()
+                    .color(MUTED),
                 );
             }
             "Bar" => {

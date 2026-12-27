@@ -1,7 +1,7 @@
 //! Библиотека значков (Зн.3, Зн.5 — панель внизу): выезжает снизу на всю ширину окна,
 //! невысокая, чтобы над ней был виден блок, куда встанет значок. Слева «Избранное»,
 //! «Недавние» и категории на всю высоту; в середине сверху набор (Lucide, Phosphor,
-//! свои, коллекции) и поиск, под ними сетка; справа предпросмотр, настройка (размер,
+//! игровые game-icons.net, свои, коллекции) и поиск, под ними сетка; справа предпросмотр, настройка (размер,
 //! толщина, цвет — так значок встанет в экран) и кнопки «вставить», «скопировать имя»,
 //! «в избранное».
 //!
@@ -104,6 +104,8 @@ impl IconLook {
 enum Set {
     Lucide,
     Phosphor,
+    /// Игровые значки game-icons.net (`gi:`).
+    Game,
     Own,
     Kol(usize),
 }
@@ -252,8 +254,11 @@ impl IconLibrary {
         match self.pick.shelf {
             Shelf::Own => Set::Own,
             Shelf::Kol(k) => Set::Kol(k),
-            _ if self.pick.phosphor() => Set::Phosphor,
-            _ => Set::Lucide,
+            _ => match self.pick.set() {
+                reyvec_icons::Set::Lucide => Set::Lucide,
+                reyvec_icons::Set::Phosphor => Set::Phosphor,
+                reyvec_icons::Set::Game => Set::Game,
+            },
         }
     }
 
@@ -261,6 +266,7 @@ impl IconLibrary {
         match set {
             Set::Lucide => "Lucide".to_owned(),
             Set::Phosphor => "Phosphor".to_owned(),
+            Set::Game => "Игровые (game-icons)".to_owned(),
             Set::Own => "Свои (ui/icons)".to_owned(),
             Set::Kol(k) => self.pick.kol.get(k).map_or("Коллекция".to_owned(), |c| {
                 format!("Коллекция «{}»", c.name)
@@ -270,20 +276,45 @@ impl IconLibrary {
 
     /// Выбрать набор в списке сверху.
     fn choose_set(&mut self, set: Set) {
-        let ph = reyvec_icons::phosphor::PREFIX;
+        let to = match set {
+            Set::Lucide => Some(reyvec_icons::Set::Lucide),
+            Set::Phosphor => Some(reyvec_icons::Set::Phosphor),
+            Set::Game => Some(reyvec_icons::Set::Game),
+            _ => None,
+        };
         match set {
-            Set::Lucide | Set::Phosphor => {
-                self.pick.prefer_ph = set == Set::Phosphor;
+            Set::Lucide | Set::Phosphor | Set::Game => {
+                let to = to.unwrap_or(reyvec_icons::Set::Lucide);
+                self.pick.prefer = to;
                 if !matches!(self.pick.shelf, Shelf::Category(_)) {
                     self.pick.shelf = Shelf::All;
                 }
-                if set == Set::Lucide {
-                    let q = self.pick.query.trim().to_owned();
-                    if let Some(rest) = q.strip_prefix(ph) {
-                        self.pick.query = rest.to_owned();
+                // Приставка другого набора в поиске и чужой выбранный значок мешали бы
+                // показать выбранный набор.
+                let q = self.pick.query.trim().to_owned();
+                let asked = reyvec_icons::Set::of(&q);
+                if asked != reyvec_icons::Set::Lucide && asked != to {
+                    self.pick.query = q[asked.prefix().len()..].to_owned();
+                }
+                if reyvec_icons::Set::of(&self.pick.name) != to {
+                    self.pick.name = match to {
+                        reyvec_icons::Set::Lucide => "heart",
+                        reyvec_icons::Set::Phosphor => "ph:heart",
+                        reyvec_icons::Set::Game => "gi:broadsword",
                     }
-                    if self.pick.name.starts_with(ph) {
-                        self.pick.name = "heart".to_owned();
+                    .to_owned();
+                }
+                // Категория, которой у набора нет, — снять.
+                if let Shelf::Category(c) = self.pick.shelf
+                    && let Some(cat) = reyvec_icons::CATEGORY_LIST.get(c)
+                {
+                    let has = match to {
+                        reyvec_icons::Set::Lucide => !cat.lucide.is_empty(),
+                        reyvec_icons::Set::Phosphor => !cat.phosphor.is_empty(),
+                        reyvec_icons::Set::Game => !cat.game.is_empty(),
+                    };
+                    if !has {
+                        self.pick.shelf = Shelf::All;
                     }
                 }
             }
@@ -321,7 +352,7 @@ impl IconLibrary {
                 ui.set_width(width);
                 ui.horizontal(|ui| {
                     let now = self.set();
-                    let mut sets = vec![Set::Lucide, Set::Phosphor];
+                    let mut sets = vec![Set::Lucide, Set::Phosphor, Set::Game];
                     if !self.pick.own.is_empty() {
                         sets.push(Set::Own);
                     }
@@ -338,7 +369,7 @@ impl IconLibrary {
                             }
                         });
                     r.response
-                        .on_hover_text("Набор значков: Lucide — стандарт движка, Phosphor — шесть весов, свои и коллекции");
+                        .on_hover_text("Набор значков: Lucide — стандарт движка, Phosphor — шесть весов, игровые game-icons.net — силуэты для прототипов (нужны авторы в титрах), свои и коллекции");
                     if let Some(s) = picked {
                         self.choose_set(s);
                     }
@@ -390,6 +421,7 @@ impl IconLibrary {
             name[icon_collection::PREFIX.len()..name.len() - stem.len() - 1].to_owned()
         });
         let bare = reyvec_icons::phosphor::bare(&name);
+        let game = reyvec_icons::game_icons::bare(&name);
         let shelf = reyvec_files::engine_root();
         // Предпросмотр крупно (проверка Д.3: 100 точек, чтобы разглядеть линии); размер в
         // экране — подписью и ползунком «Размер» ниже.
@@ -490,7 +522,8 @@ impl IconLibrary {
             r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, "Размер значка"));
             r.on_hover_text(".font — сторона значка в пикселях экрана");
         });
-        if !own {
+        // У игровых значков веса нет: это залитые силуэты.
+        if !own && game.is_none() {
             let weights: &[(&str, f32)] = if bare.is_some() {
                 &PHOSPHOR_WEIGHTS
             } else {
@@ -536,6 +569,7 @@ impl IconLibrary {
         let words: Vec<String> = match bare {
             Some(b) => reyvec_icons::phosphor::words(shelf, b),
             None if own => Vec::new(),
+            None if game.is_some() => Vec::new(),
             None => reyvec_icons::words(&name)
                 .filter(|w| !w.starts_with('$'))
                 .map(str::to_owned)
@@ -543,9 +577,10 @@ impl IconLibrary {
         };
         let cats: Vec<&str> = reyvec_icons::CATEGORY_LIST
             .iter()
-            .filter(|c| match bare {
-                Some(b) => reyvec_icons::phosphor::in_category(shelf, b, c),
-                None => reyvec_icons::in_category(&name, c),
+            .filter(|c| match (bare, game) {
+                (Some(b), _) => reyvec_icons::phosphor::in_category(shelf, b, c),
+                (_, Some(g)) => reyvec_icons::game_icons::in_category(g, c),
+                _ => reyvec_icons::in_category(&name, c),
             })
             .map(|c| c.name)
             .collect();
@@ -569,6 +604,12 @@ impl IconLibrary {
             format!(
                 "Phosphor {} — лицензия MIT",
                 reyvec_icons::phosphor::VERSION
+            )
+        } else if let Some(g) = game {
+            let who = reyvec_icons::game_icons::author(shelf, g)
+                .map_or("—".to_owned(), |(n, _, kind)| format!("{n} ({kind})"));
+            format!(
+                "game-icons.net, автор {who}. Лицензия CC BY 3.0: автор попадёт в титры                  готовой игры (CREDITS.txt) сам"
             )
         } else {
             format!("Lucide {} — лицензия ISC", reyvec_icons::LUCIDE_VERSION)
