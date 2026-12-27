@@ -874,6 +874,10 @@ impl App {
                 r.settings_mut().path.enabled = on;
                 tracing::info!("Эталон 3D {}", if on { "вкл" } else { "выкл" });
             }
+            PanelAction::ModelClusters(on) => {
+                r.settings_mut().model_clusters = on;
+                tracing::info!("Кусочки моделей {}", if on { "вкл" } else { "выкл" });
+            }
             PanelAction::ObjectBoxes(on) => {
                 r.settings_mut().space_object_boxes = on;
                 tracing::info!(
@@ -1333,6 +1337,14 @@ impl App {
         let music = (renderer.scene() == DemoScene::File)
             .then(|| self.game.flat.scene().music.clone())
             .flatten();
+        // Акустика места (Зф.1): эхо и глухота звуков игры — из сцены с героем; в других
+        // сценах звуки звучат как есть.
+        let acoustics = if renderer.scene() == DemoScene::File {
+            self.game.flat.scene().acoustics
+        } else {
+            reyvec_frame::Acoustics::OPEN
+        };
+        self.audio.set_acoustics(crate::sound::acoustics(acoustics));
         // Скрипт мира попросил главное меню (`scene.menu`, Нв.2): новый мир считает с нуля.
         let menu = self.game.flat.scene().menu;
         if menu > self.menu_seen {
@@ -1664,6 +1676,7 @@ impl App {
                 split_parts: reyvec_sdf::shape3d::split_parts(),
                 brick_lists: reyvec_sdf::brick_lists::brick_lists(),
                 object_boxes: renderer.space_object_boxes(),
+                model_clusters: renderer.model_clusters(),
                 reflections: renderer.reflections(),
                 glossy: renderer.glossy(),
                 path_ref: renderer.path_ref(),
@@ -1964,6 +1977,11 @@ impl App {
                 None
             },
             mana: if in_game { hero_mana(&self.game) } else { None },
+            document: if in_game {
+                open_document(&self.game)
+            } else {
+                None
+            },
             items: if in_game {
                 things(&self.game, &mut self.items, &self.config)
             } else {
@@ -4543,6 +4561,22 @@ fn hero_mana(game: &crate::GameHost) -> Option<(f64, f64)> {
     let m = reyvec_script::lock_progress(logic.progress());
     let max = m.number(reyvec_scene::skills::MANA_MAX);
     (max > 0.0).then(|| (m.number(reyvec_scene::skills::MANA), max))
+}
+
+/// Открытый документ (Сц.6): заголовок, текст и вид из памяти игры.
+fn open_document(game: &crate::GameHost) -> Option<(String, String, String)> {
+    use reyvec_scene::documents::{KIND, TEXT, TITLE};
+    let logic = game.logic()?;
+    let m = reyvec_script::lock_progress(logic.progress());
+    let text = |k: &str| match m.get(reyvec_script::Layer::Game, k) {
+        Some(reyvec_script::Value::Text(t)) => Some(t.clone()),
+        _ => None,
+    };
+    Some((
+        text(TITLE)?,
+        text(TEXT).unwrap_or_default(),
+        text(KIND).unwrap_or_default(),
+    ))
 }
 
 /// Найденные умения героя (Жн.3): `ability.<имя>` — да в памяти игры.

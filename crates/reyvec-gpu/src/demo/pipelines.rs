@@ -263,6 +263,8 @@ impl Demo {
             ctx.device
                 .destroy_pipeline(self.space3d.space_sun_bake, None);
             ctx.device
+                .destroy_pipeline(self.space3d.space_model_cull, None);
+            ctx.device
                 .destroy_pipeline(self.space3d.space_sun_envelope, None);
             ctx.device.destroy_pipeline(self.space3d.bench_plain, None);
             ctx.device.destroy_pipeline(self.space3d.bench_tensor, None);
@@ -321,6 +323,7 @@ impl Demo {
         self.space3d.space_edge_shadow_rays = vk::Pipeline::null();
         self.space3d.space_field_bake = vk::Pipeline::null();
         self.space3d.space_sun_bake = vk::Pipeline::null();
+        self.space3d.space_model_cull = vk::Pipeline::null();
         self.space3d.space_sun_envelope = vk::Pipeline::null();
         self.space3d.bench_plain = vk::Pipeline::null();
         self.space3d.bench_tensor = vk::Pipeline::null();

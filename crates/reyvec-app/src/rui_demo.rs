@@ -342,6 +342,8 @@ pub(crate) struct LevelData {
     pub growth: Option<reyvec_scene::progression::Growth>,
     /// Мана героя (Иг.2, `game.hero.mana*`): сейчас и всего; без маны — `None`.
     pub mana: Option<(f64, f64)>,
+    /// Открытый документ (Сц.6): заголовок, текст, вид (`gazeta`, `pismo`…).
+    pub document: Option<(String, String, String)>,
     /// Карта мира (Жн.8).
     pub map: MapView,
     /// Уровень-задачка (Жн.11): ходы, за сколько — три звезды, звёзды сейчас.
@@ -2838,6 +2840,11 @@ impl RuiDemo {
             s.set_flag("game.hero.mana_shown", mana_max > 0.0);
             s.set_number("game.hero.mana", mana);
             s.set_number("game.hero.mana_max", mana_max.max(1.0));
+            let (title, text, kind) = self.level.document.clone().unwrap_or_default();
+            s.set_flag("game.doc.shown", self.level.document.is_some());
+            s.set_text("game.doc.title", &title);
+            s.set_text("game.doc.text", &text);
+            s.set_text("game.doc.kind", &kind);
             let now = self.started.elapsed().as_secs_f32();
             if let Some(g) = &self.level.growth {
                 let (was, _) = self.growth_seen;
@@ -4677,6 +4684,7 @@ mod tests {
             abilities: Vec::new(),
             growth: None,
             mana: None,
+            document: None,
             map: MapView::default(),
             puzzle: None,
             time: 65.4,
@@ -4825,6 +4833,41 @@ mod tests {
             "ряд уровня рисуется: {with} против {without}"
         );
         assert!((part.unwrap() - 1.0 / 3.0).abs() < 1e-6, "{part:?}");
+    }
+
+    /// Сц.6: HUD демо показывает открытый документ листом посередине, без ошибок экрана.
+    #[test]
+    fn demo_hud_shows_an_open_document() {
+        let quads = |doc: Option<(String, String, String)>| {
+            let mut demo = RuiDemo::new();
+            demo.set_project(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../games/demo"));
+            demo.set_level(LevelData {
+                name: "Сарай".into(),
+                document: doc,
+                ..LevelData::default()
+            });
+            let hero = HeroData {
+                hp: 3,
+                hp_max: 3,
+                coins: 0,
+                keys: 0,
+                hurt: false,
+                dead: false,
+            };
+            for _ in 0..3 {
+                demo.frame([1920.0, 1080.0], Some(hero), sound_now(), None);
+            }
+            let s = demo.hud.host.as_mut().map(ScreenHost::ui_mut).unwrap();
+            assert!(s.problem().is_none(), "{:?}", s.problem());
+            s.draw([1920.0, 1080.0]).quads.len()
+        };
+        let without = quads(None);
+        let with = quads(Some((
+            "Вестник долины".into(),
+            "ПОЖАР! Сгорела баррикада.\nПогода: сухо.".into(),
+            "gazeta".into(),
+        )));
+        assert!(with > without, "лист рисуется: {with} против {without}");
     }
 
     /// Главное меню демо (Дм.5): своё у проекта, читается без ошибок, кнопки со

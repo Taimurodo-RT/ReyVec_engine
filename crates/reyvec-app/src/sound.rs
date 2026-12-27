@@ -264,6 +264,16 @@ impl SoundKeeper {
     }
 }
 
+/// Акустика места из снимка мира (Зф.1) — в числа службы звука.
+pub(crate) fn acoustics(a: reyvec_frame::Acoustics) -> reyvec_audio::Acoustics {
+    reyvec_audio::Acoustics {
+        echo: a.echo,
+        room: a.room,
+        time: a.time,
+        muffle: a.muffle,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

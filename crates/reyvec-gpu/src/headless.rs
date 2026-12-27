@@ -658,6 +658,7 @@ fn render(
             }
             demo.set_plane_shadows(tests::PLANE_SHADOWS.get());
             demo.set_models_per_frame(tests::MODELS_PER_FRAME.get());
+            demo.set_model_clusters(tests::MODEL_CLUSTERS.get());
             demo.set_space_rt(tests::SPACE_RT.get());
             demo.set_sun_cache(tests::SUN_CACHE.get());
             demo.set_shadow_reuse(tests::SHADOW_REUSE.get());
@@ -900,6 +901,7 @@ fn render(
                 s.edge_pixels = demo.edge_pixels(gpu, 0);
                 s.edge_unreliable = demo.edge_unreliable(gpu, 0);
                 s.edge_pairs = demo.edge_pairs(gpu, 0);
+                s.model_clusters = demo.model_clusters_of(gpu, 0);
                 if let Some((rays, edges)) = demo.ray_counts(gpu, 0) {
                     s.rays = Some(rays);
                     s.edge_kinds = s.edge_pixels.map(|_| edges);
@@ -1175,6 +1177,8 @@ pub(crate) mod tests {
         /// Тени моделей от плоскостей граней, как до 8.15 (обычно — от кирпичей поля).
         pub(super) static PLANE_SHADOWS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         pub(super) static MODELS_PER_FRAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// Кусочки моделей (Кл.1); по умолчанию, как в песочнице, включены.
+        pub(super) static MODEL_CLUSTERS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
         /// Тени через RT-ядра (опыт Р1); по умолчанию, как в песочнице, выключены.
         pub(super) static SPACE_RT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         /// Кэш солнца (опыт Р2); по умолчанию выключен. В тестах карта меньше и печётся
@@ -2997,6 +3001,77 @@ pub(crate) mod tests {
         let tensor_err = worst(&tensor);
         eprintln!("тензорные ядра: расхождение с процессором до {tensor_err}");
         assert!(tensor_err < 1e-3, "тензорные ядра считают не то");
+    }
+
+    /// Кусочки моделей (Кл.1): с ними кадр тот же до пикселя, что и без них (видеокарта
+    /// выбросила только куски, которые не дали бы ни одного пикселя), а счётчики видимых
+    /// кусков прочитаны с видеокарты. Сам выбор кусков сверен с перебором в тестах
+    /// `clusters.rs`.
+    #[test]
+    #[ignore = "нужен драйвер Vulkan"]
+    fn gpu_model_clusters_keep_the_frame() {
+        // Модели из файлов (станки, ящик) и деревья фабрики (листва — треугольниками,
+        // тысячи кусков: тут отсев виден).
+        for (file, tries) in [
+            (include_str!("../../../scenes/3d/models.rspace"), 2),
+            (include_str!("../../../scenes/3d/trees.rspace"), 1),
+        ] {
+            clusters_keep_the_frame(file, tries);
+        }
+    }
+
+    /// Кадр сцены `file` с кусочками и без (в режимах «как обычно» и, при `tries` 2,
+    /// «треугольники»).
+    fn clusters_keep_the_frame(file: &str, tries: usize) {
+        let options = GpuOptions {
+            validation: true,
+            gpu: None,
+        };
+        let errors = validation_error_count();
+        let scene = HeadlessScene {
+            width: 320,
+            height: 240,
+            time: 0.7,
+            shader_error: false,
+            scene: DemoScene::Space,
+            msaa: Msaa::X4,
+            perceptual_edges: false,
+            fill: crate::FillMode::default(),
+            zoom: false,
+            files: crate::UserFiles {
+                space: Some(file.into()),
+                space_dir: Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d").into()),
+                ..Default::default()
+            },
+        };
+        for triangles in [false, true].into_iter().take(tries) {
+            TRIANGLES.set(triangles);
+            let with = render_headless(&options, &scene).expect("кадр");
+            MODEL_CLUSTERS.set(false);
+            let without = render_headless(&options, &scene).expect("кадр");
+            MODEL_CLUSTERS.set(true);
+            TRIANGLES.set(false);
+            let differ = with
+                .image
+                .rgba
+                .chunks_exact(4)
+                .zip(without.image.rgba.chunks_exact(4))
+                .filter(|(x, y)| x != y)
+                .count();
+            let clusters = with
+                .space_stats
+                .and_then(|s| s.model_clusters)
+                .expect("кадр шёл с кусочками");
+            eprintln!("«треугольники» {triangles}: {clusters:?}, пикселей отличается {differ}");
+            assert!(clusters.seen > 0 && clusters.seen <= clusters.checked);
+            assert!(clusters.checked > 0 && clusters.total > 0);
+            assert!(
+                without.space_stats.and_then(|s| s.model_clusters).is_none(),
+                "без кусочков счётчиков нет"
+            );
+            assert_eq!(differ, 0, "кадр с кусочками другой");
+        }
+        assert_eq!(validation_error_count(), errors, "ошибки валидации");
     }
 
     /// Модели из файлов на видеокарте (С.9е) рисуются так же, как собранные в кадре:

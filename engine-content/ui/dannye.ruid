@@ -24,6 +24,10 @@ game.hero.level_up: да/нет     // уровень героя только ч
 game.hero.mana_shown: да/нет   // у героя есть мана для способностей (Иг.2)
 game.hero.mana: число          // мана сейчас
 game.hero.mana_max: число      // маны всего
+game.doc.shown: да/нет         // открыт документ: газета, письмо (Сц.6)
+game.doc.title: текст          // заголовок документа
+game.doc.text: текст           // текст документа, уже собранный по памяти игры
+game.doc.kind: текст           // вид: gazeta, pismo, udostoverenie, zapiska
 
 // Уровень
 game.level.name: текст         // имя уровня

@@ -1286,6 +1286,32 @@ pub struct TerrainPaintEntry {
     pub material: String,
 }
 
+/// Земля по рецепту `model` (Фб.8): файл `models/<model>.rrecipe` генератора «местность».
+fn land_recipe(
+    dir: Option<&Path>,
+    model: &str,
+    files: &mut Vec<std::path::PathBuf>,
+) -> Result<reyvec_sdf::recipe::land::Land, String> {
+    use reyvec_sdf::recipe::{RecipeFile, land};
+    let path = reyvec_sdf::shape_model::recipe_path(dir.unwrap_or(Path::new(".")), model)
+        .map_err(|e| format!("земля: {e}"))?;
+    let text = std::fs::read_to_string(&path)
+        .map_err(|e| format!("земля: рецепт «{model}» ({}): {e}", path.display()))?;
+    files.push(path);
+    let recipe = RecipeFile::parse(&text).map_err(|e| format!("земля, рецепт «{model}»: {e}"))?;
+    if recipe.generator != land::NAME {
+        return Err(format!(
+            "земля, рецепт «{model}»: генератор «{}», а земле нужен «{}»",
+            recipe.generator,
+            land::NAME
+        ));
+    }
+    let values = recipe
+        .values()
+        .map_err(|e| format!("земля, рецепт «{model}»: {e}"))?;
+    Ok(land::Land::new(recipe.seed, &values))
+}
+
 /// Сколько слов буфера сцены отдать земле (10.14): буфер держит 2 млн слов на всё. Карта
 /// крупнее берёт каждую вторую точку (шаг вдвое), пока не влезет.
 pub const TERRAIN_WORDS: usize = 1 << 20;
@@ -1300,7 +1326,14 @@ struct SceneTerrain {
 }
 
 impl SceneTerrain {
-    fn new(entry: &TerrainEntry, file_materials: &[MaterialEntry]) -> Result<Self, String> {
+    /// `dir` — папка файла сцены (у земли по рецепту, Фб.8, рецепт лежит в её `models`);
+    /// прочитанный рецепт ложится в `files`, чтобы правка его перечитывала сцену.
+    fn new(
+        entry: &TerrainEntry,
+        file_materials: &[MaterialEntry],
+        dir: Option<&Path>,
+        files: &mut Vec<std::path::PathBuf>,
+    ) -> Result<Self, String> {
         if entry.layers.is_empty() {
             return Err("земля: нужен хотя бы один слой (layers)".into());
         }
@@ -1324,6 +1357,10 @@ impl SceneTerrain {
         }
         let mut map = reyvec_terrain::HeightMap::new(&entry.land, rules)
             .map_err(|e| format!("земля: {e}"))?;
+        if let reyvec_terrain::HeightShape::Recipe { model } = &entry.land.shape {
+            let land = land_recipe(dir, model, files)?;
+            map.fill(|x, z| land.height(x, z));
+        }
         if let Some(e) = &entry.erosion {
             let sand = match &e.sand {
                 Some(name) => Some(
@@ -2353,10 +2390,11 @@ impl SpaceScene {
         }
         // Земля — до предметов: сплайны «по земле» (Ур.12) ставят всё на её высоту. Её
         // материалы — из файла сцены (модели дописывают свои в конец, номера не сдвигаются).
+        let mut land_files = Vec::new();
         let terrain = file
             .terrain
             .as_ref()
-            .map(|t| SceneTerrain::new(t, &file.materials))
+            .map(|t| SceneTerrain::new(t, &file.materials, dir, &mut land_files))
             .transpose()?;
         // Растительность (Ур.11) и сплайны (Ур.12): копии — предметы в конце списка (номера
         // предметов из файла не сдвигаются). Потом части уровня (Ур.13) — за ними.
@@ -2395,6 +2433,7 @@ impl SpaceScene {
         let mut model_files = resolver.files;
         // Наборы блоков (Кб.1): правка `.rkit` перечитывает сцену, как правка модели.
         model_files.append(&mut file.kit_files);
+        model_files.append(&mut land_files);
         let mut shadow_shapes: Vec<(usize, Shape3)> = Vec::new();
         for (i, e) in extras {
             let o = &file.objects[i];
@@ -4274,6 +4313,18 @@ mod tests {
         // Проём внизу и проём на мостик на втором этаже.
         assert_eq!(count("блоки: перемычка "), 2);
         assert_eq!(count("блоки: стекло "), 10);
+        // Газон по углам (Кб.7в): островок из 16 клеток — 6 внешних углов, два
+        // внутренних (выемки), края и середины; бордюр на каждом краю и угле.
+        let lawn = [
+            "газон-угол ",
+            "газон-выемка ",
+            "газон-край ",
+            "газон-середина ",
+            "газон-накрест ",
+        ]
+        .map(|p| count(&format!("блоки: {p}")));
+        assert_eq!(lawn, [6, 2, 10, 8, 0]);
+        assert_eq!(count("блоки: бордюр-"), 6 + 2 + 10);
         // Лестницы — четыре клетки S, марш один на ряд, смотрит «вперёд» (−z), к полу
         // этажом выше: без поворота.
         let flights: Vec<&ObjectEntry> = scene
@@ -5213,6 +5264,30 @@ mod tests {
         let bad = text.replace("sand: \"песок\"", "sand: \"глина\"");
         let err = SpaceScene::parse(&bad).unwrap_err();
         assert!(err.contains("глина"), "{err}");
+    }
+
+    /// Фб.8: земля по рецепту «местность» берёт высоты у генератора; рецепт — в списке
+    /// файлов сцены (его правка перечитывает сцену); чужой генератор — понятная ошибка.
+    #[test]
+    fn land_recipe_fills_the_terrain() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/3d");
+        let text = std::fs::read_to_string(dir.join("mestnost.rspace")).unwrap();
+        let scene = SpaceScene::parse_in(&text, Some(&dir)).unwrap();
+        let map = scene.terrain().expect("земля");
+        // Остров: посередине суша над водой, у края карты — дно под водой.
+        assert!(map.height(0.0, 0.0) > 3.0, "{}", map.height(0.0, 0.0));
+        assert!(map.height(-120.0, -120.0) < 0.0);
+        assert!(
+            scene
+                .model_files
+                .iter()
+                .any(|p| p.ends_with("местность/остров.rrecipe")),
+            "{:?}",
+            scene.model_files
+        );
+        let wrong = text.replace("местность/остров", "фабрика/дуб");
+        let e = SpaceScene::parse_in(&wrong, Some(&dir)).unwrap_err();
+        assert!(e.contains("генератор «дерево»"), "{e}");
     }
 
     #[test]

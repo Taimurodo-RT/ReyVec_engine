@@ -43,6 +43,7 @@ mod beams;
 mod blocks;
 mod debug;
 mod details;
+pub(crate) mod documents;
 mod inspect;
 pub(crate) use details::bot_sight;
 mod draw;
@@ -177,6 +178,11 @@ impl SceneWorld {
                 .as_deref()
                 .and_then(|m| music_path(file.dir.as_deref(), m)),
         ));
+        world.insert_resource(LevelAcoustics {
+            // Файл уже проверен при чтении (`SceneFile::check`).
+            file: file.acoustics().unwrap_or_default(),
+            script: None,
+        });
         world.init_resource::<Logic>();
         world.init_resource::<signals::TravelWish>();
         world.init_resource::<signals::MenuWish>();
@@ -234,9 +240,11 @@ impl SceneWorld {
         let mut recipes = craft::Recipes::default();
         let mut levels = levelup::HeroLevels::default();
         let mut skills = skills::Skills::default();
+        let mut documents = documents::Documents::default();
         if let Some(data_dir) = file.dir.as_deref().and_then(find_data_dir) {
-            (items, materials, happenings, recipes, levels, skills) =
-                live::load_data(&mut scripts, &data_dir);
+            (
+                items, materials, happenings, recipes, levels, skills, documents,
+            ) = live::load_data(&mut scripts, &data_dir);
             live.data = Some(live::FolderWatch::new(
                 &data_dir,
                 reyvec_data::is_table_file,
@@ -249,6 +257,7 @@ impl SceneWorld {
         world.insert_resource(recipes);
         world.insert_resource(levels);
         world.insert_resource(skills);
+        world.insert_resource(documents);
         world.init_resource::<matter::Swings>();
         world.insert_resource(ScriptRes {
             scripts,

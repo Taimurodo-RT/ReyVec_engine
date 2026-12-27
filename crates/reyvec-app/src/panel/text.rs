@@ -66,6 +66,19 @@ pub(super) fn audio_text(a: &reyvec_audio::AudioStats) -> String {
                     .map_or_else(|| v.clone(), |n| n.to_string_lossy().into_owned());
                 text += &format!(", голос {name}");
             }
+            // Акустика места (Зф.1): видно, когда звуки не «как есть».
+            let ac = a.acoustics;
+            if !ac.is_dry() {
+                text += &format!(
+                    "; эхо {:.0}% (помещение {:.0} м, {:.1} с)",
+                    ac.echo * 100.0,
+                    ac.room,
+                    ac.time
+                );
+                if ac.muffle > 0.0 {
+                    text += &format!(", глухо {:.0}%", ac.muffle * 100.0);
+                }
+            }
             // Шины громкости (Зв.2): видно, когда хоть одна не на полную.
             if a.buses.iter().any(|v| *v < 1.0) {
                 let [sfx, music, voice] = a.buses.map(|v| (v * 100.0).round());

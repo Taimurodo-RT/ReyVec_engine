@@ -636,6 +636,20 @@ impl SoundFiles {
 #[derive(Resource, Default)]
 pub(super) struct Music(pub(super) Option<Arc<str>>);
 
+/// Акустика уровня (Зф.1): из файла сцены (`file`) и, если скрипт сменил её
+/// (`scene.acoustics`), его выбор (`script`).
+#[derive(Resource, Default)]
+pub(super) struct LevelAcoustics {
+    pub(super) file: reyvec_frame::Acoustics,
+    pub(super) script: Option<reyvec_frame::Acoustics>,
+}
+
+impl LevelAcoustics {
+    pub(super) fn now(&self) -> reyvec_frame::Acoustics {
+        self.script.unwrap_or(self.file)
+    }
+}
+
 /// Сколько шагов логики события лежат в снимке.
 pub(super) const EVENT_STEPS: u64 = 16;
 

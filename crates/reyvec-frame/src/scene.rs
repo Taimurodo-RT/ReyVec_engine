@@ -150,6 +150,8 @@ pub struct Scene {
     pub images: Arc<Vec<Arc<reyvec_vector::Bitmap>>>,
     /// Музыка уровня (Зв.3): полный путь файла WAV или OGG; нет — музыка встроенная.
     pub music: Option<Arc<str>>,
+    /// Акустика места (Зф.1): эхо и глухота звуков игры там, где сейчас герой.
+    pub acoustics: crate::Acoustics,
     /// Герой уходит на другой уровень (Пр.2): куда. Просьба стоит, пока хозяин не
     /// откроет тот уровень; тот же `Arc` — та же просьба.
     pub travel: Option<Arc<Travel>>,

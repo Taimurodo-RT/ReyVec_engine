@@ -135,6 +135,12 @@ pub struct Rule {
     /// ([`Placed::length`]). Остальные клетки ряда считаются подошедшими, без деталей.
     #[serde(default)]
     pub run: bool,
+    /// Правило по углам (двойная сетка, Кб.7в): образец — две строки по два слова,
+    /// четыре клетки вокруг угла клетки (`["a b", "c d"]`: `a` — дальняя левая, `d` —
+    /// ближняя правая). Детали ставятся в сам угол. Правило смотрит на угол, если хоть
+    /// одна из четырёх клеток — метка `on`; `near`, `below`, `above` с ним не пишутся.
+    #[serde(default)]
+    pub corner: Vec<String>,
 }
 
 /// Условия правила по месту клетки (Кб.7). Заданные — все сразу; пустое — всегда.
@@ -387,6 +393,8 @@ struct Compiled {
     variants: Vec<(f32, Vec<Put>)>,
     when: When,
     run: bool,
+    /// Образец угла: сдвиг клетки от угла (−1 или 0 по x и z) и слово.
+    corner: Option<Vec<([i32; 2], Token)>>,
 }
 
 /// Набор, разобранный для раскладки: имена меток и деталей, правила.
@@ -509,6 +517,31 @@ impl<P, M> Kit<P, M> {
                     }
                 }
             }
+            let corner = if r.corner.is_empty() {
+                None
+            } else {
+                if !(r.near.is_empty() && r.below.is_empty() && r.above.is_empty()) {
+                    return Err(format!("{label}: corner пишется без near, below и above"));
+                }
+                if r.corner.len() != 2 || r.run {
+                    return Err(format!("{label}: в corner нужно две строки (и без run)"));
+                }
+                let mut c = Vec::new();
+                for (row, line) in r.corner.iter().enumerate() {
+                    let words: Vec<&str> = line.split_whitespace().collect();
+                    if words.len() != 2 {
+                        return Err(format!(
+                            "{label}: строка {} в corner — нужно два слова: «{line}»",
+                            row + 1
+                        ));
+                    }
+                    for (col, w) in words.iter().enumerate() {
+                        let t = token(w).map_err(|e| format!("{label}: corner: {e}"))?;
+                        c.push(([col as i32 - 1, row as i32 - 1], t));
+                    }
+                }
+                Some(c)
+            };
             if r.when.every.is_some_and(|e| e.n == 0) {
                 return Err(format!("{label}: every — n должно быть больше нуля"));
             }
@@ -548,6 +581,7 @@ impl<P, M> Kit<P, M> {
                 variants,
                 when: r.when.clone(),
                 run: r.run,
+                corner,
             });
         }
         Ok(Rules {
@@ -680,7 +714,7 @@ impl Rules {
             }
             let mut matched = false;
             for (ri, r) in self.rules.iter().enumerate() {
-                if !r.on.contains(&label) || !r.when.fits(cell, edges) {
+                if r.corner.is_some() || !r.on.contains(&label) || !r.when.fits(cell, edges) {
                     continue;
                 }
                 let mirrors: &[bool] = if r.turns == Turns::Mirror {
@@ -776,11 +810,103 @@ impl Rules {
                     break;
                 }
             }
-            if !matched {
+            // Метку, которую ставят правила по углам, клеточным правилам дописывать не
+            // нужно.
+            let by_corners = self
+                .rules
+                .iter()
+                .any(|r| r.corner.is_some() && r.on.contains(&label));
+            if !matched && !by_corners {
                 out.missing.push(cell);
             }
         }
+        self.corner_layout(grid, seed, low, edges, &mut out);
         Ok(out)
+    }
+
+    /// Правила по углам (Кб.7в): каждый угол клеток, у которого рядом есть метка правила,
+    /// сверяется с образцом 2 × 2 в поворотах; деталь встаёт в угол. В `Placed::cell` —
+    /// номер угла: угол `(x, z)` — общий у клеток `x−1…x` и `z−1…z`.
+    fn corner_layout(&self, grid: &Grid, seed: u64, low: i32, edges: [i32; 4], out: &mut Layout) {
+        if !self.rules.iter().any(|r| r.corner.is_some()) {
+            return;
+        }
+        let mut corners: Vec<[i32; 3]> = grid
+            .cells
+            .keys()
+            .flat_map(|c| {
+                [[0, 0], [1, 0], [0, 1], [1, 1]].map(|[dx, dz]| [c[0] + dx, c[1], c[2] + dz])
+            })
+            .collect();
+        corners.sort_unstable();
+        corners.dedup();
+        let [cx, cy, cz] = self.cell;
+        for v in corners {
+            let base = [v[0] as f32 * cx, v[1] as f32 * cy, v[2] as f32 * cz];
+            for (ri, r) in self.rules.iter().enumerate() {
+                let Some(pattern) = &r.corner else { continue };
+                // Клетка вокруг угла: сдвиг d (−1 или 0) в повороте k и зеркале m.
+                let around = |d: [i32; 2], m: bool, k: u32| -> [i32; 3] {
+                    let x = if m {
+                        -(d[0] as f32 + 0.5)
+                    } else {
+                        d[0] as f32 + 0.5
+                    };
+                    let [rx, rz] = turn_point([x, d[1] as f32 + 0.5], k);
+                    [
+                        v[0] + (rx - 0.5).round() as i32,
+                        v[1],
+                        v[2] + (rz - 0.5).round() as i32,
+                    ]
+                };
+                let near_on = [[-1, -1], [0, -1], [-1, 0], [0, 0]].iter().any(|&d| {
+                    grid.get(around(d, false, 0))
+                        .is_some_and(|l| r.on.contains(&l))
+                        && r.when.fits(around(d, false, 0), edges)
+                });
+                if !near_on {
+                    continue;
+                }
+                let mirrors: &[bool] = if r.turns == Turns::Mirror {
+                    &[false, true]
+                } else {
+                    &[false]
+                };
+                let quarters = if r.turns == Turns::One { 1 } else { 4 };
+                let mut hit = false;
+                'orient: for &m in mirrors {
+                    for k in 0..quarters {
+                        let ok = pattern.iter().all(|(d, t)| {
+                            Self::fits(t, Self::label_at(grid, low, around(*d, m, k)))
+                        });
+                        if !ok {
+                            continue;
+                        }
+                        hit = true;
+                        out.hits[ri] += 1;
+                        let pv = pick(&r.variants, seed, v, ri);
+                        for &(piece, at, turn) in &r.variants[pv].1 {
+                            let ax = if m { -at[0] } else { at[0] };
+                            let [ox, oz] = turn_point([ax, at[2]], k);
+                            out.placed.push(Placed {
+                                piece,
+                                at: [base[0] + ox, base[1] + at[1], base[2] + oz],
+                                turn: (if m { -turn } else { turn }) + 90.0 * k as f32,
+                                cell: v,
+                                rule: Some(ri),
+                                length: 1,
+                            });
+                        }
+                        if !r.all_turns {
+                            break 'orient;
+                        }
+                    }
+                }
+                if hit && !r.keep_going {
+                    break;
+                }
+            }
+        }
     }
 }
 

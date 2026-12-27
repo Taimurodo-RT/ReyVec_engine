@@ -56,6 +56,9 @@ pub enum Command {
     StopIn { id: u64, samples: u32 },
     /// Общая громкость: 0 — тишина, 1 — как есть.
     Volume(f32),
+    /// Гнездо эффектов шины звуков (Зф.1): эхо и глухота места. Приходит один раз,
+    /// дальше цепочки в нём меняет служба сама.
+    Effects(Box<fundsp::slot::SlotBackend>),
 }
 
 struct Voice {
@@ -101,6 +104,8 @@ pub struct Mixer {
     buses: [f32; 3],
     /// Множитель музыки под голосом (Зв.5): 1 — голоса нет, [`DUCK`] — голос звучит.
     duck: f32,
+    /// Эффекты шины звуков (Зф.1): нет — звуки идут как есть.
+    effects: Option<Box<fundsp::slot::SlotBackend>>,
 }
 
 impl Mixer {
@@ -112,6 +117,7 @@ impl Mixer {
             master: 1.0,
             buses: [1.0; 3],
             duck: 1.0,
+            effects: None,
         }
     }
 
@@ -168,6 +174,7 @@ impl Mixer {
                 Command::StopIn { id, samples } => self.stop(id, samples.max(1)),
                 Command::Volume(v) => self.master = v.clamp(0.0, 1.0),
                 Command::BusVolume(bus, v) => self.buses[bus as usize] = v.clamp(0.0, 1.0),
+                Command::Effects(fx) => self.effects = Some(fx),
             }
         }
     }
@@ -233,6 +240,8 @@ impl Mixer {
         for frame in out.chunks_mut(channels) {
             let mut l = 0.0f32;
             let mut r = 0.0f32;
+            // Звуки игры отдельно: через эффекты места (Зф.1).
+            let mut sfx = [0.0f32; 2];
             self.duck += (duck_to - self.duck).clamp(-duck_step, duck_step);
             let mut buses = self.buses;
             buses[Bus::Music as usize] *= self.duck;
@@ -252,8 +261,13 @@ impl Mixer {
                     }
                 }
                 s *= buses[v.bus as usize];
-                l += s * v.gain[0];
-                r += s * v.gain[1];
+                if v.bus == Bus::Sfx {
+                    sfx[0] += s * v.gain[0];
+                    sfx[1] += s * v.gain[1];
+                } else {
+                    l += s * v.gain[0];
+                    r += s * v.gain[1];
+                }
                 v.pos += 1;
                 if v.pos >= v.samples.len() && v.looped {
                     v.pos = 0;
@@ -261,9 +275,21 @@ impl Mixer {
             }
             for s in &mut self.streams {
                 let f = Self::stream_frame(s, buses[s.bus as usize]);
-                l += f[0];
-                r += f[1];
+                if s.bus == Bus::Sfx {
+                    sfx[0] += f[0];
+                    sfx[1] += f[1];
+                } else {
+                    l += f[0];
+                    r += f[1];
+                }
             }
+            if let Some(fx) = self.effects.as_deref_mut() {
+                let mut wet = [0.0f32; 2];
+                fundsp::audiounit::AudioUnit::tick(fx, &sfx, &mut wet);
+                sfx = wet;
+            }
+            l += sfx[0];
+            r += sfx[1];
             // Мягкое ограничение: много звуков разом не хрипят, а чуть сжимаются.
             let (l, r) = (soft_clip(l * self.master), soft_clip(r * self.master));
             match frame.len() {

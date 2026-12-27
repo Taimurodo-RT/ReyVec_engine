@@ -78,6 +78,8 @@ pub(crate) enum PanelAction {
     BrickLists(bool),
     /// Шаг луча отсеивает предметы и по коробке (М.1в).
     ObjectBoxes(bool),
+    /// Кусочки моделей из файлов (Кл.1).
+    ModelClusters(bool),
     /// Отражения у блестящих материалов (Л1).
     Reflections(bool),
     /// Размытые отражения шероховатых материалов (Л2).
@@ -244,6 +246,8 @@ pub(crate) struct PanelInfo<'a> {
     pub brick_lists: bool,
     /// Шаг луча отсеивает предметы и по коробке.
     pub object_boxes: bool,
+    /// Кусочки моделей из файлов (Кл.1).
+    pub model_clusters: bool,
     /// Отражения у блестящих материалов (Л1).
     pub reflections: bool,
     /// Размытые отражения шероховатых материалов (Л2).
@@ -1062,6 +1066,12 @@ mod tests {
                 moving: 12,
                 shape_meshes: Some((16, 393_968)),
                 shadow_tiles: Some((120, 2040)),
+                model_clusters: Some(reyvec_gpu::ModelClusters {
+                    seen: 900,
+                    triangles: 104_000,
+                    checked: 2_400,
+                    total: 3_100,
+                }),
                 rays: Some(
                     [reyvec_gpu::RayCounts {
                         rays: 2_073_600,
@@ -1107,6 +1117,7 @@ mod tests {
             split_parts: true,
             brick_lists: false,
             object_boxes: true,
+            model_clusters: true,
             reflections: true,
             glossy: true,
             path_ref: false,
@@ -1208,6 +1219,7 @@ mod tests {
                 file_error: None,
                 music_file: None,
                 voice_file: None,
+                acoustics: reyvec_audio::Acoustics::DRY,
             }),
             particles: Some(reyvec_gpu::ParticleStats {
                 live: 1200,

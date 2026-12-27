@@ -11,6 +11,7 @@ use crate::glb::pack_glb;
 use crate::picture;
 
 mod deform;
+mod exact;
 mod shape;
 mod special;
 mod volume;
@@ -1241,9 +1242,11 @@ mod tests {
         };
         let tower = reshaped(&glb, r);
         let (_, hi) = edge(&tower);
-        assert!((hi.y - 2.5).abs() < 0.1, "{hi}");
-        // Без «выровнять» ровные места упрощаются: грани кубиков не из тысяч треугольников.
-        assert!(tower.triangle_count() < 3000, "{}", tower.triangle_count());
+        // Кубики замкнуты: башня прибавлена точно по треугольникам, а не через объём.
+        assert!((hi.y - 2.5).abs() < 1.0e-4, "{hi}");
+        // Нетронутые грани кубиков остались как были: 12 треугольников на кубик,
+        // остальное — цилиндр и шов вокруг него.
+        assert!(tower.triangle_count() < 600, "{}", tower.triangle_count());
         let r = Reshape {
             detail: 64,
             grow: 0.25,
@@ -1254,6 +1257,86 @@ mod tests {
             (lo.y + 0.25).abs() < 0.08 && (hi.x - 4.25).abs() < 0.08,
             "{lo} {hi}"
         );
+    }
+
+    #[test]
+    fn exact_cut_keeps_the_picture_of_untouched_faces() {
+        // Кубик, у каждой грани своя картинка: на рёбрах вершины раздвоены (швы).
+        let mut t = String::from("usemtl a\n");
+        for c in 0..8 {
+            let v = [c & 1, (c >> 1) & 1, (c >> 2) & 1];
+            t += &format!("v {} {} {}\n", v[0], v[1], v[2]);
+        }
+        let mut uv = 0;
+        for q in [
+            [0, 2, 3, 1],
+            [4, 5, 7, 6],
+            [0, 1, 5, 4],
+            [2, 6, 7, 3],
+            [0, 4, 6, 2],
+            [1, 3, 7, 5],
+        ] {
+            // Точки картинки грани — две её координаты, что меняются вдоль грани.
+            let corner = |c: usize| [c & 1, (c >> 1) & 1, (c >> 2) & 1];
+            let fixed = (0..3).find(|a| q.iter().all(|c| corner(*c)[*a] == corner(q[0])[*a]));
+            let axes: Vec<usize> = (0..3).filter(|a| Some(*a) != fixed).collect();
+            for c in q {
+                let k = corner(c);
+                t += &format!("vt {} {}\n", k[axes[0]], k[axes[1]]);
+            }
+            t += &format!(
+                "f {}/{} {}/{} {}/{} {}/{}\n",
+                q[0] + 1,
+                uv + 1,
+                q[1] + 1,
+                uv + 2,
+                q[2] + 1,
+                uv + 3,
+                q[3] + 1,
+                uv + 4
+            );
+            uv += 4;
+        }
+        let glb = convert_bytes(t.as_bytes(), &Red).unwrap().glb;
+        let s = Source::parse(&glb).unwrap();
+        let mut e = Edits {
+            reshape: Reshape {
+                detail: 64,
+                cuts: vec![Cut {
+                    figure: Figure::Ball,
+                    add: false,
+                    center: Vec3::ONE,
+                    turn: Quat::IDENTITY,
+                    half: Vec3::splat(0.5),
+                }],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        e.materials.insert(
+            s.materials()[0].index,
+            MaterialEdit {
+                texture: Texture::New(png(8).into()),
+                ..Default::default()
+            },
+        );
+        let m = load(&s.apply(&e).unwrap());
+        let part = m.parts.iter().find(|p| p.texture.is_some()).unwrap();
+        let mut checked = 0;
+        for (tri, uvs) in part.triangles.iter().zip(&part.uvs) {
+            // Грань z = 0 далеко от вырезанного угла (1, 1, 1): картинка там та же
+            // (у glTF ось картинки v смотрит вниз: v = 1 − y).
+            if tri.iter().all(|p| p.z.abs() < 1.0e-6) {
+                for (p, u) in tri.iter().zip(uvs) {
+                    assert!(
+                        (p.x - u.x).abs() < 1.0e-4 && (1.0 - p.y - u.y).abs() < 1.0e-4,
+                        "{p} {u}"
+                    );
+                }
+                checked += 1;
+            }
+        }
+        assert!(checked >= 2, "{checked}");
     }
 
     #[test]

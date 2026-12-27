@@ -516,6 +516,7 @@ impl Data {
         out.extend(crafting::check(self));
         out.extend(progression::check(self));
         out.extend(skills::check(self));
+        out.extend(documents::check(self));
         out.extend(economy::check(self));
         out
     }
@@ -782,6 +783,7 @@ pub const EXAMPLE: &[(&str, &str)] = &[
 ];
 
 pub mod crafting;
+pub mod documents;
 pub mod economy;
 pub mod happenings;
 pub mod items;

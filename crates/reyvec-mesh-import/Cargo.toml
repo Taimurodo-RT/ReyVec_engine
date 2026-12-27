@@ -16,6 +16,8 @@ image = { workspace = true, features = ["png", "jpeg", "bmp", "tga", "tiff", "we
 meshopt.workspace = true
 # Ремеш, вырезать и прибавить, толщина (С.9л–н).
 baby_shark.workspace = true
+# Точные вырезы и сложения: в 10–80 раз быстрее пути через объём (С.9с).
+crater.workspace = true
 # Выпуклые оболочки и разбиение на выпуклые части для столкновений (С.9п): та же
 # геометрия Parry, что у физики движка (копия в third_party).
 parry3d.workspace = true

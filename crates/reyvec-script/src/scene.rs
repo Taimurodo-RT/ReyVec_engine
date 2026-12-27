@@ -91,6 +91,15 @@ pub enum SceneCommand {
     Travel { level: String, point: String },
     /// Сменить музыку уровня (Зв.3): файл от папки сцены; `None` — встроенная музыка.
     Music { file: Option<String> },
+    /// Сменить акустику места (Зф.1): заготовка (`"cave"`) и поправки чисел; всё `None` —
+    /// вернуть акустику из файла уровня.
+    Acoustics {
+        like: Option<String>,
+        echo: Option<f64>,
+        room: Option<f64>,
+        time: Option<f64>,
+        muffle: Option<f64>,
+    },
     /// Тряска камеры: размах и длительность.
     Shake { power: f64, time: f64 },
     /// Камера уровня (Кам.1): показывать кадр камерой `name` (`None` — обратно к герою),
@@ -701,6 +710,29 @@ pub(crate) fn install(lua: &Lua, view: &SharedView) -> mlua::Result<()> {
             });
             Ok(())
         })?,
+    )?;
+    let v = Arc::clone(view);
+    scene.set(
+        "acoustics",
+        lua.create_function(
+            move |_, (like, tune): (Option<String>, Option<mlua::Table>)| {
+                let num = |key: &str| -> mlua::Result<Option<f64>> {
+                    match &tune {
+                        Some(t) => t.get::<Option<f64>>(key),
+                        None => Ok(None),
+                    }
+                };
+                let command = SceneCommand::Acoustics {
+                    like: like.filter(|n| !n.trim().is_empty()),
+                    echo: num("echo")?,
+                    room: num("room")?,
+                    time: num("time")?,
+                    muffle: num("muffle")?,
+                };
+                lock(&v).commands.push(command);
+                Ok(())
+            },
+        )?,
     )?;
     let v = Arc::clone(view);
     scene.set(

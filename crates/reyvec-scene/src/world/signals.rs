@@ -1030,6 +1030,9 @@ pub(crate) struct Spot {
     pub(super) look_until: f64,
     /// Действие было в этом шаге: предмет `item` берётся (`keys_and_locks`).
     pub(super) take_now: bool,
+    /// Документ (Сц.6) и открыт ли он сейчас.
+    pub(crate) document: String,
+    pub(super) reading: bool,
 }
 
 /// Станция (Жн.9): имя на карте.
@@ -1148,6 +1151,8 @@ impl Spot {
             used: false,
             look_until: f64::NEG_INFINITY,
             take_now: false,
+            document: d.document.trim().to_owned(),
+            reading: false,
         }
     }
 
@@ -1236,6 +1241,27 @@ fn use_spots(world: &mut World) -> bool {
             s.take_now = false;
         }
     }
+    // Открытый документ (Сц.6) закрывается, когда герой отошёл от места.
+    {
+        let mut heroes = world.query::<&Player>();
+        let hero = heroes
+            .iter(world)
+            .find(|p| p.controlled)
+            .map(|p| p.body.bounds(&p.tuning));
+        let mut q = world.query::<(&mut Spot, &GlobalPlacement)>();
+        let mut open = false;
+        for (mut s, g) in q.iter_mut(world) {
+            if s.reading && !hero.is_some_and(|h| area_in(g, s.center, s.half).overlaps(&h)) {
+                s.reading = false;
+            }
+            open |= s.reading;
+        }
+        // Ни одно место не читается (отошёл, или документ остался в памяти из
+        // сохранения) — экран документа пустой.
+        if !open {
+            super::documents::close(world);
+        }
+    }
     // Герой по щелчку дошёл до «Места» (Жн.14) — как нажатая клавиша «взять».
     let clicked = std::mem::take(&mut world.resource_mut::<super::walking::ClickUse>().0);
     if !clicked && !world.resource::<GameInput>().0.pressed(Action::Grab) {
@@ -1310,11 +1336,41 @@ fn use_spots(world: &mut World) -> bool {
         world.resource_mut::<super::puzzle::MoveMark>().0 = true;
         rest(world, e);
         super::craft::work(world, e);
+        read(world, e);
         if turn != 0.0 {
             super::blocks::turn(world, e, turn);
         }
     }
     true
+}
+
+/// Документ у места (Сц.6): открыть его и сказать, что читаем. Второй раз — закрыть.
+fn read(world: &mut World, e: Entity) {
+    let Some((doc, reading)) = world
+        .get::<Spot>(e)
+        .filter(|s| !s.document.is_empty())
+        .map(|s| (s.document.clone(), s.reading))
+    else {
+        return;
+    };
+    let now = world.resource::<SceneTime>().0;
+    if reading {
+        super::documents::close(world);
+        if let Some(mut s) = world.get_mut::<Spot>(e) {
+            s.reading = false;
+            s.look_until = f64::NEG_INFINITY;
+        }
+        return;
+    }
+    let said = super::documents::open(world, &doc);
+    if let Some(mut s) = world.get_mut::<Spot>(e) {
+        s.reading = said.is_ok();
+        s.said = match said {
+            Ok(name) => format!("«{name}». Отойди — закроется"),
+            Err(e) => e,
+        };
+        s.look_until = now + LOOK_SECONDS;
+    }
 }
 
 /// Подходящий предмет использован (Жн.6): потратить, если надо, и поставить отметку.

@@ -136,9 +136,11 @@ static const uint MESH_DIRTY = MESH_RAY + 1;
 // слово «прошлый кадр годится».
 static const uint MESH_PREV_VIEW_PROJ = MESH_DIRTY + 1;
 // Следом (С.9е, как MESH_MODELS в space.rs): модели из файлов на видеокарте — адрес их
-// буфера (2 слова), где их места в сцене и сколько мест.
+// буфера (2 слова), где их места в сцене и сколько мест; потом их куски (Кл.1,
+// model_cull.slang): где в сцене задания, сколько заданий, сколько окон списка рисования и
+// с какого слова буфера моделей начинаются куски.
 static const uint MESH_MODELS = MESH_PREV_VIEW_PROJ + 17;
-static const uint MESH_HEADER_WORDS = MESH_MODELS + 4;
+static const uint MESH_HEADER_WORDS = MESH_MODELS + 8;
 // Бит номера экземпляра у вызова модели из файла (как MODEL_INSTANCE в space.rs): ниже
 // него — номер места плюс 1.
 static const uint MODEL_INSTANCE = 1u << 19;
