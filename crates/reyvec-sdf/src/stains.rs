@@ -1,0 +1,284 @@
+//! Пятна на предметах (Мт.8): кровь, грязь, сажа и вода на сплошных материалах.
+//!
+//! Пятно привязано к детали предмета, на которую легло, и лежит в её осях, поэтому едет и
+//! крутится вместе с предметом. Своей таблицы в буфере сцены у пятен нет: деталь с пятнами
+//! получает собственную копию материала ([`Shape3::Paint`] вокруг детали), а пятна лежат в
+//! записи сплошного материала этой копии ([`crate::solid_material::solid_words`]).
+//! Освещение уже знает деталь в точке (Мт.2) и считает пятна в её осях.
+
+use glam::Vec3;
+
+use crate::shape3d::{Material3, Shape3, compile, part_frame};
+use crate::solid_material::{MAX_STAINS, Stain3, StainEntry};
+
+/// Сколько деталей перебирается, чтобы найти ту, на которую легло пятно.
+const MAX_LEAVES: usize = 256;
+
+/// Форма предмета `shape` (материал всего предмета — `material`) с пятнами `stains`: каждая
+/// деталь, на которую легло пятно, получает копию своего материала с пятнами (копии
+/// добавляются в конец `materials`). Ошибка — понятным текстом: пятно не на сплошном
+/// материале, деталь не нашлась, на одной детали больше [`MAX_STAINS`] пятен.
+pub fn place_stains(
+    shape: &Shape3,
+    material: u32,
+    materials: &mut Vec<Material3>,
+    stains: &[StainEntry],
+) -> Result<Shape3, String> {
+    if stains.is_empty() {
+        return Ok(shape.clone());
+    }
+    let program =
+        |s: &Shape3| compile(&s.at_time(0.0).paint(material)).map_err(|e| format!("пятна: {e}"));
+    let whole = program(shape)?;
+    let leaves = leaf_count(shape);
+    // Деталь (номер в обходе) → номер копии материала.
+    let mut copies: Vec<(usize, u32)> = Vec::new();
+    for (n, st) in stains.iter().enumerate() {
+        let label = format!("пятно {}", n + 1);
+        if !(st.size.is_finite() && st.size > 0.0) {
+            return Err(format!("{label}: size должен быть больше 0"));
+        }
+        let p = Vec3::from(st.at);
+        let Some(hit) = whole.part_at(p) else {
+            return Err(format!("{label}: в точке {:?} нет детали предмета", st.at));
+        };
+        let (_, m) = whole.distance(p);
+        let Some(solid) = materials.get(m as usize).and_then(|m| m.solid) else {
+            return Err(format!(
+                "{label}: пятна бывают только на сплошных материалах (поле solid)"
+            ));
+        };
+        // Какая деталь в обходе формы: красим по очереди пробным материалом.
+        let probe = materials.len() as u32 + 1000;
+        let leaf = (0..leaves.min(MAX_LEAVES))
+            .find(|&j| {
+                program(&paint_leaf(shape, j, probe)).is_ok_and(|w| w.distance(p).1 == probe)
+            })
+            .ok_or_else(|| format!("{label}: не нашлась деталь под пятном"))?;
+        let copy = match copies.iter().find(|c| c.0 == leaf) {
+            Some(c) => c.1,
+            None => {
+                let mut fresh = materials[m as usize];
+                if let Some(s) = fresh.solid.as_mut() {
+                    s.stain_count = 0;
+                }
+                materials.push(fresh);
+                let index = materials.len() as u32 - 1;
+                copies.push((leaf, index));
+                index
+            }
+        };
+        let s = materials[copy as usize]
+            .solid
+            .as_mut()
+            .expect("копия сплошная");
+        if s.stain_count as usize >= MAX_STAINS {
+            return Err(format!(
+                "{label}: на одной детали больше {MAX_STAINS} пятен не бывает"
+            ));
+        }
+        let frame = part_frame(&whole.words, hit.index);
+        let local = frame.point(p) - Vec3::from(solid.center);
+        s.stains[s.stain_count as usize] = Stain3 {
+            center: local.to_array(),
+            radius: st.size * 0.5,
+            kind: st.kind,
+            amount: st.amount.clamp(0.0, 1.0),
+            seed: st.seed,
+        };
+        s.stain_count += 1;
+    }
+    let mut out = shape.clone();
+    for (leaf, copy) in copies {
+        out = paint_leaf(&out, leaf, copy);
+    }
+    Ok(out)
+}
+
+/// Сколько деталей у формы в обходе [`paint_leaf`].
+fn leaf_count(shape: &Shape3) -> usize {
+    let mut n = 0;
+    walk(shape, &mut |_| {
+        n += 1;
+        None
+    });
+    n
+}
+
+/// Форма, у которой деталь номер `target` (в обходе: части по порядку, основа раньше
+/// вырезов) обёрнута в материал `material`. Деталь — примитив или то, что не делится
+/// дальше (повтор, зеркало, стопка правок, модель).
+pub fn paint_leaf(shape: &Shape3, target: usize, material: u32) -> Shape3 {
+    let mut n = 0;
+    walk(shape, &mut |leaf| {
+        n += 1;
+        (n - 1 == target).then(|| leaf.clone().paint(material))
+    })
+}
+
+/// Обход деталей: `f` получает деталь и может её заменить.
+fn walk(shape: &Shape3, f: &mut dyn FnMut(&Shape3) -> Option<Shape3>) -> Shape3 {
+    let all = |shapes: &[Shape3], f: &mut dyn FnMut(&Shape3) -> Option<Shape3>| {
+        shapes.iter().map(|s| walk(s, f)).collect::<Vec<_>>()
+    };
+    match shape {
+        Shape3::Union { shapes, smooth } => Shape3::Union {
+            shapes: all(shapes, f),
+            smooth: *smooth,
+        },
+        Shape3::Intersect { shapes, smooth } => Shape3::Intersect {
+            shapes: all(shapes, f),
+            smooth: *smooth,
+        },
+        Shape3::Subtract { base, cut, smooth } => {
+            let base = Box::new(walk(base, f));
+            Shape3::Subtract {
+                base,
+                cut: all(cut, f),
+                smooth: *smooth,
+            }
+        }
+        Shape3::Move {
+            at,
+            turn,
+            scale,
+            shape,
+        } => Shape3::Move {
+            at: *at,
+            turn: *turn,
+            scale: *scale,
+            shape: Box::new(walk(shape, f)),
+        },
+        Shape3::Paint { material, shape } => Shape3::Paint {
+            material: *material,
+            shape: Box::new(walk(shape, f)),
+        },
+        Shape3::Animate {
+            bob,
+            circle,
+            spin,
+            shape,
+        } => Shape3::Animate {
+            bob: *bob,
+            circle: *circle,
+            spin: *spin,
+            shape: Box::new(walk(shape, f)),
+        },
+        leaf => f(leaf).unwrap_or_else(|| leaf.clone()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::solid_material::{SolidEntry, StainKind, look_part, part_key};
+
+    fn pine() -> Material3 {
+        let e: SolidEntry = ron::from_str("(matter: \"pine\")").unwrap();
+        Material3 {
+            color: [0.5; 3],
+            glow: 0.0,
+            grid: false,
+            texture: 0,
+            shine: 0.0,
+            rough: 0.0,
+            bulb: false,
+            solid: Some(e.resolve().unwrap()),
+        }
+    }
+
+    fn board() -> Shape3 {
+        Shape3::Box {
+            size: [0.9, 0.2, 0.3],
+            round: 0.0,
+        }
+    }
+
+    fn blood(at: [f32; 3]) -> StainEntry {
+        StainEntry {
+            at,
+            size: 0.2,
+            kind: StainKind::Blood,
+            amount: 1.0,
+            seed: 1,
+        }
+    }
+
+    /// Пятно на второй доске: копия материала только у неё, пятно в её осях и едет с
+    /// предметом.
+    #[test]
+    fn a_stain_sits_on_its_part_and_moves_with_it() {
+        let shape = Shape3::Union {
+            shapes: vec![board(), board().at([0.0, 0.5, 0.0])],
+            smooth: 0.0,
+        };
+        let mut materials = vec![pine()];
+        let stained = place_stains(&shape, 0, &mut materials, &[blood([0.1, 0.6, 0.0])]).unwrap();
+        assert_eq!(materials.len(), 2, "одна копия");
+        let s = materials[1].solid.unwrap();
+        assert_eq!(s.stain_count, 1);
+        let placed = |at: [f32; 3], turn: [f32; 3]| {
+            compile(&stained.clone().placed(at, turn).paint(0)).unwrap()
+        };
+        // На месте пятна — копия, на первой доске — свой материал.
+        let here = placed([0.0; 3], [0.0; 3]);
+        assert_eq!(here.distance(Vec3::new(0.1, 0.6, 0.0)).1, 1);
+        assert_eq!(here.distance(Vec3::new(0.1, 0.1, 0.0)).1, 0);
+        // Предмет сдвинут и повёрнут: в середине пятна кровь, рядом на той же доске — нет.
+        let moved = placed([2.0, 1.0, -1.0], [0.0, 90.0, 0.0]);
+        let look_at = |prog: &crate::shape3d::Program, p: Vec3| {
+            let hit = prog.part_at(p).unwrap();
+            let frame = part_frame(&prog.words, hit.index);
+            let m = prog.distance(p).1 as usize;
+            look_part(
+                &materials[m].solid.unwrap(),
+                &frame,
+                part_key(0, 0),
+                hit.cut,
+                p.to_array(),
+                [0.0, 1.0, 0.0],
+                0.0005,
+            )
+        };
+        // Точка на верху второй доски над серединой пятна: в мире после поворота на 90°
+        // вокруг Y локальный x уходит в −z.
+        let center = Vec3::new(2.0, 1.6, -1.1);
+        let away = Vec3::new(2.0, 1.6, -1.0 + 0.35);
+        let red = |l: crate::solid_material::SolidLook| l.albedo[0] / l.albedo[1].max(1e-4);
+        let (c, a) = (look_at(&moved, center), look_at(&moved, away));
+        assert!(
+            red(c) > 2.0 * red(a),
+            "в середине пятна краснее: {c:?} {a:?}"
+        );
+    }
+
+    #[test]
+    fn stains_need_a_solid_material_and_a_part() {
+        let mut plain = pine();
+        plain.solid = None;
+        let mut materials = vec![plain];
+        let err = place_stains(&board(), 0, &mut materials, &[blood([0.0, 0.1, 0.0])]).unwrap_err();
+        assert!(err.contains("сплошных"), "{err}");
+        let mut materials = vec![pine()];
+        let many: Vec<_> = (0..9).map(|i| blood([i as f32 * 0.05, 0.1, 0.0])).collect();
+        let err = place_stains(&board(), 0, &mut materials, &many).unwrap_err();
+        assert!(err.contains("больше 8"), "{err}");
+    }
+
+    /// Пятна на вырезанной доске ложатся на основу, а у составной формы — на свою деталь.
+    #[test]
+    fn leaves_are_counted_base_first() {
+        let shape = Shape3::Subtract {
+            base: Box::new(board()),
+            cut: vec![Shape3::Sphere { radius: 0.1 }.at([0.3, 0.1, 0.0])],
+            smooth: 0.0,
+        };
+        assert_eq!(leaf_count(&shape), 2);
+        let mut materials = vec![pine()];
+        let out = place_stains(&shape, 0, &mut materials, &[blood([0.3, 0.0, 0.0])]).unwrap();
+        let Shape3::Subtract { base, .. } = out else {
+            panic!("форма та же");
+        };
+        assert!(matches!(*base, Shape3::Paint { material: 1, .. }));
+    }
+}

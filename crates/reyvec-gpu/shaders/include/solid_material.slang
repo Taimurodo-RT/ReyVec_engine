@@ -65,7 +65,86 @@ struct SolidFrame
     uint seed;
     uint along;
     uint face; // грань: своя (биты 8–9 слова 10) или выреза (17–18, Мт.3)
+    // Пятна в точке (Мт.8, solid_stains): множитель цвета, мокрость, копоть, прибавка
+    // шероховатости.
+    float3 stain_color;
+    float stain_wet;
+    float stain_burn;
+    float stain_rough;
 };
+
+// Целочисленный шум края пятна. Как solid_material::stain_hash.
+float stain_hash(int x, int y, int z, uint seed)
+{
+    uint h = (uint(x) * 0x8da6b343u) ^ (uint(y) * 0xd8163841u) ^ (uint(z) * 0xcb1ab31fu) ^ (seed * 0x165667b1u);
+    h ^= h >> 15;
+    h *= 0x2c1b3c6du;
+    h ^= h >> 12;
+    h *= 0x297a2d39u;
+    h ^= h >> 15;
+    return float(h >> 8) / 16777216.0;
+}
+
+// Плавный шум 0…1 (решётка с шагом 1). Как solid_material::stain_noise.
+float stain_noise(float3 q, uint seed)
+{
+    float3 fl = floor(q);
+    float3 x = q - fl;
+    float3 t = x * x * (3.0 - 2.0 * x);
+    int3 c = int3(fl);
+    float sum = 0.0;
+    [unroll]
+    for (int corner = 0; corner < 8; corner++)
+    {
+        int3 o = int3(corner & 1, (corner >> 1) & 1, (corner >> 2) & 1);
+        float3 w3 = lerp(1.0 - t, t, float3(o));
+        sum += w3.x * w3.y * w3.z * stain_hash(c.x + o.x, c.y + o.y, c.z + o.z, seed);
+    }
+    return sum;
+}
+
+// Пятна записи `at` в точке `local` (оси куска детали, как solid_material::stain_mix):
+// слово 12 — сколько, за ним по 8 слов на пятно.
+void solid_stains(inout SolidFrame f, uint at, float3 local)
+{
+    f.stain_color = float3(1.0);
+    f.stain_wet = 0.0;
+    f.stain_burn = 0.0;
+    f.stain_rough = 0.0;
+    uint count = min(pc.scene[at + 12], 8u);
+    [loop]
+    for (uint k = 0; k < count; k++)
+    {
+        uint w = at + 13 + k * 8;
+        float3 c = float3(asfloat(pc.scene[w]), asfloat(pc.scene[w + 1]), asfloat(pc.scene[w + 2]));
+        float r = max(asfloat(pc.scene[w + 3]), 1e-4);
+        float3 rel = (local - c) / r;
+        float d = length(rel);
+        if (d > 1.4)
+            continue;
+        uint info = pc.scene[w + 4];
+        uint seed = pc.scene[w + 5];
+        float edge = 0.65 * stain_noise(rel * 2.5, seed) + 0.35 * stain_noise(rel * 6.5 + 17.0, seed ^ 0x9e37u);
+        float amount = float((info >> 4) & 1023) / 1023.0;
+        float wt = (1.0 - smoothstep(0.55, 1.0, d + 0.5 * (edge - 0.5))) * amount;
+        uint kind = info & 15;
+        if (kind == 0)
+        {
+            f.stain_wet = max(f.stain_wet, 0.9 * wt);
+            f.stain_color *= 1.0 + (float3(0.42, 0.05, 0.04) - 1.0) * wt;
+        }
+        else if (kind == 1)
+        {
+            f.stain_rough += 0.25 * wt;
+            f.stain_color *= 1.0 + (float3(0.55, 0.47, 0.38) - 1.0) * (0.85 * wt);
+        }
+        else if (kind == 2)
+            f.stain_burn = max(f.stain_burn, wt);
+        else
+            f.stain_wet = max(f.stain_wet, wt);
+    }
+    f.stain_rough = min(f.stain_rough, 0.5);
+}
 
 float3 solid_frame_vector(SolidFrame f, float3 v)
 {
@@ -145,6 +224,7 @@ SolidFrame solid_frame(uint at, float3 p)
     }
     if (all(f.half_ == float3(0.0)))
         f.half_ = max(solid_to_piece(part_half, f.along), float3(1e-3));
+    solid_stains(f, at, solid_frame_vector(f, p) + f.shift);
     return f;
 }
 
@@ -164,8 +244,8 @@ SolidAt solid_piece_at(SolidFrame f, uint at, float3 p, float3 n, float px, out 
     a.seed = f.seed;
     a.face = f.face;
     a.px = px;
-    a.burn = float(weather & 1023) / 1023.0;
-    a.wet = float((weather >> 10) & 1023) / 1023.0;
+    a.burn = max(float(weather & 1023) / 1023.0, f.stain_burn);
+    a.wet = max(float((weather >> 10) & 1023) / 1023.0, f.stain_wet);
     a.wear = float((weather >> 20) & 1023) / 1023.0;
     return a;
 }
@@ -176,12 +256,13 @@ SolidAt solid_piece_at(SolidFrame f, uint at, float3 p, float3 n, float px, out 
 SolidSurface solid_surface_flat(uint at, float3 p, float3 n, float px)
 {
     uint along;
-    SolidAt a = solid_piece_at(solid_frame(at, p), at, p, n, px, along);
+    SolidFrame f = solid_frame(at, p);
+    SolidAt a = solid_piece_at(f, at, p, n, px, along);
     SolidRaw r = solid_raw(a, a.p);
     SolidSurface s;
-    s.albedo = clamp(r.c, float3(0.003), float3(0.92));
+    s.albedo = clamp(r.c, float3(0.003), float3(0.92)) * f.stain_color;
     s.normal = n;
-    s.rough = clamp(r.r, 0.04, 1.0);
+    s.rough = min(clamp(r.r, 0.04, 1.0) + f.stain_rough, 1.0);
     s.metal = solid_metalness(a);
     return s;
 }
@@ -238,9 +319,9 @@ SolidSurface solid_surface_filtered(uint at, float3 p, float3 n, float3 dir, flo
     float det = aa * bb - ab * ab;
     float3 g = det > 1e-20 ? (ax * (gx * bb - gy * ab) + ay * (gy * aa - gx * ab)) / det : float3(0.0);
     SolidSurface s;
-    s.albedo = albedo / 3.0;
+    s.albedo = albedo / 3.0 * f.stain_color;
     s.normal = normalize(n - g);
-    s.rough = rough / 3.0;
+    s.rough = min(rough / 3.0 + f.stain_rough, 1.0);
     s.metal = solid_metalness(a);
     return s;
 }

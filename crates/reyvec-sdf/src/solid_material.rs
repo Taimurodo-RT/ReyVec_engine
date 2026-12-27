@@ -151,6 +151,175 @@ pub struct Solid3 {
     pub wet: f32,
     pub wear: f32,
     pub seed: u32,
+    /// Пятна на куске (Мт.8): первые `stain_count` из `stains`, точки — в осях куска
+    /// детали (как точка, которую видит [`look_part`], до перевода «вдоль волокна»).
+    #[serde(default)]
+    pub stains: [Stain3; MAX_STAINS],
+    #[serde(default)]
+    pub stain_count: u32,
+}
+
+/// Сколько пятен помнит один кусок (одна деталь предмета).
+pub const MAX_STAINS: usize = 8;
+
+/// Чем пятно (Мт.8).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub enum StainKind {
+    /// Кровь: тёмно-красная, впиталась и блестит, пока мокрая.
+    #[default]
+    Blood,
+    /// Грязь: бурая, матовая.
+    Dirt,
+    /// Сажа: место подпалено огнём (как `burn`, только пятном).
+    Soot,
+    /// Вода: место мокрое (как `wet`, только пятном).
+    Water,
+}
+
+impl StainKind {
+    fn id(self) -> u32 {
+        match self {
+            Self::Blood => 0,
+            Self::Dirt => 1,
+            Self::Soot => 2,
+            Self::Water => 3,
+        }
+    }
+}
+
+/// Пятно в файле сцены: поле `stains` у предмета.
+///
+/// ```ron
+/// stains: [(at: (0.2, 0.1, 0.0), size: 0.15, kind: Blood)],
+/// ```
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct StainEntry {
+    /// Середина пятна (м): сдвиг от места предмета, в его осях (до `turn` и движения).
+    /// Пятно ложится на ту деталь, что даёт поверхность ближе всего к этой точке.
+    pub at: [f32; 3],
+    /// Поперечник пятна (м).
+    pub size: f32,
+    #[serde(default)]
+    pub kind: StainKind,
+    /// Насколько густо: 0 — нет, 1 — во всю силу.
+    #[serde(default = "full")]
+    pub amount: f32,
+    /// Случайное число: у двух пятен с разными числами разный край.
+    #[serde(default = "one")]
+    pub seed: u32,
+}
+
+fn full() -> f32 {
+    1.0
+}
+
+/// Пятно, готовое для буфера сцены: середина в осях куска детали.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Stain3 {
+    pub center: [f32; 3],
+    pub radius: f32,
+    pub kind: StainKind,
+    pub amount: f32,
+    pub seed: u32,
+}
+
+/// Что пятна делают с куском в точке: множитель цвета, мокрость, копоть и прибавка
+/// шероховатости. Как `solid_stains` в `include/solid_material.slang`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StainMix {
+    pub color: [f32; 3],
+    pub wet: f32,
+    pub burn: f32,
+    pub rough: f32,
+}
+
+impl StainMix {
+    pub const NONE: Self = Self {
+        color: [1.0; 3],
+        wet: 0.0,
+        burn: 0.0,
+        rough: 0.0,
+    };
+}
+
+/// Целочисленный шум для края пятна. Как `stain_hash` в шейдере.
+fn stain_hash(x: i32, y: i32, z: i32, seed: u32) -> f32 {
+    let mut h = (x as u32).wrapping_mul(0x8da6_b343)
+        ^ (y as u32).wrapping_mul(0xd816_3841)
+        ^ (z as u32).wrapping_mul(0xcb1a_b31f)
+        ^ seed.wrapping_mul(0x1656_67b1);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x2c1b_3c6d);
+    h ^= h >> 12;
+    h = h.wrapping_mul(0x297a_2d39);
+    h ^= h >> 15;
+    (h >> 8) as f32 / 16_777_216.0
+}
+
+/// Плавный шум 0…1 в точке `q` (решётка с шагом 1). Как `stain_noise` в шейдере.
+fn stain_noise(q: [f32; 3], seed: u32) -> f32 {
+    let f = q.map(f32::floor);
+    let t = [0, 1, 2].map(|k| {
+        let x = q[k] - f[k];
+        x * x * (3.0 - 2.0 * x)
+    });
+    let c = f.map(|v| v as i32);
+    let mut sum = 0.0;
+    for corner in 0..8 {
+        let o = [corner & 1, (corner >> 1) & 1, (corner >> 2) & 1];
+        let mut w = 1.0;
+        for k in 0..3 {
+            w *= if o[k] == 1 { t[k] } else { 1.0 - t[k] };
+        }
+        sum += w * stain_hash(c[0] + o[0], c[1] + o[1], c[2] + o[2], seed);
+    }
+    sum
+}
+
+fn smooth(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Пятна куска `s` в точке `local` (оси куска детали, как [`Stain3::center`]).
+pub fn stain_mix(s: &Solid3, local: [f32; 3]) -> StainMix {
+    let mut m = StainMix::NONE;
+    for st in &s.stains[..(s.stain_count as usize).min(MAX_STAINS)] {
+        let r = st.radius.max(1e-4);
+        let rel = [0, 1, 2].map(|k| (local[k] - st.center[k]) / r);
+        let d = (rel[0] * rel[0] + rel[1] * rel[1] + rel[2] * rel[2]).sqrt();
+        if d > 1.4 {
+            continue;
+        }
+        // Рваный край: два слоя шума по точке в долях пятна.
+        let q = rel.map(|v| v * 2.5);
+        let q2 = rel.map(|v| v * 6.5 + 17.0);
+        let edge = 0.65 * stain_noise(q, st.seed) + 0.35 * stain_noise(q2, st.seed ^ 0x9e37);
+        let w = (1.0 - smooth(0.55, 1.0, d + 0.5 * (edge - 0.5))) * st.amount.clamp(0.0, 1.0);
+        let tone = |c: [f32; 3], k: f32| [0, 1, 2].map(|i| 1.0 + (c[i] - 1.0) * k);
+        let mul = match st.kind {
+            StainKind::Blood => {
+                m.wet = m.wet.max(0.9 * w);
+                tone([0.42, 0.05, 0.04], w)
+            }
+            StainKind::Dirt => {
+                m.rough += 0.25 * w;
+                tone([0.55, 0.47, 0.38], 0.85 * w)
+            }
+            StainKind::Soot => {
+                m.burn = m.burn.max(w);
+                [1.0; 3]
+            }
+            StainKind::Water => {
+                m.wet = m.wet.max(w);
+                [1.0; 3]
+            }
+        };
+        m.color = [0, 1, 2].map(|i| m.color[i] * mul[i]);
+    }
+    m.rough = m.rough.min(0.5);
+    m
 }
 
 /// Имена всех материалов Matsynth, как их пишут в файле.
@@ -197,6 +366,8 @@ impl SolidEntry {
             wet: self.wet.clamp(0.0, 1.0),
             wear: self.wear.clamp(0.0, 1.0),
             seed: self.seed,
+            stains: [Stain3::default(); MAX_STAINS],
+            stain_count: 0,
         })
     }
 }
@@ -250,7 +421,8 @@ pub struct SolidLook {
 /// Процессорный эталон куска в мире (`on: World`).
 pub fn look_world(s: &Solid3, p: [f32; 3], n: [f32; 3], px: f32) -> SolidLook {
     let (q, qn) = piece_point(s, p, n);
-    let l = look_piece(s, s.face, q, qn, s.half, s.seed, px);
+    let local = [0, 1, 2].map(|k| p[k] - s.center[k]);
+    let l = look_piece(s, s.face, q, qn, s.half, s.seed, px, stain_mix(s, local));
     SolidLook {
         normal: world_vector(l.normal, s.along),
         ..l
@@ -286,7 +458,8 @@ pub fn look_part(
     let q = piece_vector(lp.to_array(), s.along);
     let qn = piece_vector(ln.to_array(), s.along);
     let face = if cut { s.cut } else { s.face };
-    let l = look_piece(s, face, q, qn, half, s.seed ^ key, px);
+    let mix = stain_mix(s, lp.to_array());
+    let l = look_piece(s, face, q, qn, half, s.seed ^ key, px, mix);
     let local = Vec3::from(world_vector(l.normal, s.along));
     // Поворот строками: обратно — транспонированным.
     let r = frame.rot;
@@ -298,6 +471,7 @@ pub fn look_part(
 }
 
 /// Что видно в точке куска `q` с нормалью `qn` (оба в осях куска). Нормаль — в осях куска.
+#[allow(clippy::too_many_arguments)]
 fn look_piece(
     s: &Solid3,
     face: SolidFace,
@@ -306,6 +480,7 @@ fn look_piece(
     half: [f32; 3],
     seed: u32,
     px: f32,
+    mix: StainMix,
 ) -> SolidLook {
     let m = Matter::ALL[(s.matter as usize).min(Matter::ALL.len() - 1)];
     let at = At {
@@ -320,28 +495,32 @@ fn look_piece(
             SolidFace::Broken => Face::Broken,
         },
         tint: Some(s.tint),
-        burn: s.burn,
-        wet: s.wet,
+        burn: s.burn.max(mix.burn),
+        wet: s.wet.max(mix.wet),
         wear: s.wear,
     };
     let l = look(m, &at);
     SolidLook {
-        albedo: l.albedo,
+        albedo: [0, 1, 2].map(|i| l.albedo[i] * mix.color[i]),
         normal: l.normal,
-        rough: l.rough,
+        rough: (l.rough + mix.rough).min(1.0),
         metal: l.metal,
     }
 }
 
-/// Слов в записи сплошного материала буфера сцены.
+/// Слов в записи сплошного материала буфера сцены без пятен (с пятнами —
+/// [`solid_record_len`]).
 pub const SOLID_WORDS: usize = 12;
 
 /// Запись для буфера сцены (12 слов): середина, полуразмер, краска — по три числа;
 /// слово 9 — огонь, вода, износ по 10 бит (доли 0…1023); слово 10 — номер материала
 /// (биты 0–7), грань (8–9), ось волокна (10–11), источник (12–15), бит 16 — кусок в
-/// осях детали (`on: Part`), грань выреза (17–18, Мт.3); слово 11 — случайное число. У `on: Part` середина — сдвиг в
+/// осях детали (`on: Part`), грань выреза (17–18, Мт.3); слово 11 — случайное число;
+/// слово 12 — сколько пятен (Мт.8), за ним по [`STAIN_WORDS`] на пятно: середина (3
+/// числа), радиус, вид (биты 0–3) и густота (биты 4–13, доли 0…1023), случайное число и
+/// два запасных. У `on: Part` середина — сдвиг в
 /// осях детали, нулевой полуразмер — размер детали. Читает `solid_surface` в `include/solid_material.slang`.
-pub fn solid_words(s: &Solid3) -> [u32; SOLID_WORDS] {
+pub fn solid_words(s: &Solid3) -> Vec<u32> {
     let unit = |v: f32| (v.clamp(0.0, 1.0) * 1023.0).round() as u32;
     let face_bits = |f: SolidFace| match f {
         SolidFace::Finished => 0u32,
@@ -378,6 +557,33 @@ pub fn solid_words(s: &Solid3) -> [u32; SOLID_WORDS] {
             | cut << 17,
         s.seed,
     ]
+    .into_iter()
+    .chain(std::iter::once(s.stain_count.min(MAX_STAINS as u32)))
+    .chain(
+        s.stains[..(s.stain_count as usize).min(MAX_STAINS)]
+            .iter()
+            .flat_map(|st| {
+                [
+                    f(st.center[0]),
+                    f(st.center[1]),
+                    f(st.center[2]),
+                    f(st.radius),
+                    st.kind.id() | unit(st.amount) << 4,
+                    st.seed,
+                    0,
+                    0,
+                ]
+            }),
+    )
+    .collect()
+}
+
+/// Слов на одно пятно в записи сплошного материала.
+pub const STAIN_WORDS: usize = 8;
+
+/// Сколько слов займёт запись сплошного материала в буфере сцены.
+pub fn solid_record_len(s: &Solid3) -> usize {
+    SOLID_WORDS + 1 + STAIN_WORDS * (s.stain_count as usize).min(MAX_STAINS)
 }
 
 #[cfg(test)]
@@ -639,7 +845,7 @@ mod tests {
         assert_ne!(w[m + 3] & MATERIAL_SOLID, 0);
         assert_eq!(w[w[2] as usize + 3] & MATERIAL_SOLID, 0);
         let at = w[m + 5] as usize;
-        assert_eq!(w[at..at + SOLID_WORDS], solid_words(&solid));
+        assert_eq!(w[at..at + solid_record_len(&solid)], solid_words(&solid));
         // Галочка выключена: флага нет, а раскладка та же.
         SOLID_MATERIALS.store(false, Ordering::Relaxed);
         let off = pack_scene(&[], &[plain, board], &[]);

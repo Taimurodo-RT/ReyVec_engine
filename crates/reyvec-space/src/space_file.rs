@@ -133,6 +133,11 @@ pub struct ObjectEntry {
     /// `spin` и тела): деталь за ним не едет.
     #[serde(default)]
     pub on: Option<OnSocket>,
+    /// Пятна (Мт.8): кровь, грязь, сажа, вода на сплошном материале предмета,
+    /// `stains: [(at: (0.2, 0.1, 0.0), size: 0.15, kind: Blood)]`. Пятно лежит в осях
+    /// детали, на которую легло, и едет вместе с предметом.
+    #[serde(default)]
+    pub stains: Vec<reyvec_sdf::solid_material::StainEntry>,
     /// Деталь уровня из блоков (Кб.2): видна, но в мире столкновений её нет — там
     /// слитые коробки [`SpaceScene::solids`]. В файле не пишется.
     #[serde(skip)]
@@ -2574,6 +2579,20 @@ impl SpaceScene {
                 }
             }
             check_logic(o, &label, &file.objects)?;
+        }
+        // Пятна (Мт.8): детали с пятнами получают свои копии материалов.
+        for (i, o) in file.objects.iter_mut().enumerate() {
+            if o.stains.is_empty() {
+                continue;
+            }
+            let label = object_label(o, i);
+            o.shape = reyvec_sdf::stains::place_stains(
+                &o.shape,
+                object_materials[i],
+                &mut materials,
+                &o.stains,
+            )
+            .map_err(|e| format!("{label}: {e}"))?;
         }
         let mut meshes = Vec::new();
         let mut notes = Vec::new();
