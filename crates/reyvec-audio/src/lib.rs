@@ -9,6 +9,7 @@
 //! Нет звуковой карты (сервер проверок, отключённое устройство) — игра идёт без звука,
 //! а [`AudioStats::error`] говорит почему.
 
+pub mod acoustics;
 pub mod files;
 pub mod mixer;
 pub mod speech;
@@ -22,6 +23,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
+pub use crate::acoustics::Acoustics;
 pub use crate::mixer::Bus;
 use crate::mixer::{Command, Mixer};
 use crate::synth::Bank;
@@ -91,6 +93,8 @@ pub struct AudioStats {
     pub music_file: Option<String>,
     /// Файл голоса реплики, который сейчас просят (Зв.5).
     pub voice_file: Option<String>,
+    /// Акустика места, которую просит игра (Зф.1): эхо и глухота звуков игры.
+    pub acoustics: Acoustics,
 }
 
 /// Громкость музыки, дБ: тише звуков игры.
@@ -130,6 +134,11 @@ pub struct Audio {
     /// Звук для ролика (Рл.2): смеситель без звуковой карты, отсчёты забирает хозяин
     /// ([`Audio::render`]) по часам игры.
     offline: Option<Mixer>,
+    /// Гнездо эффектов места (Зф.1): через него служба меняет цепочку у смесителя.
+    effects: Option<fundsp::slot::Slot>,
+    /// Акустика, под которую собрана цепочка в гнезде (просимая может отличаться на
+    /// неслышную долю, тогда цепочка не пересобирается).
+    built_acoustics: Acoustics,
 }
 
 /// Частота звука ролика (Рл.2), Гц.
@@ -250,6 +259,8 @@ impl Audio {
             voice_until: None,
             settings: HashMap::new(),
             offline: None,
+            effects: None,
+            built_acoustics: Acoustics::DRY,
         };
         let opened = match out {
             Out::Device => open().map(|(s, c, r, n)| (Some(s), c, r, n)),
@@ -271,6 +282,9 @@ impl Audio {
                 tracing::info!("Звук: {name}");
                 audio.stats.device = Some(name);
                 audio.stream = stream;
+                let (front, back) = acoustics::slot(rate);
+                let _ = commands.send(Command::Effects(back));
+                audio.effects = Some(front);
                 audio.commands = Some(commands);
                 audio.rate = rate;
                 let (tx, rx) = channel();
@@ -664,6 +678,21 @@ impl Audio {
         self.stats.buses[bus as usize] = volume;
         if let Some(commands) = &self.commands {
             let _ = commands.send(Command::BusVolume(bus, volume * volume));
+        }
+    }
+
+    /// Акустика места (Зф.1): эхо и глухота звуков игры. Звать можно каждый кадр:
+    /// цепочка эффектов пересобирается, только когда разница слышна, и сменяется
+    /// плавно ([`acoustics::FADE_SECONDS`]).
+    pub fn set_acoustics(&mut self, to: Acoustics) {
+        let to = to.clamped();
+        self.stats.acoustics = to;
+        if to.near(&self.built_acoustics) && to.is_dry() == self.built_acoustics.is_dry() {
+            return;
+        }
+        if let Some(front) = self.effects.as_mut() {
+            acoustics::set(front, to, self.rate);
+            self.built_acoustics = to;
         }
     }
 

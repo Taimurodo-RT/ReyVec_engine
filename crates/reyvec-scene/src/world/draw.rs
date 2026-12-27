@@ -74,7 +74,7 @@ type GameRes<'w> = (
     Res<'w, Events>,
     Res<'w, SoundFiles>,
     (Res<'w, signals::TravelWish>, Res<'w, signals::MenuWish>),
-    Res<'w, Music>,
+    (Res<'w, Music>, Res<'w, LevelAcoustics>),
     Res<'w, super::Images>,
     Res<'w, super::shots::Shots>,
 );
@@ -96,7 +96,7 @@ pub(super) fn collect(
     (solids, camera): (Res<Solids>, Res<super::walking::SceneCamera>),
     (press, input): (Res<LastPress>, Res<GameInput>),
     combat: Res<Combat>,
-    (events, sounds, (travel, menu), music, images, shots): GameRes,
+    (events, sounds, (travel, menu), (music, acoustics), images, shots): GameRes,
     scripts: Res<ScriptRes>,
     scripted: Query<(), With<Scripted>>,
     (phys, water, earth): (Res<PhysicsRes>, Res<water::WaterRes>, Res<earth::EarthRes>),
@@ -379,6 +379,7 @@ pub(super) fn collect(
         sounds: sounds.list.clone(),
         images: images.0.clone(),
         music: music.0.clone(),
+        acoustics: acoustics.now(),
         travel: travel.0.clone(),
         menu: menu.0,
     };

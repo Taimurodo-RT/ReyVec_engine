@@ -176,6 +176,11 @@ impl SceneWorld {
                 .as_deref()
                 .and_then(|m| music_path(file.dir.as_deref(), m)),
         ));
+        world.insert_resource(LevelAcoustics {
+            // Файл уже проверен при чтении (`SceneFile::check`).
+            file: file.acoustics().unwrap_or_default(),
+            script: None,
+        });
         world.init_resource::<Logic>();
         world.init_resource::<signals::TravelWish>();
         world.init_resource::<signals::MenuWish>();

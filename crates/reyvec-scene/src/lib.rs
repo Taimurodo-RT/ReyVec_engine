@@ -178,6 +178,11 @@ pub struct SceneFile {
     /// музыкой одна плавно сменяет другую. Без поля — встроенная музыка.
     #[serde(default)]
     pub music: Option<String>,
+    /// Акустика уровня (Зф.1): эхо и глухота звуков игры — имя заготовки
+    /// (`acoustics: "cave"`: open, room, hall, cave, underwater) или числа
+    /// (`acoustics: (like: "hall", echo: 0.5)`). Без поля — открытое место.
+    #[serde(default)]
+    pub acoustics: Option<reyvec_frame::AcousticsDesc>,
     /// Слои столкновений (9.6а): кто с кем не сталкивается.
     #[serde(default)]
     pub collision: Vec<CollisionLayer>,
@@ -3179,8 +3184,17 @@ impl SceneFile {
         Ok(file)
     }
 
+    /// Акустика уровня из поля `acoustics` (нет поля — открытое место).
+    pub fn acoustics(&self) -> Result<reyvec_frame::Acoustics, String> {
+        self.acoustics
+            .as_ref()
+            .map_or(Ok(reyvec_frame::Acoustics::OPEN), |a| a.resolve())
+    }
+
     fn check(&self) -> Result<(), SceneError> {
         self.check_actions().map_err(SceneError::new)?;
+        self.acoustics()
+            .map_err(|e| SceneError::new(format!("acoustics: {e}")))?;
         if self.format != FORMAT {
             return Err(SceneError::new(format!(
                 "format: «{}», а нужно \"{FORMAT}\"",

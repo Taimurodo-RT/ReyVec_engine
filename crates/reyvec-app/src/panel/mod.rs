@@ -1208,6 +1208,7 @@ mod tests {
                 file_error: None,
                 music_file: None,
                 voice_file: None,
+                acoustics: reyvec_audio::Acoustics::DRY,
             }),
             particles: Some(reyvec_gpu::ParticleStats {
                 live: 1200,
