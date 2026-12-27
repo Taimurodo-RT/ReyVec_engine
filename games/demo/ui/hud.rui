@@ -28,6 +28,8 @@
 //                        .xp, .xp_next (0 — уровень последний), .xp_part — доля пути 0…1;
 //                        game.hero.level_up — 2,5 с после подъёма уровня
 //   game.hero.mana_shown — у героя есть мана (Иг.2): game.hero.mana, .mana_max
+//   game.doc.shown     — открыт документ (Сц.6): game.doc.title, .text (уже собран по
+//                        памяти игры), .kind (gazeta, pismo, udostoverenie, zapiska)
 //   game.finished      — игра пройдена: титры (Дм.5)
 //   game.travel        — герой переходит на другой уровень (Пр.2): экран темнеет
 //   game.targets       — цели и враги сцены (И.9): game.targets.count — сколько их,
@@ -173,6 +175,19 @@ overlay Hud {
         }
         .class(hud)
         .anchor(bottom, margin: 70)
+        .enter(fade, 0.2)
+    }
+
+    // Документ (Сц.6): газета или письмо у «Места» с document. Лист бумаги посередине,
+    // пока герой стоит рядом; текст собран из памяти игры в момент чтения.
+    if game.doc.shown {
+        Column(spacing: 10, align: stretch) {
+            Text("\(game.doc.title)").class(doc_title)
+            Text("\(game.doc.text)").class(doc_text)
+        }
+        .class(doc_paper)
+        .when(game.doc.kind == "pismo") { .background(#EFE6CF) }
+        .anchor(center)
         .enter(fade, 0.2)
     }
 
