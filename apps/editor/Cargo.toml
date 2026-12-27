@@ -41,6 +41,7 @@ dlg-studio.workspace = true
 # Дизайн-система инструментов: тема и значки, общие с IsoClay.
 reyvec-tool-theme.workspace = true
 reyvec-app.workspace = true
+reyvec-blocks.workspace = true
 # Таблицы данных игры (Д.1): папка data/ проекта.
 reyvec-data.workspace = true
 # Полка движка «engine:/» (Дв.4): тот же поиск папки, что у движка.

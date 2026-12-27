@@ -4155,6 +4155,7 @@ dependencies = [
  "nanomp3",
  "png",
  "reyvec-app",
+ "reyvec-blocks",
  "reyvec-data",
  "reyvec-files",
  "reyvec-gpu",
