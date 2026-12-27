@@ -3,7 +3,8 @@
 //! Двойной щелчок по модели формы (`*.shape.ron`) открывает её на подставке «Форм» (М.2),
 //! по уровню 2D или 3D — во «Мире». У уровня видно, 2D он или 3D, открыт ли он сейчас и
 //! начинается ли с него игра; правая кнопка — «Открыть», «Сделать первой сценой»,
-//! «Дублировать» и общие пункты файла.
+//! «Дублировать» и общие пункты файла. На плитке уровня, модели, экрана или рисунка — его
+//! миниатюра (та же, что в проводнике).
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -13,6 +14,7 @@ use egui::{Align2, Color32, FontId, Rect, RichText, Sense, Stroke, Ui, pos2, vec
 use super::menu;
 use super::shapes::{EXTENSION, is_shape};
 use super::theme::*;
+use super::thumbs::{Thumbs, has_media_thumb};
 use super::tool::Request;
 
 /// Папки, которые показываются в дереве: сцены и ассеты проекта.
@@ -106,6 +108,8 @@ pub(crate) struct Assets {
     first: Option<PathBuf>,
     /// Уровень, открытый сейчас во «Мире»: его плитка отмечена.
     pub(crate) now: Option<PathBuf>,
+    /// Картинки плиток: уровни, модели, рисунки (те же, что у проводника, в `.thumbs`).
+    thumbs: Thumbs,
 }
 
 /// Что попросили «Ассеты» за кадр.
@@ -130,38 +134,32 @@ struct Mark {
 
 impl Assets {
     pub(crate) fn scan(project: Option<&Path>) -> Self {
-        let root = project.map(|p| Dir {
-            name: "Проект".into(),
-            dirs: ROOTS
-                .iter()
-                .map(|r| Dir::read(&p.join(r), (*r).into(), 1))
-                .collect(),
-            files: Vec::new(),
-            levels: Vec::new(),
-            path: p.to_owned(),
-        });
         // Сразу открыты сцены: с них начинается работа.
         Self {
-            root,
+            root: read_root(project),
             current: vec![0],
             open: [vec![], vec![0], vec![1]].into(),
             first: project.and_then(super::project::first_scene),
             now: None,
+            thumbs: Thumbs::new(project),
         }
     }
 
-    /// Перечитать папки с диска; открытая папка остаётся, если она ещё есть.
+    /// Перечитать папки с диска; открытая папка остаётся, если она ещё есть. Картинки
+    /// плиток остаются: изменившиеся файлы снимутся заново сами.
     pub(crate) fn rescan(&mut self, project: Option<&Path>) {
-        let fresh = Self::scan(project);
-        self.root = fresh.root;
-        self.first = fresh.first;
+        if self.root.as_ref().map(|r| r.path.as_path()) != project {
+            self.thumbs = Thumbs::new(project);
+        }
+        self.root = read_root(project);
+        self.first = project.and_then(super::project::first_scene);
         if self
             .root
             .as_ref()
             .and_then(|r| r.at(&self.current))
             .is_none()
         {
-            self.current = fresh.current;
+            self.current = vec![0];
         }
     }
 
@@ -174,6 +172,8 @@ impl Assets {
     /// Рисует вкладку; отвечает, что открыть и что ещё попросили.
     pub(crate) fn draw(&mut self, ui: &mut Ui) -> Drawn {
         let mut out = Drawn::default();
+        self.thumbs.poll(ui.ctx());
+        let now = ui.input(|i| i.time);
         let Some(root) = &self.root else {
             ui.label(RichText::new("Папка проекта не найдена").color(MUTED));
             return out;
@@ -222,7 +222,8 @@ impl Assets {
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing = vec2(GAP_XL, GAP_XL);
                             for (i, d) in dir.dirs.iter().enumerate() {
-                                if tile(ui, &d.name, true, false, Mark::default()).double_clicked()
+                                if tile(ui, &d.name, true, false, Mark::default(), None)
+                                    .double_clicked()
                                 {
                                     let mut p = self.current.clone();
                                     p.push(i);
@@ -240,7 +241,10 @@ impl Assets {
                                     now: level.is_some() && same(&self.now, &file),
                                     first: level.is_some() && same(&self.first, &file),
                                 };
-                                let r = tile(ui, f, false, drag, mark);
+                                let pic = (level.is_some() || has_thumb(f))
+                                    .then(|| self.thumbs.get(&file, now, false))
+                                    .flatten();
+                                let r = tile(ui, f, false, drag, mark, pic);
                                 if drag {
                                     r.dnd_set_drag_payload(AssetFile(dir.path.join(f)));
                                 }
@@ -319,6 +323,20 @@ impl Assets {
         out.open = opened;
         out
     }
+}
+
+/// Корень «Проект»: папки сцен и ассетов; `None` без папки проекта.
+fn read_root(project: Option<&Path>) -> Option<Dir> {
+    project.map(|p| Dir {
+        name: "Проект".into(),
+        dirs: ROOTS
+            .iter()
+            .map(|r| Dir::read(&p.join(r), (*r).into(), 1))
+            .collect(),
+        files: Vec::new(),
+        levels: Vec::new(),
+        path: p.to_owned(),
+    })
 }
 
 /// Записать в `project.ron` уровень, с которого начинается игра. Правится только поле
@@ -511,8 +529,36 @@ fn name_lines(name: &str, per_line: usize) -> Vec<String> {
     vec![first, second]
 }
 
-/// Плитка файла или папки: цветная полоса и подпись по виду файла.
-fn tile(ui: &mut Ui, name: &str, folder: bool, drag: bool, mark: Mark) -> egui::Response {
+/// Мелкая подпись на тёмной плашке: читается и поверх картинки.
+fn chip(painter: &egui::Painter, at: egui::Pos2, align: Align2, text: &str, color: Color32) {
+    let galley = painter.layout_no_wrap(
+        text.to_owned(),
+        FontId::proportional(FONT_SMALL - 1.5),
+        color,
+    );
+    let rect = align
+        .anchor_size(at, galley.size())
+        .expand2(vec2(GAP_XS, 1.0));
+    painter.rect_filled(rect, RADIUS_S, CARD.gamma_multiply(0.85));
+    painter.galley(rect.min + vec2(GAP_XS, 1.0), galley, color);
+}
+
+/// У файла бывает картинка на плитке: модель формы, экран, рисунок, звук, шрифт, сетка.
+/// Уровни отмечаются отдельно (по содержимому, а не по имени).
+fn has_thumb(name: &str) -> bool {
+    is_shape(name) || name.to_lowercase().ends_with(".rui") || has_media_thumb(name)
+}
+
+/// Плитка файла или папки: цветная полоса и подпись по виду файла; если у файла есть
+/// картинка (`pic`), она занимает верх плитки, вид файла — подписью в углу.
+fn tile(
+    ui: &mut Ui,
+    name: &str,
+    folder: bool,
+    drag: bool,
+    mark: Mark,
+    pic: Option<egui::TextureId>,
+) -> egui::Response {
     let sense = if drag {
         Sense::click_and_drag()
     } else {
@@ -558,6 +604,33 @@ fn tile(ui: &mut Ui, name: &str, folder: bool, drag: bool, mark: Mark) -> egui::
         },
         color,
     );
+    if let Some(pic) = pic {
+        // Картинка квадратная, место под неё шире: середина по высоте (как «заполнить»).
+        let inner = thumb.shrink(LINE);
+        let cut = (1.0 - inner.height() / inner.width()) * 0.5;
+        egui::Image::new((pic, inner.size()))
+            .uv(Rect::from_min_max(pos2(0.0, cut), pos2(1.0, 1.0 - cut)))
+            .corner_radius(RADIUS_M - 1)
+            .paint_at(ui, inner);
+        // Полоса вида поверх картинки, вид — подписью на плашке внизу.
+        painter.rect_filled(
+            band,
+            egui::CornerRadius {
+                nw: RADIUS_M - 1,
+                ne: RADIUS_M - 1,
+                sw: 0,
+                se: 0,
+            },
+            color,
+        );
+        chip(
+            painter,
+            inner.left_bottom() + vec2(GAP_XS, -GAP_XS),
+            Align2::LEFT_BOTTOM,
+            kind,
+            MUTED,
+        );
+    }
     let ext = if folder {
         "папка".to_owned()
     } else if is_shape(name) {
@@ -567,14 +640,16 @@ fn tile(ui: &mut Ui, name: &str, folder: bool, drag: bool, mark: Mark) -> egui::
             .map_or_else(String::new, |(_, e)| format!(".{e}"))
     };
     let lift = if folder { 0.0 } else { 6.0 };
-    painter.text(
-        thumb.center() - vec2(0.0, lift),
-        Align2::CENTER_CENTER,
-        ext,
-        FontId::monospace(FONT_SMALL),
-        color,
-    );
-    if !folder {
+    if pic.is_none() {
+        painter.text(
+            thumb.center() - vec2(0.0, lift),
+            Align2::CENTER_CENTER,
+            ext,
+            FontId::monospace(FONT_SMALL),
+            color,
+        );
+    }
+    if !folder && pic.is_none() {
         painter.text(
             thumb.center() + vec2(0.0, 10.0),
             Align2::CENTER_CENTER,
@@ -594,11 +669,11 @@ fn tile(ui: &mut Ui, name: &str, folder: bool, drag: bool, mark: Mark) -> egui::
         );
     }
     if mark.now {
-        painter.text(
+        chip(
+            painter,
             thumb.right_top() + vec2(-GAP_S, 12.0),
             Align2::RIGHT_CENTER,
             "открыт",
-            FontId::proportional(FONT_SMALL - 1.5),
             ACCENT,
         );
     }
