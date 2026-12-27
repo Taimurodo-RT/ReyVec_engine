@@ -9,7 +9,7 @@ use std::sync::Arc;
 use glam::{Quat, Vec3};
 use reyvec_files::import::{MeshSettings, Up};
 use reyvec_mesh_import::edit::{
-    Edits, Material, MaterialEdit, Normals, Piece, PieceKey, Source, Texture,
+    Cut, Edits, Figure, Material, MaterialEdit, Normals, Piece, PieceKey, Reshape, Source, Texture,
 };
 use reyvec_mesh_import::picture;
 use reyvec_sdf::model3d::from_bytes_turned;
@@ -29,6 +29,15 @@ pub enum Pivot {
     Center,
 }
 
+/// Фигура, которую вырезают или прибавляют, в осях и метрах подставки.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StandCut {
+    pub figure: Figure,
+    pub add: bool,
+    pub center: Vec3,
+    pub size: Vec3,
+}
+
 /// Правки, как их видит человек.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Edit {
@@ -44,6 +53,20 @@ pub struct Edit {
     pub normals: Normals,
     /// Убранные куски.
     pub hidden: BTreeSet<PieceKey>,
+    /// Пересобрать сетку ровной.
+    pub remesh: bool,
+    /// Подробность новой сетки: вокселей вдоль самой длинной стороны.
+    pub detail: u32,
+    /// Толще (меньше нуля — тоньше), метры.
+    pub grow: f32,
+    pub cuts: Vec<StandCut>,
+}
+
+impl Edit {
+    /// Будет ли сетка строиться заново через объём.
+    pub fn reshaped(&self) -> bool {
+        self.remesh || self.grow != 0.0 || !self.cuts.is_empty()
+    }
 }
 
 impl Default for Edit {
@@ -57,6 +80,10 @@ impl Default for Edit {
             mirror: [false; 3],
             normals: Normals::Keep,
             hidden: BTreeSet::new(),
+            remesh: false,
+            detail: reyvec_mesh_import::edit::DETAIL,
+            grow: 0.0,
+            cuts: Vec::new(),
         }
     }
 }
@@ -193,6 +220,41 @@ impl Base {
         edits.mirror = Vec3::new(m.x_axis.x, m.y_axis.y, m.z_axis.z).round();
         if e.turn == Quat::IDENTITY {
             edits.turn = Quat::IDENTITY;
+        }
+        if e.reshaped() {
+            // Подставка = записка × узел правки × прежний узел × сетка: фигуры и толщина
+            // идут обратным путём в оси сетки.
+            let stand = glam::Mat4::from_scale(Vec3::splat(self.note.scale))
+                * glam::Mat4::from_quat(note)
+                * glam::Mat4::from_translation(edits.shift)
+                * glam::Mat4::from_scale(edits.mirror)
+                * glam::Mat4::from_quat(edits.turn)
+                * glam::Mat4::from_scale(Vec3::splat(edits.scale))
+                * self.source.place_matrix();
+            let back = stand.inverse();
+            let k = stand.determinant().abs().cbrt().max(1e-12);
+            edits.reshape = Reshape {
+                detail: e.detail,
+                grow: e.grow / k,
+                remesh: e.remesh,
+                cuts: e
+                    .cuts
+                    .iter()
+                    .map(|c| {
+                        let m = back
+                            * glam::Mat4::from_translation(c.center)
+                            * glam::Mat4::from_scale((c.size * 0.5).max(Vec3::splat(1e-6)));
+                        let (half, turn, center) = m.to_scale_rotation_translation();
+                        Cut {
+                            figure: c.figure,
+                            add: c.add,
+                            center,
+                            turn,
+                            half: half.abs(),
+                        }
+                    })
+                    .collect(),
+            };
         }
         Ok(edits)
     }
@@ -527,6 +589,45 @@ mod tests {
             "{plo} {phi}"
         );
         assert!(piece.max_element() <= (hi - lo).max_element() + 1e-3);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Фигура встаёт туда, где её видно на подставке, при любых записке, повороте и размере.
+    #[test]
+    fn figures_land_where_shown() {
+        let dir = dir("figures");
+        let file = dir.join("a.glb");
+        std::fs::copy(repo("scenes/3d/models/machine.glb"), &file).unwrap();
+        let note = MeshSettings {
+            scale: 0.5,
+            up: Up::Z,
+        };
+        let settings = reyvec_files::import::ImportSettings::Mesh(note);
+        reyvec_files::import::write_settings(&file, &settings).unwrap();
+        let mut m = MeshView::open(&file).unwrap();
+        let t = tools(&mut m);
+        t.turn(Vec3::Y, 90.0);
+        t.edit.scale = 2.0;
+        t.edit.mirror = [true, false, false];
+        m.finish().unwrap();
+        let (lo, hi) = placed(&m, note);
+        let top = Vec3::new((lo.x + hi.x) * 0.5, hi.y + 0.5, lo.z + 0.3);
+        let t = tools(&mut m);
+        t.edit.detail = 96;
+        t.edit.cuts.push(StandCut {
+            figure: Figure::Box,
+            add: true,
+            center: top,
+            size: Vec3::new(0.4, 1.0, 0.4),
+        });
+        m.finish().unwrap();
+        let (lo2, hi2) = placed(&m, note);
+        let voxel = (hi - lo).max_element() / 96.0 * 1.5;
+        assert!((hi2.y - (top.y + 0.5)).abs() < voxel, "{hi2} {top}");
+        assert!(
+            (lo2.z - lo.z).abs() < voxel && (lo2.x - lo.x).abs() < voxel,
+            "{lo2} {lo}"
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 

@@ -94,7 +94,7 @@ fn corner(points: &[f32], i: u32) -> Vec3 {
 
 impl Source {
     /// Точки и номера вершин треугольной сетки; `None` — не треугольники или не читается.
-    fn shape_of(&self, p: &Value) -> Option<(Vec<u32>, Vec<f32>)> {
+    pub(super) fn shape_of(&self, p: &Value) -> Option<(Vec<u32>, Vec<f32>)> {
         if number(&p["mode"]).unwrap_or(4) != 4 {
             return None;
         }
@@ -216,7 +216,7 @@ impl Source {
         Ok(())
     }
 
-    fn renormaled(&mut self, p: &Value, limit: f32) -> Result<Option<Value>, String> {
+    pub(super) fn renormaled(&mut self, p: &Value, limit: f32) -> Result<Option<Value>, String> {
         let Some((indices, points)) = self.shape_of(p) else {
             return Ok(None);
         };

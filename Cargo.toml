@@ -61,6 +61,8 @@ gltf = { version = "1.4", default-features = false, features = ["utils", "names"
 ufbx = "0.11.8"
 # Упрощение сеток в IsoClay (С.9ж): meshoptimizer (C++ внутри, MIT OR Apache-2.0).
 meshopt = "0.7"
+# Правка формы треугольных моделей (С.9л–н): ремеш, булевы операции, оболочка. MIT.
+baby_shark = { version = "0.3.13", default-features = false }
 tar = { version = "0.4", default-features = false }
 flate2 = "1"
 ash = "0.38"

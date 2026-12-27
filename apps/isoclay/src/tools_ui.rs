@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use egui::{Color32, DragValue, Key, Modifiers};
 use glam::Vec3;
-use reyvec_mesh_import::edit::{Normals, Texture};
+use reyvec_mesh_import::edit::{Figure, MAX_DETAIL, Normals, Texture};
 use reyvec_mesh_import::folder::Item;
 use reyvec_tool_theme::theme::{GAP_M, MUTED};
 use reyvec_tool_theme::{icons, widgets};
@@ -12,7 +12,7 @@ use reyvec_tool_theme::{icons, widgets};
 use crate::import::{fits, words};
 use crate::mesh::MeshView;
 use crate::mesh_ui::{length, thousands};
-use crate::tools::{Pivot, Tools};
+use crate::tools::{Pivot, StandCut, Tools};
 use crate::ui::{Action, Ui};
 
 const ROW_ICON: f32 = 22.0;
@@ -52,6 +52,7 @@ impl Ui {
     ) {
         let own = m.file.is_some();
         let (backup, triangles) = (m.has_backup(), m.triangle_count());
+        let shown = m.real_bounds();
         let t = match &mut m.tools {
             Ok(t) => t,
             Err(e) => {
@@ -128,6 +129,7 @@ impl Ui {
                 ),
             );
         });
+        widgets::card(ui, "tools-form", "Форма", |ui| form(ui, t, shown));
         widgets::card(ui, "tools-normals", "Сглаживание", |ui| {
             normals(ui, t)
         });
@@ -412,6 +414,166 @@ fn turn(ui: &mut egui::Ui, t: &mut Tools) {
     }
 }
 
+/// Новая фигура: доля размера модели.
+const FIGURE_PART: f32 = 0.35;
+
+fn form(ui: &mut egui::Ui, t: &mut Tools, (lo, hi): (Vec3, Vec3)) {
+    let size = (hi - lo).max_element().max(1e-3);
+    let hint = "Сетка строится заново: ровные треугольники, без дыр и наложений. Цвет и картинка \
+                переносятся с прежней модели";
+    ui.checkbox(&mut t.edit.remesh, "Выровнять сетку")
+        .on_hover_text(hint);
+    ui.horizontal(|ui| {
+        widgets::prop(ui, "Толще");
+        let field = DragValue::new(&mut t.edit.grow)
+            .speed(f64::from(size) * 0.002)
+            .range(-size * 0.25..=size * 0.25)
+            .max_decimals(3)
+            .suffix(" м");
+        ui.add(field)
+            .on_hover_text("Нарастить модель со всех сторон; меньше нуля — сделать тоньше");
+        if t.edit.grow != 0.0 && ui.add(widgets::mini("0")).clicked() {
+            t.edit.grow = 0.0;
+        }
+    });
+    ui.horizontal(|ui| {
+        widgets::prop(ui, "Фигура");
+        for (figure, name, icon) in [
+            (Figure::Box, "Куб", "box"),
+            (Figure::Ball, "Шар", "circle"),
+            (Figure::Cylinder, "Цилиндр", "cylinder"),
+        ] {
+            let hint = "Добавить фигуру: вырезать её из модели или прибавить к модели";
+            if icons::button(ui, icon, ROW_ICON, name, hint, true).clicked() {
+                t.edit.cuts.push(StandCut {
+                    figure,
+                    add: false,
+                    center: Vec3::new((lo.x + hi.x) * 0.5, hi.y, (lo.z + hi.z) * 0.5),
+                    size: Vec3::splat(size * FIGURE_PART),
+                });
+            }
+        }
+    });
+    let mut gone = None;
+    for (k, c) in t.edit.cuts.iter_mut().enumerate() {
+        ui.push_id(("cut", k), |ui| {
+            ui.horizontal(|ui| {
+                let name = match c.figure {
+                    Figure::Box => "Куб",
+                    Figure::Ball => "Шар",
+                    Figure::Cylinder => "Цилиндр",
+                };
+                ui.label(name);
+                ui.selectable_value(&mut c.add, false, "Вырезать");
+                ui.selectable_value(&mut c.add, true, "Прибавить");
+                if icons::button(ui, "trash", ROW_ICON, "Убрать фигуру", "", true).clicked()
+                {
+                    gone = Some(k);
+                }
+            });
+            let speed = f64::from(size) * 0.005;
+            let rows = [
+                ("Где", &mut c.center, f32::NEG_INFINITY),
+                ("Размер", &mut c.size, size * 0.01),
+            ];
+            for (label, v, small) in rows {
+                ui.horizontal(|ui| {
+                    widgets::prop(ui, label);
+                    for (axis, name) in [(0, "x"), (1, "y"), (2, "z")] {
+                        let field = DragValue::new(&mut v[axis])
+                            .speed(speed)
+                            .range(small..=f32::INFINITY)
+                            .max_decimals(3)
+                            .prefix(format!("{name} "));
+                        ui.add(field);
+                    }
+                });
+            }
+        });
+    }
+    if let Some(k) = gone {
+        t.edit.cuts.remove(k);
+    }
+    if t.edit.reshaped() {
+        ui.horizontal(|ui| {
+            widgets::prop(ui, "Подробность");
+            let slider = egui::Slider::new(&mut t.edit.detail, 32..=MAX_DETAIL).logarithmic(true);
+            ui.add(slider).on_hover_text(
+                "Сколько клеток вдоль самой длинной стороны: больше — точнее и дольше",
+            );
+        });
+        note(
+            ui,
+            "Фигуры видны рамками: красная вырезает, зелёная прибавляет. Метры и оси подставки: \
+             y — высота",
+        );
+    }
+}
+
+/// Рамки фигур «Формы».
+pub fn cut_boxes(
+    m: &MeshView,
+    camera: &reyvec_sdf::Camera3D,
+    rect: egui::Rect,
+) -> Vec<egui::Shape> {
+    let Ok(t) = &m.tools else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for c in &t.edit.cuts {
+        let color = if c.add {
+            Color32::from_rgb(90, 210, 110)
+        } else {
+            Color32::from_rgb(235, 80, 80)
+        };
+        let half = c.size * 0.5;
+        box_lines(
+            m,
+            camera,
+            rect,
+            (c.center - half, c.center + half),
+            color,
+            &mut out,
+        );
+    }
+    out
+}
+
+/// Двенадцать рёбер коробки (настоящий размер) на подставке.
+fn box_lines(
+    m: &MeshView,
+    camera: &reyvec_sdf::Camera3D,
+    rect: egui::Rect,
+    (lo, hi): (Vec3, Vec3),
+    color: Color32,
+    out: &mut Vec<egui::Shape>,
+) {
+    let matrix = camera.view_proj(rect.width() / rect.height().max(1.0));
+    let screen = |p: Vec3| {
+        let c = matrix * (p * m.view_scale + m.at.shift).extend(1.0);
+        (c.w > camera.near).then(|| {
+            let at = egui::vec2((c.x / c.w + 1.0) * 0.5, (1.0 - c.y / c.w) * 0.5);
+            rect.min + at * rect.size()
+        })
+    };
+    let corner = |k: usize| {
+        Vec3::new(
+            if k & 1 == 0 { lo.x } else { hi.x },
+            if k & 2 == 0 { lo.y } else { hi.y },
+            if k & 4 == 0 { lo.z } else { hi.z },
+        )
+    };
+    for a in 0..8usize {
+        for bit in [1, 2, 4] {
+            if a & bit == 0
+                && let (Some(p), Some(q)) = (screen(corner(a)), screen(corner(a | bit)))
+            {
+                out.push(egui::Shape::line_segment([p, q], (1.5, color)));
+            }
+        }
+    }
+}
+
 /// Угол острого ребра, когда его выбирают впервые.
 const EDGE_ANGLE: f32 = 40.0;
 
@@ -535,32 +697,9 @@ pub fn piece_box(
     if t.picked != Some(*key) {
         return Vec::new();
     }
-    let matrix = camera.view_proj(rect.width() / rect.height().max(1.0));
-    let screen = |p: Vec3| {
-        let c = matrix * (p * m.view_scale + m.at.shift).extend(1.0);
-        (c.w > camera.near).then(|| {
-            let at = egui::vec2((c.x / c.w + 1.0) * 0.5, (1.0 - c.y / c.w) * 0.5);
-            rect.min + at * rect.size()
-        })
-    };
-    let corner = |k: usize| {
-        Vec3::new(
-            if k & 1 == 0 { lo.x } else { hi.x },
-            if k & 2 == 0 { lo.y } else { hi.y },
-            if k & 4 == 0 { lo.z } else { hi.z },
-        )
-    };
-    let color = Color32::from_rgb(250, 200, 60);
     let mut out = Vec::new();
-    for a in 0..8usize {
-        for bit in [1, 2, 4] {
-            if a & bit == 0
-                && let (Some(p), Some(q)) = (screen(corner(a)), screen(corner(a | bit)))
-            {
-                out.push(egui::Shape::line_segment([p, q], (1.5, color)));
-            }
-        }
-    }
+    let color = Color32::from_rgb(250, 200, 60);
+    box_lines(m, camera, rect, (*lo, *hi), color, &mut out);
     out
 }
 

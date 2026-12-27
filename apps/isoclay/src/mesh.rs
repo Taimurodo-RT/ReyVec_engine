@@ -402,6 +402,12 @@ impl MeshView {
             .unwrap_or_default()
     }
 
+    /// Границы модели на подставке в настоящем размере (без сдвига на подставку).
+    pub fn real_bounds(&self) -> (Vec3, Vec3) {
+        let (lo, hi) = bounds(&self.model);
+        (lo / self.view_scale, hi / self.view_scale)
+    }
+
     pub fn triangle_count(&self) -> usize {
         self.model.triangle_count()
     }

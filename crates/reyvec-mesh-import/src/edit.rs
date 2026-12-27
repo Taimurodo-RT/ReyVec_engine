@@ -11,8 +11,10 @@ use crate::glb::pack_glb;
 use crate::picture;
 
 mod shape;
+mod volume;
 
 pub use shape::{Normals, Piece, PieceKey};
+pub use volume::{Cut, DETAIL, Figure, MAX_DETAIL, Reshape, figure_distance};
 
 /// Узел, который двигает всю модель. При новой правке он не вкладывается в себя, а
 /// меняется.
@@ -55,6 +57,8 @@ pub struct Edits {
     /// Убранные куски (номера — как в исходнике, до всех правок).
     pub hidden: std::collections::BTreeSet<PieceKey>,
     pub normals: Normals,
+    /// Правки через объём: ровная сетка, толщина, вырезать и прибавить.
+    pub reshape: Reshape,
 }
 
 impl Default for Edits {
@@ -68,6 +72,7 @@ impl Default for Edits {
             mirror: Vec3::ONE,
             hidden: Default::default(),
             normals: Normals::Keep,
+            reshape: Reshape::default(),
         }
     }
 }
@@ -231,6 +236,7 @@ impl Source {
             out.repaint(*index, e)?;
         }
         out.remove(edits);
+        out.reshape(&edits.reshape)?;
         if edits.keep < 1.0 {
             out.reduce(edits.keep.max(0.0))?;
         }
@@ -1105,6 +1111,144 @@ mod tests {
         };
         let (before, after) = (agree(&glb), agree(&new));
         assert!(before > 0.9 && after > 0.9, "{before} {after}");
+    }
+
+    fn reshaped(glb: &[u8], r: Reshape) -> reyvec_sdf::model3d::Model {
+        let e = Edits {
+            reshape: r,
+            ..Default::default()
+        };
+        load(&Source::parse(glb).unwrap().apply(&e).unwrap())
+    }
+
+    #[test]
+    fn remesh_keeps_size_and_material() {
+        let glb = two_cubes();
+        let m = reshaped(
+            &glb,
+            Reshape {
+                detail: 48,
+                remesh: true,
+                ..Default::default()
+            },
+        );
+        let ((lo, hi), (lo2, hi2)) = (edge(&load(&glb)), edge(&m));
+        let voxel = 4.0 / 48.0;
+        assert!(
+            lo.distance(lo2) < voxel && hi.distance(hi2) < voxel,
+            "{lo2} {hi2}"
+        );
+        assert_eq!(m.parts.len(), 1);
+        assert!(m.triangle_count() > 24);
+        // Лицевая сторона снаружи, а ровные грани не из тысяч треугольников.
+        assert!(m.triangle_count() < 3000, "{}", m.triangle_count());
+        for t in &m.parts[0].triangles {
+            let middle = (t[0] + t[1] + t[2]) / 3.0;
+            let centre = Vec3::new(if middle.x > 2.0 { 3.5 } else { 0.5 }, 0.5, 0.5);
+            let n = (t[1] - t[0]).cross(t[2] - t[0]);
+            assert!(n.dot(middle - centre) > 0.0, "{t:?}");
+        }
+    }
+
+    #[test]
+    fn figures_cut_and_add() {
+        let glb = two_cubes();
+        let corner = Vec3::new(1.0, 1.0, 1.0);
+        let ball = Cut {
+            figure: Figure::Ball,
+            add: false,
+            center: corner,
+            turn: Quat::IDENTITY,
+            half: Vec3::splat(0.5),
+        };
+        let r = Reshape {
+            detail: 64,
+            cuts: vec![ball],
+            ..Default::default()
+        };
+        let m = reshaped(&glb, r);
+        let near = m
+            .parts
+            .iter()
+            .flat_map(|p| p.triangles.iter().flatten())
+            .map(|p| p.distance(corner))
+            .fold(f32::INFINITY, f32::min);
+        assert!(near > 0.4, "угол кубика вырезан шаром: {near}");
+        let tower = Cut {
+            figure: Figure::Cylinder,
+            add: true,
+            center: Vec3::new(3.5, 1.5, 0.5),
+            turn: Quat::from_rotation_y(0.7),
+            half: Vec3::new(0.3, 1.0, 0.3),
+        };
+        let r = Reshape {
+            detail: 64,
+            cuts: vec![tower],
+            ..Default::default()
+        };
+        let (_, hi) = edge(&reshaped(&glb, r));
+        assert!((hi.y - 2.5).abs() < 0.1, "{hi}");
+        let r = Reshape {
+            detail: 64,
+            grow: 0.25,
+            ..Default::default()
+        };
+        let (lo, hi) = edge(&reshaped(&glb, r));
+        assert!(
+            (lo.y + 0.25).abs() < 0.08 && (hi.x - 4.25).abs() < 0.08,
+            "{lo} {hi}"
+        );
+    }
+
+    #[test]
+    fn remesh_carries_the_picture() {
+        let glb = hills(8);
+        let s = Source::parse(&glb).unwrap();
+        let mut e = Edits {
+            reshape: Reshape {
+                detail: 40,
+                remesh: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let index = s.materials()[0].index;
+        e.materials.insert(
+            index,
+            MaterialEdit {
+                texture: Texture::New(png(8).into()),
+                ..Default::default()
+            },
+        );
+        let m = load(&s.apply(&e).unwrap());
+        let part = m.parts.iter().find(|p| p.texture.is_some()).unwrap();
+        assert_eq!(part.uvs.len(), part.triangles.len());
+        let uvs = part.uvs.iter().flatten();
+        assert!(
+            uvs.clone()
+                .all(|u| u.x > -0.01 && u.x < 1.01 && u.y > -0.01 && u.y < 1.01)
+        );
+        assert!(
+            uvs.map(|u| u.x).fold(0.0, f32::max) > 0.8,
+            "картинка растянута на всё"
+        );
+    }
+
+    #[test]
+    fn skeleton_models_are_not_reshaped() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../games/demo/modeli/strazh.glb"
+        );
+        let e = Edits {
+            reshape: Reshape {
+                remesh: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let glb = std::fs::read(path).unwrap();
+        assert!(Source::parse(&glb).unwrap().apply(&e).is_err());
     }
 
     #[test]
