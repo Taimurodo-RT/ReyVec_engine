@@ -18,6 +18,7 @@
 mod arrange;
 mod assets;
 mod backup;
+mod blocks_cases;
 mod blocks_edit;
 mod build_ui;
 mod clay_edit;
@@ -46,6 +47,7 @@ mod icon_library;
 mod icon_pick;
 mod icons;
 pub(crate) mod journal;
+mod kit_edit;
 mod labels;
 mod launch;
 mod layout;
@@ -1590,6 +1592,12 @@ impl Editor {
             Action::ShapeHide(path, hide) => {
                 if let Some(shape) = self.shape.as_mut() {
                     let text = shape.set_hidden(&path, hide);
+                    r.set_space_file_in(&text, Some(shape.root.clone()));
+                }
+            }
+            Action::ShapeCases(text) => {
+                if let Some(shape) = self.shape.as_mut() {
+                    let text = shape.set_cases(text);
                     r.set_space_file_in(&text, Some(shape.root.clone()));
                 }
             }

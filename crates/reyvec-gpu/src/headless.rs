@@ -3634,6 +3634,87 @@ pub(crate) mod tests {
         );
     }
 
+    /// Сплошные материалы на треугольниках (Мт.4): в режиме «треугольники» формы сцены
+    /// «материалы» рисуются сетками, а деталь, в осях которой лежит кусок материала,
+    /// находится среди заменителей для теней. Рисунок тот же, что лучами: кольца и сучки
+    /// на месте, а не в осях мира.
+    #[test]
+    #[ignore = "нужен драйвер Vulkan"]
+    fn solid_materials_on_triangles_look_like_rays() {
+        let options = GpuOptions {
+            validation: true,
+            gpu: None,
+        };
+        let space = include_str!("../../../scenes/3d/materials.rspace").replacen(
+            "camera: Some((eye: (0.2, 1.7, 3.6), look_at: (0.0, 0.35, -0.6)))",
+            "camera: Some((eye: (-0.9, 0.9, 2.1), look_at: (-0.9, 0.1, 0.8)))",
+            1,
+        );
+        let scene = HeadlessScene {
+            msaa: Msaa::X4,
+            time: 0.0,
+            files: crate::UserFiles {
+                space: Some(space.into()),
+                ..Default::default()
+            },
+            ..hollow_side()
+        };
+        let errors = validation_error_count();
+        EXACT_NEAR_AO.set(true);
+        NO_SHADOW_MAPS.set(true);
+        let rays = render_headless(&options, &scene);
+        TRIANGLES.set(true);
+        let triangles = render_headless(&options, &scene);
+        TRIANGLES.set(false);
+        NO_SHADOW_MAPS.set(false);
+        EXACT_NEAR_AO.set(false);
+        let (rays, triangles) = (
+            rays.expect("кадр лучами"),
+            triangles.expect("кадр треугольниками"),
+        );
+        assert_eq!(validation_error_count(), errors, "ошибки проверки Vulkan");
+        let stats = triangles.space_stats.expect("числа кадра 3D");
+        assert!(
+            stats.shape_meshes.is_some_and(|(n, _)| n > 0),
+            "сетки построены"
+        );
+        if let Ok(dir) = std::env::var("REYVEC_PATH_DUMP") {
+            let _ = std::fs::write(format!("{dir}/materials-rays.rgba"), &rays.image.rgba);
+            let _ = std::fs::write(
+                format!("{dir}/materials-triangles.rgba"),
+                &triangles.image.rgba,
+            );
+        }
+        let pixels = (scene.width * scene.height) as usize;
+        let strong = rays
+            .image
+            .rgba
+            .chunks(4)
+            .zip(triangles.image.rgba.chunks(4))
+            .filter(|(a, b)| {
+                a.iter()
+                    .zip(b.iter())
+                    .take(3)
+                    .map(|(x, y)| u32::from(x.abs_diff(*y)))
+                    .sum::<u32>()
+                    > 48
+            })
+            .count();
+        let (changed, worst, mean) = image_diff(&rays.image, &triangles.image);
+        eprintln!(
+            "материалы треугольниками: отличается {changed} из {pixels} (сильно {strong}), \
+             средняя {mean:.3}, худшая {worst}"
+        );
+        // Сильно отличаются только края и дно выреза (тень в нём от сетки другая): на
+        // lavapipe 1,2 % и средняя 1,4. Без поиска детали среди заменителей кусок в осях
+        // мира — 4,8 % и средняя 7,5.
+        assert!(
+            strong * 40 < pixels,
+            "сильно отличается {strong} из {pixels}"
+        );
+        assert!(mean < 3.0, "средняя разница {mean:.2}");
+    }
+
     /// Ящики завода вблизи (снимок Романа, 8.20к): в режиме «треугольники» на гранях,
     /// видных вскользь, нормаль сетки переворачивалась внутрь, и куски граней чернели.
     /// Тёмных пикселей на ящике не больше, чем у лучей.
