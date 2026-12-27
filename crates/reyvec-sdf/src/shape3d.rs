@@ -1843,6 +1843,64 @@ impl Program {
         (stack.pop().unwrap_or((f32::MAX, 0)), prims)
     }
 
+    /// Какая деталь (примитив) дала материал в точке `p`: номер первого слова её
+    /// команды (Мт.2, сплошной материал в осях детали). Материал выбирается так же, как
+    /// в [`Self::distance`]: у объединения — ближайшей части, у вычитания и пересечения —
+    /// основы, поэтому срез выреза принадлежит основе. `None` — модель кирпичами или
+    /// ответ дала граница пропущенной части. Зеркало `sdf_part` в `include/sdf3d.slang`.
+    pub fn part_at(&self, p: Vec3) -> Option<usize> {
+        if self.bricked {
+            return None;
+        }
+        let w = &self.words;
+        let f = |i: usize| f32::from_bits(w[i]);
+        let none = usize::MAX;
+        let mut stack: Vec<(f32, usize)> = Vec::with_capacity(STACK);
+        let mut i = 0;
+        let mut fields = self.fields.iter();
+        let mut bricks = self.bricks.iter();
+        while i < w.len() {
+            let code = w[i] & 0xff;
+            if code == op::SKIP {
+                let count = ((w[i] >> 8) & 0xff) as usize;
+                let len = (w[i] >> 16) as usize;
+                if count > 0 && stack.len() >= count {
+                    let near = stack[stack.len() - count..]
+                        .iter()
+                        .map(|s| s.0)
+                        .fold(f32::MAX, f32::min);
+                    let center = Vec3::new(f(i + 1), f(i + 2), f(i + 3));
+                    let outside = (p - center).length() - f(i + 4);
+                    if outside >= near + f(i + 5) {
+                        stack.push((outside, none));
+                        i += SKIP_WORDS + len;
+                        continue;
+                    }
+                }
+                i += SKIP_WORDS;
+            } else if code == op::PRIM {
+                let (d, _, len) = prim_at(w, i, p, &mut fields, &mut bricks);
+                stack.push((d, i));
+                i += len;
+            } else {
+                let k = f(i + 1);
+                let (b, a) = (
+                    stack.pop().unwrap_or((f32::MAX, none)),
+                    stack.pop().unwrap_or((f32::MAX, none)),
+                );
+                let (d, _) = combine(code, k, (a.0, 0), (b.0, 1));
+                let part = if code == op::UNION && b.0 < a.0 {
+                    b.1
+                } else {
+                    a.1
+                };
+                stack.push((d, part));
+                i += OP_WORDS;
+            }
+        }
+        stack.pop().map(|s| s.1).filter(|&i| i != none)
+    }
+
     /// Начала команд программы по порядку (номера первых слов).
     pub fn commands(&self) -> Vec<u32> {
         let w = &self.words;
@@ -1905,6 +1963,51 @@ fn combine(code: u32, k: f32, a: (f32, u32), b: (f32, u32)) -> (f32, u32) {
         a.1
     };
     (d, material)
+}
+
+/// Оси детали (Мт.2): примитив программы, в осях которого лежит сплошной материал
+/// `on: Part`. Точка мира `p` в метрах в осях детали — `rot · p + shift`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PartFrame {
+    /// Строки поворота мир → деталь (без масштаба: метры остаются метрами).
+    pub rot: [Vec3; 3],
+    pub shift: Vec3,
+    /// Полуразмер детали по её осям (м): у коробки — её полуразмер, у цилиндра и
+    /// конуса — радиус, половина высоты, радиус. Для формы без размера — 0.
+    pub half: Vec3,
+}
+
+impl PartFrame {
+    pub fn point(&self, p: Vec3) -> Vec3 {
+        self.vector(p) + self.shift
+    }
+
+    pub fn vector(&self, v: Vec3) -> Vec3 {
+        Vec3::new(self.rot[0].dot(v), self.rot[1].dot(v), self.rot[2].dot(v))
+    }
+}
+
+/// Оси детали, чья команда начинается со слова `i` программы `w` ([`Program::part_at`]).
+/// Зеркало `solid_part_frame` в `include/solid_material.slang`.
+pub fn part_frame(w: &[u32], i: usize) -> PartFrame {
+    let f = |k: usize| f32::from_bits(w[i + k]);
+    let scale = f(14);
+    let row = |r: usize| Vec3::new(f(2 + 4 * r), f(3 + 4 * r), f(4 + 4 * r)) * scale;
+    let a = [f(15), f(16), f(17), f(18)];
+    let half = match (w[i] >> 8) & 0xff {
+        prim::SPHERE => Vec3::splat(a[0]),
+        prim::BOX => Vec3::new(a[0], a[1], a[2]),
+        prim::CAPSULE => Vec3::new(a[1], a[0] + a[1], a[1]),
+        prim::CYLINDER => Vec3::new(a[1], a[0], a[1]),
+        prim::CONE => Vec3::new(a[1].max(a[2]), a[0], a[1].max(a[2])),
+        prim::TORUS => Vec3::new(a[0] + a[1], a[1], a[0] + a[1]),
+        _ => Vec3::ZERO,
+    } * scale;
+    PartFrame {
+        rot: [row(0), row(1), row(2)],
+        shift: Vec3::new(f(5), f(9), f(13)) * scale,
+        half,
+    }
 }
 
 /// Примитив программы `w` со слова `i` в точке `p`: расстояние, материал и сколько слов

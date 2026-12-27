@@ -9,6 +9,13 @@ pub use crate::controls::{Controls, Input, MouseKey, Wheel, controls_path};
 /// Отладочный показ физики и логики (9.19): что нарисовать и как. Сам показ дают
 /// `reyvec_scene::SceneWorld::debug_view` и `reyvec_scene::space_physics::SpacePhysics::debug_view`.
 pub use crate::debug_view::{DebugFrame, color as debug_color, draw as draw_debug_view};
+/// Часы игры (Бп.1): ровный шаг для быстрых прогонов. После `clock::set_fixed(60)`
+/// каждый `clock::tick()` (раз в кадр) двигает `clock::now()` ровно на 1/60 с, сколько бы
+/// кадр ни рисовался; без него `now()` — обычное время. Редактор берёт их для
+/// «Симуляции» и сценариев с `--fast` (Бп.4).
+pub mod clock {
+    pub use crate::clock::{fixed_fps, frames, now, set_fixed, since, tick};
+}
 /// Окно сценария — на другой рабочий стол Windows (`REYVEC_DESKTOP`).
 pub use crate::desktop::send_away as send_to_desktop;
 /// Игра (Д.3в): мир сцен у программы. Графика игру не видит (Д.7г, Д.7в): файлы сцен,

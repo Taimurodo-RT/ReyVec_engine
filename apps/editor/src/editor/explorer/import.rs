@@ -61,6 +61,15 @@ impl Explorer {
             self.in_bin = false;
             self.label_view = None;
         }
+        // Рабочая папка пака из IsoClay (С.9и): её модели — в scenes/models/<пак>.
+        let (packs, files): (Vec<PathBuf>, Vec<PathBuf>) =
+            files.into_iter().partition(|f| super::pack::is_pack(f));
+        for p in &packs {
+            self.take_pack(p);
+        }
+        if files.is_empty() {
+            return;
+        }
         let open = self.dir.clone();
         let by_kind = self.is_root(&open)
             || self.in_shelf(&open)

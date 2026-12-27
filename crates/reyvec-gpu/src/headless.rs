@@ -657,6 +657,7 @@ fn render(
                 demo.wait_space_meshes();
             }
             demo.set_plane_shadows(tests::PLANE_SHADOWS.get());
+            demo.set_models_per_frame(tests::MODELS_PER_FRAME.get());
             demo.set_space_rt(tests::SPACE_RT.get());
             demo.set_sun_cache(tests::SUN_CACHE.get());
             demo.set_shadow_reuse(tests::SHADOW_REUSE.get());
@@ -1173,6 +1174,7 @@ pub(crate) mod tests {
         pub(super) static TRIANGLES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         /// Тени моделей от плоскостей граней, как до 8.15 (обычно — от кирпичей поля).
         pub(super) static PLANE_SHADOWS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        pub(super) static MODELS_PER_FRAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         /// Тени через RT-ядра (опыт Р1); по умолчанию, как в песочнице, выключены.
         pub(super) static SPACE_RT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         /// Кэш солнца (опыт Р2); по умолчанию выключен. В тестах карта меньше и печётся
@@ -2995,6 +2997,82 @@ pub(crate) mod tests {
         let tensor_err = worst(&tensor);
         eprintln!("тензорные ядра: расхождение с процессором до {tensor_err}");
         assert!(tensor_err < 1e-3, "тензорные ядра считают не то");
+    }
+
+    /// Модели из файлов на видеокарте (С.9е) рисуются так же, как собранные в кадре:
+    /// сцена моделей (текстура ящика, нормали станков, вращение малого станка) и она же в
+    /// режиме «треугольники» (модели и в картах теней солнца и ламп) — оба способа дают
+    /// почти один кадр.
+    #[test]
+    #[ignore = "нужен драйвер Vulkan"]
+    fn gpu_models_match_per_frame_models() {
+        let options = GpuOptions {
+            validation: true,
+            gpu: None,
+        };
+        let errors = validation_error_count();
+        let file = include_str!("../../../scenes/3d/models.rspace");
+        let scene = HeadlessScene {
+            width: 320,
+            height: 240,
+            time: 0.7,
+            shader_error: false,
+            scene: DemoScene::Space,
+            msaa: Msaa::X4,
+            perceptual_edges: false,
+            fill: crate::FillMode::default(),
+            zoom: false,
+            files: crate::UserFiles {
+                space: Some(file.into()),
+                space_dir: Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d").into()),
+                ..Default::default()
+            },
+        };
+        // Без моделей — чтобы знать, что модели в кадре вообще есть.
+        let cut = file.find("    meshes: [").expect("модели в файле");
+        let rest = &file[cut..];
+        let close = rest.find("\n    ],\n").expect("конец моделей") + "\n    ],\n".len();
+        let bare = format!("{}{}", &file[..cut], &rest[close..]);
+        let none = render_headless(
+            &options,
+            &HeadlessScene {
+                files: crate::UserFiles {
+                    space: Some(bare.into()),
+                    ..scene.files.clone()
+                },
+                ..scene.clone()
+            },
+        )
+        .expect("кадр");
+        for triangles in [false, true] {
+            TRIANGLES.set(triangles);
+            let gpu = render_headless(&options, &scene);
+            MODELS_PER_FRAME.set(true);
+            let cpu = render_headless(&options, &scene);
+            MODELS_PER_FRAME.set(false);
+            TRIANGLES.set(false);
+            let (gpu, cpu) = (gpu.expect("кадр"), cpu.expect("кадр"));
+            let differ = gpu
+                .image
+                .rgba
+                .chunks_exact(4)
+                .zip(cpu.image.rgba.chunks_exact(4))
+                .filter(|(x, y)| x[..3].iter().zip(&y[..3]).any(|(p, q)| p.abs_diff(*q) > 8))
+                .count();
+            let models = gpu
+                .image
+                .rgba
+                .chunks_exact(4)
+                .zip(none.image.rgba.chunks_exact(4))
+                .filter(|(x, y)| x[..3].iter().zip(&y[..3]).any(|(p, q)| p.abs_diff(*q) > 8))
+                .count();
+            eprintln!(
+                "«треугольники» {triangles}: пикселей отличается {differ}, моделей в кадре {models}"
+            );
+            assert!(models > 5000, "модели в кадре: {models}");
+            assert!(differ < 40, "«треугольники» {triangles}: {differ} пикселей");
+        }
+        assert_eq!(validation_error_count(), errors, "ошибки валидации");
     }
 
     /// Тени моделей от кирпичей поля (8.15) — почти те же, что от прежних заменителей из

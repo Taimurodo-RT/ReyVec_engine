@@ -2,13 +2,15 @@
 //! треугольников. Исходник остаётся в памяти, а на подставке стоит файл с правками,
 //! собранный в другом потоке, — тот самый, что запишет «Сохранить».
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use glam::{Quat, Vec3};
 use reyvec_files::import::{MeshSettings, Up};
-use reyvec_mesh_import::edit::{Edits, Material, MaterialEdit, Source, Texture};
+use reyvec_mesh_import::edit::{
+    Edits, Material, MaterialEdit, Normals, Piece, PieceKey, Source, Texture,
+};
 use reyvec_mesh_import::picture;
 use reyvec_sdf::model3d::from_bytes_turned;
 
@@ -37,6 +39,11 @@ pub struct Edit {
     pub keep: f32,
     /// Только то, что меняли; ключ — номер материала в файле.
     pub materials: BTreeMap<Option<usize>, MaterialEdit>,
+    /// Отражение по ширине, высоте, глубине (оси подставки, после поворота).
+    pub mirror: [bool; 3],
+    pub normals: Normals,
+    /// Убранные куски.
+    pub hidden: BTreeSet<PieceKey>,
 }
 
 impl Default for Edit {
@@ -47,6 +54,9 @@ impl Default for Edit {
             pivot: Pivot::AsFile,
             keep: 1.0,
             materials: BTreeMap::new(),
+            mirror: [false; 3],
+            normals: Normals::Keep,
+            hidden: BTreeSet::new(),
         }
     }
 }
@@ -71,6 +81,10 @@ pub struct Base {
     points: Vec<Vec3>,
     pub triangles: usize,
     pub materials: Vec<Material>,
+    /// Куски модели, крупные первыми.
+    pub pieces: Vec<Piece>,
+    /// Сколько треугольников движок рисует у этой модели (С.9е: со скелетом меньше).
+    pub limit: usize,
 }
 
 fn bounds(points: impl IntoIterator<Item = Vec3>) -> (Vec3, Vec3) {
@@ -84,9 +98,13 @@ fn bounds(points: impl IntoIterator<Item = Vec3>) -> (Vec3, Vec3) {
 impl Base {
     pub fn new(bytes: Vec<u8>, note: MeshSettings, points: Vec<Vec3>) -> Result<Self, String> {
         let source = Source::parse(&bytes)?;
+        let mut pieces = source.pieces();
+        pieces.sort_by_key(|p| std::cmp::Reverse(p.triangles * p.uses));
         Ok(Self {
+            pieces,
             materials: source.materials(),
             triangles: points.len() / 3,
+            limit: reyvec_sdf::mesh3d::MAX_TRIANGLES,
             bytes,
             source,
             note,
@@ -105,15 +123,46 @@ impl Base {
         if *e == Edit::default() {
             return Ok(self.bytes.clone());
         }
+        self.source.apply(&self.edits(e)?)
+    }
+
+    /// Границы куска `key` на подставке с правками `e` (в настоящем размере), даже
+    /// если его убрали: видно, где он был.
+    pub fn piece_bounds(&self, e: &Edit, key: PieceKey) -> Result<(Vec3, Vec3), String> {
+        let mut edits = self.edits(e)?;
+        edits.hidden = self
+            .pieces
+            .iter()
+            .map(|p| p.key)
+            .filter(|k| *k != key)
+            .collect();
+        edits.keep = 1.0;
+        edits.normals = Normals::Keep;
+        edits.materials.values_mut().for_each(|m| m.remove = false);
+        let glb = self.source.apply(&edits)?;
+        let m = from_bytes_turned(&glb, None, self.note.scale, self.note.up == Up::Z)?;
+        Ok(bounds(
+            m.parts
+                .iter()
+                .flat_map(|p| p.triangles.iter().flatten())
+                .copied(),
+        ))
+    }
+
+    /// Правки для файла: то, что человек сделал на глаз, в осях и размере файла.
+    fn edits(&self, e: &Edit) -> Result<Edits, String> {
         let mut edits = Edits {
             materials: e.materials.clone(),
             keep: e.keep,
+            hidden: e.hidden.clone(),
+            normals: e.normals,
             ..Default::default()
         };
+        let mirror = Vec3::from(e.mirror.map(|m| if m { -1.0 } else { 1.0 }));
         let mut shift = Vec3::ZERO;
         if e.pivot != Pivot::AsFile {
-            let place = |p: Vec3| e.turn * p * e.scale;
-            let (lo, hi) = if e.materials.values().any(|m| m.remove) {
+            let place = |p: Vec3| mirror * (e.turn * p * e.scale);
+            let (lo, hi) = if e.materials.values().any(|m| m.remove) || !e.hidden.is_empty() {
                 // Убранное в границы не входит.
                 let left = self.source.apply(&edits)?;
                 let up = self.note.up == Up::Z;
@@ -137,12 +186,20 @@ impl Base {
         edits.scale = e.scale;
         edits.turn = note.inverse() * e.turn * note;
         edits.shift = note.inverse() * shift / self.note.scale;
+        // Ось подставки — в оси файла (записка поворачивает только на прямой угол).
+        let m = glam::Mat3::from_quat(note.inverse())
+            * glam::Mat3::from_diagonal(mirror)
+            * glam::Mat3::from_quat(note);
+        edits.mirror = Vec3::new(m.x_axis.x, m.y_axis.y, m.z_axis.z).round();
         if e.turn == Quat::IDENTITY {
             edits.turn = Quat::IDENTITY;
         }
-        self.source.apply(&edits)
+        Ok(edits)
     }
 }
+
+/// Границы: нижний и верхний углы.
+pub type Box3 = (Vec3, Vec3);
 
 pub struct Tools {
     pub base: Arc<Base>,
@@ -164,6 +221,11 @@ pub struct Tools {
     turned: (Quat, Vec3),
     /// На сколько градусов поворачивают кнопки.
     pub step: f32,
+    /// Кусок, выбранный в списке: на подставке он обведён.
+    pub picked: Option<PieceKey>,
+    /// Рамка выбранного куска для правок, что на подставке.
+    pub outline: Option<(PieceKey, Edit, Result<Box3, String>)>,
+    outline_job: Option<(Job<Box3>, PieceKey, Edit)>,
 }
 
 impl Tools {
@@ -181,6 +243,9 @@ impl Tools {
             redo: Vec::new(),
             job: None,
             step: 90.0,
+            picked: None,
+            outline: None,
+            outline_job: None,
         }
     }
 
@@ -278,7 +343,32 @@ impl Tools {
             let work = move || look(&base, &edit);
             self.job = Some((Job::start(work), self.edit.clone()));
         }
+        self.poll_outline();
         ready
+    }
+
+    fn poll_outline(&mut self) {
+        if let Some((job, key, edit)) = &self.outline_job
+            && let Some(r) = job.poll()
+        {
+            self.outline = Some((*key, edit.clone(), r));
+            self.outline_job = None;
+        }
+        let Some(key) = self.picked else {
+            self.outline = None;
+            return;
+        };
+        let fresh = |k: &PieceKey, e: &Edit| *k == key && *e == self.shown;
+        let done = self.outline.as_ref().is_some_and(|(k, e, _)| fresh(k, e));
+        let going = self
+            .outline_job
+            .as_ref()
+            .is_some_and(|(_, k, e)| fresh(k, e));
+        if !done && !going && self.outline_job.is_none() {
+            let (base, edit) = (self.base.clone(), self.shown.clone());
+            let work = move || base.piece_bounds(&edit, key);
+            self.outline_job = Some((Job::start(work), key, self.shown.clone()));
+        }
     }
 
     pub fn busy(&self) -> bool {
@@ -385,6 +475,61 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// Зеркало по оси подставки и убранный кусок — и с запиской «вверх смотрит Z».
+    #[test]
+    fn mirror_and_pieces_work_in_stand_axes() {
+        let dir = dir("mirror");
+        let file = dir.join("a.glb");
+        std::fs::copy(repo("scenes/3d/models/machine.glb"), &file).unwrap();
+        let note = MeshSettings {
+            scale: 0.5,
+            up: Up::Z,
+        };
+        let settings = reyvec_files::import::ImportSettings::Mesh(note);
+        reyvec_files::import::write_settings(&file, &settings).unwrap();
+        let mut m = MeshView::open(&file).unwrap();
+        let (lo, hi) = placed(&m, note);
+        let t = tools(&mut m);
+        t.edit.mirror = [false, true, false];
+        m.finish().unwrap();
+        let (lo2, hi2) = placed(&m, note);
+        assert!(
+            (lo2.y + hi.y).abs() < 1e-3 && (hi2.y + lo.y).abs() < 1e-3,
+            "{lo} {hi} {lo2} {hi2}"
+        );
+        assert!((lo2.x - lo.x).abs() < 1e-3 && (lo2.z - lo.z).abs() < 1e-3);
+        let t = tools(&mut m);
+        let pieces = t.base.pieces.clone();
+        assert!(pieces.len() > 1, "{}", pieces.len());
+        let all = t.base.triangles;
+        t.edit.mirror = [false; 3];
+        t.edit.hidden.insert(pieces[0].key);
+        t.edit.pivot = Pivot::Bottom;
+        m.finish().unwrap();
+        assert_eq!(
+            m.triangle_count(),
+            all - pieces[0].triangles * pieces[0].uses
+        );
+        assert!(placed(&m, note).0.y.abs() < 1e-3);
+        // Убранный кусок можно выбрать: рамка показывает, где он был.
+        let t = tools(&mut m);
+        t.picked = Some(pieces[0].key);
+        let (plo, phi) = loop {
+            t.poll();
+            match &t.outline {
+                Some((_, _, r)) => break r.clone().unwrap(),
+                None => std::thread::sleep(std::time::Duration::from_millis(2)),
+            }
+        };
+        let piece = phi - plo;
+        assert!(
+            piece.min_element() >= 0.0 && piece.max_element() > 1e-3,
+            "{plo} {phi}"
+        );
+        assert!(piece.max_element() <= (hi - lo).max_element() + 1e-3);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     /// Волнистый лист `n`×`n` клеток.
     fn sheet(n: usize) -> String {
         let mut t = String::new();
@@ -407,14 +552,15 @@ mod tests {
     fn heavy_model_is_shown_simplified_and_saved_on_demand() {
         let dir = dir("heavy");
         let obj = dir.join("a.obj");
-        std::fs::write(&obj, sheet(120)).unwrap();
+        std::fs::write(&obj, sheet(370)).unwrap();
         let file = dir.join("a.glb");
         let made = reyvec_mesh_import::convert_file(&obj).unwrap();
         std::fs::write(&file, made.glb).unwrap();
         let mut m = MeshView::open(&file).unwrap();
-        assert_eq!(tools(&mut m).base.triangles, 28800);
+        // С.9е: модель без скелета — до 262 144 треугольников, лист 370 × 370 больше.
+        assert_eq!(tools(&mut m).base.triangles, 273_800);
         assert!(m.triangle_count() <= reyvec_sdf::mesh3d::MAX_TRIANGLES);
-        assert!(m.triangle_count() > 12_000);
+        assert!(m.triangle_count() > 200_000);
         // Человек ничего не менял: закрыть можно без вопроса, но записать есть что.
         assert!(!m.dirty() && tools(&mut m).unwritten());
         m.write().unwrap();

@@ -82,8 +82,23 @@ pub type Smooth = (Vec<[Vec3; 3]>, Vec<[Vec3; 3]>);
 pub const CLUMPS_NEAR: f32 = 8.0;
 pub const CLUMPS_MID: f32 = 25.0;
 
-/// Больше граней на модель не бывает: модели собираются на процессоре каждый кадр.
-pub const MAX_TRIANGLES: usize = 16384;
+/// Больше граней на модель из файла не бывает (С.9е). Неподвижная по форме модель
+/// (без скелета) лежит в памяти видеокарты с загрузки сцены, каждый кадр ей нужно
+/// только место — поэтому предел большой. 262 144 треугольника — около 15 МБ видеопамяти.
+pub const MAX_TRIANGLES: usize = 262_144;
+/// Больше граней на модель, которая меняет форму каждый кадр (скелет, встроенные
+/// многогранники, экраны): такие модели собираются на процессоре каждый кадр.
+pub const MAX_POSED_TRIANGLES: usize = 16_384;
+
+/// Предел граней модели из файла: со скелетом — [`MAX_POSED_TRIANGLES`], без —
+/// [`MAX_TRIANGLES`].
+pub fn triangle_limit(skeleton: bool) -> usize {
+    if skeleton {
+        MAX_POSED_TRIANGLES
+    } else {
+        MAX_TRIANGLES
+    }
+}
 /// Заменитель с плоскостями граней — пока граней не больше этого, иначе шар внутри.
 const MAX_PROXY_PLANES: usize = 32;
 
@@ -127,7 +142,7 @@ impl Mesh3 {
         }
     }
 
-    /// Купы с подробностью `detail` (больше [`MAX_TRIANGLES`] граней не выйдет:
+    /// Купы с подробностью `detail` (больше [`MAX_POSED_TRIANGLES`] граней не выйдет:
     /// подробность снижается) — треугольники и гладкие нормали вершин. У других видов —
     /// `None`.
     pub fn clumps_at(&self, detail: u32) -> Option<Smooth> {
@@ -135,7 +150,7 @@ impl Mesh3 {
             return None;
         };
         let mut d = detail.min(3);
-        while d > 0 && spheres.len() * 20 * 4usize.pow(d) > MAX_TRIANGLES {
+        while d > 0 && spheres.len() * 20 * 4usize.pow(d) > MAX_POSED_TRIANGLES {
             d -= 1;
         }
         Some(clumps(spheres, d))

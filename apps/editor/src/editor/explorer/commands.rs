@@ -278,6 +278,9 @@ impl Explorer {
         {
             crate::editor::icon_library::ask_open(&m.ctx());
         }
+        if self.project.is_some() {
+            self.pack_menu(m);
+        }
         m.separator();
         if m.item("refresh-cw", "Перечитать папку").clicked() {
             self.refresh();

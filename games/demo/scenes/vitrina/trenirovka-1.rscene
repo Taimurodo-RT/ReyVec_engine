@@ -1,0 +1,99 @@
+// Витрина (Иг.6, docs/roadmap/posle-fabriki.md), Тренировка: прокачка. Чучела —
+// враги (`dummy`) со свойством `opyt`: разбил — опыт в памяти игры (`xp`). Уровни героя —
+// таблица ../../data/urovni.rtable: набралось опыта — новый уровень, герой лечится,
+// здоровья (сердец) становится больше, на третьем уровне открывается рывок. Чучела
+// встают снова через три секунды. Скриптов здесь нет.
+// Запуск: главное меню демо → «Витрина» → «Тренировка: уровни героя».
+(
+    format: "reyvec-scene",
+    version: 1,
+    title: "Тренировка: уровни героя",
+    background: Plain,
+    ambient: "#3a3a44",
+    lights: [
+        Point(at: (0.0, 1.0), color: "#e8e8ff", power: 0.8, reach: 4.0, size: 0.08),
+    ],
+    nodes: [
+        (
+            name: "фон: стена",
+            depth: -6.0,
+            shadow: false,
+            shapes: [Rect(at: (0.0, 0.2), size: (7.6, 3.0), color: "#34343e")],
+        ),
+        (
+            name: "стены",
+            solids: [
+                (at: (0.0, -1.08), size: (7.6, 0.6)),
+                (at: (-4.2, 0.0), size: (1.6, 3.0)),
+                (at: (4.2, 0.0), size: (1.6, 3.0)),
+            ],
+            shapes: [
+                Rect(at: (0.0, -1.08), size: (7.6, 0.6), color: "#26262e"),
+                Rect(at: (0.0, -0.8), size: (7.6, 0.04), color: "#4a4a58"),
+                Rect(at: (-4.2, 0.0), size: (1.6, 3.0), color: "#1a1a20"),
+                Rect(at: (4.2, 0.0), size: (1.6, 3.0), color: "#1a1a20"),
+            ],
+        ),
+        (
+            name: "герой",
+            at: (-2.9, -0.64),
+            depth: 3,
+            shadow: true,
+            player: (size: (0.14, 0.28), speed: 1.6, jump: 0.5, jump_time: 0.34, air_jumps: 0, hp: 3,
+                locked: ["dash"], sprite: "../../geroy/geroy.rsprite"),
+        ),
+        (
+            name: "табличка: тренировка",
+            at: (-2.4, -0.56),
+            depth: -1,
+            touch: (0.4, 0.6),
+            hint: "Бей чучела: за каждое — опыт. Новый уровень — больше сердец, на третьем открывается рывок. Уровни — в «Данных», таблица «Уровни героя»",
+            shapes: [
+                Rect(at: (0.0, -0.12), size: (0.04, 0.22), color: "#4a4a54"),
+                Rect(at: (0.0, 0.02), size: (0.3, 0.16), corner: 0.02, color: "#8a8a9a"),
+            ],
+        ),
+        (
+            name: "чучело 1",
+            at: (-1.2, -0.62),
+            depth: 2,
+            props: {"opyt": 5.0},
+            dummy: (size: (0.18, 0.32), hp: 1, respawn: 3.0, contact: 0),
+            shapes: [
+                Rect(at: (0.0, -0.02), size: (0.16, 0.26), corner: 0.04, color: "#b08a50"),
+                Circle(at: (0.0, 0.15), r: 0.07, color: "#c8a060"),
+            ],
+        ),
+        (
+            name: "чучело 2",
+            at: (0.2, -0.62),
+            depth: 2,
+            props: {"opyt": 5.0},
+            dummy: (size: (0.18, 0.32), hp: 1, respawn: 3.0, contact: 0),
+            shapes: [
+                Rect(at: (0.0, -0.02), size: (0.16, 0.26), corner: 0.04, color: "#b08a50"),
+                Circle(at: (0.0, 0.15), r: 0.07, color: "#c8a060"),
+            ],
+        ),
+        (
+            name: "чучело 3",
+            at: (1.6, -0.62),
+            depth: 2,
+            props: {"opyt": 10.0},
+            dummy: (size: (0.2, 0.36), hp: 2, respawn: 3.0, contact: 0),
+            shapes: [
+                Rect(at: (0.0, -0.02), size: (0.18, 0.3), corner: 0.04, color: "#8a5a30"),
+                Circle(at: (0.0, 0.17), r: 0.08, color: "#a87040"),
+            ],
+        ),
+        (
+            name: "выход",
+            at: (3.05, -0.5),
+            exit: (finish: true, size: (0.3, 0.6)),
+            shapes: [
+                Rect(at: (0.0, 0.0), size: (0.34, 0.6), corner: 0.04, color: "#6a6a7a"),
+                Rect(at: (0.0, -0.02), size: (0.26, 0.52), corner: 0.03, color: "#121216"),
+            ],
+        ),
+    ],
+)

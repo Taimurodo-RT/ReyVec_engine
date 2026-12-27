@@ -519,8 +519,21 @@ pub fn from_bytes_turned(
                     .collect();
                 part.normals.extend(flat);
             }
+            // Зеркальный узел (отрицательный масштаб) выворачивает грани: обход вершин
+            // меняется, иначе лицевая сторона окажется изнанкой.
+            let mirrored = |i: u32| match &influence {
+                Some(inf) => inf
+                    .get(i as usize)
+                    .and_then(|(j, _)| rest.get(j[0] as usize))
+                    .is_some_and(|m| m.determinant() < 0.0),
+                None => world.determinant() < 0.0,
+            };
             for t in indices.chunks_exact(3) {
-                let i = [t[0], t[1], t[2]];
+                let i = if mirrored(t[0]) {
+                    [t[0], t[2], t[1]]
+                } else {
+                    [t[0], t[1], t[2]]
+                };
                 let v = i.map(|i| points.get(i as usize).copied());
                 let [Some(a), Some(b), Some(c)] = v else {
                     return Err(format!(

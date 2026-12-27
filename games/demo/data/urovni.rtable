@@ -1,0 +1,22 @@
+// Уровни героя демо (Иг.6): сколько опыта всего нужно и что даётся. Опыт дают враги
+// со свойством `opyt` (витрина «Тренировка»). Кнопка лаунчера «Уровни героя» рисует
+// кривую и считает, сколько чучел разбить до каждого уровня.
+(
+    format: "reyvec-table",
+    version: 1,
+    title: "Уровни героя",
+    note: "Строка — уровень по порядку: сколько опыта всего нужно и награды. Опыт копится в памяти игры (xp), уровень — level.",
+    columns: [
+        (id: "name", title: "Название", kind: Text),
+        (id: "opyt", title: "Опыта всего", kind: Float(min: 0)),
+        (id: "zdorove", title: "Здоровья больше на", kind: Int(min: 0)),
+        (id: "predmet", title: "Предмет", kind: Ref("predmety")),
+        (id: "umenie", title: "Умение", kind: Text, note: "dash, double_jump, wall_jump или ledge"),
+    ],
+    rows: [
+        (id: "u1", values: {"name": "Новичок", "opyt": 0.0}),
+        (id: "u2", values: {"name": "Ученик", "opyt": 10.0, "zdorove": 1}),
+        (id: "u3", values: {"name": "Боец", "opyt": 25.0, "zdorove": 1, "umenie": "dash"}),
+        (id: "u4", values: {"name": "Мастер", "opyt": 50.0, "zdorove": 2}),
+    ],
+)

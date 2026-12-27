@@ -222,7 +222,7 @@ fn tree_version_two_is_cheaper_and_version_one_stays() {
 
 #[test]
 fn tree_version_three_puts_leaves_into_meshes() {
-    use crate::mesh3d::{MAX_TRIANGLES, Mesh3};
+    use crate::mesh3d::{MAX_POSED_TRIANGLES, Mesh3};
     // Фб.2в: в версии 3 купы — сетки (по оттенку), в поле расстояний только кора.
     let v2 = tree_of(2, "\"порода\": \"дуб\"", 1);
     let v3 = tree_of(3, "\"порода\": \"дуб\"", 1);
@@ -241,7 +241,7 @@ fn tree_version_three_puts_leaves_into_meshes() {
             panic!("не купы")
         };
         assert_eq!(near.len(), spheres.len() * 1280);
-        assert!(near.len() <= MAX_TRIANGLES);
+        assert!(near.len() <= MAX_POSED_TRIANGLES);
         assert_eq!(normals.len(), near.len());
     }
     // Тень кроны — невидимые шары; ручкой выключается.
@@ -260,4 +260,159 @@ fn clump_detail_grows_near_the_eye() {
     assert_eq!(Mesh3::clumps_detail_for(3.0), 3);
     assert_eq!(Mesh3::clumps_detail_for(15.0), 2);
     assert_eq!(Mesh3::clumps_detail_for(60.0), 1);
+}
+
+fn stones(params: &str, seed: u64) -> Built {
+    RecipeFile::parse(&format!(
+        "(format: \"reyvec-recipe\", version: 1, generator: \"камни\", \
+         generator_version: 1, seed: {seed}, params: {{{params}}})"
+    ))
+    .unwrap()
+    .build()
+    .unwrap()
+}
+
+#[test]
+fn every_rock_and_kind_of_stone_builds_on_the_ground() {
+    // Фб.7: все сочетания породы и вида строятся, камень лежит на земле (чуть утоплен)
+    // и не улетает вверх.
+    for rock in ["песчаник", "известняк", "гранит"] {
+        for kind in ["валун", "плита", "обломок"] {
+            for carried in [0.0, 1.0] {
+                let b = stones(
+                    &format!(
+                        "\"порода\": \"{rock}\", \"вид\": \"{kind}\", \
+                         \"обкатанность\": {carried:.1}"
+                    ),
+                    3,
+                );
+                assert_eq!(parts_of(&b), 1, "{rock} {kind}");
+                assert_eq!(b.materials.len(), 3);
+                let (lo, hi) = b.shape.bounds_box().unwrap();
+                assert!(lo.y < 0.0 && lo.y > -0.4, "{rock} {kind}: низ {}", lo.y);
+                assert!(hi.y > 0.1 && hi.y < 1.5, "{rock} {kind}: верх {}", hi.y);
+                // Над серединой камня есть камень, а высоко над ним — пусто.
+                assert!(b.shape.distance(glam::Vec3::new(0.0, 0.05, 0.0)) < 0.0);
+                assert!(b.shape.distance(glam::Vec3::new(0.0, 3.0, 0.0)) > 0.0);
+            }
+        }
+    }
+}
+
+#[test]
+fn scattered_stones_keep_the_first_one_and_do_not_pile_up() {
+    let one = stones("\"порода\": \"песчаник\"", 4);
+    let many = stones(
+        "\"порода\": \"песчаник\", \"камней\": 18, \"разброс\": 3",
+        4,
+    );
+    assert_eq!(parts_of(&many), 18);
+    let first = |b: &Built| match &b.shape {
+        Shape3::Union { shapes, .. } => shapes[0].clone(),
+        _ => unreachable!(),
+    };
+    // Россыпь не меняет первый камень: у мест свой поток случайности.
+    assert_eq!(first(&one), first(&many));
+    // Остальные лежат в круге «разброса» (с запасом на свой размер).
+    let Shape3::Union { shapes, .. } = &many.shape else {
+        unreachable!()
+    };
+    for s in &shapes[1..] {
+        let (c, _) = s.bounds().unwrap();
+        assert!(
+            glam::Vec2::new(c.x, c.z).length() < 3.0 + 1.0,
+            "камень в {c}"
+        );
+    }
+    // Другое число случайности — другие камни.
+    assert_ne!(
+        stones("\"порода\": \"песчаник\"", 5).shape,
+        stones("\"порода\": \"песчаник\"", 4).shape
+    );
+}
+
+#[test]
+fn weathering_and_rolling_round_the_stone_edges() {
+    // Свежий скол: острые рёбра (шов пересечения тонкий); обкатанный — толстый шов.
+    let seam = |b: &Built| -> f32 {
+        fn find(s: &Shape3) -> Option<f32> {
+            match s {
+                Shape3::Intersect { smooth, .. } => Some(*smooth),
+                Shape3::Move { shape, .. } | Shape3::Paint { shape, .. } => find(shape),
+                Shape3::Union { shapes, .. } => shapes.iter().find_map(find),
+                Shape3::Subtract { base, .. } => find(base),
+                _ => None,
+            }
+        }
+        find(&b.shape).unwrap()
+    };
+    let fresh = stones("\"выветривание\": 0, \"обкатанность\": 0", 1);
+    let rolled = stones("\"выветривание\": 1, \"обкатанность\": 1", 1);
+    assert!(seam(&rolled) > seam(&fresh) * 4.0);
+}
+
+/// Номер материала части дерева (первая покраска внутри).
+fn part_material(s: &Shape3) -> Option<u32> {
+    match s {
+        Shape3::Paint { material, .. } => Some(*material),
+        Shape3::Move { shape, .. } => part_material(shape),
+        _ => None,
+    }
+}
+
+#[test]
+fn conifer_trunk_tip_stays_inside_the_crown() {
+    // Версия 4 (кадр с 5080, 2026-12-27): у ели голый конец ствола торчал над верхним
+    // ярусом и выходил сбоку (ствол изгибался, а ярусы стоят по прямой); у сосны и
+    // берёзы — над кроной, потому что на конце ствола нет веток с купами.
+    for seed in 1..6 {
+        let b = tree_of(
+            4,
+            "\"порода\": \"ель\", \"изгиб\": 1.0, \"высота\": 8.0",
+            seed,
+        );
+        let Shape3::Union { shapes, .. } = &b.shape else {
+            panic!("ель — не набор частей")
+        };
+        let (mut bark, mut needles) = (f32::MIN, f32::MIN);
+        let mut wide = 0.0f32;
+        for s in shapes {
+            let (lo, hi) = s.bounds_box().unwrap();
+            if part_material(s) == Some(0) {
+                bark = bark.max(hi.y);
+                wide = wide
+                    .max(lo.x.abs())
+                    .max(hi.x.abs())
+                    .max(lo.z.abs())
+                    .max(hi.z.abs());
+            } else {
+                needles = needles.max(hi.y);
+            }
+        }
+        assert!(
+            bark < needles - 0.3,
+            "ель {seed}: ствол {bark}, хвоя {needles}"
+        );
+        assert!(wide < 0.5, "ель {seed}: ствол уходит вбок на {wide}");
+    }
+    for sp in ["сосна", "берёза"] {
+        for seed in 1..6 {
+            let b = tree_of(4, &format!("\"порода\": \"{sp}\", \"высота\": 8.0"), seed);
+            let crown = b
+                .meshes
+                .iter()
+                .flat_map(|m| match &m.mesh {
+                    crate::mesh3d::Mesh3::Clumps { spheres, .. } => spheres.clone(),
+                    _ => Vec::new(),
+                })
+                .map(|s| s[1] + s[3])
+                .fold(f32::MIN, f32::max);
+            let (_, hi) = b.shape.bounds_box().unwrap();
+            assert!(
+                crown > hi.y,
+                "{sp} {seed}: крона до {crown}, ствол до {}",
+                hi.y
+            );
+        }
+    }
 }

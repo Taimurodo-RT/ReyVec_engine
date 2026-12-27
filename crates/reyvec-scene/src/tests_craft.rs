@@ -96,6 +96,42 @@ fn the_workshop_cooks_by_the_recipe_table() {
     assert_eq!(count(&w, "mech") + count(&w, "slitok"), 0.0);
 }
 
+/// Выбор рецепта (Иг.4): у кузни два рецепта со слитком. Слиток в руке — гвозди (у них
+/// входов меньше), меч в руке — закалённый меч. Без всего — печь называет, что здесь
+/// варят.
+#[test]
+fn the_hand_picks_the_recipe() {
+    use reyvec_script::{Layer, Value};
+    let give = |w: &SceneWorld, hand: &str| {
+        let p = w.progress();
+        let mut m = reyvec_script::lock_progress(&p);
+        let _ = m.add(Layer::Game, "item.slitok", 1.0);
+        let _ = m.add(Layer::Game, "item.mech", 1.0);
+        m.set(
+            Layer::Game,
+            reyvec_data::items::HAND,
+            Value::Text(hand.into()),
+        );
+    };
+    let mut w = remeslo();
+    let mut t = run(&mut w, 0.0, 0.3);
+    t = use_at(&mut w, t, 1.5);
+    let text = said(&mut w, "кузня");
+    assert!(
+        text.contains("Здесь варят: «Закалённый меч», «Гвозди»"),
+        "{text}"
+    );
+    give(&w, "slitok");
+    t = use_at(&mut w, t, 1.5);
+    t = run(&mut w, t, 2.5);
+    assert_eq!(count(&w, "gvozdi"), 5.0, "{}", said(&mut w, "кузня"));
+    assert_eq!(count(&w, "mech"), 1.0, "меч не тронут");
+    give(&w, "mech");
+    t = use_at(&mut w, t, 1.5);
+    run(&mut w, t, 4.5);
+    assert_eq!(count(&w, "zakalennyj_mech"), 1.0);
+}
+
 /// Станция без имени и станция рядом со `spot` — ошибки уровня словами.
 #[test]
 fn a_station_needs_a_name_and_no_spot() {

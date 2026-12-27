@@ -470,6 +470,7 @@ impl Demo {
                 self.poll_space_meshes();
                 self.sync_shape_buffer(ctx, res);
                 self.space3d.space.plane_shadows = self.space3d.space_plane_shadows;
+                self.space3d.space.models_per_frame = self.space3d.space_models_per_frame;
                 // Пока копит эталон 3D, сцена стоит: иначе сумма сбрасывалась бы каждый кадр.
                 let time = self.space3d.path_ref.time(time);
                 self.space3d.space_time = Some(time);
@@ -831,6 +832,80 @@ impl Demo {
                     }
                 }
             }
+            // Модели из файлов на видеокарте (С.9е): их треугольники грузятся один раз,
+            // кадр пишет только места — видимые глазу, потом видимые картам теней.
+            self.space3d.model_draws.clear();
+            self.space3d.model_map_draws.clear();
+            if !level {
+                let index = self.sync_model_buffer(ctx, res, &frame.models);
+                if let Some(buffer) = self.space3d.model_buffer.as_ref()
+                    && !index.is_empty()
+                {
+                    let mut words = Vec::new();
+                    let mut lists = |view: glam::Mat4| {
+                        let frustum = reyvec_space::view3d::Frustum::new(view);
+                        // Места по частям: (модель буфера, часть) → места.
+                        let mut by_part: Vec<Vec<Vec<[u32; crate::space::SHAPE_INSTANCE_WORDS]>>> =
+                            buffer
+                                .ranges
+                                .iter()
+                                .map(|r| vec![Vec::new(); r.len()])
+                                .collect();
+                        for (m, &b) in frame.models.iter().zip(&index) {
+                            let instance = crate::space::model_instance(m);
+                            for (k, list) in by_part[b].iter_mut().enumerate() {
+                                if m.part_sphere(k).is_some_and(|(c, r)| frustum.sphere(c, r)) {
+                                    list.push(instance);
+                                }
+                            }
+                        }
+                        let mut draws = Vec::new();
+                        for (b, parts) in by_part.iter().enumerate() {
+                            for (k, list) in parts.iter().enumerate() {
+                                let (first, count) = buffer.ranges[b][k];
+                                if list.is_empty() || count == 0 {
+                                    continue;
+                                }
+                                let at = (words.len() / crate::space::SHAPE_INSTANCE_WORDS) as u32;
+                                draws.push([
+                                    first,
+                                    count,
+                                    list.len() as u32,
+                                    crate::space::MODEL_INSTANCE | (1 + at),
+                                ]);
+                                words.extend(list.iter().flatten());
+                            }
+                        }
+                        draws
+                    };
+                    let draws = lists(view_proj);
+                    // Квадраты карт теней — как у сеток из форм: лампы, потом солнце.
+                    let lamp_views: &[glam::Mat4] = if self.space3d.lamp_draws.is_empty() {
+                        &[]
+                    } else {
+                        &lamp_maps
+                    };
+                    let sun_views: &[glam::Mat4] = if self.space3d.sun_draws.is_empty() {
+                        &[]
+                    } else {
+                        &sun_maps
+                    };
+                    let map_draws: Vec<Vec<[u32; 4]>> = lamp_views
+                        .iter()
+                        .chain(sun_views)
+                        .map(|&m| lists(m))
+                        .collect();
+                    let id = buffer.id;
+                    if crate::space::set_model_meshes(
+                        &mut packed.words,
+                        res.buffer_address(id),
+                        &words,
+                    ) {
+                        self.space3d.model_draws = draws;
+                        self.space3d.model_map_draws = map_draws;
+                    }
+                }
+            }
             // Текстуры моделей (8.14б2): номера их картинок — в записи материалов.
             if !level {
                 let mut slots = self.sync_space_textures(ctx, res);
@@ -847,7 +922,7 @@ impl Demo {
                     }
                 }
                 crate::space::set_texture_slots(&mut packed.words, &slots);
-                space_textured = space_vertices > 0
+                space_textured = (space_vertices > 0 || !self.space3d.model_draws.is_empty())
                     && crate::space::has_textures(&packed.words)
                     && self.space3d.space_mesh_color[0] != vk::Pipeline::null();
             }
@@ -1010,6 +1085,7 @@ impl Demo {
             space_textured,
             space_solid,
             space_shapes: scene == DemoScene::Space && !self.space3d.shape_draws.is_empty(),
+            space_models: scene == DemoScene::Space && !self.space3d.model_draws.is_empty(),
             space_shadow_maps,
             space_sun_maps: if scene == DemoScene::Space {
                 self.space3d.sun_draws.len() as u32

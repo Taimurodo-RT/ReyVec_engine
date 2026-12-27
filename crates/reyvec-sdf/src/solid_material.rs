@@ -11,9 +11,11 @@
 //! ([`piece_point`]) и что видно в ней ([`look_world`]), и запись для буфера сцены
 //! ([`solid_words`]).
 //!
-//! Кусок — это коробка в мире: середина `center`, размер `size`, волокно вдоль оси
-//! `along`. Пока кусок привязан к миру, а не к предмету: двигающийся предмет «поплывёт»
-//! сквозь свой материал. Привязка к предмету — следующий шаг (docs/roadmap/materialy.md).
+//! Кусок — коробка в осях **детали** (Мт.2, `on: Part`, по умолчанию): примитива формы,
+//! который дал материал в точке ([`crate::shape3d::Program::part_at`]). Предмет
+//! двигается и крутится — рисунок вместе с ним; у каждой детали свой рисунок (её номер
+//! смешан со случайным числом). Размер куска — размер детали, волокно вдоль оси `along`
+//! детали. `on: World` — кусок в мире: середина `center`, размер `size` по осям мира.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -53,6 +55,16 @@ pub enum SolidAlong {
     Z,
 }
 
+/// В чьих осях лежит кусок материала.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub enum SolidOn {
+    /// В осях детали формы (Мт.2): рисунок двигается с предметом, у каждой детали свой.
+    #[default]
+    Part,
+    /// В мире: `center` и `size` — середина и размер в мире.
+    World,
+}
+
 /// Сплошной материал в файле сцены: поле `solid` у материала.
 ///
 /// ```ron
@@ -84,13 +96,18 @@ pub struct SolidEntry {
     /// источника по умолчанию.
     #[serde(default)]
     pub tint: Option<Color3>,
+    /// Вдоль какой оси детали (у `on: World` — мира) идёт волокно.
     #[serde(default)]
     pub along: SolidAlong,
-    /// Середина куска в мире (м).
+    /// В осях детали (по умолчанию) или мира.
+    #[serde(default)]
+    pub on: SolidOn,
+    /// Середина куска (м): у `on: Part` — сдвиг от середины детали в её осях, у
+    /// `on: World` — точка мира.
     #[serde(default)]
     pub center: [f32; 3],
-    /// Размер куска (м) по осям мира. Без него кусок огромный: нет краёв, у дерева
-    /// кольца почти прямые.
+    /// Размер куска (м) по осям детали (мира). Без него у `on: Part` — размер самой
+    /// детали, у `on: World` — кусок огромный: нет краёв, у дерева кольца почти прямые.
     #[serde(default)]
     pub size: Option<[f32; 3]>,
     /// Случайное число куска: два куска с разными числами не совпадают рисунком.
@@ -113,8 +130,10 @@ pub struct Solid3 {
     pub matter: u32,
     pub face: SolidFace,
     pub along: SolidAlong,
+    pub on: SolidOn,
     pub center: [f32; 3],
-    /// Полуразмер куска в его собственных осях (вдоль, поперёк, сквозь).
+    /// Полуразмер куска в его собственных осях (вдоль, поперёк, сквозь); нули у
+    /// `on: Part` — размер детали.
     pub half: [f32; 3],
     /// Линейный цвет краски или глины.
     pub tint: [f32; 3],
@@ -148,15 +167,18 @@ impl SolidEntry {
             Some(c) => c.linear()?,
             None => m.tint(),
         };
-        let half = match self.size {
-            Some(s) => piece_vector(s.map(|v| v.abs() * 0.5), self.along),
-            None => [ENDLESS; 3],
+        let half = match (self.size, self.on) {
+            (Some(s), _) => piece_vector(s.map(|v| v.abs() * 0.5), self.along),
+            // Размер детали — при расчёте ([`look_part`]; в шейдере — нули в записи).
+            (None, SolidOn::Part) => [0.0; 3],
+            (None, SolidOn::World) => [ENDLESS; 3],
         };
         Ok(Solid3 {
             source: self.source,
             matter: m.id(),
             face: self.face,
             along: self.along,
+            on: self.on,
             center: self.center,
             half,
             tint,
@@ -214,15 +236,68 @@ pub struct SolidLook {
     pub metal: f32,
 }
 
-/// Процессорный эталон того, что считает `solid_surface` в шейдере.
+/// Процессорный эталон куска в мире (`on: World`).
 pub fn look_world(s: &Solid3, p: [f32; 3], n: [f32; 3], px: f32) -> SolidLook {
     let (q, qn) = piece_point(s, p, n);
+    let l = look_piece(s, q, qn, s.half, s.seed, px);
+    SolidLook {
+        normal: world_vector(l.normal, s.along),
+        ..l
+    }
+}
+
+/// Случайное число детали: номер предмета в сцене и первое слово команды детали в его
+/// программе. Как `solid_part_key` в `include/solid_material.slang`.
+pub fn part_key(object: u32, word: u32) -> u32 {
+    object.wrapping_mul(0x9e37_79b1) ^ word.wrapping_mul(0x85eb_ca77)
+}
+
+/// Процессорный эталон куска в осях детали (`on: Part`, Мт.2): `frame` — оси детали
+/// ([`crate::shape3d::part_frame`]), `key` — [`part_key`]. Нормаль — в осях мира.
+pub fn look_part(
+    s: &Solid3,
+    frame: &crate::shape3d::PartFrame,
+    key: u32,
+    p: [f32; 3],
+    n: [f32; 3],
+    px: f32,
+) -> SolidLook {
+    use glam::Vec3;
+    let lp = frame.point(Vec3::from(p)) - Vec3::from(s.center);
+    let ln = frame.vector(Vec3::from(n)).normalize_or_zero();
+    let half = if s.half == [0.0; 3] {
+        piece_vector(frame.half.to_array(), s.along)
+    } else {
+        s.half
+    };
+    let q = piece_vector(lp.to_array(), s.along);
+    let qn = piece_vector(ln.to_array(), s.along);
+    let l = look_piece(s, q, qn, half, s.seed ^ key, px);
+    let local = Vec3::from(world_vector(l.normal, s.along));
+    // Поворот строками: обратно — транспонированным.
+    let r = frame.rot;
+    let world = r[0] * local.x + r[1] * local.y + r[2] * local.z;
+    SolidLook {
+        normal: world.normalize_or_zero().to_array(),
+        ..l
+    }
+}
+
+/// Что видно в точке куска `q` с нормалью `qn` (оба в осях куска). Нормаль — в осях куска.
+fn look_piece(
+    s: &Solid3,
+    q: [f32; 3],
+    qn: [f32; 3],
+    half: [f32; 3],
+    seed: u32,
+    px: f32,
+) -> SolidLook {
     let m = Matter::ALL[(s.matter as usize).min(Matter::ALL.len() - 1)];
     let at = At {
         p: q,
         n: qn,
-        half: s.half,
-        seed: s.seed,
+        half,
+        seed,
         px,
         face: match s.face {
             SolidFace::Finished => Face::Finished,
@@ -237,7 +312,7 @@ pub fn look_world(s: &Solid3, p: [f32; 3], n: [f32; 3], px: f32) -> SolidLook {
     let l = look(m, &at);
     SolidLook {
         albedo: l.albedo,
-        normal: world_vector(l.normal, s.along),
+        normal: l.normal,
         rough: l.rough,
         metal: l.metal,
     }
@@ -248,8 +323,9 @@ pub const SOLID_WORDS: usize = 12;
 
 /// Запись для буфера сцены (12 слов): середина, полуразмер, краска — по три числа;
 /// слово 9 — огонь, вода, износ по 10 бит (доли 0…1023); слово 10 — номер материала
-/// (биты 0–7), грань (8–9), ось волокна (10–11), источник (12–15); слово 11 — случайное
-/// число. Читает `solid_surface` в `include/solid_material.slang`.
+/// (биты 0–7), грань (8–9), ось волокна (10–11), источник (12–15), бит 16 — кусок в
+/// осях детали (`on: Part`); слово 11 — случайное число. У `on: Part` середина — сдвиг в
+/// осях детали, нулевой полуразмер — размер детали. Читает `solid_surface` в `include/solid_material.slang`.
 pub fn solid_words(s: &Solid3) -> [u32; SOLID_WORDS] {
     let unit = |v: f32| (v.clamp(0.0, 1.0) * 1023.0).round() as u32;
     let face = match s.face {
@@ -277,7 +353,11 @@ pub fn solid_words(s: &Solid3) -> [u32; SOLID_WORDS] {
         f(s.tint[1]),
         f(s.tint[2]),
         unit(s.burn) | unit(s.wet) << 10 | unit(s.wear) << 20,
-        (s.matter & 0xff) | face << 8 | along << 10 | source << 12,
+        (s.matter & 0xff)
+            | face << 8
+            | along << 10
+            | source << 12
+            | u32::from(s.on == SolidOn::Part) << 16,
         s.seed,
     ]
 }
@@ -294,7 +374,11 @@ mod tests {
     fn names_from_file_resolve_and_unknown_names_list_the_choice() {
         let s = entry("pine").resolve().expect("сосна");
         assert_eq!(s.matter, Matter::Pine.id());
-        assert_eq!(s.half, [ENDLESS; 3]);
+        // По умолчанию кусок в осях детали и её размера.
+        assert_eq!(s.on, SolidOn::Part);
+        assert_eq!(s.half, [0.0; 3]);
+        let world: SolidEntry = ron::from_str("(matter: \"pine\", on: World)").unwrap();
+        assert_eq!(world.resolve().unwrap().half, [ENDLESS; 3]);
         let err = entry("ель").resolve().unwrap_err();
         assert!(err.contains("ель") && err.contains("pine") && err.contains("brick"));
         assert_eq!(matter_names().count(), 27);
@@ -343,6 +427,68 @@ mod tests {
     }
 
     #[test]
+    fn the_part_pattern_turns_and_moves_with_the_part() {
+        use crate::shape3d::{Shape3, compile, part_frame};
+        use glam::Vec3;
+        let board = Shape3::Box {
+            size: [0.9, 0.2, 0.3],
+            round: 0.0,
+        };
+        let a = compile(&board.clone().placed([0.0; 3], [0.0; 3])).unwrap();
+        let b = compile(&board.placed([1.0, 2.0, -3.0], [10.0, 35.0, -20.0])).unwrap();
+        let s = entry("pine").resolve().unwrap();
+        let (fa, fb) = (part_frame(&a.words, 0), part_frame(&b.words, 0));
+        assert!((fb.half - Vec3::new(0.45, 0.1, 0.15)).length() < 1e-5);
+        // Точка на верхней грани в осях доски и та же точка повёрнутой доски в мире.
+        let local = Vec3::new(0.2, 0.1, 0.05);
+        let back = |f: &crate::shape3d::PartFrame, v: Vec3| {
+            f.rot[0] * v.x + f.rot[1] * v.y + f.rot[2] * v.z
+        };
+        let pa = back(&fa, local - fa.shift);
+        let pb = back(&fb, local - fb.shift);
+        assert!(b.distance(pb).0.abs() < 1e-4, "точка на доске");
+        assert_eq!((a.part_at(pa), b.part_at(pb)), (Some(0), Some(0)));
+        let up = Vec3::Y;
+        let la = look_part(&s, &fa, 7, pa.to_array(), up.to_array(), 0.0005);
+        let lb = look_part(&s, &fb, 7, pb.to_array(), back(&fb, up).to_array(), 0.0005);
+        for k in 0..3 {
+            assert!((la.albedo[k] - lb.albedo[k]).abs() < 1e-3, "{la:?} {lb:?}");
+        }
+        // Рельеф повёрнут вместе с доской.
+        let nb = Vec3::from(lb.normal);
+        assert!((nb - back(&fb, Vec3::from(la.normal))).length() < 1e-3);
+        // Другая деталь (другое число детали) — другой рисунок.
+        let other = look_part(
+            &s,
+            &fa,
+            part_key(3, 0),
+            pa.to_array(),
+            up.to_array(),
+            0.0005,
+        );
+        assert_ne!(other.albedo, la.albedo);
+    }
+
+    #[test]
+    fn the_cut_face_belongs_to_the_base_part() {
+        use crate::shape3d::{Shape3, compile};
+        use glam::Vec3;
+        let cut = compile(&Shape3::Subtract {
+            base: Box::new(Shape3::Box {
+                size: [0.9, 0.2, 0.3],
+                round: 0.0,
+            }),
+            cut: vec![Shape3::Sphere { radius: 0.12 }.at([0.3, 0.1, 0.0])],
+            smooth: 0.0,
+        })
+        .unwrap();
+        // Дно выреза — поверхность шара, а кусок — доски (первая команда).
+        let p = Vec3::new(0.3, -0.02, 0.0);
+        assert!(cut.distance(p).0.abs() < 1e-4);
+        assert_eq!(cut.part_at(p), Some(0));
+    }
+
+    #[test]
     fn fire_and_water_change_the_look() {
         let p = [0.3, 0.0, 0.1];
         let n = [0.0, 1.0, 0.0];
@@ -369,6 +515,7 @@ mod tests {
         e.seed = 77;
         let s = e.resolve().unwrap();
         let w = solid_words(&s);
+        assert_eq!((w[10] >> 16) & 1, 1, "по умолчанию в осях детали");
         assert_eq!(w[9] & 1023, 512);
         assert_eq!((w[9] >> 10) & 1023, 1023);
         assert_eq!(w[10] & 0xff, Matter::MillSteel.id());

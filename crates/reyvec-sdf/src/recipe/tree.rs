@@ -266,6 +266,11 @@ struct Grower<'a> {
     foliage: f32,
     dead_share: f32,
     height: f32,
+    /// Ствол ели прямой (версия 4): ярусы хвои стоят по прямой `up`, изогнутый ствол
+    /// выходил из них сбоку.
+    straight_trunk: bool,
+    /// Конец ствола (ставит `grow` для уровня 0).
+    trunk_tip: Vec3,
     wood: Vec<Shape3>,
     /// Шары листвы: середина, радиус, оттенок. Ставятся после дерева, сколько влезет.
     clumps: Vec<(Vec3, f32, u32)>,
@@ -350,7 +355,11 @@ impl Grower<'_> {
         let mut p = b.from;
         for i in 1..=segments {
             // Изгиб: случайный поворот направления, сильнее у тонких веток.
-            let wobble = self.gnarl * (0.15 + 0.12 * b.level as f32);
+            let wobble = if b.level == 0 && self.straight_trunk {
+                0.0
+            } else {
+                self.gnarl * (0.15 + 0.12 * b.level as f32)
+            };
             let side = perpendicular(dir);
             let around = dir.cross(side);
             dir = (dir + side * rng.jitter(wobble) + around * rng.jitter(wobble)).normalize();
@@ -367,6 +376,9 @@ impl Grower<'_> {
                 0.3
             };
             radii.push(b.radius * (1.0 - t * (1.0 - tip)));
+        }
+        if b.level == 0 {
+            self.trunk_tip = p;
         }
         for i in 0..segments {
             // Отрезки чуть заходят друг в друга, чтобы на изгибе не было щели.
@@ -464,7 +476,7 @@ fn material(name: &str, color: [f32; 3]) -> MaterialEntry {
 const MAX_CLUMPS: usize = 400;
 
 /// Версия 3: куп в одной сетке — 12 шаров по 1280 граней вблизи влезают в
-/// [`crate::mesh3d::MAX_TRIANGLES`].
+/// [`crate::mesh3d::MAX_POSED_TRIANGLES`] (купы собираются каждый кадр).
 const CLUMPS_PER_MESH: usize = 12;
 
 /// Сливает купы листвы в `target` шаров (k-средних по серединам, несколько проходов):
@@ -533,7 +545,7 @@ impl Generator for Tree {
     }
 
     fn version(&self) -> u32 {
-        3
+        4
     }
 
     fn params(&self) -> &'static [ParamSpec] {
@@ -579,10 +591,19 @@ impl Generator for Tree {
             foliage,
             dead_share: v.number("сухие"),
             height,
+            straight_trunk: version >= 4 && sp.needles,
+            trunk_tip: Vec3::ZERO,
             wood: Vec::new(),
             clumps: Vec::new(),
         };
-        let trunk_len = if sp.leader { height } else { height * 0.6 };
+        // Версия 4: ствол ели кончается внутри верхнего яруса, а не торчит над ним.
+        let trunk_len = if version >= 4 && sp.needles {
+            height * 0.85
+        } else if sp.leader {
+            height
+        } else {
+            height * 0.6
+        };
         let mut rng = root.split("ветки");
         g.grow(
             Branch {
@@ -596,6 +617,19 @@ impl Generator for Tree {
             &mut rng,
         );
         debug_assert!(g.wood.len() <= WOOD_SHARE);
+        // Версия 4: у сосны и берёзы (ствол до верха) на конце ствола веток нет, и голая
+        // верхушка торчала над кроной — накрываем её двумя купами. Свой поток
+        // случайности: ветки и прочие купы те же, что в версии 3.
+        if version >= 4 && sp.leader && !sp.needles && foliage > 0.0 {
+            let mut top = root.split("верхушка");
+            let tip = g.trunk_tip;
+            for (k, drop) in [0.0f32, 0.07].into_iter().enumerate() {
+                let size = sp.clump * height * (1.25 - 0.15 * k as f32) * (0.5 + 0.5 * foliage);
+                let at = tip - up * (drop * height)
+                    + Vec3::new(top.jitter(size), 0.0, top.jitter(size)) * 0.3;
+                g.clumps.push((at, size, top.pick(3) as u32));
+            }
+        }
         if version == 2 {
             let target = (CLUMPS_MIN + (CLUMPS_MAX - CLUMPS_MIN) * foliage).round() as usize;
             g.clumps = merge_clumps(&g.clumps, target);
@@ -612,7 +646,10 @@ impl Generator for Tree {
             let tiers = (4.0 + 6.0 * g.foliage).round() as usize;
             for k in 0..tiers {
                 let t = k as f32 / tiers as f32;
-                let y = height * (0.15 + 0.82 * t);
+                // Версия 4: нижний ярус чуть выше — у самой земли край его тени выходил
+                // резким и ступенчатым.
+                let low = if version >= 4 { 0.2 } else { 0.15 };
+                let y = height * (low + (0.97 - low) * t);
                 let r = height * 0.27 * (1.0 - t * 0.9) * (0.7 + 0.3 * g.foliage);
                 let h = height * 0.22 * (1.0 - t * 0.4);
                 let at = up * y;

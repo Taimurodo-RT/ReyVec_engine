@@ -326,6 +326,19 @@ fn cases() -> Vec<Case> {
                 ..at(DemoScene::Space, 1.0, false)
             },
         },
+        // Фб.7: камни по рецептам (`scenes/3d/stones.rspace`) — три породы и три вида
+        // генератора «камни», осыпь и россыпь гальки.
+        Case {
+            name: "space-stones-1s",
+            scene: HeadlessScene {
+                files: reyvec_app::UserFiles {
+                    space: Some(include_str!("../../../scenes/3d/stones.rspace").into()),
+                    space_dir: Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d").into()),
+                    ..Default::default()
+                },
+                ..at(DemoScene::Space, 1.0, false)
+            },
+        },
         // 8.16: сцена «эффекты» (`scenes/3d/effects.rspace`): светящиеся материалы с ореолом
         // и переходом к белому, их отражения в глянцевом полу и хромовом шаре.
         Case {

@@ -171,6 +171,82 @@ impl Demo {
         }
     }
 
+    /// Буфер моделей из файлов (С.9е) для частей моделей кадра `models`: тот же, если
+    /// части те же, иначе прежний убирается и собирается новый. Ответ — номер буфера
+    /// каждой модели кадра (по порядку `models`), пусто — буфера нет.
+    pub(super) fn sync_model_buffer(
+        &mut self,
+        ctx: &GpuContext,
+        res: &mut GpuResources,
+        models: &[reyvec_space::space_file::ModelPlace],
+    ) -> Vec<usize> {
+        // Разные части по порядку первого появления; у каждой модели кадра — номер в них.
+        let mut keys: Vec<usize> = Vec::new();
+        let mut parts: Vec<&[reyvec_space::space_file::MeshFrame]> = Vec::new();
+        let index: Vec<usize> = models
+            .iter()
+            .map(|m| {
+                let key = std::sync::Arc::as_ptr(&m.parts) as usize;
+                match keys.iter().position(|k| *k == key) {
+                    Some(i) => i,
+                    None => {
+                        keys.push(key);
+                        parts.push(m.parts.as_slice());
+                        keys.len() - 1
+                    }
+                }
+            })
+            .collect();
+        if self.space3d.model_buffer.as_ref().map(|b| &b.keys) != Some(&keys)
+            && let Some(old) = self.space3d.model_buffer.take()
+        {
+            res.destroy_buffer(old.id);
+        }
+        if keys.is_empty() {
+            return Vec::new();
+        }
+        if self.space3d.model_buffer.is_some() {
+            return index;
+        }
+        // Для этих частей буфер уже не вышел: не пробовать каждый кадр.
+        if self.space3d.model_buffer_failed.as_ref() == Some(&keys) {
+            return Vec::new();
+        }
+        let (words, ranges) = crate::space::model_mesh_words(&parts);
+        if words.is_empty() {
+            return Vec::new();
+        }
+        let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        let made = res
+            .create_buffer(
+                ctx,
+                bytes.len() as u64,
+                vk::BufferUsageFlags::STORAGE_BUFFER
+                    | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS
+                    | vk::BufferUsageFlags::TRANSFER_DST,
+                BufferMemory::GpuOnly,
+                "модели из файлов 3D",
+            )
+            .and_then(|id| match res.upload_buffer(ctx, id, &bytes) {
+                Ok(()) => Ok(id),
+                Err(e) => {
+                    res.destroy_buffer(id);
+                    Err(e)
+                }
+            });
+        match made {
+            Ok(id) => {
+                self.space3d.model_buffer = Some(ModelBuffer { id, keys, ranges });
+                index
+            }
+            Err(e) => {
+                tracing::warn!("Модели 3D: буфер не создан, модели из файлов не рисуются: {e}");
+                self.space3d.model_buffer_failed = Some(keys);
+                Vec::new()
+            }
+        }
+    }
+
     /// Идёт ли режим «треугольники»: включён и сетки сцены на видеокарте.
     pub(super) fn triangles_on(&self) -> bool {
         self.space3d.space_triangles && self.space3d.shape_buffer.is_some()
@@ -301,6 +377,12 @@ impl Demo {
     /// Включает тени моделей от плоскостей граней (выключено — от кирпичей поля).
     pub fn set_plane_shadows(&mut self, on: bool) {
         self.space3d.space_plane_shadows = on;
+    }
+
+    /// Модели из файлов собираются в кадре треугольниками, как до С.9е (сравнение).
+    #[cfg(test)]
+    pub fn set_models_per_frame(&mut self, on: bool) {
+        self.space3d.space_models_per_frame = on;
     }
 
     /// Взрыв в сцене «3D» (9.15, клавиша Y): где он будет. В двух метрах перед камерой;

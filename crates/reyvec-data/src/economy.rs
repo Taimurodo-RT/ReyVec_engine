@@ -315,6 +315,118 @@ impl Run {
         lines.join("\n")
     }
 
+    /// График цен в тексте: строка на товар, `width` столбиков (дни по порядку, если
+    /// дней больше — средняя цена куска), высота столбика — цена от наименьшей до
+    /// наибольшей у этого товара.
+    pub fn chart(&self, start: &Market, width: usize) -> String {
+        const BARS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+        let days = self.days.len();
+        if days == 0 || width == 0 {
+            return String::new();
+        }
+        let cols = width.min(days);
+        let pad = start
+            .goods
+            .iter()
+            .map(|g| g.name.chars().count())
+            .max()
+            .unwrap_or(0);
+        let mut lines = vec![format!("Цены по дням (слева день 1, справа день {days}):")];
+        for (k, g) in start.goods.iter().enumerate() {
+            let points: Vec<f64> = (0..cols)
+                .map(|c| {
+                    let (a, b) = (
+                        c * days / cols,
+                        ((c + 1) * days / cols).max(c * days / cols + 1),
+                    );
+                    let part = &self.days[a..b.min(days)];
+                    part.iter().map(|d| d[k].price).sum::<f64>() / part.len() as f64
+                })
+                .collect();
+            let lo = points.iter().copied().fold(f64::INFINITY, f64::min);
+            let hi = points.iter().copied().fold(0.0, f64::max);
+            let flat = hi - lo <= 1e-6 * hi.max(1.0);
+            let bars: String = points
+                .iter()
+                .map(|p| {
+                    if flat {
+                        BARS[3]
+                    } else {
+                        BARS[(((p - lo) / (hi - lo)) * 7.0).round().clamp(0.0, 7.0) as usize]
+                    }
+                })
+                .collect();
+            let name = format!("{:<pad$}", g.name);
+            lines.push(if flat {
+                format!("{name} {bars} ровно {lo:.2}")
+            } else {
+                format!("{name} {bars} {lo:.2}…{hi:.2}")
+            });
+        }
+        lines.join("\n")
+    }
+
+    /// График цен картинкой SVG: линия на товар, цена к начальной (1 = как в начале).
+    pub fn svg(&self, start: &Market) -> String {
+        const COLORS: [&str; 6] = [
+            "#d9483b", "#3b82d9", "#2fa36b", "#c89b2a", "#8a4fd0", "#4a4a4a",
+        ];
+        let (w, h, left, top) = (800.0, 360.0, 50.0, 20.0);
+        let days = self.days.len().max(2);
+        let rel: Vec<Vec<f64>> = start
+            .goods
+            .iter()
+            .enumerate()
+            .map(|(k, g)| {
+                self.days
+                    .iter()
+                    .map(|d| d[k].price / g.price.max(1e-9))
+                    .collect()
+            })
+            .collect();
+        let hi = rel.iter().flatten().copied().fold(1.0, f64::max).min(20.0) * 1.05;
+        let x = |i: usize| left + (w - left - 20.0) * i as f64 / (days - 1) as f64;
+        let y = |v: f64| top + (h - top - 40.0) * (1.0 - v.min(hi) / hi);
+        let mut out = format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" font-family="sans-serif" font-size="12"><rect width="100%" height="100%" fill="#ffffff"/>"##
+        );
+        out += &format!(
+            r##"<line x1="{left}" y1="{y1:.1}" x2="{x2:.1}" y2="{y1:.1}" stroke="#bbbbbb" stroke-dasharray="4 4"/><text x="{left}" y="{yt:.1}" fill="#888888">как было в начале</text>"##,
+            y1 = y(1.0),
+            yt = y(1.0) - 4.0,
+            x2 = w - 20.0
+        );
+        out += &format!(
+            r##"<text x="{left}" y="{yb:.1}">день 1</text><text x="{xr:.1}" y="{yb:.1}" text-anchor="end">день {n}</text>"##,
+            yb = h - 20.0,
+            xr = w - 20.0,
+            n = self.days.len()
+        );
+        for (k, line) in rel.iter().enumerate() {
+            let color = COLORS[k % COLORS.len()];
+            let pts: Vec<String> = line
+                .iter()
+                .enumerate()
+                .map(|(i, v)| format!("{:.1},{:.1}", x(i), y(*v)))
+                .collect();
+            out += &format!(
+                r##"<polyline fill="none" stroke="{color}" stroke-width="2" points="{}"/>"##,
+                pts.join(" ")
+            );
+            let name = start.goods[k]
+                .name
+                .replace('&', "&amp;")
+                .replace('<', "&lt;")
+                .replace('>', "&gt;");
+            out += &format!(
+                r##"<text x="{:.1}" y="{:.1}" fill="{color}">{name}</text>"##,
+                left + 10.0 + 110.0 * k as f64,
+                h - 4.0
+            );
+        }
+        out + "</svg>"
+    }
+
     /// Только предупреждения отчёта (без строк товаров и участников).
     pub fn warnings(&self, start: &Market) -> Vec<String> {
         let text = self.report(start);
@@ -402,6 +514,10 @@ mod tests {
         assert!(run.goods[0].price < 0.3, "{:?}", run.goods[0]);
         let text = run.report(&m);
         assert!(text.contains("«Хлеб» почти ничего не стоит"), "{text}");
+        let run = m.run(100);
+        let chart = run.chart(&m, 40);
+        let bread = chart.lines().find(|l| l.starts_with("Хлеб")).unwrap();
+        assert!(bread.contains('█') && bread.contains('▁'), "{chart}");
 
         let even = data(
             goods,
@@ -483,6 +599,13 @@ mod demo {
         let text = m.run(100).report(&m);
         assert!(text.ends_with("Цены держатся, нехватки нет."), "{text}");
         assert!(m.run(100).warnings(&m).is_empty());
+        let run = m.run(100);
+        let chart = run.chart(&m, 40);
+        assert!(
+            chart.contains("Хлеб") && chart.contains("ровно 3.00"),
+            "{chart}"
+        );
+        assert!(run.svg(&m).contains("<polyline"));
         let m = demo(Some((r#""kolvo": 25.0"#, r#""kolvo": 10.0"#)));
         let text = m.run(100).report(&m);
         assert!(text.contains("«Хлеб» почти ничего не стоит"), "{text}");
