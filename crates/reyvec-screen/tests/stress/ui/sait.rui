@@ -100,7 +100,7 @@ screen Home {
                     Column(spacing: 10) {
                         for b in screen.builds {
                             Row(spacing: 14, align: center) {
-                                Text("{icon=\(b.icon)}").text_size(22).color(b.color)
+                                Icon(b.icon).size(22).color(b.color)
                                 Column(spacing: 2) {
                                     Text("\(b.name)").text_size(18).weight(600)
                                     Text("\(b.when)").class(small).text_size(14)
@@ -130,7 +130,7 @@ screen Home {
             Row(spacing: 56, align: center) {
                 for l in screen.logos {
                     Row(spacing: 10, align: center) {
-                        Text("{icon=\(l.icon)}").text_size(26)
+                        Icon(l.icon).size(26)
                         Text("\(l.name)").text_size(22).weight(700)
                     }
                     .opacity(0.45)
@@ -328,27 +328,15 @@ screen Home {
                     Text("Печём игры с 2024 года.\nБерлин · Тбилиси · онлайн").class(small).line_height(1.5)
                 }
                 .width(320)
-                Column(spacing: 12) {
-                    Text("Продукт").weight(700).text_size(18)
-                    for l in screen.foot1 {
-                        Text("\(l.text)").class(navlink).text_size(17).press().id(footer_link)
+                for col in screen.footer {
+                    Column(spacing: 12) {
+                        Text("\(col.title)").weight(700).text_size(18)
+                        for l in col.links {
+                            Text("\(l.text)").class(navlink).text_size(17).press().id(footer_link)
+                        }
                     }
+                    .grow(1)
                 }
-                .grow(1)
-                Column(spacing: 12) {
-                    Text("Студиям").weight(700).text_size(18)
-                    for l in screen.foot2 {
-                        Text("\(l.text)").class(navlink).text_size(17).press().id(footer_link)
-                    }
-                }
-                .grow(1)
-                Column(spacing: 12) {
-                    Text("Помощь").weight(700).text_size(18)
-                    for l in screen.foot3 {
-                        Text("\(l.text)").class(navlink).text_size(17).press().id(footer_link)
-                    }
-                }
-                .grow(1)
             }
             Rect().height(1).background(var(line))
             Row(align: center) {

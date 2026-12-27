@@ -97,6 +97,8 @@ fn the_site_opens_its_lists_faq_and_login() {
     assert_eq!(targets(&mut h, "feature").len(), 6);
     assert_eq!(targets(&mut h, "faq").len(), 4);
     assert_eq!(targets(&mut h, "choose_plan").len(), 3);
+    // Вт.14: подвал — список колонок, в каждой свой список ссылок (4 + 3 + 4).
+    assert_eq!(targets(&mut h, "footer_link").len(), 11);
     inside_width(&mut h, "сайт");
     // Вопрос внизу страницы: долистать колесом и раскрыть.
     h.ui_mut().pointer_move([960.0, 600.0]);
@@ -104,6 +106,12 @@ fn the_site_opens_its_lists_faq_and_login() {
     frames(&mut h);
     tap(&mut h, "faq", 1);
     assert_eq!(text(&h, "screen.faq.1.open"), "true");
+    // Вт.14: поле строки меняется на месте — другой вопрос открывается, первый
+    // закрывается, вопросов столько же.
+    tap(&mut h, "faq", 2);
+    assert_eq!(text(&h, "screen.faq.1.open"), "false");
+    assert_eq!(text(&h, "screen.faq.2.open"), "true");
+    assert_eq!(targets(&mut h, "faq").len(), 4);
     // Подписка проверяет адрес (пустой — ошибка).
     h.ui_mut().wheel(20.0);
     frames(&mut h);
@@ -155,6 +163,21 @@ fn the_app_sorts_selects_deletes_and_moves_cards() {
     assert_eq!(text(&h, "screen.confirm"), "true");
     tap(&mut h, "do_delete", 0);
     assert_eq!(text(&h, "screen.shown_count"), "59");
+    // Вт.14: переключатели в строках списка показывают значения из списка.
+    tap(&mut h, "tab_settings", 0);
+    let on: Vec<String> = (0..3)
+        .map(|i| text(&h, &format!("screen.notify.{i}.on")))
+        .collect();
+    assert_eq!(on, ["true", "true", "false"]);
+    let shown: Vec<bool> = {
+        let draw = h.ui_mut().draw(VIEW).clone();
+        draw.targets
+            .iter()
+            .filter(|t| t.id.as_deref() == Some("notify"))
+            .map(|t| h.ui().element(&t.path).is_some_and(|e| e.look.value > 0.5))
+            .collect()
+    };
+    assert_eq!(shown, [true, true, false]);
     // Доска: карточку из первой колонки бросили на пустое место последней.
     tap(&mut h, "tab_board", 0);
     let card = h

@@ -46,6 +46,8 @@ pub mod schema;
 pub mod style;
 pub mod syntax;
 #[cfg(test)]
+mod tests_data_fit;
+#[cfg(test)]
 mod tests_layout_fit;
 #[cfg(test)]
 mod tests_screen_logic;
@@ -1503,6 +1505,31 @@ impl UiScreen {
             .borrow_mut()
             .insert(target.to_owned(), actions.clone());
         actions
+    }
+
+    /// Имя значка блока: своё или из данных (Вт.14). Из данных — свой файл
+    /// `ui/icons/имя.svg` дочитывается, как значок из текста; неверное имя — пусто.
+    fn icon_of(&self, spec: &model::IconSpec) -> String {
+        let Some(path) = &spec.from else {
+            return spec.name.clone();
+        };
+        let name = match self.env.data.get(path) {
+            Some(syntax::Value::Text(t) | syntax::Value::Name(t)) => t.clone(),
+            _ => return String::new(),
+        };
+        let bare = name
+            .strip_prefix("ph:")
+            .unwrap_or(name.strip_prefix("lucide:").unwrap_or(&name));
+        if bare.is_empty()
+            || !bare
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+        {
+            return String::new();
+        }
+        let name = name.strip_prefix("lucide:").unwrap_or(&name).to_owned();
+        self.want_atom(&reyvec_text::markup::AtomKind::Icon(name.clone()));
+        name
     }
 
     fn want_atom(&self, kind: &reyvec_text::markup::AtomKind) {
@@ -4259,7 +4286,7 @@ impl UiScreen {
             .screens
             .get(self.current)
             .and_then(|s| element_at(&s.root, &path))
-            .and_then(|e| e.tip.clone())
+            .and_then(|e| model::tip_text(e, &self.env.data))
         else {
             return;
         };
@@ -5010,7 +5037,7 @@ impl UiScreen {
         // Значок (И.14в2) — тот же векторный рисунок, только из библиотеки или ui/icons/.
         let icon = match &el.kind {
             Kind::Icon(spec) => self.icon(
-                &spec.name,
+                &self.icon_of(spec),
                 if look.weight > 0.0 {
                     look.weight
                 } else {
@@ -5801,6 +5828,7 @@ struct IconDrawing {
 /// Имена значков `Icon("…")` в блоке и внутри, с местом в файле, без повторов.
 fn icon_names(el: &Element, out: &mut Vec<(String, Pos)>) {
     if let Kind::Icon(spec) = &el.kind
+        && spec.from.is_none()
         && !out.iter().any(|(n, _)| *n == spec.name)
     {
         out.push((spec.name.clone(), el.pos));

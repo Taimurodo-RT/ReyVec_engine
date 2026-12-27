@@ -54,7 +54,7 @@ overlay Kotel {
                     Text("\(c.cost)").text_size(20).weight(900).color(#0E1F18)
                         .padding(2, 10).radius(12).background(#7FD3FF)
                     Spacer()
-                    Text("{icon=\(c.icon)}").text_size(20).color(#E8C46A)
+                    Icon(c.icon).size(20).color(#E8C46A)
                 }
                 .width(142)
                 Rect().size(142, 90).radius(8).background(c.art)
@@ -87,7 +87,7 @@ overlay Kotel {
         // Ингредиенты по кругу.
         for s in screen.slots {
             Column(align: center) {
-                Text("{icon=\(s.icon)}").text_size(36).color(s.color)
+                Icon(s.icon).size(36).color(s.color)
                 Text("\(s.n)").text_size(14).color(#8F84A8)
             }
             .class(slot)
@@ -95,7 +95,7 @@ overlay Kotel {
             .offset(s.x, s.y)
             .press()
             .id(slot)
-            .tip("Бросить в котёл")
+            .tip("\(s.name): бросить в котёл, осталось \(s.n)")
             .when(s.n == 0) { .opacity(0.35) }
         }
         // Сам котёл.
@@ -103,7 +103,7 @@ overlay Kotel {
             Rect().size(260, 260).radius(130)
                 .background(gradient(#2D5A44, #0E1F18, 0))
                 .border(#7FF0B0, 3)
-                .glow(#7FF0B030, 40).when(screen.mixing) { .glow(#7FF0B0A0, 40) }
+                .glow(screen.brew_glow, 40)
                 .anchor(center)
             Column(spacing: 4, align: center) {
                 Text("\(screen.potion)").text_size(26).weight(800).color(#DFFFEF).text_align(center).width(220)
@@ -155,7 +155,7 @@ overlay Kotel {
             for b in screen.buffs {
                 Stack {
                     Rect().size(44, 44).radius(8).background(#1B1424).border(b.color, 2)
-                    Text("{icon=\(b.icon)}").text_size(24).color(b.color).align(center)
+                    Icon(b.icon).size(24).color(b.color).align(center)
                     Rect().size(b.left * 44, 4).background(b.color).align(bottom_left)
                 }
                 .size(44, 44)
@@ -202,7 +202,7 @@ overlay Kotel {
                 Stack {
                     Rect().size(66, 66).radius(18).rotate(45).background(#141A22E8).border(#3B4B60, 2)
                         .when(h.on) { .background(#1E3A50) .border(#7FD3FF, 3) .glow(#7FD3FF60, 12) }
-                    Text("{icon=\(h.icon)}").text_size(26).color(#5D7088).align(center)
+                    Icon(h.icon).size(26).color(#5D7088).align(center)
                         .when(h.on) { .color(#BFEFFF) }
                 }
                 .class(hex)

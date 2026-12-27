@@ -461,6 +461,9 @@ pub struct IconSpec {
     pub name: String,
     /// Толщина линий из темы (`icon_weight`); 0 — как у набора.
     pub weight: f32,
+    /// `Icon(b.icon)` (Вт.14): имя берётся из данных по этому пути, когда блок рисуется;
+    /// `name` тогда пусто.
+    pub from: Option<String>,
 }
 
 /// Толщина линий значка Lucide по словам, как у весов Phosphor.
@@ -538,7 +541,9 @@ pub struct Element {
     /// нажимает блок, пока экран виден.
     pub hotkey: Option<String>,
     /// `.tip("…")` (Вз.3б): подсказка пузырём под блоком, когда мышь задержалась над ним.
-    pub tip: Option<String>,
+    /// Со вставками данных (Вт.14): `.tip("\(m.name): \(m.value) тыс.")`, текст — в
+    /// [`tip_text`].
+    pub tip: Option<Vec<Arg>>,
     /// `.alt("…")` (ТК.10): что сказать озвучке вместо текстов блока; со вставками
     /// данных `\(путь)`.
     pub alt: Option<Vec<Arg>>,
@@ -958,7 +963,15 @@ pub const COMMANDS: &[(&str, usize, &str)] = &[
 ];
 
 /// Модификаторы, у которых первое значение — цвет (его можно взять из данных игры).
-const COLOR_FIRST: &[&str] = &["color", "background", "fill", "knob", "border"];
+const COLOR_FIRST: &[&str] = &[
+    "color",
+    "background",
+    "fill",
+    "knob",
+    "border",
+    "glow",
+    "shadow",
+];
 
 /// Шаг пересчёта вида блока: модификатор (с источником) или значения в скобках у
 /// `Column` и `Row`.
@@ -3055,6 +3068,12 @@ pub fn restyle_changed(
             first.get_or_insert(e);
         }
     }
+    // Спрятанный блок (`.visible(false)`, Вт.14) своих данных не требует: карточка
+    // невыбранного заказа молчит, пока её не показали. Пересчитается, когда покажут
+    // (ошибка запомнена в `memo.failed`).
+    if !el.placement.visible {
+        return Ok(());
+    }
     first.map_or(Ok(()), Err)
 }
 
@@ -3218,27 +3237,42 @@ fn hotkey_of(modifiers: &[Modifier]) -> Result<Option<String>, UiError> {
     Ok(out)
 }
 
-/// `.tip("…")` (Вз.3б): текст подсказки, с разметкой.
-fn tip_of(modifiers: &[Modifier]) -> Result<Option<String>, UiError> {
+/// `.tip("…")` (Вз.3б): текст подсказки, с разметкой и (Вт.14) вставками данных.
+fn tip_of(modifiers: &[Modifier], ctx: &Ctx<'_>) -> Result<Option<Vec<Arg>>, UiError> {
     let mut out = None;
     for m in modifiers.iter().filter(|m| m.name == "tip") {
         match &m.args[..] {
-            [
-                Arg {
-                    name: None,
-                    value: Value::Text(t),
-                    ..
-                },
-            ] if m.inner.is_none() => out = (!t.trim().is_empty()).then(|| t.clone()),
+            [a] if m.inner.is_none() && is_words(a) => {
+                let parts = words(a, ctx)?;
+                let empty = parts
+                    .iter()
+                    .all(|p| matches!(&p.value, Value::Text(t) if t.trim().is_empty()));
+                out = (!empty).then_some(parts);
+            }
             _ => {
                 return Err(meaning(
                     m.pos,
-                    ".tip: текст подсказки в кавычках — .tip(\"Сохранить игру\")",
+                    ".tip: текст подсказки в кавычках — .tip(\"Сохранить игру\") или .tip(\"\\(m.name): \\(m.value)\")",
                 ));
             }
         }
     }
     Ok(out)
+}
+
+/// Текст подсказки блока по данным (Вт.14); нет данных — то, что есть, без вставки.
+pub fn tip_text(el: &Element, data: &UiData) -> Option<String> {
+    let parts = el.tip.as_ref()?;
+    let text = joined(parts, data).unwrap_or_else(|_| {
+        parts
+            .iter()
+            .filter_map(|p| match &p.value {
+                Value::Text(t) => Some(t.as_str()),
+                _ => None,
+            })
+            .collect()
+    });
+    (!text.trim().is_empty()).then_some(text)
 }
 
 /// `.alt("…")` (ТК.10): слова для озвучки, со вставками данных и `tr(…)`.
@@ -3623,6 +3657,8 @@ fn is_words(a: &Arg) -> bool {
         && match &a.value {
             Value::Text(_) => true,
             Value::Call(f, _) => f == "tr" || f == "text",
+            // `Text(item.name)` (Вт.14) — то же, что `Text("\(item.name)")`.
+            Value::Name(n) => crate::data::is_path(n),
             _ => false,
         }
 }
@@ -3663,6 +3699,7 @@ fn words(a: &Arg, ctx: &Ctx<'_>) -> Result<Vec<Arg>, UiError> {
         Value::Call(f, parts) if f == "text" => {
             return parts.iter().map(checked).collect();
         }
+        Value::Name(_) => return Ok(vec![checked(a)?]),
         Value::Call(_, args) => args,
         _ => unreachable!("проверено в is_words"),
     };
@@ -4207,12 +4244,21 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
             if kids.is_some() {
                 return Err(meaning(node.pos, "у Icon не бывает вложенных блоков в { }"));
             }
-            let name = match &node.args[..] {
-                [a] if a.name.is_none() => icon_name(a)?,
+            let (name, from) = match &node.args[..] {
+                // Имя из данных: путь (`screen.tabs.0.icon` после раскрытия `for`).
+                [a] if a.name.is_none()
+                    && matches!(&a.value, Value::Name(n) if crate::data::is_path(n)) =>
+                {
+                    let Value::Name(n) = &a.value else {
+                        unreachable!()
+                    };
+                    (String::new(), Some(n.clone()))
+                }
+                [a] if a.name.is_none() => (icon_name(a)?, None),
                 _ => {
                     return Err(meaning(
                         node.pos,
-                        "Icon: одно имя значка в кавычках, Icon(\"sword\")",
+                        "Icon: одно имя значка в кавычках или из данных, Icon(\"sword\") или Icon(item.icon)",
                     ));
                 }
             };
@@ -4220,7 +4266,7 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
                 Some(v) => weight_of(v).unwrap_or(0.0),
                 None => 0.0,
             };
-            Kind::Icon(IconSpec { name, weight })
+            Kind::Icon(IconSpec { name, weight, from })
         }
         "Text" => {
             let text = match &node.args[..] {
@@ -4414,7 +4460,7 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
         checked: flag(&node.modifiers, "checked")?,
         id: id_of(&node.modifiers)?,
         hotkey: hotkey_of(&node.modifiers)?,
-        tip: tip_of(&node.modifiers)?,
+        tip: tip_of(&node.modifiers, ctx)?,
         alt: alt_of(&node.modifiers, ctx)?,
         announce: flag(&node.modifiers, "announce")?,
         heard: None,

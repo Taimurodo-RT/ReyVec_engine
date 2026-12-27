@@ -13,8 +13,9 @@
 //!   Номер строки `for` — с 1, как индексы Luau (`screen.items[row]`); вне списка `nil`.
 //! - Данные экрана: `screen.coins = 5`, `screen.items = { {name = "Меч", price = 3}, … }`.
 //!   Список разворачивается в `screen.items.count` и `screen.items.0.name` (строки экрана
-//!   с 0); новый список сначала стирает старый целиком. В записи списка — только да/нет,
-//!   числа и строки. Читается то, что скрипт записал.
+//!   с 0); новый список сначала стирает старый целиком. В записи списка — да/нет,
+//!   числа, строки и (Вт.14) вложенные списки и записи: `{title = "Игра", links = {…}}`
+//!   даёт `screen.footer.0.links.count`. Читается то, что скрипт записал.
 //! - Данные игры только для чтения: `ui.get("game.hero.coins")`. Менять игру — командами
 //!   (`game.*`), их выполняет игра.
 //! - Порядок при смене экрана: `on_close` прежнего видит его `screen.*`, потом хозяин
@@ -26,8 +27,10 @@
 //!   уснувшие потоки прежней версии бросаются, `screen.*` остаётся.
 //! - Смена экрана (`Opened`) бросает уснувшие обработчики: они не пишут в данные
 //!   нового экрана и не зовут команды за закрытый.
-//! - Записанный список заморожен: правка на месте (`screen.items[1].price = 5`) —
-//!   ошибка с подсказкой перезаписать список целиком.
+//! - Одно поле одной строки меняется на месте (Вт.14): `screen.items[1].price = 5`.
+//!   Сам список (`table.insert`, `screen.items[3] = …`) и вложенные списки заморожены —
+//!   ошибка с подсказкой перезаписать список целиком. `pairs(row)` у строки пуст:
+//!   поля обходит `for k, v in row do`.
 //! - Обработчики блоков ключуются только по `.id`: одинаковый `.id` на двух экранах
 //!   одного файла — один обработчик.
 
@@ -316,15 +319,13 @@ pub(crate) fn install(
             let mut out = Vec::new();
             flatten(&format!("screen.{name}"), &v, &mut out)
                 .map_err(|e| crate::story::err(lua, e))?;
-            // Записанное заморожено: правка на месте до экрана не дошла бы.
-            if let Lv::Table(t) = &v {
-                for row in t.clone().sequence_values::<Lv>().flatten() {
-                    if let Lv::Table(r) = row {
-                        r.set_readonly(true);
-                    }
-                }
-                t.set_readonly(true);
-            }
+            // Список: каждая запись — своя таблица-прокси (Вт.14): `screen.faq[2].open =
+            // true` пишет одно поле одной строки. Сам список и вложенное заморожены:
+            // правка на месте до экрана не дошла бы.
+            let v = match &v {
+                Lv::Table(t) => Lv::Table(row_proxies(lua, &format!("screen.{name}"), t, &writes)?),
+                _ => v,
+            };
             shadow.raw_set(key, v)?;
             lock(&writes).writes.extend(out);
             Ok(())
@@ -335,67 +336,199 @@ pub(crate) fn install(
     Ok(handlers)
 }
 
+/// Записанный список для `shadow`: записи — прокси правки одной строки, остальное
+/// заморожено.
+fn row_proxies(
+    lua: &Lua,
+    path: &str,
+    list: &Table,
+    writes: &Arc<Mutex<ScreenData>>,
+) -> mlua::Result<Table> {
+    let out = lua.create_table()?;
+    for (i, item) in list.clone().sequence_values::<Lv>().enumerate() {
+        let item = item?;
+        let Lv::Table(real) = item else {
+            out.raw_set(i + 1, item)?;
+            continue;
+        };
+        freeze_inside(&real)?;
+        if real.raw_len() > 0 {
+            real.set_readonly(true);
+            out.raw_set(i + 1, real)?;
+            continue;
+        }
+        let at = format!("{path}.{i}");
+        let proxy = lua.create_table()?;
+        let meta = lua.create_table()?;
+        meta.raw_set("__row", real.clone())?;
+        meta.raw_set("__index", real.clone())?;
+        let w = Arc::clone(writes);
+        let row = real.clone();
+        meta.raw_set(
+            "__newindex",
+            lua.create_function(move |lua, (_, k, v): (Lv, Lv, Lv)| {
+                let Lv::String(k) = k else {
+                    return Err(crate::story::err(
+                        lua,
+                        format!("{at}: у записи поля — слова, row.price = 5"),
+                    ));
+                };
+                let mut out = Vec::new();
+                flatten(&format!("{at}.{}", k.to_string_lossy()), &v, &mut out)
+                    .map_err(|e| crate::story::err(lua, e))?;
+                if let Lv::Table(t) = &v {
+                    freeze_inside(t)?;
+                    t.set_readonly(true);
+                }
+                row.raw_set(k, v)?;
+                lock(&w).writes.extend(out);
+                Ok(())
+            })?,
+        )?;
+        let row = real.clone();
+        meta.raw_set(
+            "__len",
+            lua.create_function(move |_, _: Lv| Ok(row.raw_len()))?,
+        )?;
+        // `for k, v in row do` — по настоящей записи.
+        let row = real.clone();
+        meta.raw_set(
+            "__iter",
+            lua.create_function(move |lua, _: Lv| {
+                let pairs: Vec<(Lv, Lv)> =
+                    row.clone().pairs::<Lv, Lv>().collect::<Result<_, _>>()?;
+                let mut at = 0;
+                lua.create_function_mut(move |_, _: mlua::MultiValue| {
+                    let pair = pairs.get(at).cloned();
+                    at += 1;
+                    Ok(match pair {
+                        Some((k, v)) => (k, v),
+                        None => (Lv::Nil, Lv::Nil),
+                    })
+                })
+            })?,
+        )?;
+        proxy.set_metatable(Some(meta))?;
+        out.raw_set(i + 1, proxy)?;
+    }
+    out.set_readonly(true);
+    Ok(out)
+}
+
+/// Замораживает таблицы внутри записи (вложенные списки): их правят целиком.
+fn freeze_inside(t: &Table) -> mlua::Result<()> {
+    for pair in t.clone().pairs::<Lv, Lv>() {
+        if let (_, Lv::Table(inner)) = pair? {
+            freeze_inside(&inner)?;
+            inner.set_readonly(true);
+        }
+    }
+    Ok(())
+}
+
 /// Значение Luau → записи данных экрана.
 fn flatten(path: &str, v: &Lv, out: &mut Vec<ScreenWrite>) -> Result<(), String> {
     out.push(ScreenWrite::Clear(path.to_owned()));
-    match v {
-        Lv::Nil => {}
-        Lv::Table(t) => {
-            let n = t.raw_len();
-            if n > MAX_LIST {
-                return Err(format!("{path}: в списке больше {MAX_LIST} записей"));
-            }
-            if n == 0 && t.clone().pairs::<Lv, Lv>().next().is_some() {
-                return Err(format!(
-                    "{path}: в screen пишется список записей {{ {{…}}, {{…}} }}, а не таблица с именами"
-                ));
-            }
-            out.push(ScreenWrite::Set(
-                format!("{path}.count"),
-                Value::Int(n as i64),
-            ));
-            for i in 1..=n {
-                let item: Lv = t.raw_get(i).map_err(|e| e.to_string())?;
-                let at = format!("{path}.{}", i - 1);
-                match &item {
-                    Lv::Table(row) => {
-                        for pair in row.clone().pairs::<Lv, Lv>() {
-                            let (k, v) = pair.map_err(|e| e.to_string())?;
-                            let Lv::String(k) = k else {
-                                return Err(format!(
-                                    "{at}: у записи списка поля — слова, {{name = \"Меч\"}}"
-                                ));
-                            };
-                            let k = k.to_string_lossy();
-                            out.push(ScreenWrite::Set(
-                                format!("{at}.{k}"),
-                                scalar(&v).ok_or_else(|| {
-                                    format!("{at}.{k}: в записи списка — да/нет, число или строка, а здесь {}", v.type_name())
-                                })?,
-                            ));
-                        }
-                    }
-                    other => out.push(ScreenWrite::Set(
-                        at.clone(),
-                        scalar(other).ok_or_else(|| {
-                            format!(
-                                "{at}: в списке — записи или да/нет, числа, строки, а здесь {}",
-                                other.type_name()
-                            )
-                        })?,
-                    )),
-                }
-            }
+    unfold(path, v, out, 0)
+}
+
+/// Наибольшая глубина вложенных списков и записей в `screen.*` (Вт.14).
+pub const MAX_DEPTH: usize = 6;
+
+/// Значение по пути без стирания: число, строка, да/нет; список — `.count` и `.N…`;
+/// запись — `.поле…`. Внутри записи списка — снова списки и записи (Вт.14: меню из
+/// колонок со ссылками, тарифы со строками), не глубже [`MAX_DEPTH`].
+fn unfold(path: &str, v: &Lv, out: &mut Vec<ScreenWrite>, depth: usize) -> Result<(), String> {
+    let Lv::Table(t) = v else {
+        if matches!(v, Lv::Nil) && depth == 0 {
+            return Ok(());
         }
-        other => out.push(ScreenWrite::Set(
+        out.push(ScreenWrite::Set(
             path.to_owned(),
-            scalar(other).ok_or_else(|| {
+            scalar(v).ok_or_else(|| {
                 format!(
-                    "{path}: да/нет, число, строка или список, а здесь {}",
-                    other.type_name()
+                    "{path}: да/нет, число, строка, список или запись, а здесь {}",
+                    v.type_name()
                 )
             })?,
-        )),
+        ));
+        return Ok(());
+    };
+    if depth > MAX_DEPTH {
+        return Err(format!(
+            "{path}: списки вложены глубже {MAX_DEPTH} раз — так экран не прочитать"
+        ));
+    }
+    // Своя таблица строки (прокси правки, Вт.14) — читаем настоящую запись под ней.
+    let t = match t.metatable().and_then(|m| m.raw_get::<Table>("__row").ok()) {
+        Some(real) => real,
+        None => t.clone(),
+    };
+    let n = t.raw_len();
+    if n > MAX_LIST {
+        return Err(format!("{path}: в списке больше {MAX_LIST} записей"));
+    }
+    if n == 0 && t.clone().pairs::<Lv, Lv>().next().is_some() {
+        // Запись с именами полей.
+        if depth == 0 {
+            return Err(format!(
+                "{path}: в screen пишется список записей {{ {{…}}, {{…}} }}, а не таблица с именами"
+            ));
+        }
+        for pair in t.pairs::<Lv, Lv>() {
+            let (k, v) = pair.map_err(|e| e.to_string())?;
+            let Lv::String(k) = k else {
+                return Err(format!("{path}: у записи поля — слова, {{name = \"Меч\"}}"));
+            };
+            unfold(
+                &format!("{path}.{}", k.to_string_lossy()),
+                &v,
+                out,
+                depth + 1,
+            )?;
+        }
+        return Ok(());
+    }
+    out.push(ScreenWrite::Set(
+        format!("{path}.count"),
+        Value::Int(n as i64),
+    ));
+    for i in 1..=n {
+        let item: Lv = t.raw_get(i).map_err(|e| e.to_string())?;
+        let at = format!("{path}.{}", i - 1);
+        if let Lv::Table(row) = &item {
+            let row = match row
+                .metatable()
+                .and_then(|m| m.raw_get::<Table>("__row").ok())
+            {
+                Some(real) => real,
+                None => row.clone(),
+            };
+            if row.raw_len() > 0 {
+                // Список в списке без имён: строки сетки.
+                unfold(&at, &Lv::Table(row), out, depth + 1)?;
+                continue;
+            }
+            for pair in row.pairs::<Lv, Lv>() {
+                let (k, v) = pair.map_err(|e| e.to_string())?;
+                let Lv::String(k) = k else {
+                    return Err(format!(
+                        "{at}: у записи списка поля — слова, {{name = \"Меч\"}}"
+                    ));
+                };
+                unfold(&format!("{at}.{}", k.to_string_lossy()), &v, out, depth + 1)?;
+            }
+        } else {
+            out.push(ScreenWrite::Set(
+                at.clone(),
+                scalar(&item).ok_or_else(|| {
+                    format!(
+                        "{at}: в списке — записи или да/нет, числа, строки, а здесь {}",
+                        item.type_name()
+                    )
+                })?,
+            ));
+        }
     }
     Ok(())
 }
@@ -539,18 +672,66 @@ mod tests {
     }
 
     #[test]
-    fn a_written_list_is_frozen_and_says_how_to_change_it() {
+    fn one_field_of_one_row_changes_in_place_and_the_list_stays_frozen() {
         let mut s = Scripts::new();
         let id = s.load_screen_text(
             "c.luau",
-            "ui.on_click('a', function() screen.items = { {price = 1} } end)\n\
-             ui.on_click('b', function() screen.items[1].price = 5 end)",
+            "ui.on_click('a', function() screen.items = { {price = 1, open = false}, {price = 2} } end)\n\
+             ui.on_click('b', function(row)\n\
+                 screen.items[2].open = not screen.items[2].open\n\
+                 screen.n = #screen.items\n\
+                 local keys = 0 for _ in screen.items[1] do keys += 1 end screen.k = keys\n\
+             end)\n\
+             ui.on_click('c', function() table.insert(screen.items, {price = 3}) end)",
         );
         let a = s.actor(id).unwrap();
         s.screen_event(&a, &call("click", "a", None), 0.0);
+        writes(&s);
         s.screen_event(&a, &call("click", "b", None), 0.0);
+        assert!(s.errors().is_empty(), "{:?}", s.errors());
+        let w = writes(&s);
+        assert_eq!(
+            w[..2],
+            [
+                ScreenWrite::Clear("screen.items.1.open".into()),
+                ScreenWrite::Set("screen.items.1.open".into(), Value::Bool(true)),
+            ]
+        );
+        assert!(w.contains(&ScreenWrite::Set("screen.n".into(), Value::Int(2))));
+        assert!(w.contains(&ScreenWrite::Set("screen.k".into(), Value::Int(2))));
+        // Список целиком — по-прежнему только перезаписью.
+        s.screen_event(&a, &call("click", "c", None), 0.0);
         let e = s.errors().join("\n");
         assert!(e.contains("readonly") && e.contains("целиком"), "{e}");
+    }
+
+    #[test]
+    fn lists_inside_list_rows_unfold_for_nested_for() {
+        let mut s = Scripts::new();
+        let id = s.load_screen_text(
+            "f.luau",
+            "ui.on_click('x', function() screen.footer = {\n\
+                 {title = 'Игра', links = { {name = 'Скачать'}, {name = 'Цены'} }},\n\
+                 {title = 'Мы', links = {}, who = {name = 'Горн'}},\n\
+             } screen.ok = screen.footer[1].links[2].name end)",
+        );
+        let a = s.actor(id).unwrap();
+        s.screen_event(&a, &call("click", "x", None), 0.0);
+        assert!(s.errors().is_empty(), "{:?}", s.errors());
+        let w = writes(&s);
+        for (path, v) in [
+            ("screen.footer.count", Value::Int(2)),
+            ("screen.footer.0.links.count", Value::Int(2)),
+            ("screen.footer.0.links.1.name", Value::Text("Цены".into())),
+            ("screen.footer.1.links.count", Value::Int(0)),
+            ("screen.footer.1.who.name", Value::Text("Горн".into())),
+            ("screen.ok", Value::Text("Цены".into())),
+        ] {
+            assert!(
+                w.contains(&ScreenWrite::Set(path.into(), v.clone())),
+                "{path} {v:?}: {w:?}"
+            );
+        }
     }
 
     #[test]
@@ -573,12 +754,12 @@ mod tests {
         let mut s = Scripts::new();
         let id = s.load_screen_text(
             "b.luau",
-            "ui.on_click('x', function() screen.items = { {sub = {1}} } end)",
+            "ui.on_click('x', function() screen.items = { {sub = {print}} } end)",
         );
         let a = s.actor(id).unwrap();
         s.screen_event(&a, &call("click", "x", None), 0.0);
         assert!(
-            s.errors()[0].contains("screen.items.0.sub"),
+            s.errors()[0].contains("screen.items.0.sub.0"),
             "{:?}",
             s.errors()
         );

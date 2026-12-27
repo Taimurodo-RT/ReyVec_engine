@@ -30,7 +30,7 @@ local function show_slots()
     local slots = {}
     for i, g in ipairs(ING) do
         local a = (i - 1) / #ING * math.pi * 2 - math.pi / 2
-        slots[i] = { icon = g.icon, color = g.color, n = counts[i],
+        slots[i] = { icon = g.icon, color = g.color, n = counts[i], name = g.name,
             x = math.floor(math.cos(a) * 300), y = math.floor(math.sin(a) * 300) }
     end
     screen.slots = slots
@@ -54,6 +54,8 @@ local function show_pot()
     screen.potion = RECIPES[key] or (#names >= 2 and "Мутная жижа" or "Котёл")
     screen.heat = 60 + #mix * 25
     screen.mixing = #mix > 0
+    -- Свечение котла — цветом последнего брошенного ингредиента (Вт.14: цвет из данных).
+    screen.brew_glow = #mix > 0 and (ING[mix[#mix]].color .. "A0") or "#7FF0B030"
 end
 
 local function show_cards()

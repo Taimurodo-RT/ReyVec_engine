@@ -61,7 +61,7 @@ screen Main {
                 .padding(8, 8, 24, 8)
                 for s in screen.sections {
                     Row(align: center) {
-                        Text("{icon=\(s.icon)}").text_size(20).color(var(muted))
+                        Icon(s.icon).size(20).color(var(muted))
                         Text("\(s.name)").text_size(18)
                         Spacer()
                         Text("\(s.count)").class(pill).background(#FFFFFF10).color(var(muted))
