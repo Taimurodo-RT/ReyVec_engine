@@ -515,6 +515,7 @@ impl Data {
         out.extend(happenings::check(self));
         out.extend(crafting::check(self));
         out.extend(progression::check(self));
+        out.extend(skills::check(self));
         out.extend(economy::check(self));
         out
     }
@@ -786,6 +787,7 @@ pub mod happenings;
 pub mod items;
 pub mod materials;
 pub mod progression;
+pub mod skills;
 
 #[cfg(test)]
 mod tests {

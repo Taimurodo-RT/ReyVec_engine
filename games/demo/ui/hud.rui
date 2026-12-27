@@ -27,6 +27,7 @@
 //   game.hero.leveled  — в проекте есть уровни героя (Иг.6): game.hero.level, .level_name,
 //                        .xp, .xp_next (0 — уровень последний), .xp_part — доля пути 0…1;
 //                        game.hero.level_up — 2,5 с после подъёма уровня
+//   game.hero.mana_shown — у героя есть мана (Иг.2): game.hero.mana, .mana_max
 //   game.finished      — игра пройдена: титры (Дм.5)
 //   game.travel        — герой переходит на другой уровень (Пр.2): экран темнеет
 //   game.targets       — цели и враги сцены (И.9): game.targets.count — сколько их,
@@ -85,6 +86,13 @@ overlay Hud {
                 Icon("trending-up").class(skill_icon)
                 Text("\(game.hero.level)").class(counter)
                 Bar(game.hero.xp_part).class(xp)
+            }
+        }
+        // Мана для способностей (Иг.2): синяя полоска, только у героя с маной.
+        if game.hero.mana_shown {
+            Row(spacing: 8, align: center) {
+                Icon("sparkles").class(skill_icon)
+                Bar(game.hero.mana / game.hero.mana_max).class(mana)
             }
         }
     }

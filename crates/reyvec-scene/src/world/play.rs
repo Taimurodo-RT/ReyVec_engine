@@ -164,6 +164,11 @@ pub(super) fn play(
         if let Some(h) = phys.hands.get(&entity.to_bits()) {
             tuning.speed *= h.slow(&phys.physics, HERO_MASS);
         }
+        // Рывок способности (Иг.2): и при закрытом умении.
+        let forced = std::mem::take(&mut p.force_dash);
+        if forced && tuning.dash_time <= 0.0 {
+            tuning.dash_time = p.tuning.dash_time;
+        }
         p.body.vel[0] += field.wind[0] * WIND_PUSH * dt;
         p.body.vel[1] += field.wind[1] * WIND_PUSH * dt;
         // С какой скоростью приземлился за этот шаг логики (удар по опоре, 9.4).
@@ -205,7 +210,9 @@ pub(super) fn play(
                     jump_held: input.held(Action::Jump),
                     down: input.held(Action::Down),
                     // У героя по щелчку правая кнопка — «смотреть» (Жн.5), не рывок.
-                    dash_pressed: first && presses.dash && view != crate::HeroView::Click,
+                    dash_pressed: first
+                        && (presses.dash || forced)
+                        && view != crate::HeroView::Click,
                     up: input.held(Action::Up),
                 }
             } else {

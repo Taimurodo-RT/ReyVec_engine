@@ -248,6 +248,18 @@ pub(super) fn matter(world: &mut World, dt: f64) -> Vec<(Entity, Signal)> {
             });
         }
     }
+    // Огонь и холод способностей героя (Иг.2).
+    if let Some(b) = world.get_resource::<super::skills::Bursts>() {
+        for &(what, area, until) in &b.0 {
+            if until > now {
+                sources.push(Source {
+                    what,
+                    area,
+                    owner: None,
+                });
+            }
+        }
+    }
     let mut q = world.query::<(Entity, &Matter)>();
     for (e, m) in q.iter(world) {
         let Some(&(_, area, state, _)) = items.iter().find(|i| i.0 == e) else {

@@ -98,6 +98,15 @@ style Bar.xp {
     .border(#00000060, 1)
 }
 
+// Полоска маны героя (Иг.2).
+style Bar.mana {
+    .size(120, 8)
+    .radius(4)
+    .background(#00000090)
+    .fill(#5A6CFF)
+    .border(#00000060, 1)
+}
+
 style Bar.plate {
     .size(90, 8)
     .radius(4)

@@ -1,0 +1,110 @@
+// Витрина (Иг.2, docs/roadmap/posle-fabriki.md), Огненный рывок: способности из таблицы
+// ../../data/sposobnosti.rtable. Способность — строка таблицы: условие, мана,
+// перезарядка и эффекты из готового списка. Клавиши — свои действия уровня (`actions`):
+// F — «Огненный рывок» (рывок, огонь вокруг и удар), H — «Мороз» (холод вокруг и отброс),
+// G — «Лечение» (только с целебной травой: она лежит у входа). Мана героя (`mana`)
+// копится по единице в секунду. Огонь и холод работают через материалы (Тв): деревянная
+// баррикада загорается, лужа замерзает. Скриптов здесь нет.
+// Запуск: главное меню демо → «Витрина» → «Огненный рывок: способности».
+(
+    format: "reyvec-scene",
+    version: 1,
+    title: "Огненный рывок: способности",
+    background: Plain,
+    ambient: "#3a3440",
+    actions: [
+        (name: "ogon", keys: ["F"]),
+        (name: "moroz", keys: ["H"]),
+        (name: "lechit", keys: ["G"]),
+    ],
+    lights: [
+        Point(at: (0.0, 1.0), color: "#ffe8d8", power: 0.8, reach: 4.0, size: 0.08),
+    ],
+    nodes: [
+        (
+            name: "фон: стена",
+            depth: -6.0,
+            shadow: false,
+            shapes: [Rect(at: (0.0, 0.2), size: (7.6, 3.0), color: "#3a323a")],
+        ),
+        (
+            name: "стены",
+            solids: [
+                (at: (0.0, -1.08), size: (7.6, 0.6)),
+                (at: (-4.2, 0.0), size: (1.6, 3.0)),
+                (at: (4.2, 0.0), size: (1.6, 3.0)),
+            ],
+            shapes: [
+                Rect(at: (0.0, -1.08), size: (7.6, 0.6), color: "#2a2228"),
+                Rect(at: (0.0, -0.8), size: (7.6, 0.04), color: "#5a4a50"),
+                Rect(at: (-4.2, 0.0), size: (1.6, 3.0), color: "#1c181c"),
+                Rect(at: (4.2, 0.0), size: (1.6, 3.0), color: "#1c181c"),
+            ],
+        ),
+        (
+            name: "герой",
+            at: (-2.9, -0.64),
+            depth: 3,
+            shadow: true,
+            player: (size: (0.14, 0.28), speed: 1.6, jump: 0.5, jump_time: 0.34, air_jumps: 0, hp: 3,
+                locked: ["dash"], mana: 6.0, mana_regen: 1.0, sprite: "../../geroy/geroy.rsprite"),
+        ),
+        (
+            name: "табличка: способности",
+            at: (-2.4, -0.56),
+            depth: -1,
+            touch: (0.4, 0.6),
+            hint: "F — огненный рывок, H — мороз, G — лечение (нужна трава). Способности — в «Данных», таблица «Способности»",
+            shapes: [
+                Rect(at: (0.0, -0.12), size: (0.04, 0.22), color: "#4a4a54"),
+                Rect(at: (0.0, 0.02), size: (0.3, 0.16), corner: 0.02, color: "#9a8a8a"),
+            ],
+        ),
+        (name: "трава", at: (-2.0, -0.7), depth: 2, item: "trava", touch: (0.16, 0.16),
+            bob: (by: (0.0, 0.02), period: 1.8),
+            shapes: [
+                Rect(at: (-0.03, 0.0), size: (0.03, 0.12), angle: 12, color: "#5ab04a"),
+                Rect(at: (0.03, 0.0), size: (0.03, 0.12), angle: -12, color: "#6ac05a"),
+            ]),
+        (
+            name: "чучело",
+            at: (-1.0, -0.62),
+            depth: 2,
+            dummy: (size: (0.18, 0.32), hp: 2, respawn: 3.0, contact: 0),
+            shapes: [
+                Rect(at: (0.0, -0.02), size: (0.16, 0.26), corner: 0.04, color: "#b08a50"),
+                Circle(at: (0.0, 0.15), r: 0.07, color: "#c8a060"),
+            ],
+        ),
+        (
+            name: "баррикада",
+            at: (0.3, -0.38),
+            depth: 1,
+            material: "derevo",
+            touch: (0.16, 0.84),
+            solids: [(at: (0.0, 0.0), size: (0.16, 0.84))],
+            shapes: [
+                Rect(at: (0.0, 0.0), size: (0.16, 0.84), color: "#8a5c32"),
+                Rect(at: (0.0, -0.2), size: (0.2, 0.05), angle: 20, color: "#a06a3a"),
+                Rect(at: (0.0, 0.2), size: (0.2, 0.05), angle: -20, color: "#a06a3a"),
+            ],
+        ),
+        (
+            name: "лужа",
+            at: (1.6, -0.79),
+            depth: 1,
+            material: "voda",
+            touch: (0.6, 0.06),
+            shapes: [Rect(at: (0.0, 0.0), size: (0.6, 0.03), corner: 0.01, color: "#4a90c8")],
+        ),
+        (
+            name: "выход",
+            at: (3.05, -0.5),
+            exit: (finish: true, size: (0.3, 0.6)),
+            shapes: [
+                Rect(at: (0.0, 0.0), size: (0.34, 0.6), corner: 0.04, color: "#6a6a7a"),
+                Rect(at: (0.0, -0.02), size: (0.26, 0.52), corner: 0.03, color: "#121216"),
+            ],
+        ),
+    ],
+)
