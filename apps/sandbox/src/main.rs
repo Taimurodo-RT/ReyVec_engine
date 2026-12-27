@@ -108,6 +108,9 @@ const HELP: &str = "\
                          разговор с такими переменными; с vs — два раза, ответы столбцами,
                          разница помечена ≠; выбор=2,1 — какие варианты выбирать
                          (пример: --talk games\\demo master.proshchanie vs master.vybor=net)
+  --timeline <проект>    без окна: сутки мира по распорядкам персонажей — кто куда идёт по
+                         часам, кто с кем встречается и может поговорить, какие сцены в каком
+                         месте (пример: --timeline .)
   --decisions <проект>   без окна: следы решений — у каждой переменной сюжета, где её
                          ставят (выбор в диалоге, награда, скрипт) и где читают
                          (пример: --decisions .)
@@ -216,6 +219,8 @@ struct Args {
     craft: Option<String>,
     /// `--talk <проект> <диалог> [правки] [vs правки]` (Сц.7).
     talk: Option<(String, String, Vec<String>)>,
+    /// `--timeline <проект>`: сутки мира без окна (Сц.2).
+    timeline: Option<String>,
     /// `--decisions <проект>`: следы решений без окна (Сц.3).
     decisions: Option<String>,
     /// `--lore <проект> [имя]`: энциклопедия мира без окна (Сц.1).
@@ -320,6 +325,9 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                     rest.push(w);
                 }
                 out.talk = Some((dir, dialog, rest));
+            }
+            "--timeline" => {
+                out.timeline = Some(it.next().ok_or("после --timeline нужна папка проекта")?);
             }
             "--decisions" => {
                 out.decisions = Some(it.next().ok_or("после --decisions нужна папка проекта")?);
@@ -1302,6 +1310,15 @@ pub(crate) fn run(player: bool) -> ExitCode {
     if let Some((dir, dialog, rest)) = &args.talk {
         return talk_sides(dir, dialog, rest);
     }
+    if let Some(dir) = &args.timeline {
+        let Some(root) = story_root(dir) else {
+            println!("Не нашлась папка проекта {dir} с папкой story (пример: --timeline .).");
+            return ExitCode::FAILURE;
+        };
+        let (story, _) = reyvec_app::Story::load_dir(&root.join("story"));
+        println!("{}", reyvec_app::timeline::report(&story));
+        return ExitCode::SUCCESS;
+    }
     if let Some(dir) = &args.decisions {
         let root = story_root(dir);
         let Some(root) = root else {
@@ -1815,6 +1832,7 @@ mod tests {
         assert_eq!((t.0.as_str(), t.1.as_str()), (".", "kuznec.privet"));
         assert_eq!(t.2, ["a=1", "vs", "a=2"]);
         assert!(parse("--talk .").is_err());
+        assert_eq!(parse("--timeline .").unwrap().timeline, Some(".".into()));
     }
 
     #[test]

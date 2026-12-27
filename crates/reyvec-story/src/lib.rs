@@ -38,6 +38,7 @@ pub mod rename;
 pub mod sides;
 pub mod staging;
 pub mod text;
+pub mod timeline;
 pub mod traces;
 pub mod translate;
 pub mod typing;
