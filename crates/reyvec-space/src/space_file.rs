@@ -3450,6 +3450,32 @@ mod tests {
     }
 
     #[test]
+    fn trees_scene_grows_trees_from_recipes() {
+        // Фб.2: деревья сцены «деревья» строит генератор «дерево» по файлам .rrecipe.
+        let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+        let text = include_str!("../../../scenes/3d/trees.rspace");
+        let scene = SpaceScene::parse_in(text, Some(dir)).unwrap();
+        // Пять пород и осенний клён; дуб и ель стоят по два раза, а читаются один раз.
+        assert_eq!(scene.model_files.len(), 6);
+        // Трава и по 4 материала на рецепт (кора и три оттенка листвы).
+        assert_eq!(scene.material_names.len(), 1 + 6 * 4);
+        assert!(
+            scene
+                .material_names
+                .iter()
+                .any(|n| n == "фабрика/берёза/кора")
+        );
+        let frame = scene.frame(0.0);
+        // Трава и девять деревьев, все формы разные.
+        assert_eq!(frame.shapes.len(), 10);
+        for (i, a) in frame.shapes.iter().enumerate() {
+            for b in &frame.shapes[i + 1..] {
+                assert_ne!(a, b);
+            }
+        }
+    }
+
+    #[test]
     fn models_scene_reads_gltf() {
         let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
         let text = include_str!("../../../scenes/3d/models.rspace");

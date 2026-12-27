@@ -1,0 +1,11 @@
+// Рецепт (Фб.2): дерево породы «сосна». Ручки генератора «дерево» — в docs/guide/07-3d-i-25d.md.
+(
+    format: "reyvec-recipe",
+    version: 1,
+    generator: "дерево",
+    generator_version: 1,
+    seed: 1,
+    params: {
+        "порода": "сосна",
+    },
+)
