@@ -625,6 +625,25 @@ impl ShapeView {
         }
     }
 
+    /// Плавно встать глазом в `eye` и смотреть на `target` (Кам.2: «Посмотреть через
+    /// камеру» уровня). Плоский вид выключается: камера уровня — с перспективой.
+    pub(crate) fn look_from(&mut self, eye: Vec3, target: Vec3) {
+        let off = eye - target;
+        let distance = off.length();
+        if distance < 1e-4 {
+            return;
+        }
+        let d = off / distance;
+        self.ortho = false;
+        self.spin = false;
+        self.goal = Some(Goal {
+            yaw: d.x.atan2(d.z),
+            pitch: d.y.clamp(-1.0, 1.0).asin(),
+            distance,
+            target,
+        });
+    }
+
     /// Плавно вернуться к виду из закладки `k`. `false` — закладка пуста.
     pub(crate) fn recall(&mut self, k: usize) -> bool {
         let Some(Some(g)) = self.bookmarks.get(k).copied() else {
