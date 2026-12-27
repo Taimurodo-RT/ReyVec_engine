@@ -61,12 +61,46 @@ impl Brick {
     /// Как [`Brick::from_shape`], но коробка сетки шире формы на `extra` с каждой
     /// стороны: глине есть куда нарастать (точек столько же, клетка крупнее).
     pub fn from_shape_padded(shape: &Shape3, side: u32, extra: f32) -> Result<Brick, String> {
-        let side = side.clamp(2 * PAD_CELLS + 4, MAX_SIDE);
         let (lo, hi) = shape
             .bounds_box()
             .ok_or("форма бесконечна: в глину не превратить")?;
         let extra = Vec3::splat(extra.max(0.0));
-        let (lo, hi) = (lo - extra, hi + extra);
+        Self::from_fn(lo - extra, hi + extra, side, |p| shape.distance(p))
+    }
+
+    /// Сетка расстояний по формуле `distance` в коробке `lo..hi`, не больше `side` точек
+    /// по длинной стороне (Фб.7б: скалы из поля слоёв и трещин). Формула должна давать
+    /// расстояние не больше настоящего (иначе лучи проскочат поверхность).
+    pub fn from_fn(
+        lo: Vec3,
+        hi: Vec3,
+        side: u32,
+        distance: impl Fn(Vec3) -> f32,
+    ) -> Result<Brick, String> {
+        Self::bake_grid(lo, hi, side, false, distance)
+    }
+
+    /// Как [`Brick::from_fn`], но формула может быть «круче» настоящего расстояния (поле
+    /// со сдвигами поверхности: трещины, подрезы, шум): там, где наклон поля по сетке
+    /// больше единицы, значение делится на наклон. Иначе лучи проскакивали поверхность
+    /// внутрь, где сетка ровная (−полоса), и нормаль выходила «не числом».
+    pub fn from_field(
+        lo: Vec3,
+        hi: Vec3,
+        side: u32,
+        field: impl Fn(Vec3) -> f32,
+    ) -> Result<Brick, String> {
+        Self::bake_grid(lo, hi, side, true, field)
+    }
+
+    fn bake_grid(
+        lo: Vec3,
+        hi: Vec3,
+        side: u32,
+        steep: bool,
+        distance: impl Fn(Vec3) -> f32,
+    ) -> Result<Brick, String> {
+        let side = side.clamp(2 * PAD_CELLS + 4, MAX_SIDE);
         let longest = (hi - lo).max_element();
         if !(longest > 0.0 && longest.is_finite()) {
             return Err("форма пуста: в глину не превратить".into());
@@ -78,16 +112,23 @@ impl Brick {
             .map(|e| ((e.ceil() as u32) + 2 * PAD_CELLS).clamp(2, MAX_SIDE));
         let band = BAND_CELLS * cell;
         let [nx, ny, nz] = size.map(|s| s as usize);
-        let mut values = Vec::with_capacity(nx * ny * nz);
+        let mut raw = Vec::with_capacity(nx * ny * nz);
         for k in 0..nz {
             for j in 0..ny {
                 for i in 0..nx {
                     let p = corner + (Vec3::new(i as f32, j as f32, k as f32) + 0.5) * cell;
-                    let d = shape.distance(p).clamp(-band, band);
-                    values.push(f32_to_half_toward_zero(d));
+                    raw.push(distance(p));
                 }
             }
         }
+        if steep {
+            raw = flatten_steep(&raw, [nx, ny, nz], cell);
+            sweep_axes(&mut raw, [nx, ny, nz], cell);
+        }
+        let values = raw
+            .iter()
+            .map(|d| f32_to_half_toward_zero(d.clamp(-band, band)))
+            .collect();
         Ok(Brick {
             corner,
             cell,
@@ -342,6 +383,89 @@ impl Brick {
         }
         for (h, d) in self.values.iter_mut().zip(&v) {
             *h = f32_to_half_toward_zero(*d);
+        }
+    }
+}
+
+/// Значения сетки, делённые на наклон поля там, где он больше единицы: первое
+/// приближение настоящего расстояния `f / |∇f|`.
+/// Значение только уменьшается, поэтому поле остаётся не больше прежнего.
+fn flatten_steep(raw: &[f32], [nx, ny, nz]: [usize; 3], cell: f32) -> Vec<f32> {
+    let at = |i: usize, j: usize, k: usize| raw[i + nx * (j + ny * k)];
+    // Больший из двух односторонних наклонов: на сгибе (дно трещины) центральная
+    // разность почти ноль, а поле по обе стороны круче единицы.
+    let slope = |n: usize, c: usize, get: &dyn Fn(usize) -> f32| -> f32 {
+        let here = get(c);
+        let back = if c > 0 {
+            (here - get(c - 1)).abs()
+        } else {
+            0.0
+        };
+        let ahead = if c + 1 < n {
+            (get(c + 1) - here).abs()
+        } else {
+            0.0
+        };
+        back.max(ahead) / cell
+    };
+    let mut out = Vec::with_capacity(raw.len());
+    for k in 0..nz {
+        for j in 0..ny {
+            for i in 0..nx {
+                let gx = slope(nx, i, &|x| at(x, j, k));
+                let gy = slope(ny, j, &|y| at(i, y, k));
+                let gz = slope(nz, k, &|z| at(i, j, z));
+                let g = Vec3::new(gx, gy, gz).length();
+                out.push(at(i, j, k) / g.max(1.0));
+            }
+        }
+    }
+    out
+}
+
+/// Проходы вдоль осей туда и обратно: снаружи значение не больше соседнего плюс шаг
+/// сетки, внутри — не меньше соседнего минус шаг. После них наклон поля вдоль осей не
+/// больше единицы (значения только приближаются к нулю, поле остаётся не больше прежнего).
+fn sweep_axes(v: &mut [f32], [nx, ny, nz]: [usize; 3], cell: f32) {
+    let index = |i: usize, j: usize, k: usize| i + nx * (j + ny * k);
+    let relax = |a: usize, b: usize, v: &mut [f32]| {
+        let (from, to) = (v[a], v[b]);
+        if to > 0.0 {
+            v[b] = to.min(from.max(0.0) + cell);
+        } else {
+            v[b] = to.max(from.min(0.0) - cell);
+        }
+    };
+    for _ in 0..2 {
+        for k in 0..nz {
+            for j in 0..ny {
+                for i in 1..nx {
+                    relax(index(i - 1, j, k), index(i, j, k), v);
+                }
+                for i in (0..nx - 1).rev() {
+                    relax(index(i + 1, j, k), index(i, j, k), v);
+                }
+            }
+        }
+        for k in 0..nz {
+            for i in 0..nx {
+                for j in 1..ny {
+                    relax(index(i, j - 1, k), index(i, j, k), v);
+                }
+                for j in (0..ny - 1).rev() {
+                    relax(index(i, j + 1, k), index(i, j, k), v);
+                }
+            }
+        }
+        for j in 0..ny {
+            for i in 0..nx {
+                for k in 1..nz {
+                    relax(index(i, j, k - 1), index(i, j, k), v);
+                }
+                for k in (0..nz - 1).rev() {
+                    relax(index(i, j, k + 1), index(i, j, k), v);
+                }
+            }
         }
     }
 }
