@@ -956,7 +956,7 @@ mod tests {
 
     #[test]
     fn the_scene_buffer_points_the_material_at_its_record() {
-        use crate::shape3d::{MATERIAL_SOLID, Material3, pack_scene};
+        use crate::shape3d::{MATERIAL_SOLID, MATERIAL_WORDS, Material3, pack_scene};
         let plain = Material3 {
             color: [0.5; 3],
             glow: 0.0,
@@ -975,7 +975,7 @@ mod tests {
             ..plain
         };
         let w = pack_scene(&[], &[plain, board], &[]);
-        let m = w[2] as usize + 8;
+        let m = w[2] as usize + MATERIAL_WORDS;
         assert_ne!(w[m + 3] & MATERIAL_SOLID, 0);
         assert_eq!(w[w[2] as usize + 3] & MATERIAL_SOLID, 0);
         let at = w[m + 5] as usize;
