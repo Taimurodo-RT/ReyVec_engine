@@ -76,6 +76,44 @@ pub fn level_for(levels: &[Level], xp: f64) -> usize {
     levels.iter().take_while(|l| xp + 1e-9 >= l.xp).count()
 }
 
+/// Где герой на лестнице уровней — для полоски опыта на экране.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Growth {
+    /// Уровень с единицы.
+    pub level: usize,
+    /// Имя уровня из таблицы (пусто — нет).
+    pub name: String,
+    /// Опыта всего.
+    pub xp: f64,
+    /// С какого опыта начался этот уровень.
+    pub from: f64,
+    /// Сколько нужно на следующий; `None` — уровень последний.
+    pub next: Option<f64>,
+}
+
+impl Growth {
+    /// Сколько пройдено до следующего уровня, 0…1; последний уровень — 1.
+    pub fn part(&self) -> f64 {
+        match self.next {
+            Some(n) if n > self.from => ((self.xp - self.from) / (n - self.from)).clamp(0.0, 1.0),
+            _ => 1.0,
+        }
+    }
+}
+
+/// Уровень и опыт героя по таблице; таблица пуста — `None`.
+pub fn growth(levels: &[Level], xp: f64) -> Option<Growth> {
+    let level = level_for(levels, xp).max(1);
+    let here = levels.get(level - 1)?;
+    Some(Growth {
+        level,
+        name: here.name.clone(),
+        xp,
+        from: here.xp,
+        next: levels.get(level).map(|l| l.xp),
+    })
+}
+
 /// Проверка для «Проверить проект»: опыт не растёт — ошибка строки; шаг до уровня в
 /// три с лишним раза больше прошлого шага — предупреждение (игрок упрётся в стену).
 pub fn check(data: &Data) -> Vec<Problem> {
@@ -160,6 +198,22 @@ pub fn curve(data: &Data, per_enemy: f64) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn growth_shows_the_way_to_the_next_level() {
+        let lv = |xp: f64| Level {
+            xp,
+            name: format!("{xp}"),
+            ..Level::default()
+        };
+        let all = [lv(0.0), lv(10.0), lv(25.0)];
+        let g = growth(&all, 15.0).unwrap();
+        assert_eq!((g.level, g.from, g.next), (2, 10.0, Some(25.0)));
+        assert!((g.part() - 1.0 / 3.0).abs() < 1e-9);
+        let top = growth(&all, 99.0).unwrap();
+        assert_eq!((top.level, top.next, top.part()), (3, None, 1.0));
+        assert_eq!(growth(&[], 5.0), None);
+    }
+
     use super::*;
 
     fn data(rows: &str) -> Data {

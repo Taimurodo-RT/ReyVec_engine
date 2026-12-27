@@ -465,6 +465,12 @@ impl Story {
                         rename_in_expr(&mut ch.when, &quest_ref.0, &quest_ref.1)
                     };
                 }
+                // Когда персонажа уже нет (Сц.4).
+                n += if kind == Kind::Var {
+                    rename_in_expr(&mut c.gone, old, new)
+                } else {
+                    rename_in_expr(&mut c.gone, &quest_ref.0, &quest_ref.1)
+                };
                 if n > 0 {
                     r.places += n;
                     if !r.characters.contains(&c.id) {
