@@ -13,10 +13,12 @@ use crate::picture;
 mod deform;
 mod exact;
 mod shape;
+mod special;
 mod volume;
 
 pub use deform::{Deform, Pull};
 pub use shape::{Normals, Piece, PieceKey};
+pub use special::{Collision, Lods, MAX_LODS, hull_edges};
 pub use volume::{Cut, DETAIL, Figure, MAX_DETAIL, Reshape, figure_distance};
 
 /// Узел, который двигает всю модель. При новой правке он не вкладывается в себя, а
@@ -67,6 +69,10 @@ pub struct Edits {
     pub reshape: Reshape,
     /// Изгиб, скрутка, сужение.
     pub deform: Deform,
+    /// Упрощённые версии для дали (С.9п).
+    pub lods: Lods,
+    /// Формы столкновений (С.9п).
+    pub collision: Collision,
 }
 
 impl Default for Edits {
@@ -82,6 +88,8 @@ impl Default for Edits {
             normals: Normals::Keep,
             reshape: Reshape::default(),
             deform: Deform::default(),
+            lods: Lods::Keep,
+            collision: Collision::Keep,
         }
     }
 }
@@ -203,7 +211,13 @@ impl Source {
     /// Материалы, которыми что-то покрашено, в порядке появления.
     pub fn materials(&self) -> Vec<Material> {
         let mut out: Vec<Material> = Vec::new();
-        for p in self.primitives() {
+        let special = self.special_meshes();
+        let plain = list(&self.root, "meshes")
+            .iter()
+            .enumerate()
+            .filter(|(m, _)| !special.contains(m))
+            .flat_map(|(_, m)| list(m, "primitives"));
+        for p in plain {
             let (index, triangles) = (number(&p["material"]), self.triangles_of(p));
             if triangles == 0 {
                 continue;
@@ -239,6 +253,17 @@ impl Source {
     /// Новый файл с правками.
     pub fn apply(&self, edits: &Edits) -> Result<Vec<u8>, String> {
         let mut out = self.clone();
+        // Дальние версии и столкновения правки не трогают (С.9п): на время правок — долой.
+        let special = out.detach_special();
+        // Поменялась ли форма: тогда прежние дальние версии ей уже не подходят.
+        let reshaped = !edits.hidden.is_empty()
+            || !edits.reshape.is_empty()
+            || !edits.deform.is_empty()
+            || edits.keep < 1.0
+            || edits
+                .materials
+                .values()
+                .any(|e| e.remove || e.cube.is_some());
         // Куски знают свои сетки по номерам исходника — первыми, пока номера те же.
         out.cut(&edits.hidden)?;
         for (index, e) in &edits.materials {
@@ -258,6 +283,14 @@ impl Source {
         if let Normals::Angle(angle) = edits.normals {
             out.renormal(angle)?;
         }
+        out.make_collision(edits.collision)?;
+        if let Lods::Make(n) = edits.lods {
+            out.make_lods(n)?;
+        }
+        out.attach_special(special, |role| match role {
+            special::Role::Lod => edits.lods == Lods::Keep && !reshaped,
+            special::Role::Hull => edits.collision == Collision::Keep,
+        });
         out.place(edits)?;
         out.sweep();
         pack_glb(out.root, out.data)
@@ -1478,6 +1511,112 @@ mod tests {
         for (t, uv) in part.triangles.iter().zip(&part.uvs) {
             let (dp, du) = ((t[1] - t[0]).length(), (uv[1] - uv[0]).length());
             assert!((du - dp * 2.0).abs() < 1e-3, "{dp} {du}");
+        }
+    }
+
+    /// Дальние версии и формы столкновений (С.9п) пишутся узлами с именами, которые
+    /// движок узнаёт, и читаются отдельно от модели.
+    #[test]
+    fn lods_and_collision_are_written_for_the_engine() {
+        let glb = hills(24);
+        let plain = load(&glb);
+        let made = Source::parse(&glb)
+            .unwrap()
+            .apply(&Edits {
+                lods: Lods::Make(2),
+                collision: Collision::Box,
+                ..Edits::default()
+            })
+            .unwrap();
+        let m = load(&made);
+        // Сама модель та же, версии — по порядку проще.
+        assert_eq!(m.triangle_count(), plain.triangle_count());
+        assert_eq!(m.lods.len(), 2);
+        let count = |l: &Vec<reyvec_sdf::model3d::ModelPart>| -> usize {
+            l.iter().map(|p| p.triangles.len()).sum()
+        };
+        let (one, two) = (count(&m.lods[0]), count(&m.lods[1]));
+        assert!(one < plain.triangle_count() && two < one, "{one} {two}");
+        // Коробка по краям модели.
+        assert_eq!(m.hulls.len(), 1);
+        let (lo, hi) = edge(&plain);
+        let box_lo = m.hulls[0].iter().fold(Vec3::INFINITY, |a, p| a.min(*p));
+        let box_hi = m.hulls[0].iter().fold(Vec3::NEG_INFINITY, |a, p| a.max(*p));
+        assert!((box_lo - lo).abs().max_element() < 1e-4, "{box_lo} {lo}");
+        assert!((box_hi - hi).abs().max_element() < 1e-4, "{box_hi} {hi}");
+        // В правке их нет: ни среди материалов, ни среди кусков.
+        let again = Source::parse(&made).unwrap();
+        assert_eq!(again.materials(), Source::parse(&glb).unwrap().materials());
+        assert_eq!(
+            again.pieces().len(),
+            Source::parse(&glb).unwrap().pieces().len()
+        );
+    }
+
+    /// Прежние версии остаются при перекраске, уходят, когда меняется форма; формы
+    /// столкновений из файла остаются, пока их не попросили построить заново.
+    #[test]
+    fn kept_lods_follow_the_shape() {
+        let glb = hills(24);
+        let made = Source::parse(&glb)
+            .unwrap()
+            .apply(&Edits {
+                lods: Lods::Make(1),
+                collision: Collision::Hull,
+                ..Edits::default()
+            })
+            .unwrap();
+        let source = Source::parse(&made).unwrap();
+        let mut paint = Edits {
+            scale: 2.0,
+            ..Edits::default()
+        };
+        paint.materials.insert(
+            source.materials()[0].index,
+            MaterialEdit {
+                color: Some([0.0, 0.0, 1.0]),
+                ..MaterialEdit::default()
+            },
+        );
+        let m = load(&source.apply(&paint).unwrap());
+        assert_eq!(m.lods.len(), 1);
+        assert_eq!(m.hulls.len(), 1);
+        // Узел места увеличивает и их: оболочка выросла вместе с моделью.
+        let (_, hi) = edge(&m);
+        let top = m.hulls[0].iter().fold(f32::MIN, |a, p| a.max(p.y));
+        assert!((top - hi.y).abs() < 1e-3, "{top} {}", hi.y);
+        let fewer = Edits {
+            keep: 0.5,
+            ..Edits::default()
+        };
+        let m = load(&source.apply(&fewer).unwrap());
+        assert!(m.lods.is_empty());
+        assert_eq!(m.hulls.len(), 1);
+        let none = Edits {
+            collision: Collision::None,
+            ..Edits::default()
+        };
+        assert!(load(&source.apply(&none).unwrap()).hulls.is_empty());
+    }
+
+    /// Разбиение на выпуклые части: два куба — две части, каждая вокруг своего.
+    #[test]
+    fn parts_split_two_cubes() {
+        let glb = two_cubes();
+        let made = Source::parse(&glb)
+            .unwrap()
+            .apply(&Edits {
+                collision: Collision::Parts(8),
+                ..Edits::default()
+            })
+            .unwrap();
+        let m = load(&made);
+        assert!(m.hulls.len() >= 2, "{}", m.hulls.len());
+        for h in &m.hulls {
+            let lo = h.iter().fold(Vec3::INFINITY, |a, p| a.min(*p));
+            let hi = h.iter().fold(Vec3::NEG_INFINITY, |a, p| a.max(*p));
+            // Ни одна часть не тянется через пустоту между кубами (x от 1 до 3).
+            assert!(hi.x <= 1.2 || lo.x >= 2.8, "{lo} {hi}");
         }
     }
 

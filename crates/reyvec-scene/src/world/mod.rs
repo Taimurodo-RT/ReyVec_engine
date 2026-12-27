@@ -43,6 +43,7 @@ mod beams;
 mod blocks;
 mod debug;
 mod details;
+mod inspect;
 pub(crate) use details::bot_sight;
 mod draw;
 mod earth;
@@ -748,6 +749,21 @@ impl SceneWorld {
     pub fn debug(&mut self, command: &DebugCommand) -> Result<String, String> {
         match command {
             DebugCommand::Signals => return Ok(self.signals_text()),
+            DebugCommand::Inspect(Some(name)) => return inspect::one(&mut self.world, name),
+            DebugCommand::Inspect(None) => return Ok(inspect::all(&mut self.world, 16)),
+            DebugCommand::Decisions => {
+                let Some(story) = self.world.resource::<ScriptRes>().scripts.story().cloned()
+                else {
+                    return Err("в сцене нет сюжета".into());
+                };
+                let h = reyvec_script::lock_story(&story);
+                let list = reyvec_story::traces::taken(&h.story, &h.state);
+                return Ok(if list.is_empty() {
+                    "решений ещё нет: ни одного выбора, все переменные как в начале".into()
+                } else {
+                    list.join("\n")
+                });
+            }
             DebugCommand::Bot(None) => {
                 return match self.world.remove_resource::<crate::bots::Bot>() {
                     Some(_) => {
@@ -823,7 +839,9 @@ impl SceneWorld {
             DebugCommand::Signals
             | DebugCommand::Samples
             | DebugCommand::Spawn { .. }
-            | DebugCommand::Bot(_) => {
+            | DebugCommand::Bot(_)
+            | DebugCommand::Inspect(_)
+            | DebugCommand::Decisions => {
                 unreachable!("ответ выше")
             }
             DebugCommand::Where => format!(

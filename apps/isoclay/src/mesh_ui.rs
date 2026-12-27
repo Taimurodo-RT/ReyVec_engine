@@ -10,7 +10,9 @@ use reyvec_tool_theme::theme::{
 use reyvec_tool_theme::widgets;
 
 use crate::mesh::MeshView;
-use crate::tools_ui::{cut_boxes, piece_box, pivot_lines, pull_drag, pull_marks, undo_keys};
+use crate::tools_ui::{
+    cut_boxes, hull_lines, piece_box, pivot_lines, pull_drag, pull_marks, undo_keys,
+};
 use crate::ui::{Action, Info, Ui, bar_icon, move_camera, status_tail};
 use crate::view::Orbit;
 
@@ -112,6 +114,8 @@ impl Ui {
                     .extend(piece_box(m, &orbit.camera(), rect));
                 ui.painter_at(rect)
                     .extend(cut_boxes(m, &orbit.camera(), rect));
+                ui.painter_at(rect)
+                    .extend(hull_lines(m, &orbit.camera(), rect));
                 let hover = resp.hover_pos();
                 ui.painter_at(rect)
                     .extend(pull_marks(m, &orbit.camera(), rect, hover));

@@ -66,6 +66,8 @@ meshopt = "0.7"
 baby_shark = { version = "0.3.13", default-features = false }
 # Точные вырезы и сложения по треугольникам; без видеокарты (wgpu не тянем).
 crater = { package = "crater-mesh", version = "1.0", default-features = false }
+# Выпуклые оболочки и V-HACD для форм столкновений (С.9п): та же Parry, что у физики (Apache-2.0).
+parry3d = "0.31"
 tar = { version = "0.4", default-features = false }
 flate2 = "1"
 ash = "0.38"

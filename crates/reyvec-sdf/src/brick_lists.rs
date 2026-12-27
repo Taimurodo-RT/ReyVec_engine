@@ -741,7 +741,7 @@ pub fn packed_distance(w: &[u32], p: Vec3, near: f32) -> ((f32, u32), usize) {
 /// Какая деталь модели дала материал в точке `p` (Мт.4, сплошной материал в осях детали):
 /// номер первого слова её команды в `w`. Берётся список того размера кирпичей, где `p` в
 /// полосе поля модели; вне полос — `None`. Зеркало `sdf_object_part` в шейдере.
-pub fn packed_part(w: &[u32], p: Vec3) -> Option<usize> {
+pub fn packed_part(w: &[u32], p: Vec3) -> Option<crate::shape3d::PartHit> {
     let (count, commands_at, program_at) = (w[0] as usize, w[1] as usize, w[2] as usize);
     for l in 0..count {
         let h = HEADER_WORDS + LEVEL_WORDS * l;
@@ -751,8 +751,12 @@ pub fn packed_part(w: &[u32], p: Vec3) -> Option<usize> {
         let reach = f32::from_bits(w[h + 5]);
         let ((d, _), _) = crate::shape3d::listed_distance(&w[program_at..], &offsets, p);
         if d.abs() < reach {
-            return crate::shape3d::listed_part(&w[program_at..], &offsets, p)
-                .map(|i| i + program_at);
+            return crate::shape3d::listed_part(&w[program_at..], &offsets, p).map(|h| {
+                crate::shape3d::PartHit {
+                    index: h.index + program_at,
+                    ..h
+                }
+            });
         }
     }
     None
@@ -878,6 +882,12 @@ mod tests {
                 board([0.0, 0.0, 0.0], [0.0, 0.0, 0.0]),
                 board([0.1, 0.3, 0.0], [0.0, 40.0, 15.0]),
                 sphere(0.15, [-0.4, 0.2, 0.1]),
+                // Доска с выемкой: дно выемки — срез (Мт.3) и в модели кирпичами.
+                Shape3::Subtract {
+                    base: Box::new(board([0.0, -0.3, 0.0], [0.0, 0.0, 0.0])),
+                    cut: vec![sphere(0.1, [0.2, -0.25, 0.0])],
+                    smooth: 0.0,
+                },
             ],
             smooth: 0.0,
         };
@@ -887,7 +897,7 @@ mod tests {
             .to_program()
             .unwrap();
         let (lo, hi) = shape.bounds_box().unwrap();
-        let mut found = 0;
+        let (mut found, mut cuts) = (0, 0);
         for p in points(lo, hi, 30) {
             // Только точки у поверхности: там освещение ищет деталь.
             if full.distance(p).0.abs() > 0.01 {
@@ -897,13 +907,16 @@ mod tests {
                 panic!("деталь не нашлась в {p}");
             };
             assert_eq!(
-                part_frame(&full.words, a),
-                part_frame(&packed.words, b),
+                part_frame(&full.words, a.index),
+                part_frame(&packed.words, b.index),
                 "{p}"
             );
+            assert_eq!(a.cut, b.cut, "{p}");
+            cuts += usize::from(a.cut);
             found += 1;
         }
         assert!(found > 50, "{found}");
+        assert!(cuts > 3, "точки на дне выемки: {cuts}");
     }
 
     /// Поле кирпичей совпадает с полем модели в полосе и не больше его за полосой.

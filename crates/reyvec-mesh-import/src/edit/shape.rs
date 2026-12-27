@@ -111,7 +111,11 @@ impl Source {
     /// Все куски модели, по сеткам.
     pub fn pieces(&self) -> Vec<Piece> {
         let mut out = Vec::new();
+        let special = self.special_meshes();
         for (m, mesh) in list(&self.root, "meshes").iter().enumerate() {
+            if special.contains(&m) {
+                continue;
+            }
             let uses = list(&self.root, "nodes")
                 .iter()
                 .filter(|n| number(&n["mesh"]) == Some(m))

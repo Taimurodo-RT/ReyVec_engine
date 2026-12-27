@@ -236,6 +236,11 @@ pub enum DebugCommand {
     Samples,
     /// Отдать управление боту с привычкой и зерном (Пв.2); `None` — вернуть игроку.
     Bot(Option<(crate::bots::Habit, u64)>),
+    /// Инспектор мира (Пв.5): что с предметом и почему; `None` — сводка мира.
+    Inspect(Option<String>),
+    /// Какие решения игрок уже принял (Сц.3): выбранные варианты и переменные сюжета,
+    /// которые уже не такие, как в начале.
+    Decisions,
 }
 
 #[derive(Component, Clone, Debug, PartialEq)]
