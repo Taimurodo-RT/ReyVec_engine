@@ -1574,6 +1574,9 @@ pub struct SpotDesc {
     /// Повернуть предмет (Жн.7) на столько градусов при каждом действии: рычаг, вентиль,
     /// зеркало. Больше 0 — против часовой.
     pub turn: f64,
+    /// Документ (Сц.6): имя строки таблицы `dokumenty`. Действие открывает его на экране,
+    /// текст собирается из памяти игры; отошёл — закрылся. Пусто — не документ.
+    pub document: String,
 }
 
 /// Уровень-задачка (Жн.11). Ход — толчок ящика или действие у «Места». Отмена хода
@@ -4115,6 +4118,10 @@ use reyvec_motif::MorphFile;
 use reyvec_svg::SvgDrawing;
 pub mod bots;
 /// Прогон экономики (Иг.5): рынок по таблицам «Данных» без графики.
+/// Документы в мире (Сц.6): ключи памяти открытого документа.
+pub mod documents {
+    pub use crate::world::documents::{KIND, TEXT, TITLE};
+}
 pub use reyvec_data::crafting;
 pub use reyvec_data::economy;
 pub use reyvec_data::progression;

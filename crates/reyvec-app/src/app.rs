@@ -1977,6 +1977,11 @@ impl App {
                 None
             },
             mana: if in_game { hero_mana(&self.game) } else { None },
+            document: if in_game {
+                open_document(&self.game)
+            } else {
+                None
+            },
             items: if in_game {
                 things(&self.game, &mut self.items, &self.config)
             } else {
@@ -4556,6 +4561,22 @@ fn hero_mana(game: &crate::GameHost) -> Option<(f64, f64)> {
     let m = reyvec_script::lock_progress(logic.progress());
     let max = m.number(reyvec_scene::skills::MANA_MAX);
     (max > 0.0).then(|| (m.number(reyvec_scene::skills::MANA), max))
+}
+
+/// Открытый документ (Сц.6): заголовок, текст и вид из памяти игры.
+fn open_document(game: &crate::GameHost) -> Option<(String, String, String)> {
+    use reyvec_scene::documents::{KIND, TEXT, TITLE};
+    let logic = game.logic()?;
+    let m = reyvec_script::lock_progress(logic.progress());
+    let text = |k: &str| match m.get(reyvec_script::Layer::Game, k) {
+        Some(reyvec_script::Value::Text(t)) => Some(t.clone()),
+        _ => None,
+    };
+    Some((
+        text(TITLE)?,
+        text(TEXT).unwrap_or_default(),
+        text(KIND).unwrap_or_default(),
+    ))
 }
 
 /// Найденные умения героя (Жн.3): `ability.<имя>` — да в памяти игры.
