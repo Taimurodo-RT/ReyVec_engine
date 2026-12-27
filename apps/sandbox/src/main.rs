@@ -59,6 +59,9 @@
 //! - `--snapshot <файл.png>`: нарисовать кадр без окна и сохранить его в файл
 //!   (`--time <S>`: момент сцены, `--size <ШxВ>`: размер, по умолчанию 1280x720;
 //!   `--level-view sdf|field|triangles`: сцена из файла в 2.5D-виде, рисуется так);
+//! - `--model-views <модель>`: снять модель (`.rshape`, `.rrecipe`, `.clay` из папки
+//!   `models`) с четырёх сторон без окна и сложить листом 2×2 (Фб.3; `--out <папка>`,
+//!   `--size` — размер одного вида, по умолчанию 960x540);
 //! - `--version`: показать версию.
 
 use std::process::ExitCode;
@@ -175,6 +178,10 @@ const HELP: &str = "\
   --size <ШxВ>           для --snapshot: размер картинки (по умолчанию 1280x720)
   --level-view <как>     для --snapshot: сцена из файла в 2.5D-виде, рисуется sdf,
                          field (неподвижное запечено в поле) или triangles
+  --model-views <модель> без окна: снять модель (.rshape, .rrecipe, .clay из папки
+                         models) спереди, сбоку, сверху и вблизи, плюс лист 2×2
+                         (в папку --out, по умолчанию snapshots\\модели\\<имя>;
+                         --size — размер одного вида, по умолчанию 960x540)
   --version, -V          версия
   --help, -h             эта справка
 
@@ -219,6 +226,7 @@ struct Args {
     hidden: bool,
     movie: Option<String>,
     snapshot: Option<String>,
+    model_views: Option<String>,
     time: Option<f32>,
     size: Option<(u32, u32)>,
     scene: Option<reyvec_app::DemoScene>,
@@ -424,6 +432,9 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             }
             "--snapshot" => {
                 out.snapshot = Some(it.next().ok_or("после --snapshot нужно имя файла")?);
+            }
+            "--model-views" => {
+                out.model_views = Some(it.next().ok_or("после --model-views нужен файл модели")?);
             }
             "--time" => {
                 let n = it.next().ok_or("после --time нужно число")?;
@@ -892,6 +903,90 @@ fn repeat_check() -> ExitCode {
     }
 }
 
+/// Снимает модель с четырёх сторон без окна (Фб.3) и кладёт кадры и лист 2×2 в папку.
+fn model_views_headless(model: &str, args: &Args, validation: bool) -> ExitCode {
+    let (width, height) = args.size.unwrap_or((960, 540));
+    let aspect = width as f32 / height.max(1) as f32;
+    let plan = match reyvec_app::model_views::plan(std::path::Path::new(model), aspect) {
+        Ok(p) => p,
+        Err(e) => {
+            tracing::error!("Модель не снять: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let dir = args.out.as_ref().map_or_else(
+        || {
+            reyvec_app::snapshot::snapshot_dir()
+                .join("модели")
+                .join(plan.name.replace('/', "-"))
+        },
+        std::path::PathBuf::from,
+    );
+    let dir = std::path::absolute(&dir).unwrap_or(dir);
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        tracing::error!("Папка {} не создана: {e}", dir.display());
+        return ExitCode::FAILURE;
+    }
+    let options = reyvec_app::GpuOptions {
+        validation,
+        gpu: args.gpu.clone(),
+    };
+    let mut images = Vec::new();
+    for (view, text) in reyvec_app::model_views::VIEWS.iter().zip(&plan.scenes) {
+        let scene = reyvec_app::HeadlessScene {
+            width,
+            height,
+            time: args.time.unwrap_or(1.0),
+            shader_error: false,
+            scene: reyvec_app::DemoScene::Space,
+            msaa: args.msaa.unwrap_or_default(),
+            perceptual_edges: args.editor_edges,
+            fill: args.fill.unwrap_or_default(),
+            zoom: false,
+            files: reyvec_app::UserFiles {
+                space: Some(text.as_str().into()),
+                space_dir: Some(plan.space_dir.clone()),
+                ..Default::default()
+            },
+        };
+        let image = match reyvec_app::render_headless_world(&options, &scene, None, None) {
+            Ok(img) => img.image,
+            Err(e) => {
+                tracing::error!("Вид «{view}» не нарисован: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
+        let path = dir.join(format!("{view}.png"));
+        if let Err(e) = reyvec_app::snapshot::save_png(&path, &image) {
+            tracing::error!("Снимок не сохранён: {e}");
+            return ExitCode::FAILURE;
+        }
+        images.push(image);
+    }
+    let sheet = match reyvec_app::model_views::sheet(&images) {
+        Ok(s) => s,
+        Err(e) => {
+            tracing::error!("Лист не собран: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let path = dir.join("лист.png");
+    if let Err(e) = reyvec_app::snapshot::save_png(&path, &sheet) {
+        tracing::error!("Лист не сохранён: {e}");
+        return ExitCode::FAILURE;
+    }
+    let (lo, hi) = plan.bounds;
+    tracing::info!(
+        "Модель «{}» ({:.2}×{:.2}×{:.2} м) снята с четырёх сторон: {}",
+        plan.name,
+        hi.x - lo.x,
+        hi.y - lo.y,
+        hi.z - lo.z,
+        path.display()
+    );
+    ExitCode::SUCCESS
+}
+
 /// Рисует кадр без окна и сохраняет его в `path`.
 fn snapshot_headless(
     path: &str,
@@ -1235,6 +1330,9 @@ pub(crate) fn run(player: bool) -> ExitCode {
     if let Some(path) = &args.snapshot {
         return snapshot_headless(path, &args, validation, files, world);
     }
+    if let Some(model) = &args.model_views {
+        return model_views_headless(model, &args, validation);
+    }
     // Для строки замера (Дм.0): что именно мерили.
     let report = args.report.clone();
     let report_name = match (&args.scene_file, &args.space_file, args.scene) {
@@ -1568,6 +1666,12 @@ mod tests {
             Some(reyvec_app::LevelRender::Field)
         );
         assert!(parse("--level-view 3d").is_err());
+        let a = parse("--model-views scenes/3d/models/фабрика/дуб.rrecipe --out листы").unwrap();
+        assert_eq!(
+            a.model_views.as_deref(),
+            Some("scenes/3d/models/фабрика/дуб.rrecipe")
+        );
+        assert!(parse("--model-views").is_err());
     }
 
     #[test]

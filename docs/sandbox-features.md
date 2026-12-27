@@ -36,6 +36,7 @@
 | `--report <файл>`, `--maximized`, `tools\zamer.bat` | Замер Дм.0: строка с обычным, 1 % худших и худшим кадром | ждёт ПК |
 | `--isoclay-bench <файл>`, `tools\zamer-isoclay.bat` | Замер стенда IsoClay (С.0): таблица 15 моделей × 5 режимов | тест хода замера, прогон в контейнере; ждёт ПК |
 | `--snapshot <файл.png>` с `--time`, `--size`, `--level-view sdf/field/triangles` | CI (кадры `hills`, `valley`) | ✓ CI |
+| `--model-views <модель>` с `--out`, `--size` (Фб.3) | Claude (цикл «построил → посмотрел»), позже миниатюры «Ассетов» | ☐ ПК |
 | `--version`, `--help` | тест | ✓ CI |
 | `update.bat`, `run.bat`, `scripts/*.ps1` | CI (проверка скрипта обновления), ПК | ✓ CI; ПК 04.12 |
 
