@@ -51,6 +51,16 @@ impl ObjectEntry {
     }
 }
 
+/// На какую точку крепления какого предмета встаёт деталь (Фб.4).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OnSocket {
+    /// Имя предмета, у модели которого есть точка.
+    pub object: String,
+    /// Имя точки в `sockets` файла модели.
+    pub socket: String,
+}
+
 /// Предмет: форма, её материал, место, поворот (градусы вокруг X, Y, Z) и движение.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -115,6 +125,12 @@ pub struct ObjectEntry {
     /// Метки предмета (С.2д): `me.tags.метка`, `scene.tagged("метка")`.
     #[serde(default)]
     pub tags: Vec<String>,
+    /// Деталь на точке крепления (Фб.4): `on: (object: "дом", socket: "дверь")` — предмет
+    /// встаёт на точку `sockets` модели предмета «дом», а его `at` и `turn` — сдвиг и
+    /// поворот от точки. Предмет с точкой должен стоять на месте (без `bob`, `circle`,
+    /// `spin` и тела): деталь за ним не едет.
+    #[serde(default)]
+    pub on: Option<OnSocket>,
     /// Деталь уровня из блоков (Кб.2): видна, но в мире столкновений её нет — там
     /// слитые коробки [`SpaceScene::solids`]. В файле не пишется.
     #[serde(skip)]
@@ -2093,6 +2109,81 @@ fn no_clip(label: &str, name: &str, skeleton: &reyvec_sdf::model3d::Skeleton) ->
     format!("{label}: нет анимации «{name}» (есть: {})", list.join(", "))
 }
 
+/// Ставит детали с `on` на точки крепления (Фб.4). Деталь может стоять на детали: порядок
+/// — от тех, кто стоит сам, к тем, кто на них; круг из `on` — ошибка.
+fn place_on_sockets(
+    objects: &mut [ObjectEntry],
+    uses: &[Option<(String, std::collections::BTreeMap<String, f32>)>],
+    resolver: &reyvec_sdf::shape_model::Resolver,
+) -> Result<(), String> {
+    let mut placed: Vec<bool> = objects.iter().map(|o| o.on.is_none()).collect();
+    loop {
+        let mut progress = false;
+        let mut waiting = None;
+        for i in 0..objects.len() {
+            if placed[i] {
+                continue;
+            }
+            let label = object_label(&objects[i], i);
+            let on = objects[i]
+                .on
+                .clone()
+                .expect("не поставлен — значит, есть on");
+            let Some(p) = objects.iter().position(|o| o.name == on.object) else {
+                return Err(format!("{label}: on: предмета «{}» нет в сцене", on.object));
+            };
+            if p == i {
+                return Err(format!("{label}: on: предмет не встанет сам на себя"));
+            }
+            if !placed[p] {
+                waiting = Some(label);
+                continue;
+            }
+            let parent = &objects[p];
+            if moves(&parent.bob, &parent.circle, &parent.spin) || parent.body.is_some() {
+                return Err(format!(
+                    "{label}: on: «{}» движется или падает, а детали на точках пока \
+                     ставятся только на неподвижные предметы",
+                    on.object
+                ));
+            }
+            let model = uses[p].as_ref().map(|(m, _)| m.as_str()).ok_or_else(|| {
+                format!(
+                    "{label}: on: у «{}» форма не Use(model: ...) — точек крепления нет",
+                    on.object
+                )
+            })?;
+            let sockets = resolver.sockets(model);
+            let Some(socket) = sockets.and_then(|s| s.get(&on.socket)) else {
+                let names: Vec<&str> = sockets
+                    .map(|s| s.keys().map(String::as_str).collect())
+                    .unwrap_or_default();
+                return Err(format!(
+                    "{label}: on: у модели «{model}» нет точки «{}» (есть: {})",
+                    on.socket,
+                    if names.is_empty() {
+                        "никаких".to_string()
+                    } else {
+                        names.join(", ")
+                    }
+                ));
+            };
+            let (at, turn) = socket.place(parent.at, parent.turn, objects[i].at, objects[i].turn);
+            objects[i].at = at;
+            objects[i].turn = turn;
+            placed[i] = true;
+            progress = true;
+        }
+        match (progress, waiting) {
+            (_, None) => return Ok(()),
+            (true, Some(_)) => {}
+            (false, Some(label)) => {
+                return Err(format!("{label}: on: детали стоят друг на друге по кругу"));
+            }
+        }
+    }
+}
+
 fn moves(bob: &Bob, circle: &Circle, spin: &[f32; 3]) -> bool {
     bob.period != 0.0 && bob.by != [0.0; 3]
         || circle.period != 0.0 && circle.radius != [0.0; 2]
@@ -2157,6 +2248,7 @@ impl SpaceScene {
                 .resolve(&mut o.shape)
                 .map_err(|e| format!("{label}: {e}"))?;
         }
+        place_on_sockets(&mut file.objects, &uses, &resolver)?;
         let extras: Vec<(usize, reyvec_sdf::shape_model::RecipeExtras)> = uses
             .iter()
             .enumerate()
@@ -3883,6 +3975,70 @@ mod tests {
                 assert_ne!(a, b);
             }
         }
+    }
+
+    #[test]
+    fn details_stand_on_the_sockets_of_their_model() {
+        // Фб.4: дверь встаёт на точку «дверь» домика и поворачивается вместе с ним;
+        // сдвиг детали считается от точки.
+        let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+        let text = include_str!("../../../scenes/3d/sockets.rspace");
+        let scene = SpaceScene::parse_in(text, Some(dir)).unwrap();
+        let get = |name: &str| scene.objects().iter().find(|o| o.name == name).unwrap();
+        let near = |a: [f32; 3], b: [f32; 3]| (Vec3::from(a) - Vec3::from(b)).length() < 1e-3;
+        // Домик стоит прямо в (−3.2, 0, 0): дверь — ровно на точке (0, 0, 1.42).
+        assert!(
+            near(get("дверь").at, [-3.2, 0.0, 1.42]),
+            "{:?}",
+            get("дверь").at
+        );
+        assert!(near(get("дверь").turn, [0.0, 0.0, 0.0]));
+        // Второй повёрнут на −35°: дверь повёрнута так же и стоит на повёрнутой точке.
+        let house = get("дом 2");
+        let door = get("дверь 2");
+        let expect = Vec3::from(house.at)
+            + reyvec_sdf::shape3d::rotation(house.turn) * Vec3::new(0.0, 0.0, 1.42);
+        assert!(
+            near(door.at, expect.to_array()),
+            "{:?} vs {expect}",
+            door.at
+        );
+        assert!((door.turn[1] + 35.0).abs() < 1e-3, "{:?}", door.turn);
+        // Труба 2 поднята на 0.3 м от точки.
+        assert!((get("труба 2").at[1] - (3.65 + 0.3)).abs() < 1e-3);
+    }
+
+    #[test]
+    fn wrong_socket_says_which_ones_exist() {
+        let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+        let scene = |objects: &str| {
+            SpaceScene::parse_in(
+                &format!(
+                    "(format: \"reyvec-space\", version: 1, materials: [(name: \"м\", color: (0.5, 0.5, 0.5))], objects: [{objects}])"
+                ),
+                Some(dir),
+            )
+        };
+        let house = "(name: \"дом\", material: \"м\", shape: Use(model: \"детали/домик\")),";
+        let err = scene(&format!(
+            "{house} (name: \"д\", material: \"м\", on: (object: \"дом\", socket: \"крыльцо\"), shape: Sphere(radius: 0.1))"
+        ))
+        .unwrap_err();
+        assert!(
+            err.contains("нет точки «крыльцо»") && err.contains("дверь"),
+            "{err}"
+        );
+        let err = scene(
+            "(name: \"а\", material: \"м\", on: (object: \"б\", socket: \"x\"), shape: Sphere(radius: 0.1)), \
+             (name: \"б\", material: \"м\", on: (object: \"а\", socket: \"x\"), shape: Sphere(radius: 0.1))",
+        )
+        .unwrap_err();
+        assert!(err.contains("по кругу"), "{err}");
+        let err = scene(&format!(
+            "{house} (name: \"д\", material: \"м\", on: (object: \"нет\", socket: \"дверь\"), shape: Sphere(radius: 0.1))"
+        ))
+        .unwrap_err();
+        assert!(err.contains("предмета «нет» нет"), "{err}");
     }
 
     #[test]
