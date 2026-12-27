@@ -33,6 +33,80 @@ pub struct Run {
     pub hp: u32,
     /// Какую награду взял (имя предмета без «награда: »), если брал.
     pub reward: Option<String>,
+    /// С какой привычкой играл бот (Пв.2).
+    pub habit: Habit,
+    /// Где дольше всего стоял на месте без врагов рядом (3 с и больше) и сколько секунд:
+    /// так видно, где уровень держит героя (дверь не открылась, яма без выхода).
+    pub stuck: Option<([f64; 2], f64)>,
+    /// Сколько клеток по полметра обошёл: исследователь обходит больше.
+    pub cells: usize,
+    /// С каким оружием из таблицы предметов начал (Пв.3), если дали.
+    pub weapon: Option<String>,
+}
+
+/// Привычка бота (Пв.2): как он играет. Один уровень разные игроки проходят по-разному —
+/// пять привычек ловят разные ошибки уровня.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+pub enum Habit {
+    /// Как раньше: бьёт врагов, берёт награду, идёт к выходу.
+    #[default]
+    Usual,
+    /// Агрессор: лезет в драку вплотную и бьёт чаще, не увёртывается.
+    Fighter,
+    /// Исследователь: сначала бродит по уровню и заходит ко всем находкам, потом к выходу.
+    Explorer,
+    /// Собиратель: собирает всё, что берётся, и держится от врагов подальше.
+    Collector,
+    /// Спидраннер: прямо к выходу, награды не берёт, дерётся, только если враг на пути,
+    /// часто делает рывок.
+    Speedrunner,
+    /// Ломатель: идёт не по порядку — то мечется и прыгает в стены, то бежит к выходу
+    /// без ключа. Ищет, где уровень можно сломать.
+    Breaker,
+}
+
+impl Habit {
+    /// Все привычки по порядку.
+    pub const ALL: [Habit; 6] = [
+        Habit::Usual,
+        Habit::Fighter,
+        Habit::Explorer,
+        Habit::Collector,
+        Habit::Speedrunner,
+        Habit::Breaker,
+    ];
+
+    /// Имя по-русски (так его пишут в консоли и в `--bots`).
+    pub fn name(self) -> &'static str {
+        match self {
+            Habit::Usual => "обычный",
+            Habit::Fighter => "агрессор",
+            Habit::Explorer => "исследователь",
+            Habit::Collector => "собиратель",
+            Habit::Speedrunner => "спидраннер",
+            Habit::Breaker => "ломатель",
+        }
+    }
+
+    /// Привычка по имени (по-русски или по-английски, без учёта регистра).
+    pub fn parse(text: &str) -> Option<Habit> {
+        let t = text.to_lowercase();
+        let eng = [
+            "usual",
+            "fighter",
+            "explorer",
+            "collector",
+            "speedrunner",
+            "breaker",
+        ];
+        Habit::ALL
+            .iter()
+            .zip(eng)
+            .find(|(h, e)| t == h.name() || t == *e)
+            .map(|(h, _)| *h)
+    }
 }
 
 /// Простой счётчик случайных чисел (xorshift): бот не зависит от часов и ОС.
@@ -59,6 +133,7 @@ impl Rng {
 }
 
 /// Что видит бот.
+#[derive(Clone)]
 struct View {
     hero: [f64; 2],
     hp: u32,
@@ -80,6 +155,8 @@ struct View {
     locks: Vec<[f64; 2]>,
     /// Находки на виду: где и берутся ли действием.
     items: Vec<([f64; 2], bool)>,
+    /// Оружие стреляет (лук, Жн.16): бот держится поодаль.
+    ranged: bool,
 }
 
 fn look(world: &mut SceneWorld) -> Option<View> {
@@ -88,6 +165,7 @@ fn look(world: &mut SceneWorld) -> Option<View> {
     let p = q.iter(w).max_by_key(|p| p.controlled)?;
     let (hero, hp) = (p.body.pos, p.health.hp);
     let (side, on_ground) = (p.view == crate::HeroView::Side, p.body.on_ground);
+    let ranged = p.shot > 0.0;
     let keys_held = p.keys;
     let click = p.view == crate::HeroView::Click;
     let mut q = w.query::<&Target>();
@@ -126,6 +204,7 @@ fn look(world: &mut SceneWorld) -> Option<View> {
         chests: sight.chests,
         locks: sight.locks,
         items: sight.items,
+        ranged,
     })
 }
 
@@ -162,6 +241,30 @@ pub struct Bot {
     /// Карта проекта и путь уровня: выход — по ней, заново раз в секунду (`replan`).
     plan: Option<(std::sync::Arc<crate::passage::Planner>, String)>,
     replan: u32,
+    /// Привычка (Пв.2) и что ей нужно помнить.
+    habit: Habit,
+    /// Ломатель: сколько ещё шагов метаться и что держать; исследователь: куда бредёт
+    /// и сколько ещё шагов.
+    chaos: u32,
+    chaos_held: Vec<Action>,
+    wander: Option<[f64; 2]>,
+    /// Исследователь: у каких находок уже был.
+    toured: Vec<[f64; 2]>,
+    /// Шаги с начала забега.
+    steps: u32,
+    /// Клетки по полметра, где был герой.
+    visited: std::collections::HashSet<(i64, i64)>,
+    /// Где стоит и сколько шагов (без врагов на виду); самое долгое такое место.
+    anchor: Option<([f64; 2], u32)>,
+    worst: Option<([f64; 2], u32)>,
+    /// Где был полторы секунды назад; не сдвинулся с тех пор — дорога закрыта, и
+    /// спидраннер с собирателем дерутся, как все.
+    check: ([f64; 2], u32),
+    blocked: bool,
+    /// Сколько шагов стоит у награды, а она не берётся (сердце при полном здоровье).
+    want_steps: u32,
+    /// Находки, к которым не пройти (упёрся по дороге): больше к ним не идёт.
+    skip: Vec<[f64; 2]>,
 }
 
 impl Bot {
@@ -184,6 +287,65 @@ impl Bot {
             exit: None,
             plan: None,
             replan: 0,
+            habit: Habit::Usual,
+            chaos: 0,
+            chaos_held: Vec::new(),
+            wander: None,
+            toured: Vec::new(),
+            steps: 0,
+            visited: Default::default(),
+            anchor: None,
+            worst: None,
+            check: ([f64::NAN; 2], 0),
+            blocked: false,
+            want_steps: 0,
+            skip: Vec::new(),
+        }
+    }
+
+    /// Бот с привычкой (Пв.2). Собиратель и исследователь собирают находки уровня.
+    pub fn with_habit(mut self, habit: Habit) -> Self {
+        self.habit = habit;
+        if matches!(habit, Habit::Collector | Habit::Explorer) {
+            self.collect = true;
+        }
+        self
+    }
+
+    /// Где дольше всего стоял без врагов на виду (от 3 с) и сколько секунд.
+    pub fn stuck(&self) -> Option<([f64; 2], f64)> {
+        let step = STEP.as_secs_f64();
+        let (at, n) = self.worst?;
+        (f64::from(n) * step >= 3.0).then_some((at, f64::from(n) * step))
+    }
+
+    /// Сколько клеток по полметра обошёл.
+    pub fn cells(&self) -> usize {
+        self.visited.len()
+    }
+
+    /// Запоминает, где герой: клетки и долгие стоянки.
+    fn note(&mut self, v: &View) {
+        self.steps += 1;
+        if self.steps - self.check.1 >= 90 {
+            self.blocked = dist(self.check.0, v.hero) < 0.3;
+            self.check = (v.hero, self.steps);
+        }
+        self.visited.insert((
+            (v.hero[0] / 0.5).floor() as i64,
+            (v.hero[1] / 0.5).floor() as i64,
+        ));
+        if !v.enemies.is_empty() {
+            self.anchor = None;
+            return;
+        }
+        let a = match self.anchor {
+            Some((at, n)) if dist(at, v.hero) < 0.3 => (at, n + 1),
+            _ => (v.hero, 0),
+        };
+        self.anchor = Some(a);
+        if self.worst.is_none_or(|(_, n)| a.1 > n) {
+            self.worst = Some(a);
         }
     }
 
@@ -233,7 +395,143 @@ impl Bot {
             self.deaths += 1;
         }
         self.last_hp = Some(v.hp);
-        Some(self.step(&v))
+        self.note(&v);
+        let habit = self.habit;
+        Some(match habit {
+            Habit::Breaker => self.breaker(&v),
+            Habit::Explorer if self.wander_on(&v) => self.wander_step(&v),
+            _ => self.step(&v),
+        })
+    }
+
+    /// Ломатель (Пв.2): полсекунды — две мечется (случайное направление, прыжки, рывки,
+    /// удары), потом столько же идёт к цели, но мимо ключей — сразу к выходу.
+    fn breaker(&mut self, v: &View) -> InputFrame {
+        if self.chaos == 0 {
+            let calm = self.chaos_held.is_empty() && self.rng.unit() < 0.7;
+            self.chaos = 30 + (self.rng.next() % 90) as u32;
+            self.chaos_held.clear();
+            if !calm {
+                let dirs = [Action::Left, Action::Right, Action::Up, Action::Down];
+                self.chaos_held
+                    .push(dirs[(self.rng.next() % dirs.len() as u64) as usize]);
+                if self.rng.unit() < 0.5 {
+                    self.chaos_held
+                        .push(dirs[(self.rng.next() % dirs.len() as u64) as usize]);
+                }
+            }
+        }
+        self.chaos -= 1;
+        if self.chaos_held.is_empty() {
+            // «Спокойный» отрезок: как обычный бот, но запертые двери не замечает.
+            let mut blind = v.clone();
+            blind.locks.clear();
+            blind.keys.clear();
+            return self.step(&blind);
+        }
+        let mut pressed = Vec::new();
+        let r = self.rng.unit();
+        if r < 0.06 {
+            pressed.push(Action::Jump);
+        } else if r < 0.09 {
+            pressed.push(Action::Dash);
+        } else if r < 0.12 {
+            pressed.push(Action::Attack);
+        } else if r < 0.14 {
+            pressed.push(Action::Grab);
+        }
+        if v.click {
+            // Герой по щелчку: щёлкает куда попало, по точке на отрезок.
+            if self.wander.is_none() || self.chaos == 0 {
+                let a = self.rng.unit() * std::f64::consts::TAU;
+                self.wander = Some([v.hero[0] + 2.0 * a.cos(), v.hero[1] + 2.0 * a.sin()]);
+                self.clicked = None;
+            }
+            return self.click(self.wander.unwrap_or(v.hero));
+        }
+        let mut held = self.chaos_held.clone();
+        if pressed.contains(&Action::Jump) {
+            held.push(Action::Jump);
+        }
+        InputFrame::new(&held, &pressed)
+    }
+
+    /// Исследователь бродит, пока есть куда: врагов нет, находки и ключи, у которых не
+    /// был, или первые 10 секунд — случайные точки вокруг.
+    fn wander_on(&mut self, v: &View) -> bool {
+        if !v.enemies.is_empty() {
+            return false;
+        }
+        for p in v
+            .items
+            .iter()
+            .map(|(p, _)| *p)
+            .chain(v.keys.iter().copied())
+        {
+            if dist(p, v.hero) < 0.25 && !self.toured.iter().any(|t| dist(*t, p) < 0.1) {
+                self.toured.push(p);
+            }
+        }
+        if let Some(w) = self.wander
+            && (dist(w, v.hero) < 0.2 || self.chaos == 0)
+        {
+            self.wander = None;
+        }
+        if self.wander.is_none() {
+            let unseen = v
+                .items
+                .iter()
+                .map(|(p, _)| *p)
+                .chain(v.keys.iter().copied())
+                .chain(v.chests.iter().copied())
+                .find(|p| !self.toured.iter().any(|t| dist(*t, *p) < 0.1));
+            self.wander = unseen.or_else(|| {
+                (self.steps < 600).then(|| {
+                    let a = self.rng.unit() * std::f64::consts::TAU;
+                    let r = 1.0 + self.rng.unit() * 2.0;
+                    [v.hero[0] + r * a.cos(), v.hero[1] + r * a.sin()]
+                })
+            });
+            self.chaos = 150;
+            // Находку, к которой пошёл, второй раз не выбирает: дошёл или нет за
+            // две с половиной секунды.
+            if let Some(u) = unseen {
+                self.toured.push(u);
+            }
+        }
+        self.chaos = self.chaos.saturating_sub(1);
+        self.wander.is_some()
+    }
+
+    fn wander_step(&mut self, v: &View) -> InputFrame {
+        let Some(w) = self.wander else {
+            return self.step(v);
+        };
+        let mut held = Vec::new();
+        let mut pressed = Vec::new();
+        let d = [w[0] - v.hero[0], w[1] - v.hero[1]];
+        if d[0] > 0.04 {
+            held.push(Action::Right);
+        } else if d[0] < -0.04 {
+            held.push(Action::Left);
+        }
+        if d[1] > 0.04 {
+            held.push(Action::Up);
+        } else if d[1] < -0.04 {
+            held.push(Action::Down);
+        }
+        if dist(w, v.hero) < 0.2 && self.cool == 0 {
+            pressed.push(Action::Grab);
+            self.cool = 20;
+        }
+        self.cool = self.cool.saturating_sub(1);
+        if v.side {
+            self.platform(v, &mut held, &mut pressed);
+        }
+        if v.click {
+            return self.click(w);
+        }
+        InputFrame::new(&held, &pressed)
     }
 
     fn step(&mut self, v: &View) -> InputFrame {
@@ -257,13 +555,31 @@ impl Bot {
             .enemies
             .iter()
             .min_by(|a, b| dist(**a, v.hero).total_cmp(&dist(**b, v.hero)))
-            .copied();
+            .copied()
+            // Спидраннер дерётся, только если враг на пути; собиратель — если тот рядом.
+            .filter(|e| match self.habit {
+                _ if self.blocked => true,
+                Habit::Speedrunner => dist(*e, v.hero) < 0.35,
+                Habit::Collector => dist(*e, v.hero) < 0.6,
+                _ => true,
+            });
+        let fighter = self.habit == Habit::Fighter;
+        if self.habit == Habit::Speedrunner && !v.rewards.is_empty() {
+            // Награды видны — арена пройдена, хоть он их и не берёт.
+            self.cleared = true;
+        }
         if let Some(e) = nearest {
             let d = dist(e, v.hero);
-            // Подходит, но не вплотную: удар длиннее касания.
-            if d > 0.28 {
+            // Подходит, но не вплотную: удар длиннее касания. Агрессор — вплотную, с луком —
+            // на выстрел.
+            let (close, reach) = match (v.ranged, fighter) {
+                (true, _) => (1.2, 2.5),
+                (false, true) => (0.18, 0.42),
+                (false, false) => (0.28, 0.42),
+            };
+            if d > close {
                 toward(&mut held, e, v.hero);
-            } else if self.rng.unit() < 0.3 {
+            } else if !fighter && self.rng.unit() < 0.3 {
                 // Отходит вбок, чтобы не стоять под ударом.
                 let side = [
                     v.hero[0] - (e[1] - v.hero[1]),
@@ -271,21 +587,25 @@ impl Bot {
                 ];
                 toward(&mut held, side, v.hero);
             }
-            if d < 0.42 && self.cool == 0 {
+            if d < reach && self.cool == 0 {
                 pressed.push(Action::Attack);
-                self.cool = 10 + (self.rng.unit() * 10.0) as u32;
+                self.cool = if fighter {
+                    4 + (self.rng.unit() * 6.0) as u32
+                } else {
+                    10 + (self.rng.unit() * 10.0) as u32
+                };
             }
-            if v.hp <= 2 && d < 0.3 && self.rng.unit() < 0.05 {
+            if !fighter && v.hp <= 2 && d < 0.3 && self.rng.unit() < 0.05 {
                 pressed.push(Action::Dash);
             }
-        } else if let Some(want) = self
-            .want
-            .clone()
-            .filter(|w| self.took.is_none() && !v.rewards.iter().any(|(n, _)| n == w))
-        {
+        } else if let Some(want) = self.want.clone().filter(|w| {
+            self.habit != Habit::Speedrunner
+                && self.took.is_none()
+                && !v.rewards.iter().any(|(n, _)| n == w)
+        }) {
             // Хотел эту награду, и её больше нет: взял.
             self.took = Some(want);
-        } else if !v.rewards.is_empty() && self.took.is_none() {
+        } else if self.habit != Habit::Speedrunner && !v.rewards.is_empty() && self.took.is_none() {
             self.cleared = true;
             let i = (self.rng.next() % v.rewards.len() as u64) as usize;
             let want = self
@@ -294,10 +614,30 @@ impl Bot {
                 .clone();
             if let Some((_, at)) = v.rewards.iter().find(|(n, _)| *n == want) {
                 toward(&mut held, *at, v.hero);
+                // Стоит у награды, а она не берётся (сердце при полном здоровье) — за
+                // соседней.
+                self.want_steps = if dist(*at, v.hero) < 0.15 {
+                    self.want_steps + 1
+                } else {
+                    0
+                };
+                if self.want_steps > 120 {
+                    let k = v.rewards.iter().position(|(n, _)| *n == want).unwrap_or(0);
+                    self.want = Some(v.rewards[(k + 1) % v.rewards.len()].0.clone());
+                    self.want_steps = 0;
+                }
             }
         } else if let (false, Some(a)) = (self.cleared || self.took.is_some(), v.arena) {
             toward(&mut held, a, v.hero);
         } else if let Some(x) = self.next_goal(v) {
+            if self.blocked
+                && self.habit != Habit::Usual
+                && v.items.iter().any(|(c, _)| dist(*c, x) < 1e-6)
+            {
+                // Упёрся по дороге к находке — к ней не пройти, следующая.
+                self.skip.push(x);
+                self.blocked = false;
+            }
             if v.click {
                 return self.click(x);
             }
@@ -315,6 +655,17 @@ impl Bot {
             } else {
                 toward(&mut held, x, v.hero);
             }
+        }
+        if self.habit == Habit::Speedrunner
+            && self.chaos == 0
+            && (held.contains(&Action::Left) || held.contains(&Action::Right))
+        {
+            // Рывок раз в секунду, пока бежит.
+            pressed.push(Action::Dash);
+            self.chaos = 60;
+        }
+        if self.habit == Habit::Speedrunner {
+            self.chaos = self.chaos.saturating_sub(1);
         }
         if v.side {
             self.platform(v, &mut held, &mut pressed);
@@ -362,6 +713,7 @@ impl Bot {
             && let Some((at, _)) = v
                 .items
                 .iter()
+                .filter(|(c, _)| !self.skip.iter().any(|s| dist(*s, *c) < 1e-6))
                 .min_by(|a, b| dist(a.0, v.hero).total_cmp(&dist(b.0, v.hero)))
         {
             return Some(*at);
@@ -416,12 +768,45 @@ pub fn run(
     seed: u64,
     seconds: f64,
 ) -> Result<(Run, ReplayFile), String> {
+    run_habit(file, scene, seed, seconds, Habit::Usual)
+}
+
+/// Один забег бота с привычкой `habit` (Пв.2).
+pub fn run_habit(
+    file: &SceneFile,
+    scene: &str,
+    seed: u64,
+    seconds: f64,
+    habit: Habit,
+) -> Result<(Run, ReplayFile), String> {
+    run_armed(file, scene, seed, seconds, habit, None)
+}
+
+/// Один забег бота, герой с начала уровня с оружием `weapon` — строкой таблицы
+/// предметов (Пв.3), как `player.weapon` в файле.
+pub fn run_armed(
+    file: &SceneFile,
+    scene: &str,
+    seed: u64,
+    seconds: f64,
+    habit: Habit,
+    weapon: Option<&str>,
+) -> Result<(Run, ReplayFile), String> {
+    let mut file = file.clone();
+    if let Some(w) = weapon {
+        for n in &mut file.nodes {
+            if let Some(p) = n.player.as_mut() {
+                p.weapon = Some(w.to_owned());
+            }
+        }
+    }
+    let file = &file;
     let mut world = SceneWorld::new(file, &mut ShapeLibrary::new(0.001), &mut ShapeCache::new())
         .map_err(|e| e.to_string())?;
     let step = STEP.as_secs_f64();
     world.update_at(0.0);
     let mut rec = Recorder::new(0.0);
-    let mut bot = Bot::new(seed);
+    let mut bot = Bot::new(seed).with_habit(habit);
     let mut steps = 0u64;
     let limit = (seconds / step) as u64;
     let mut passed = false;
@@ -449,6 +834,10 @@ pub fn run(
             seconds: steps as f64 * step,
             deaths: bot.deaths,
             hp,
+            habit,
+            stuck: bot.stuck(),
+            cells: bot.cells(),
+            weapon: weapon.map(str::to_owned),
             reward: bot.took,
         },
         replay,
@@ -540,6 +929,17 @@ pub fn journey(
 
 /// Забеги с зёрнами `1..=n` на всех ядрах; итоги по порядку зёрен.
 pub fn many(file: &SceneFile, scene: &str, n: u64, seconds: f64) -> Result<Vec<Run>, String> {
+    many_habit(file, scene, n, seconds, Habit::Usual)
+}
+
+/// Забеги бота с привычкой `habit` (Пв.2), зёрна `1..=n` на всех ядрах.
+pub fn many_habit(
+    file: &SceneFile,
+    scene: &str,
+    n: u64,
+    seconds: f64,
+    habit: Habit,
+) -> Result<Vec<Run>, String> {
     let threads = std::thread::available_parallelism().map_or(4, |c| c.get()) as u64;
     let threads = threads.clamp(1, n.max(1));
     let mut all: Vec<Result<Run, String>> = std::thread::scope(|s| {
@@ -552,7 +952,9 @@ pub fn many(file: &SceneFile, scene: &str, n: u64, seconds: f64) -> Result<Vec<R
                         || {
                             (1..=n)
                                 .filter(|seed| seed % threads == t)
-                                .map(|seed| run(file, scene, seed, seconds).map(|(r, _)| r))
+                                .map(|seed| {
+                                    run_habit(file, scene, seed, seconds, habit).map(|(r, _)| r)
+                                })
                                 .collect::<Vec<_>>()
                         },
                     )
@@ -565,6 +967,133 @@ pub fn many(file: &SceneFile, scene: &str, n: u64, seconds: f64) -> Result<Vec<R
     });
     all.sort_by_key(|r| r.as_ref().map_or(0, |r| r.seed));
     all.into_iter().collect()
+}
+
+/// Лаборатория баланса (Пв.3): каждое оружие таблицы предметов по `n` забегов (зёрна
+/// `1..=n`, все ядра), герой с ним с начала уровня. Оружия нет — пусто.
+pub fn balance(
+    file: &SceneFile,
+    scene: &str,
+    n: u64,
+    seconds: f64,
+) -> Result<Vec<(String, Vec<Run>)>, String> {
+    let world = SceneWorld::new(file, &mut ShapeLibrary::new(0.001), &mut ShapeCache::new())
+        .map_err(|e| e.to_string())?;
+    let weapons = world.weapons();
+    drop(world);
+    let threads = std::thread::available_parallelism().map_or(4, |c| c.get()) as u64;
+    let jobs: Vec<(usize, u64)> = (0..weapons.len())
+        .flat_map(|w| (1..=n).map(move |s| (w, s)))
+        .collect();
+    let threads = threads.clamp(1, jobs.len().max(1) as u64) as usize;
+    let mut all: Vec<(usize, Result<Run, String>)> = std::thread::scope(|s| {
+        let handles: Vec<_> = (0..threads)
+            .map(|t| {
+                let (jobs, weapons) = (&jobs, &weapons);
+                s.spawn(move || {
+                    tracing::subscriber::with_default(
+                        tracing::subscriber::NoSubscriber::default(),
+                        || {
+                            jobs.iter()
+                                .skip(t)
+                                .step_by(threads)
+                                .map(|&(w, seed)| {
+                                    let id = weapons[w].0.as_str();
+                                    let r = run_armed(
+                                        file,
+                                        scene,
+                                        seed,
+                                        seconds,
+                                        Habit::Usual,
+                                        Some(id),
+                                    )
+                                    .map(|(r, _)| r);
+                                    (w, r)
+                                })
+                                .collect::<Vec<_>>()
+                        },
+                    )
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|h| h.join().unwrap_or_default())
+            .collect()
+    });
+    all.sort_by_key(|(w, r)| (*w, r.as_ref().map_or(0, |r| r.seed)));
+    let mut out: Vec<(String, Vec<Run>)> = weapons
+        .iter()
+        .map(|(_, name)| (name.clone(), Vec::new()))
+        .collect();
+    for (w, r) in all {
+        out[w].1.push(r?);
+    }
+    Ok(out)
+}
+
+/// Отчёт лаборатории баланса (Пв.3): строка на оружие — сколько прошли, за сколько,
+/// гибели, здоровье в конце; внизу — какое лучше всех и какое хуже, и большой ли разрыв.
+pub fn balance_report(groups: &[(String, Vec<Run>)]) -> String {
+    let mut lines = Vec::new();
+    let mut score: Vec<(&str, f64)> = Vec::new();
+    for (name, runs) in groups {
+        if runs.is_empty() {
+            continue;
+        }
+        let n = runs.len() as f64;
+        let passed: Vec<&Run> = runs.iter().filter(|r| r.passed).collect();
+        let share = passed.len() as f64 * 100.0 / n;
+        let mean = |v: Vec<f64>| {
+            if v.is_empty() {
+                0.0
+            } else {
+                v.iter().sum::<f64>() / v.len() as f64
+            }
+        };
+        let time = mean(passed.iter().map(|r| r.seconds).collect());
+        let hp = mean(passed.iter().map(|r| f64::from(r.hp)).collect());
+        let deaths = mean(runs.iter().map(|r| f64::from(r.deaths)).collect());
+        lines.push(format!(
+            "{name}: прошли {share:.0} %, в среднем за {time:.1} с, гибелей {deaths:.2}, здоровья в конце {hp:.1}"
+        ));
+        // Лучше — кто чаще проходит, потом кто быстрее и с большим здоровьем.
+        score.push((name, share * 1000.0 - time * 10.0 + hp - deaths * 50.0));
+    }
+    if score.len() >= 2 {
+        score.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let (best, worst) = (score[0].0, score[score.len() - 1].0);
+        let share = |name: &str| {
+            groups
+                .iter()
+                .find(|(n, _)| n == name)
+                .map_or(0.0, |(_, r)| {
+                    r.iter().filter(|r| r.passed).count() as f64 * 100.0 / r.len().max(1) as f64
+                })
+        };
+        let deaths = |name: &str| {
+            groups
+                .iter()
+                .find(|(n, _)| n == name)
+                .map_or(0.0, |(_, r)| {
+                    r.iter().map(|r| f64::from(r.deaths)).sum::<f64>() / r.len().max(1) as f64
+                })
+        };
+        let gap = share(best) - share(worst);
+        lines.push(format!("Лучше всех — {best}, хуже всех — {worst}."));
+        if gap >= 40.0 {
+            lines.push(format!(
+                "Разрыв большой: {best} проходит на {gap:.0} % чаще. Стоит поправить урон или длину удара в таблице «Предметы»."
+            ));
+        } else if deaths(worst) - deaths(best) >= 0.25 {
+            lines.push(format!(
+                "Проходят все, но с оружием «{worst}» герой гибнет заметно чаще: {:.2} раза за забег против {:.2}.",
+                deaths(worst),
+                deaths(best)
+            ));
+        }
+    }
+    lines.join("\n")
 }
 
 /// Файл сцены для забегов.
@@ -612,6 +1141,56 @@ pub fn report(runs: &[Run]) -> String {
         deaths,
         rewards.join(", ")
     )
+}
+
+/// Отчёт по привычкам (Пв.2): строка на привычку — сколько прошли, за сколько, гибели,
+/// сколько обошёл, и где дольше всех стоял на месте (с зерном, чтобы посмотреть).
+pub fn habits_report(groups: &[(Habit, Vec<Run>)]) -> String {
+    let mut out = Vec::new();
+    for (habit, runs) in groups {
+        if runs.is_empty() {
+            continue;
+        }
+        let n = runs.len();
+        let passed: Vec<&Run> = runs.iter().filter(|r| r.passed).collect();
+        let time = if passed.is_empty() {
+            0.0
+        } else {
+            passed.iter().map(|r| r.seconds).sum::<f64>() / passed.len() as f64
+        };
+        let deaths = runs.iter().map(|r| f64::from(r.deaths)).sum::<f64>() / n as f64;
+        let cells = runs.iter().map(|r| r.cells).sum::<usize>() as f64 / n as f64;
+        let mut line = format!(
+            "{}: прошли {} из {n}, в среднем за {:.1} с, гибелей {:.2}, клеток обошёл {:.0}",
+            habit.name(),
+            passed.len(),
+            time,
+            deaths,
+            cells
+        );
+        let stuck: Vec<&Run> = runs.iter().filter(|r| r.stuck.is_some()).collect();
+        if let Some(w) = stuck.iter().max_by(|a, b| {
+            let t = |r: &Run| r.stuck.map_or(0.0, |s| s.1);
+            t(a).total_cmp(&t(b))
+        }) && let Some((at, secs)) = w.stuck
+        {
+            line.push_str(&format!(
+                "; застревал в {} {}, дольше всех зерно {} — {:.0} с у ({:.1}, {:.1})",
+                stuck.len(),
+                if stuck.len() % 10 == 1 && stuck.len() % 100 != 11 {
+                    "забеге"
+                } else {
+                    "забегах"
+                },
+                w.seed,
+                secs,
+                at[0],
+                at[1]
+            ));
+        }
+        out.push(line + ".");
+    }
+    out.join("\n")
 }
 
 #[cfg(test)]
@@ -799,5 +1378,112 @@ mod tests {
         assert_eq!(a, runs[2], "тот же забег");
         let played = crate::replay::play(&replay, &file).unwrap();
         assert!(played.passed(), "{:?}", played.problems);
+    }
+}
+
+#[cfg(test)]
+mod habit_tests {
+    use super::*;
+
+    fn vitrina(name: &str) -> SceneFile {
+        let dir = std::path::Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../games/demo/scenes/vitrina"
+        ));
+        read_scene(&dir.join(name)).unwrap()
+    }
+
+    /// Пв.3: на арене бот проходит с каждым оружием таблицы «Предметы»; отчёт называет
+    /// лучшее и худшее.
+    #[test]
+    fn the_balance_lab_tries_every_weapon() {
+        let file = vitrina("arena-1.rscene");
+        let groups = balance(&file, "arena", 1, 40.0).unwrap();
+        let names: Vec<&str> = groups.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["Лук", "Меч", "Палка", "Топор"]);
+        for (name, runs) in &groups {
+            assert_eq!(runs.len(), 1);
+            assert!(runs[0].passed, "{name}: {:?}", runs[0]);
+            assert!(runs[0].weapon.is_some());
+        }
+        let text = balance_report(&groups);
+        assert!(text.starts_with("Лук: прошли 100 %"), "{text}");
+        assert!(text.contains("Лучше всех — "), "{text}");
+    }
+
+    #[test]
+    fn habits_have_russian_names() {
+        for h in Habit::ALL {
+            assert_eq!(Habit::parse(h.name()), Some(h));
+        }
+        assert_eq!(Habit::parse("Ломатель"), Some(Habit::Breaker));
+        assert_eq!(Habit::parse("speedrunner"), Some(Habit::Speedrunner));
+        assert_eq!(Habit::parse("лентяй"), None);
+    }
+
+    /// Пв.2: арену проходят все привычки, кроме ломателя, и каждая по-своему:
+    /// спидраннер награду не берёт, исследователь обходит больше клеток.
+    #[test]
+    fn every_habit_but_the_breaker_clears_the_arena() {
+        let file = vitrina("arena-1.rscene");
+        let run = |h| run_habit(&file, "arena", 1, 60.0, h).unwrap().0;
+        let usual = run(Habit::Usual);
+        for h in [Habit::Fighter, Habit::Collector, Habit::Speedrunner] {
+            let r = run(h);
+            assert!(r.passed, "{}: {r:?}", h.name());
+        }
+        let fast = run(Habit::Speedrunner);
+        assert_eq!(fast.reward, None, "спидраннер мимо наград");
+        let explorer = run(Habit::Explorer);
+        assert!(explorer.passed, "{explorer:?}");
+        assert!(explorer.cells > usual.cells, "{explorer:?} / {usual:?}");
+        assert!(usual.passed && usual.reward.is_some(), "{usual:?}");
+    }
+
+    /// Пв.2: где бот стоит на месте без врагов, отчёт говорит — с зерном и точкой.
+    #[test]
+    fn the_report_tells_where_the_bot_got_stuck() {
+        let file = vitrina("kladovaya-1.rscene");
+        let runs = many_habit(&file, "kladovaya", 2, 20.0, Habit::Usual).unwrap();
+        let stuck = runs[0].stuck.expect("стоял у стены кладовой");
+        assert!(stuck.1 >= 3.0, "{stuck:?}");
+        let text = habits_report(&[(Habit::Usual, runs)]);
+        assert!(text.starts_with("обычный: прошли 0 из 2"), "{text}");
+        assert!(
+            text.contains("застревал в 2 забегах, дольше всех зерно"),
+            "{text}"
+        );
+    }
+
+    /// Пв.2: команда консоли «бот агрессор» — героя ведёт бот без нажатий игрока;
+    /// «бот выкл» — снова игрок.
+    #[test]
+    fn the_console_bot_drives_the_hero() {
+        let file = vitrina("arena-1.rscene");
+        let mut w =
+            SceneWorld::new(&file, &mut ShapeLibrary::new(0.001), &mut ShapeCache::new()).unwrap();
+        let step = STEP.as_secs_f64();
+        w.update_at(0.0);
+        let at = |w: &mut SceneWorld| look(w).unwrap().hero;
+        let start = at(&mut w);
+        let text = w
+            .debug(&crate::DebugCommand::Bot(Some((Habit::Fighter, 3))))
+            .unwrap();
+        assert!(text.contains("агрессор"), "{text}");
+        for i in 1..=120 {
+            w.update_at(i as f64 * step);
+        }
+        let moved = at(&mut w);
+        assert!(dist(start, moved) > 0.5, "{start:?} → {moved:?}");
+        w.debug(&crate::DebugCommand::Bot(None)).unwrap();
+        for i in 121..=180 {
+            w.update_at(i as f64 * step);
+        }
+        let still = at(&mut w);
+        for i in 181..=240 {
+            w.update_at(i as f64 * step);
+        }
+        assert!(dist(still, at(&mut w)) < 0.05, "без бота герой стоит");
+        assert!(w.debug(&crate::DebugCommand::Bot(None)).is_err());
     }
 }

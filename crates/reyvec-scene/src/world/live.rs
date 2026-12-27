@@ -112,13 +112,14 @@ pub(super) struct LiveFiles {
 pub(crate) fn load_data(
     scripts: &mut reyvec_script::Scripts,
     dir: &Path,
-) -> (Items, super::matter::Materials) {
+) -> (Items, super::matter::Materials, super::director::Happenings) {
     let (data, problems) = reyvec_data::Data::load_dir(dir);
     for p in &problems {
         tracing::warn!("данные: {} {}: {}", p.file, p.place, p.text);
     }
     scripts.set_data(&data);
     let materials = super::matter::Materials::of(&data);
+    let happenings = super::director::Happenings::of(&data);
     let mut items = Items::of(&data);
     // Значок (столбец `znachok`) — путь в проекте: папка проекта над папкой данных.
     if let Some(root) = dir.parent() {
@@ -130,7 +131,7 @@ pub(crate) fn load_data(
             }
         }
     }
-    (items, materials)
+    (items, materials, happenings)
 }
 
 /// Предметы проекта (Жн.2): таблица `predmety` из «Данных» по именам строк.
@@ -180,6 +181,7 @@ pub(super) fn live_files(
     mut ears: ResMut<StoryEars>,
     mut items: ResMut<Items>,
     mut materials: ResMut<super::matter::Materials>,
+    mut happenings: ResMut<super::director::Happenings>,
 ) {
     let live = &mut *live;
     if live.data.is_none() && live.story.is_none() {
@@ -197,7 +199,9 @@ pub(super) fn live_files(
             "таблицы «Данные» поменялись: перечитываю {}",
             w.dir().display()
         );
-        (*items, *materials) = load_data(&mut res.scripts, w.dir());
+        // Режиссёры уровня берут строки событий при сборке: новая таблица событий —
+        // со следующего открытия уровня.
+        (*items, *materials, *happenings) = load_data(&mut res.scripts, w.dir());
         live.reloads += 1;
     }
     if let Some(w) = live.story.as_mut()

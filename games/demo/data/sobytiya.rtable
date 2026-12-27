@@ -1,0 +1,28 @@
+// События двора (Сц.5, docs/roadmap/posle-fabriki.md): режиссёр событий в витрине «Двор».
+// Строка — событие. Режиссёр (деталь director у предмета уровня) раз в несколько секунд
+// выбирает одно из подходящих по весу: прошла пауза, условие памяти выполнено, и это не
+// то же событие, что было только что. Поменяй вес — событие станет чаще или реже.
+(
+    format: "reyvec-table",
+    version: 1,
+    title: "События двора",
+    note: "Случайные события витрины «Двор». Вес — как часто, пауза — не чаще, длится — потом отменяется.",
+    columns: [
+        (id: "name", title: "Название", kind: Text, required: true),
+        (id: "ves", title: "Вес", kind: Float(min: 0), note: "событие с весом 2 выпадает вдвое чаще события с весом 1; 0 — никогда"),
+        (id: "pauza", title: "Не чаще, с", kind: Float(min: 0)),
+        (id: "nuzhno", title: "Только если в памяти", kind: Text, note: "ключ памяти игры больше нуля; пусто — всегда"),
+        (id: "nelzya", title: "Не если в памяти", kind: Text),
+        (id: "komu", title: "Кому", kind: Text, note: "имя предмета уровня или #метка"),
+        (id: "delat", title: "Что сделать", kind: Choice(["show", "hide", "start", "stop", "open", "close", "toggle", "play", "talk", "count"])),
+        (id: "dolgo", title: "Длится, с", kind: Float(min: 0), note: "потом показанное прячется, запущенное встаёт, открытое закрывается; 0 — навсегда"),
+        (id: "zapis", title: "Запомнить", kind: Text, note: "ключ памяти игры, к которому прибавить единицу"),
+    ],
+    rows: [
+        (id: "groza", values: {"name": "Гроза", "ves": 2.0, "pauza": 12.0, "komu": "#гроза", "delat": "start", "dolgo": 4.0, "zapis": "dvor.grozy"}),
+        (id: "vorona", values: {"name": "Ворона", "ves": 3.0, "pauza": 8.0, "komu": "ворона", "delat": "show", "dolgo": 4.0}),
+        (id: "veter", values: {"name": "Ветер", "ves": 2.0, "pauza": 10.0, "komu": "калитка", "delat": "toggle", "dolgo": 2.0}),
+        (id: "molniya", values: {"name": "Молния", "ves": 1.0, "pauza": 20.0, "komu": "молния", "delat": "start", "dolgo": 0.5, "zapis": "dvor.molnii"}),
+        (id: "torgovec", values: {"name": "Торговец", "ves": 1.0, "pauza": 25.0, "nuzhno": "dvor.grozy", "komu": "торговец", "delat": "show", "dolgo": 6.0, "zapis": "dvor.torgovec"}),
+    ],
+)

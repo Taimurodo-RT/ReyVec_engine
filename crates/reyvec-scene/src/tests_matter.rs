@@ -234,3 +234,94 @@ fn the_barn_of_the_showcase_works_by_the_table() {
     run(&mut w, t, 15.0);
     assert_eq!(w.is_hidden("лампа"), Some(true), "доска высохла");
 }
+
+/// Горящее пускает язычки огня (частицы `Matter`/`Flame`), сгоревшее — дым, и ранит
+/// героя, который в огне стоит.
+#[test]
+fn burning_wood_shows_flames_and_hurts_the_hero() {
+    use reyvec_frame::MatterFx;
+    let mut w = scene(
+        r##"(name: "факел", at: (0.0, -0.6), emit: (what: Fire, size: (0.2, 0.3))),
+           (name: "ящик", at: (0.2, -0.68), material: "tkan", touch: (0.2, 0.2))"##,
+    )
+    .unwrap();
+    let mut t = 0.0;
+    let mut kinds = Vec::new();
+    let mut seen = 0;
+    for _ in 0..60 * 5 {
+        t = run(&mut w, t, 1.0 / 60.0);
+        let events = w.snapshot().events;
+        for (s, e) in events.iter() {
+            if *s > seen
+                && let GameEvent::Matter { fx, .. } = e
+            {
+                kinds.push(*fx);
+            }
+        }
+        if let Some(&(s, _)) = events.last() {
+            seen = seen.max(s);
+        }
+    }
+    let flames = kinds.iter().filter(|k| **k == MatterFx::Flame).count();
+    assert!(flames > 10, "язычки огня, пока горит: {flames}");
+    assert!(kinds.contains(&MatterFx::Smoke), "сгорел — дым: {kinds:?}");
+
+    // Герой у горящего ящика теряет здоровье.
+    let mut w = scene(
+        r##"(name: "факел", at: (0.0, -0.6), emit: (what: Fire, size: (0.2, 0.3))),
+           (name: "ящик", at: (0.2, -0.68), material: "derevo", touch: (0.2, 0.2))"##,
+    )
+    .unwrap();
+    let t = run(&mut w, 0.0, 2.0);
+    let hp = w.snapshot().player.unwrap().hp;
+    w.set_player_body(reyvec_game::Body::new([0.36, -0.64]));
+    run(&mut w, t, 0.3);
+    assert!(w.snapshot().player.unwrap().hp < hp, "огонь ранит");
+}
+
+/// Сохранение помнит горящий ящик, мокрую доску и включённый источник: после загрузки в
+/// новый мир ящик догорает, а не начинает заново.
+#[test]
+fn the_save_keeps_burning_and_wet_items() {
+    let nodes = r##"(name: "факел", at: (0.0, -0.6), emit: (what: Fire, size: (0.2, 0.3), run: false)),
+           (name: "кнопка", timer: (every: 0.5), wires: [(on: Timer, to: "факел", do: Start)]),
+           (name: "ящик", at: (0.2, -0.68), material: "derevo", touch: (0.2, 0.2)),
+           (name: "доска", at: (-1.0, -0.7), material: "derevo", touch: (0.2, 0.04)),
+           (name: "лужа", at: (-1.0, -0.76), material: "voda", touch: (0.3, 0.04))"##;
+    let mut w = scene(nodes).unwrap();
+    let t = run(&mut w, 0.0, 4.5);
+    let save = w.save();
+    let text = save.to_text();
+    assert!(text.contains("Burning") && text.contains("wet"), "{text}");
+    let mut fresh = scene(nodes).unwrap();
+    fresh
+        .load(&crate::world::SaveState::parse(&text).unwrap())
+        .unwrap();
+    // Горел уже ~3 секунды из 6: догорит раньше, чем загорелся бы новый.
+    run(&mut fresh, t, 3.6);
+    assert_eq!(
+        fresh.is_hidden("ящик"),
+        Some(true),
+        "догорел после загрузки"
+    );
+}
+
+/// Отладочный показ (F6, Тв.6) подписывает материал и его числа, источник — что даёт.
+#[test]
+fn the_debug_view_tells_heat_and_wetness() {
+    let mut w = scene(
+        r##"(name: "факел", at: (0.0, -0.6), emit: (what: Fire, size: (0.2, 0.3))),
+           (name: "ящик", at: (0.2, -0.68), material: "derevo", touch: (0.2, 0.2))"##,
+    )
+    .unwrap();
+    run(&mut w, 0.0, 0.75);
+    let labels: Vec<String> = w.debug_view().labels.into_iter().map(|l| l.1).collect();
+    assert!(
+        labels.iter().any(|l| l.starts_with("ящик: дерево, жар")),
+        "{labels:?}"
+    );
+    assert!(
+        labels.contains(&"факел: огонь, включён".to_owned()),
+        "{labels:?}"
+    );
+}
