@@ -474,6 +474,21 @@ impl Scripts {
         if let Err(e) = wait {
             tracing::warn!("wait для скриптов: {e}");
         }
+        // ease("out_back", t): общая плавность движка (reyvec-ease), те же имена, что в .rui.
+        let ease = lua
+            .create_function(|_, (name, t): (String, f64)| {
+                let Some(e) = reyvec_ease::Ease::parse(&name) else {
+                    return Err(mlua::Error::runtime(format!(
+                        "ease: незнакомая плавность «{name}». Известны: {}",
+                        reyvec_ease::names().join(", ")
+                    )));
+                };
+                Ok(if t.is_nan() { 0.0 } else { e.at_f64(t) })
+            })
+            .and_then(|f| lua.globals().raw_set("ease", f));
+        if let Err(e) = ease {
+            tracing::warn!("ease для скриптов: {e}");
+        }
         let keys = Keys::new(&lua)
             .map_err(|e| tracing::warn!("ключи полей скриптов: {e}"))
             .ok();
@@ -1519,6 +1534,26 @@ mod tests {
             if me.touching then me.collected = true; me.hidden = true end
         end
     "#;
+
+    /// `ease(имя, t)` в Luau — та же кривая, что у интерфейса, и понятная ошибка на опечатку.
+    #[test]
+    fn ease_in_scripts() {
+        let s = Scripts::new();
+        let v: f64 = s.lua.load("return ease('out_back', 0.8)").eval().unwrap();
+        assert_eq!(v, reyvec_ease::Ease::OutBack.at_f64(0.8));
+        let v: f64 = s
+            .lua
+            .load("return ease('easeInOutCubic', 0.25)")
+            .eval()
+            .unwrap();
+        assert_eq!(v, 0.0625);
+        let err = s
+            .lua
+            .load("return ease('bouncy', 0.5)")
+            .eval::<f64>()
+            .unwrap_err();
+        assert!(err.to_string().contains("незнакомая плавность"), "{err}");
+    }
 
     fn input() -> ActorIn {
         ActorIn {

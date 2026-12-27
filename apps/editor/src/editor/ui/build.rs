@@ -24,6 +24,17 @@ pub(crate) enum BuildTool {
     Room,
     /// Убрать метку.
     Erase,
+    /// Прямая по клеткам от начала мазка до мыши (Кб.7в, как у Red Blob Games).
+    Line,
+    /// Круг: середина — начало мазка, край — под мышью; кольцо, с Shift — сплошной.
+    Circle,
+}
+
+impl BuildTool {
+    /// Фигура тянется мышью и ложится целиком, когда кнопку отпустили.
+    fn is_shape(self) -> bool {
+        matches!(self, Self::Room | Self::Line | Self::Circle)
+    }
 }
 
 /// Что помнит стройка между кадрами.
@@ -166,6 +177,18 @@ impl EditorUi {
                  одной меткой (ряд лестницы, настил)",
             ),
             (
+                BuildTool::Line,
+                "slash",
+                "Линия: тянуть от клетки к клетке — метка по прямой (стена, ряд опор, дорожка). \
+                 С Ctrl — стирает",
+            ),
+            (
+                BuildTool::Circle,
+                "circle",
+                "Круг: щелчок в середину и тянуть до края — кольцо меткой, с Shift — сплошной \
+                 круг (круглая башня, площадка, газон). С Ctrl — стирает",
+            ),
+            (
                 BuildTool::Erase,
                 "eraser",
                 "Ластик: клетка пустеет (или Ctrl с кистью)",
@@ -268,15 +291,27 @@ impl EditorUi {
         let held = response.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_down());
         let (shift, ctrl) = ui.input(|i| (i.modifiers.shift, i.modifiers.command));
         let b = &self.world.build;
-        let erase_now = b.tool == BuildTool::Erase || (ctrl && b.tool == BuildTool::Brush);
-        // Рамка клеток под мышью (у комнаты — от начала мазка).
+        let erase_now = b.tool == BuildTool::Erase
+            || (ctrl
+                && matches!(
+                    b.tool,
+                    BuildTool::Brush | BuildTool::Line | BuildTool::Circle
+                ));
+        // Рамка клеток под мышью (у комнаты — от начала мазка; у линии и круга — каждая
+        // клетка будущей фигуры).
         if let Some(c) = spot {
-            let from = match (&b.stroke, b.tool) {
-                (Some(st), BuildTool::Room) => st.start,
-                _ => c,
-            };
             let color = if erase_now { BAD } else { GOOD };
-            self.cell_frame(ui, shape, entry.at, cell_size, y, from, c, color);
+            match (&b.stroke, b.tool) {
+                (Some(st), BuildTool::Line | BuildTool::Circle) => {
+                    for (cell, _) in shape_cells(b.tool, st.start, c, ' ', shift) {
+                        self.cell_frame(ui, shape, entry.at, cell_size, y, cell, cell, color);
+                    }
+                }
+                (Some(st), BuildTool::Room) => {
+                    self.cell_frame(ui, shape, entry.at, cell_size, y, st.start, c, color);
+                }
+                _ => self.cell_frame(ui, shape, entry.at, cell_size, y, c, c, color),
+            }
         }
         if !held {
             if self.world.build.stroke.is_some() {
@@ -304,7 +339,7 @@ impl EditorUi {
             cells: 0,
             erase: erase_now,
         });
-        if tool == BuildTool::Room || st.last == Some(c) {
+        if tool.is_shape() || st.last == Some(c) {
             return true;
         }
         // Кисть и ластик: каждая новая клетка — сразу в текст (детали встают на глазах).
@@ -343,7 +378,7 @@ impl EditorUi {
             return;
         };
         let b = &self.world.build;
-        if b.tool == BuildTool::Room
+        if b.tool.is_shape()
             && let Some(RoomEnd {
                 cell_size,
                 end: Some(end),
@@ -352,10 +387,12 @@ impl EditorUi {
                 shift,
             }) = room
         {
-            let cells = if shift {
-                blocks_edit::fill(st.start, end, b.label)
-            } else {
-                blocks_edit::room(st.start, end, wall, floor)
+            let ch = if st.erase { ' ' } else { b.label };
+            let cells = match b.tool {
+                BuildTool::Room if st.erase => blocks_edit::fill(st.start, end, ' '),
+                BuildTool::Room if shift => blocks_edit::fill(st.start, end, b.label),
+                BuildTool::Room => blocks_edit::room(st.start, end, wall, floor),
+                _ => shape_cells(b.tool, st.start, end, ch, shift),
             };
             st.cells = cells.len();
             match blocks_edit::set_cells(&st.text, b.block, b.level, &cells, cell_size) {
@@ -371,6 +408,8 @@ impl EditorUi {
         }
         let label = match (b.tool, st.erase) {
             (BuildTool::Room, _) => format!("стройка: комната, этаж {}", b.level),
+            (BuildTool::Line, false) => format!("стройка: линия «{}», этаж {}", b.label, b.level),
+            (BuildTool::Circle, false) => format!("стройка: круг «{}», этаж {}", b.label, b.level),
             (_, true) => format!("стройка: убрано клеток {}, этаж {}", st.cells, b.level),
             _ => format!("стройка: «{}» × {}, этаж {}", b.label, st.cells, b.level),
         };
@@ -557,6 +596,20 @@ impl EditorUi {
             }
         }
         self.kit_window(ui.ctx(), shape);
+    }
+}
+
+/// Клетки линии или круга от начала мазка `a` до клетки под мышью `b`.
+fn shape_cells(
+    tool: BuildTool,
+    a: [i32; 2],
+    b: [i32; 2],
+    ch: char,
+    shift: bool,
+) -> Vec<([i32; 2], char)> {
+    match tool {
+        BuildTool::Circle => blocks_edit::circle(a, b, ch, shift),
+        _ => blocks_edit::line(a, b, ch),
     }
 }
 

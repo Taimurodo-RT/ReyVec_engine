@@ -77,10 +77,9 @@ fn zoom_of(shot: Option<&Shot>) -> f32 {
     shot.map_or(1.0, |s| if s.zoom > 0.0 { s.zoom } else { 1.0 })
 }
 
-/// Плавное начало и конец: 0…1 → 0…1.
+/// Плавное начало и конец: 0…1 → 0…1 — мягкая S (`smooth`) из общего набора движка.
 fn ease(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
+    reyvec_ease::Ease::Smooth.at(t)
 }
 
 impl Default for Staging {

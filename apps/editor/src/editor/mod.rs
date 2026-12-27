@@ -152,6 +152,7 @@ mod ui_screens;
 mod versions;
 mod viewport;
 mod widgets;
+mod world_screens;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -394,6 +395,7 @@ pub fn run_editor(config: EditorConfig) -> Result<EditorExit, AppError> {
         cursor: None,
         endless: false,
         game_ui_shown: false,
+        world_screens: world_screens::WorldScreens::default(),
         endless_cursor: endless::EndlessCursor::default(),
         broke: false,
         snapshot_requested: false,
@@ -540,6 +542,8 @@ struct Editor {
     endless: bool,
     /// В прошлом кадре движок рисовал экран интерфейса игры («Интерфейс», И.5а).
     game_ui_shown: bool,
+    /// Экраны в мире открытого уровня (монитор, табло): рисуются, как в игре.
+    world_screens: world_screens::WorldScreens,
     endless_cursor: endless::EndlessCursor,
     snapshot_requested: bool,
     /// Сценарий, который редактор выполняет сам (`--scenario`).
@@ -2544,6 +2548,21 @@ impl Editor {
             }
         }
         self.game_ui_shown = shown;
+        // Экраны в мире (монитор на уровне): их просит открытый уровень 3D.
+        let wanted = renderer.space_screens();
+        if !wanted.is_empty() || self.world_screens.any() {
+            let dir = self
+                .shape
+                .as_ref()
+                .and_then(|s| world_screens::ui_dir_for(&s.root));
+            let list = match &dir {
+                Some(d) => self.world_screens.frame(d, &wanted),
+                None => Vec::new(),
+            };
+            if let Err(e) = renderer.set_world_ui(&list) {
+                tracing::warn!("Экраны в мире не загрузились на видеокарту: {e}");
+            }
+        }
         let size = window.inner_size();
         // В правке и на паузе анимация сцены стоит: кадр тот же, движку меньше работы.
         // Но экран игры на холсте живёт всегда (проверка Б.7): живой фон и свои эффекты

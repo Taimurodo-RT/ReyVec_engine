@@ -149,6 +149,16 @@ fn picture(ui: &mut egui::Ui, info: &PanelInfo, actions: &mut Vec<PanelAction>) 
             actions.push(PanelAction::Glow(glow));
         }
     }
+    if ui
+        .button("Эффекты экрана…")
+        .on_hover_text(
+            "Библиотека живых фонов (огонь, дым, портал, небо, градиент…) с ползунками: \
+             все сразу или один на всё окно, и строка для экрана .rui",
+        )
+        .clicked()
+    {
+        actions.push(PanelAction::FxLab);
+    }
     let mut dither = info.dither;
     if ui
         .checkbox(&mut dither, "Шум против полос (D)")

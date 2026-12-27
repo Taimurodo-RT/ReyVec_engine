@@ -260,15 +260,30 @@ pub struct UiEffect {
     /// Путь от папки `ui/`, как в файле экрана: для сообщений об ошибках.
     pub path: String,
     pub source: String,
+    /// Настройки из шапки файла (Эф.1, [`crate::effect`]); шапка с ошибкой — пустые.
+    pub spec: crate::effect::EffectSpec,
+    /// Ошибка шапки: экран показывает её, а эффект рисуется без настроек.
+    pub spec_error: Option<String>,
 }
 
 impl UiEffect {
     pub fn new(path: &str, source: String) -> Arc<Self> {
+        let (spec, spec_error) = match crate::effect::EffectSpec::parse(&source) {
+            Ok(s) => (s, None),
+            Err(e) => (Default::default(), Some(e)),
+        };
         Arc::new(Self {
             key: NEXT_KEY.fetch_add(1, Ordering::Relaxed),
             path: path.to_owned(),
             source,
+            spec,
+            spec_error,
         })
+    }
+
+    /// Строки `#define` настроек — их видеокарта ставит перед текстом файла.
+    pub fn prelude(&self) -> String {
+        crate::effect::prelude(&self.spec)
     }
 }
 

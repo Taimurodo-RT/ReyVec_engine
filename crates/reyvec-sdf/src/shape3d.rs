@@ -2250,7 +2250,6 @@ const MATERIAL_WORDS: usize = 8;
 /// файл сцены с большим числом не загружается, сцена из уровня пишет предупреждение.
 pub const MAX_MATERIALS: usize = 4096;
 const LAMP_WORDS: usize = 8;
-use crate::solid_material::SOLID_WORDS;
 /// Слов в записи объекта.
 pub const OBJECT_WORDS: usize = 8;
 
@@ -2399,9 +2398,13 @@ pub fn pack_scene_cached(
     let solids_at = lamps_at + lamps.len() * LAMP_WORDS;
     // Записи сплошных материалов есть и при выключенной галочке: раскладка буфера (и
     // адреса программ в сетке отсева) от неё не зависит, меняются только флаги.
-    let solids = materials.iter().filter(|m| m.solid.is_some()).count();
+    let solid_words: usize = materials
+        .iter()
+        .filter_map(|m| m.solid.as_ref())
+        .map(crate::solid_material::solid_record_len)
+        .sum();
     let solids_on = crate::solid_material::solid_materials();
-    let code_at = solids_at + solids * SOLID_WORDS;
+    let code_at = solids_at + solid_words;
     // Память слов прошлого кадра, если её вернули ([`GridCache::recycle_words`]).
     let mut out = std::mem::take(&mut cache.spare_words);
     out.clear();
@@ -2465,9 +2468,9 @@ pub fn pack_scene_cached(
         let solid = m.solid.is_some() && solids_on;
         out.extend(m.color.map(f32::to_bits));
         out.push(material_flags(m, solid));
-        let fifth = if m.solid.is_some() {
-            solid_at += SOLID_WORDS;
-            (solid_at - SOLID_WORDS) as u32
+        let fifth = if let Some(s) = &m.solid {
+            solid_at += crate::solid_material::solid_record_len(s);
+            (solid_at - crate::solid_material::solid_record_len(s)) as u32
         } else {
             m.texture
         };

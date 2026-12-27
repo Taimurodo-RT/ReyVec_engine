@@ -133,9 +133,9 @@ void solid_quad_prepare(float2 screen, float4 g)
     float det = aa * bb - ab * ab;
     float3 grad = det > 1e-20 ? (bx * (gx * bb - gy * ab) + by * (gy * aa - gx * ab)) / det : float3(0.0);
     SolidSurface s;
-    s.albedo = albedo / float(count);
+    s.albedo = albedo / float(count) * frame.stain_color;
     s.normal = normalize(n - grad);
-    s.rough = rough / float(count);
+    s.rough = min(rough / float(count) + frame.stain_rough, 1.0);
     s.metal = solid_metalness(a);
     solid_quad.ok = true;
     solid_quad.at = at;
