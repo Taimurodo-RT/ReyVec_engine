@@ -4815,6 +4815,7 @@ dependencies = [
  "reyvec-app",
  "reyvec-blocks",
  "reyvec-data",
+ "reyvec-ease",
  "reyvec-files",
  "reyvec-gpu",
  "reyvec-icons",
