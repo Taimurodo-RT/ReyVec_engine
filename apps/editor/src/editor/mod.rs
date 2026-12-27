@@ -1617,6 +1617,14 @@ impl Editor {
                     r.set_space_file_in(&text, Some(shape.root.clone()));
                 }
             }
+            Action::SpaceFsr1(on) => {
+                r.set_space_fsr1(on);
+                tracing::info!("Растяжение FSR 1: {}", if on { "да" } else { "нет" });
+            }
+            Action::ModelOcclusion(on) => {
+                r.set_model_occlusion(on);
+                tracing::info!("Отсев закрытых моделей: {}", if on { "да" } else { "нет" });
+            }
             Action::ShapeState(state) => {
                 if let Some(shape) = self.shape.as_mut() {
                     let text = shape.set_state(state);
@@ -2373,6 +2381,8 @@ impl Editor {
                 scale: renderer.space_scale(),
                 triangles: renderer.space_triangles(),
                 post_aa: renderer.post_aa(),
+                fsr1: renderer.space_fsr1(),
+                occlusion: renderer.model_occlusion(),
                 in_view: renderer.view_rect_supported(),
                 passes: &self.gpu_passes,
                 camera: s.camera_now(),

@@ -2547,6 +2547,32 @@ pub(in crate::editor::ui) fn quality_menu(
             {
                 actions.push(Action::PostAa(aa));
             }
+            // Пд.7: то же, что в панели песочницы (Гр.1, Кл.2).
+            let mut fsr = shape.fsr1;
+            if ui
+                .add_enabled(
+                    shape.scale != reyvec_gpu::SpaceScale::Full,
+                    egui::Checkbox::new(&mut fsr, "Растяжение FSR 1"),
+                )
+                .on_hover_text(
+                    "Уменьшенная картинка 3D растягивается способом AMD FSR 1: края резче и \
+                     без лесенки. Работает, когда разрешение 3D меньше 100 %",
+                )
+                .changed()
+            {
+                actions.push(Action::SpaceFsr1(fsr));
+            }
+            let mut occ = shape.occlusion;
+            if ui
+                .checkbox(&mut occ, "Отсев закрытых моделей")
+                .on_hover_text(
+                    "Кусочки моделей, закрытые другими моделями, не рисуются: вид тот же, \
+                     кадр дешевле. Выключите, чтобы сравнить время",
+                )
+                .changed()
+            {
+                actions.push(Action::ModelOcclusion(occ));
+            }
         },
     )
     .response
