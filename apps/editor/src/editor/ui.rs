@@ -54,6 +54,7 @@ mod sockets;
 mod space;
 mod space_sound;
 mod spline;
+mod stains;
 mod terrain;
 mod world;
 

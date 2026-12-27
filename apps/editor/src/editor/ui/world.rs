@@ -94,6 +94,8 @@ pub(crate) struct World {
     pub(in crate::editor::ui) space: space::SceneUi,
     /// Точки крепления модели (Фб.4).
     pub(in crate::editor::ui) sockets: super::sockets::SocketUi,
+    /// Пятна и дырки на предметах уровня 3D (Пд.3).
+    pub(in crate::editor::ui) stains: super::stains::StainUi,
     /// Лепка глины (М.9б).
     pub(in crate::editor::ui) clay: clay::ClayUi,
     /// Земля кистями в уровне 3D (Ур.10).
@@ -150,6 +152,7 @@ impl World {
             shape_menu: None,
             space: space::SceneUi::default(),
             sockets: super::sockets::SocketUi::default(),
+            stains: Default::default(),
             clay: clay::ClayUi::default(),
             terrain: super::terrain::TerrainUi::default(),
             foliage: super::foliage::FoliageUi::default(),
