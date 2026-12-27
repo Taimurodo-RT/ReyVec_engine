@@ -52,6 +52,9 @@
 //!   идёт с кадрами шаг в шаг;
 //! - `--fast`: быстрый прогон (Бп.1): ровный шаг 60, без vsync и без звука — игра идёт
 //!   так быстро, как рисует видеокарта;
+//! - `--hidden`: окно не показывается (Бп.2), игра рисуется и проходит сценарий как обычно;
+//! - `--movie <файл.avi>`: записать каждый кадр в ролик (Рл.1); включает ровный шаг 60
+//!   (или `--fixed-fps`), выключает vsync и звук;
 //! - `--snapshot <файл.png>`: нарисовать кадр без окна и сохранить его в файл
 //!   (`--time <S>`: момент сцены, `--size <ШxВ>`: размер, по умолчанию 1280x720;
 //!   `--level-view sdf|field|triangles`: сцена из файла в 2.5D-виде, рисуется так);
@@ -148,6 +151,10 @@ const HELP: &str = "\
   --fast                 быстрый прогон: ровный шаг 60, без vsync и без звука — игра идёт
                          так быстро, как рисует видеокарта (пример: --scenario
                          scenarios\\demo.txt --fast); в result.json — во сколько раз быстрее
+  --hidden               окно не показывается: игра рисуется и проходит сценарий как обычно,
+                         но не мешает за компьютером
+  --movie <файл.avi>     записать каждый кадр в ролик (кадр — картинка JPEG, открывается
+                         VLC и «Кино и ТВ»); ровный шаг 60 (или --fixed-fps), без vsync и звука
   --snapshot <файл.png>  без окна: нарисовать кадр и сохранить в PNG
   --time <S>             для --snapshot: момент сцены в секундах (по умолчанию 0)
   --size <ШxВ>           для --snapshot: размер картинки (по умолчанию 1280x720)
@@ -186,6 +193,8 @@ struct Args {
     out: Option<String>,
     fixed_fps: Option<u32>,
     fast: bool,
+    hidden: bool,
+    movie: Option<String>,
     snapshot: Option<String>,
     time: Option<f32>,
     size: Option<(u32, u32)>,
@@ -258,6 +267,16 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             }
             "--out" => out.out = Some(it.next().ok_or("после --out нужна папка")?),
             "--fast" => out.fast = true,
+            "--hidden" => out.hidden = true,
+            "--movie" => {
+                let file = it.next().ok_or("после --movie нужен файл ролика .avi")?;
+                if !file.to_lowercase().ends_with(".avi") {
+                    return Err(format!(
+                        "--movie: «{file}» — пока пишется только .avi (сжатые .webm и .mp4 — позже)"
+                    ));
+                }
+                out.movie = Some(file);
+            }
             "--fixed-fps" => {
                 let n = it.next().ok_or("после --fixed-fps нужно число кадров")?;
                 out.fixed_fps = Some(
@@ -1017,7 +1036,7 @@ pub(crate) fn run(player: bool) -> ExitCode {
             validation,
             gpu: args.gpu,
         },
-        vsync: !args.no_vsync && !args.fast,
+        vsync: !args.no_vsync && !args.fast && args.movie.is_none(),
         hot_reload: !args.no_hot_reload,
         tracy: !args.no_tracy,
         scene: args.scene.unwrap_or_default(),
@@ -1055,7 +1074,9 @@ pub(crate) fn run(player: bool) -> ExitCode {
             (file.into(), out.into())
         }),
         fixed_fps: args.fixed_fps.or(args.fast.then_some(60)),
-        mute: args.fast,
+        mute: args.fast || args.movie.is_some(),
+        hidden: args.hidden,
+        movie: args.movie.as_ref().map(Into::into),
     };
 
     if args.isoclay_bench.is_some() && args.space_file.is_none() {
@@ -1207,6 +1228,10 @@ mod tests {
         let a = parse("--fixed-fps 30").unwrap();
         assert_eq!(a.fixed_fps, Some(30));
         assert!(parse("--fixed-fps 0").is_err());
+        let a = parse("--movie прогон.avi --hidden").unwrap();
+        assert_eq!(a.movie.as_deref(), Some("прогон.avi"));
+        assert!(a.hidden);
+        assert!(parse("--movie прогон.mp4").is_err());
         assert!(parse("--fixed-fps").is_err());
     }
 

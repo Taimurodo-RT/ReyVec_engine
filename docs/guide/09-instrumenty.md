@@ -63,6 +63,8 @@ flowchart LR
 | `--no-vsync` | Без вертикальной синхронизации — предельный FPS |
 | `--fixed-fps N` | Ровный шаг (Бп.1): каждый кадр — ровно 1/N секунды игры, сколько бы он ни рисовался; логика идёт с кадрами шаг в шаг |
 | `--fast` | Быстрый прогон (Бп.1): ровный шаг 60, без vsync и без звука. Со `--scenario` в `result.json` — `game_seconds`, `wall_seconds` и `speed` (во сколько раз быстрее жизни) |
+| `--hidden` | Окно не показывается (Бп.2): игра рисуется и проходит сценарий как обычно |
+| `--movie файл.avi` | Каждый кадр — в ролик (Рл.1): MJPEG в AVI, ровный шаг 60 (или `--fixed-fps`), без vsync и звука |
 | `--scene <имя>` | С какой сцены начать: `vector`, `lab`, `file`, `3d` и др. |
 | `--project <папка>` | Проект игры (Пр.1): имя из `project.ron` в заголовке окна, старт с главного меню `ui/menu.rui` (Пр.4), «Новая игра» открывает первую сцену проекта |
 | `--no-menu` | С проектом: сразу в первую сцену, без главного меню |
@@ -95,6 +97,8 @@ flowchart LR
 - Ведомые часы логики: `Game::set_lockstep(true)`. 2D — `SceneLogic::drive`/`advance`/`catch_up` (`crates/reyvec-scene/src/logic.rs`): поток шагает, только когда ему дали время игры на целый шаг (`Driven::owed`), на паузе время уходит без шагов, кадр ждёт его до 2 с (`Game2d::update`). Доля шага для сглаживания — по остатку `owed`, а не по настенным часам. 3D — поток и так догоняет часы (`SpaceLogic::set_clock`); с ведомыми часами `Game3d::frame` ждёт `SpaceLogic::wait_clock`.
 - Проверки: `driven_logic_steps_by_given_time`, `lockstep_steps_with_frames_whatever_the_wall_clock` (90 кадров = 90 шагов, медленные кадры дают ту же игру), `wait_clock_returns_after_the_frame_steps`, `fixed_clock_moves_only_by_frames`.
 - `--fast` ставит `AppConfig::mute`: `reyvec_audio::Audio::silent` — смеситель без звуковой карты.
+- Без окна (`AppConfig::hidden`): окно создаётся с `with_visible(false)`, а кадр (`play_scenario` + `redraw`) зовёт `about_to_wait` сам, без `request_redraw`: невидимому окну система может не слать `RedrawRequested`.
+- Ролик (`AppConfig::movie`): `WindowRenderer::set_recording(true)` — снимок каждого кадра (не больше одного в работе на ячейку кадра, готовые — очередью по порядку). После показа кадра программа забирает все готовые снимки и отдаёт `reyvec_video::Recorder` (`crates/reyvec-video/src/record.rs`): JPEG качества 88 в нескольких потоках (`image`), один поток пишет AVI 1.0 (`hdrl`/`movi`/`idx1`) по порядку кадров; размеры и число кадров исправляются при закрытии. Очередь — 16 кадров, дальше `push` ждёт: при ровном шаге игра просто подождёт сжатие. Проверка: `writes_a_readable_avi_in_frame_order` (оглавление ведёт к кадрам по порядку, каждый кадр читается как JPEG).
 
 ### Снимки и эталоны
 
