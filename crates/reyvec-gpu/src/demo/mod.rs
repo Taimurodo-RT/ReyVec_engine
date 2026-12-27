@@ -97,6 +97,22 @@ pub struct SpaceStats {
     /// Тени из прошлого кадра (опыт Р3): квадратов пересчитано и всего; `None` — в этом
     /// кадре тени считались целиком (камера двигалась, опыт выключен).
     pub shadow_tiles: Option<(u32, u32)>,
+    /// Кусочки моделей из файлов (Кл.1) прошлого кадра; `None` — кадр шёл без кусков
+    /// (выключены или моделей из файлов нет).
+    pub model_clusters: Option<ModelClusters>,
+}
+
+/// Кусочки моделей из файлов (Кл.1): сколько кусков видеокарта нарисовала из скольких.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ModelClusters {
+    /// Кусков нарисовано.
+    pub seen: u32,
+    /// Треугольников в нарисованных кусках.
+    pub triangles: u32,
+    /// Кусков проверено (у мест, чьи части задевают пирамиду взгляда).
+    pub checked: u32,
+    /// Кусков у всех разных моделей сцены (по одному разу на модель).
+    pub total: u32,
 }
 
 /// Значок над моделью сцены «3D» (И.9б): имя модели из файла, где на экране точка над
@@ -765,6 +781,23 @@ struct ModelBuffer {
     keys: Vec<usize>,
     /// У каждой модели у каждой части: первая вершина и число вершин в буфере.
     ranges: Vec<Vec<(u32, u32)>>,
+    /// Кусочки моделей (Кл.1): у каждой модели у каждой части первый кусок и число кусков.
+    clusters: Vec<Vec<(u32, u32)>>,
+    /// С какого слова буфера начинаются куски.
+    cluster_at: u32,
+    /// Кусков всего (для панели).
+    cluster_count: u32,
+}
+
+/// Кусочки моделей этого кадра (Кл.1): список рисования, который пишет проход
+/// «кусочки моделей» (`model_cull.slang`), и куда скопировать его заголовок для панели.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ClusterFrame {
+    list: vk::Buffer,
+    address: vk::DeviceAddress,
+    counts: vk::Buffer,
+    /// Окон в списке (команд рисования).
+    slots: u32,
 }
 
 /// Всё, что проходам кадра нужно знать о сцене. Готовится до сборки графа.
@@ -797,6 +830,9 @@ pub(crate) struct FrameData {
     space_sun_maps: u32,
     /// Кэш солнца (опыт Р2): печь этого кадра и готова ли карта; `None` — кэша нет.
     space_sun: Option<crate::sun_cache::SunFrame>,
+    /// Кусочки моделей (Кл.1): модели из файлов глазу рисуются списком, который пишет
+    /// видеокарта; `None` — как раньше, своими вызовами (`model_draws`).
+    space_clusters: Option<ClusterFrame>,
     /// Тени из прошлого кадра (опыт Р3); `None` — опыт выключен.
     space_reuse: Option<crate::shadow_reuse::ReuseFrame>,
     /// Замер фильтра на тензорных ядрах (опыт Р4); `None` — выключен.
@@ -1018,6 +1054,18 @@ pub(crate) struct Space3dPass {
     /// Кэш солнца (опыт Р2, `sun_bake.slang`): карта тени солнца от неподвижного.
     sun_cache: crate::sun_cache::SunCache,
     space_sun_bake: vk::Pipeline,
+    /// Кусочки моделей (Кл.1, `model_cull.slang`): какие куски рисовать.
+    space_model_cull: vk::Pipeline,
+    /// Включены ли кусочки моделей (панель; выключено — как до Кл.1, для сравнения).
+    model_clusters: bool,
+    /// Список рисования кусков по кадрам в полёте и его размер в байтах.
+    cluster_lists: Vec<Option<(BufferId, u64)>>,
+    /// Куда копируется заголовок списка для панели (по кадрам в полёте).
+    cluster_counts: Vec<Option<BufferId>>,
+    /// Сколько окон было в списке кадра ячейки (0 — кадр шёл без кусков).
+    cluster_slots: Vec<u32>,
+    /// Счётчики кусков прошлого кадра ячейки: видно кусков, треугольников, проверено.
+    cluster_seen: Option<[u32; 3]>,
     /// Запас карты кэша солнца (`sun_envelope.slang`).
     space_sun_envelope: vk::Pipeline,
     /// Тени из прошлого кадра, пока камера стоит (опыт Р3).
@@ -1510,6 +1558,12 @@ impl Demo {
                 space_rt: false,
                 sun_cache: crate::sun_cache::SunCache::new(),
                 space_sun_bake: vk::Pipeline::null(),
+                space_model_cull: vk::Pipeline::null(),
+                model_clusters: true,
+                cluster_lists: vec![None; frames_in_flight],
+                cluster_counts: vec![None; frames_in_flight],
+                cluster_slots: vec![0; frames_in_flight],
+                cluster_seen: None,
                 space_sun_envelope: vk::Pipeline::null(),
                 shadow_reuse: crate::shadow_reuse::ShadowReuse::new(),
                 tensor_bench: crate::tensor_bench::TensorBench::new(),
@@ -1782,6 +1836,11 @@ impl Demo {
                 &ctx.device,
                 res.bindless.pipeline_layout,
                 shaders.compute("sun_bake"),
+            )?;
+            demo.space3d.space_model_cull = crate::pipeline::compute_pipeline(
+                &ctx.device,
+                res.bindless.pipeline_layout,
+                shaders.compute("model_cull"),
             )?;
             demo.space3d.space_sun_envelope = crate::pipeline::compute_pipeline(
                 &ctx.device,

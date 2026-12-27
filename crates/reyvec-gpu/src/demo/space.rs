@@ -212,7 +212,13 @@ impl Demo {
         if self.space3d.model_buffer_failed.as_ref() == Some(&keys) {
             return Vec::new();
         }
-        let (words, ranges) = crate::space::model_mesh_words(&parts);
+        let crate::space::ModelWords {
+            words,
+            ranges,
+            clusters,
+            cluster_at,
+            cluster_count,
+        } = crate::space::model_mesh_words(&parts);
         if words.is_empty() {
             return Vec::new();
         }
@@ -236,7 +242,14 @@ impl Demo {
             });
         match made {
             Ok(id) => {
-                self.space3d.model_buffer = Some(ModelBuffer { id, keys, ranges });
+                self.space3d.model_buffer = Some(ModelBuffer {
+                    id,
+                    keys,
+                    ranges,
+                    clusters,
+                    cluster_at,
+                    cluster_count,
+                });
                 index
             }
             Err(e) => {
@@ -573,6 +586,140 @@ impl Demo {
             res.buffer_raw(id)?,
             res.buffer_raw(count)?,
         ))
+    }
+
+    /// Список рисования кусочков моделей (Кл.1) кадра `slot` на `slots` команд: создаётся
+    /// при первой надобности и пересоздаётся, когда стал мал. Вместе с ним — буфер, куда
+    /// копируется его заголовок (видно кусков и треугольников) для панели. `None` — не
+    /// вышло (тогда модели рисуются, как до Кл.1).
+    pub(super) fn cluster_list(
+        &mut self,
+        ctx: &GpuContext,
+        res: &mut GpuResources,
+        slot: usize,
+        slots: u32,
+    ) -> Option<super::ClusterFrame> {
+        let size = (4 + 4 * u64::from(slots)) * 4;
+        let entry = self.space3d.cluster_lists.get_mut(slot)?;
+        if entry.is_some_and(|(_, have)| have < size)
+            && let Some((id, _)) = entry.take()
+        {
+            res.destroy_buffer(id);
+        }
+        if entry.is_none() {
+            // С запасом: список растёт вместе с видимыми местами, не пересоздавать каждый
+            // кадр.
+            let size = size.next_power_of_two().max(4096);
+            match res.create_buffer(
+                ctx,
+                size,
+                vk::BufferUsageFlags::STORAGE_BUFFER
+                    | vk::BufferUsageFlags::INDIRECT_BUFFER
+                    | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS
+                    | vk::BufferUsageFlags::TRANSFER_DST
+                    | vk::BufferUsageFlags::TRANSFER_SRC,
+                BufferMemory::GpuOnly,
+                &format!("кусочки моделей, кадр {slot}"),
+            ) {
+                Ok(id) => *entry = Some((id, size)),
+                Err(e) => {
+                    tracing::warn!("список кусочков моделей: {e}");
+                    return None;
+                }
+            }
+        }
+        let (id, _) = (*entry)?;
+        let count = self.space3d.cluster_counts.get_mut(slot)?;
+        if count.is_none() {
+            match res.create_buffer(
+                ctx,
+                16,
+                vk::BufferUsageFlags::TRANSFER_DST,
+                BufferMemory::GpuToCpu,
+                &format!("число кусочков моделей, кадр {slot}"),
+            ) {
+                Ok(id) => {
+                    res.write_buffer(id, 0, &[0; 16]);
+                    *count = Some(id);
+                }
+                Err(e) => {
+                    tracing::warn!("буфер числа кусочков моделей: {e}");
+                    return None;
+                }
+            }
+        }
+        let count = (*count)?;
+        let frame = super::ClusterFrame {
+            list: res.buffer_raw(id)?,
+            address: res.buffer_address(id),
+            counts: res.buffer_raw(count)?,
+            slots,
+        };
+        if let Some(n) = self.space3d.cluster_slots.get_mut(slot) {
+            *n = slots;
+        }
+        Some(frame)
+    }
+
+    /// Счётчики кусочков моделей (Кл.1) последнего законченного кадра ячейки `slot` (его
+    /// забор дождались): видно кусков, видно треугольников и кусков проверено; `None` —
+    /// тот кадр шёл без кусков.
+    pub(super) fn cluster_counts(&self, res: &GpuResources, slot: usize) -> Option<[u32; 3]> {
+        let slots = *self.space3d.cluster_slots.get(slot)?;
+        if slots == 0 {
+            return None;
+        }
+        let id = (*self.space3d.cluster_counts.get(slot)?)?;
+        let bytes = res.read_buffer(id, 16)?;
+        let word =
+            |k: usize| u32::from_ne_bytes(bytes[4 * k..4 * k + 4].try_into().unwrap_or_default());
+        Some([word(0), word(1), slots])
+    }
+
+    /// То же, что [`Self::cluster_counts`], но ячейка забывается: следующий кадр без кусков
+    /// ответит `None`.
+    pub(super) fn take_cluster_counts(
+        &mut self,
+        res: &GpuResources,
+        slot: usize,
+    ) -> Option<[u32; 3]> {
+        let counts = self.cluster_counts(res, slot);
+        if let Some(n) = self.space3d.cluster_slots.get_mut(slot) {
+            *n = 0;
+        }
+        counts
+    }
+
+    /// Счётчики кусочков моделей (Кл.1) для панели из счётчиков кадра.
+    pub(super) fn model_cluster_stats(&self, counts: [u32; 3]) -> ModelClusters {
+        let [seen, triangles, checked] = counts;
+        ModelClusters {
+            seen,
+            triangles,
+            checked,
+            total: self
+                .space3d
+                .model_buffer
+                .as_ref()
+                .map_or(0, |b| b.cluster_count),
+        }
+    }
+
+    /// Кусочки моделей последнего законченного кадра ячейки `slot` (для снимков без окна).
+    pub fn model_clusters_of(&self, res: &GpuResources, slot: usize) -> Option<ModelClusters> {
+        self.cluster_counts(res, slot)
+            .map(|c| self.model_cluster_stats(c))
+    }
+
+    /// Кусочки моделей (Кл.1): включены ли (панель).
+    pub fn model_clusters(&self) -> bool {
+        self.space3d.model_clusters
+    }
+
+    /// Кусочки моделей (Кл.1): выключено — модели из файлов рисуются целыми частями, как
+    /// раньше (сравнение времени «полигонов 3D»).
+    pub fn set_model_clusters(&mut self, on: bool) {
+        self.space3d.model_clusters = on;
     }
 
     /// Число пикселей края в последнем законченном кадре ячейки `slot` (счётчик списка

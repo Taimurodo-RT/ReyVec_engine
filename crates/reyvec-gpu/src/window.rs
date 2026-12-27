@@ -942,6 +942,11 @@ impl WindowRenderer {
         self.demo.as_ref().is_none_or(|d| d.glossy())
     }
 
+    /// Кусочки моделей из файлов (Кл.1): включены ли.
+    pub fn model_clusters(&self) -> bool {
+        self.demo.as_ref().is_none_or(|d| d.model_clusters())
+    }
+
     /// Шаг луча отсеивает предметы и по коробке (М.1в): включено ли.
     pub fn space_object_boxes(&self) -> bool {
         self.demo.as_ref().is_none_or(|d| d.space_object_boxes())

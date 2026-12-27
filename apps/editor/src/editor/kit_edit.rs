@@ -112,6 +112,12 @@ pub(crate) fn when_value(w: &When) -> String {
     format!("({})", parts.join(", "))
 }
 
+/// Образец угла текстом: `["_ _", "_ трава"]`.
+pub(crate) fn corner_value(rows: &[String]) -> String {
+    let r: Vec<String> = rows.iter().map(|r| super::ron_edit::string(r)).collect();
+    format!("[{}]", r.join(", "))
+}
+
 pub(crate) fn turns_value(t: Turns) -> &'static str {
     match t {
         Turns::One => "One",
@@ -165,8 +171,10 @@ pub(crate) fn set_rule_field(
     let s = text.as_bytes();
     let default = matches!(
         (name, value),
-        ("near" | "below" | "above" | "place" | "variants", "[]")
-            | ("all_turns" | "keep_going" | "run", "false")
+        (
+            "near" | "below" | "above" | "place" | "variants" | "corner",
+            "[]"
+        ) | ("all_turns" | "keep_going" | "run", "false")
             | ("turns", "Four")
             | ("when", "()")
     );
@@ -394,6 +402,10 @@ mod tests {
         assert_eq!(rules(&t)[0].when, w);
         let t = set_rule_field(&t, 0, "when", &when_value(&When::default())).unwrap();
         assert!(rules(&t)[0].when.is_empty() && !t.contains("when"));
+        // Образец угла (Кб.7в).
+        let c = vec!["_ _".to_owned(), "_ пол".to_owned()];
+        let t = set_rule_field(&a, 2, "corner", &corner_value(&c)).unwrap();
+        assert_eq!(rules(&t)[2].corner, c);
     }
 
     /// Правки настоящего набора склада читаются движком.
