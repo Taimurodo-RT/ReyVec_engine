@@ -58,6 +58,8 @@ struct Snapshot {
     hidden_lamps: Vec<usize>,
     /// Тряска камеры (С.6в), м.
     shake: f32,
+    /// Камера уровня от скрипта (Кам.1).
+    shot: Option<(String, Option<f32>)>,
     eye: Option<[f32; 3]>,
     stats: SpacePhysicsStats,
     /// Карта верха текущей воды (10.20) для лучей.
@@ -207,6 +209,12 @@ impl SpaceLogic {
     pub fn hidden_lamps(&self) -> Vec<usize> {
         let snaps = self.shared.snaps.lock().unwrap_or_else(|e| e.into_inner());
         snaps.1.hidden_lamps.clone()
+    }
+
+    /// Камера уровня, которую включил скрипт, по последнему снимку (Кам.1).
+    pub fn shot(&self) -> Option<(String, Option<f32>)> {
+        let snaps = self.shared.snaps.lock().unwrap_or_else(|e| e.into_inner());
+        snaps.1.shot.clone()
     }
 
     /// Тряска камеры по последнему снимку (С.6в), м.
@@ -432,6 +440,7 @@ fn snapshot(p: &SpacePhysics, time: f64) -> Snapshot {
         hidden: p.hidden(),
         hidden_lamps: p.hidden_lamps(),
         shake: p.shake(),
+        shot: p.shot(),
         eye: p.walker_eye().map(|(eye, _)| eye),
         stats: p.stats(),
         flow: p.flow_surface(),
