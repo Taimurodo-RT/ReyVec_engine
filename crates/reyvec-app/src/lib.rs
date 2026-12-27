@@ -32,6 +32,7 @@ mod puzzles;
 mod rui_demo;
 mod save_slots;
 mod scenario;
+mod shots;
 pub mod snapshot;
 mod sound;
 mod story_screen;

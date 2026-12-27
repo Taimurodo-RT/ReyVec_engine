@@ -93,6 +93,12 @@ pub enum SceneCommand {
     Music { file: Option<String> },
     /// Тряска камеры: размах и длительность.
     Shake { power: f64, time: f64 },
+    /// Камера уровня (Кам.1): показывать кадр камерой `name` (`None` — обратно к герою),
+    /// переход за `time` секунд (`None` — как записано у камеры).
+    Camera {
+        name: Option<String>,
+        time: Option<f64>,
+    },
     /// Открыть главное меню игры (Нв.2): глава новеллы кончилась.
     Menu,
     /// Земля (10.7): выкопать круг (`matter` — `None`) или заполнить его веществом
@@ -715,6 +721,21 @@ pub(crate) fn install(lua: &Lua, view: &SharedView) -> mlua::Result<()> {
             lock(&v).commands.push(SceneCommand::Shake {
                 power: power.clamp(0.0, 0.2),
                 time: time.clamp(0.0, 3.0),
+            });
+            Ok(())
+        })?,
+    )?;
+    let v = Arc::clone(view);
+    scene.set(
+        "camera",
+        lua.create_function(move |lua, (name, time): (Option<String>, Option<f64>)| {
+            if time.is_some_and(|t| !t.is_finite()) {
+                return Err(err(lua, "scene.camera: время — число секунд".into()));
+            }
+            let name = name.filter(|n| !n.is_empty());
+            lock(&v).commands.push(SceneCommand::Camera {
+                name,
+                time: time.map(|t| t.clamp(0.0, 10.0)),
             });
             Ok(())
         })?,

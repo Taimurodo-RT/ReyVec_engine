@@ -70,6 +70,8 @@ pub struct Game3d {
     sheet: Option<crate::SheetLink>,
     /// Герой от третьего лица последней принятой сцены (Жн.23).
     hero: Option<reyvec_space::Hero3Entry>,
+    /// Камеры уровня последней принятой сцены (Кам.1).
+    cameras: Vec<reyvec_space::Camera3Entry>,
     /// Название последней принятой сцены для игрока.
     title: Option<String>,
     /// Длина «палки» камеры за плечом прошлого кадра (Жн.23, [`ease_boom`]).
@@ -140,6 +142,7 @@ impl Game3d {
         }
         self.logic = physics.map(SpaceLogic::start);
         self.hero = space.hero.clone();
+        self.cameras = space.cameras.clone();
         self.title = space.title.clone();
         self.boom_len = None;
         self.error = None;
@@ -245,6 +248,16 @@ impl Game3d {
     /// Герой от третьего лица сцены (Жн.23), если он в ней есть.
     pub fn hero(&self) -> Option<&reyvec_space::Hero3Entry> {
         self.hero.as_ref()
+    }
+
+    /// Камеры уровня сцены (Кам.1).
+    pub fn cameras(&self) -> &[reyvec_space::Camera3Entry] {
+        &self.cameras
+    }
+
+    /// Камера уровня, которую включил скрипт (Кам.1): имя и время перехода.
+    pub fn shot(&self) -> Option<(String, Option<f32>)> {
+        self.logic.as_ref()?.shot()
     }
 
     /// Расстояние и высота камеры за плечом на этот кадр (Жн.15 в 3D): по зоне, где
