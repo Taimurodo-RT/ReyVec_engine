@@ -4751,6 +4751,15 @@ mod tests {
         assert!(d("шкаф открыт", ingot) > 0.005, "без слитков");
         assert!(d("шкаф заполненный", ingot) < 0.005, "слиток на полке");
         assert!(d("шкаф заполненный", jar) < 0.0, "банки на месте");
+        // Сс.2: износ — тот же шкаф минус выбоины.
+        for name in ["шкаф потёртый", "шкаф побитый", "шкаф разбит"]
+        {
+            let o = scene.objects().iter().find(|o| o.name == name).unwrap();
+            assert!(
+                matches!(&o.shape, Shape3::Subtract { cut, .. } if !cut.is_empty()),
+                "{name}"
+            );
+        }
     }
 
     #[test]

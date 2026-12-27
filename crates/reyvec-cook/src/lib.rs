@@ -113,6 +113,8 @@ fn resolve(
         model: name,
         params: Default::default(),
         state: String::new(),
+        wear: 0.0,
+        wear_seed: 0,
     };
     let mut materials = Vec::new();
     let files = {

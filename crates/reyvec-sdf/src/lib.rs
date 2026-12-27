@@ -37,6 +37,7 @@ pub mod solid_material;
 mod stack_tests;
 pub mod stains;
 pub mod surface_maps;
+pub mod wear;
 pub use camera3d::{Camera3D, FlyInput, Projection};
 pub use shape3d::{Edit, EditOp, Lamp3, Material3, Program, Shape3};
 

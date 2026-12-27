@@ -173,6 +173,12 @@ pub enum Shape3 {
         /// «пустой». Пусто — как нарисована. `params` ссылки сильнее ручек состояния.
         #[serde(default, skip_serializing_if = "String::is_empty")]
         state: String,
+        /// Износ (Сс.2, [`crate::wear`]): 0 — целый, 1 — разбитый; сколы ложатся на
+        /// поверхность по числу случайности `wear_seed`.
+        #[serde(default, skip_serializing_if = "is_zero_f32")]
+        wear: f32,
+        #[serde(default, skip_serializing_if = "is_zero_u64")]
+        wear_seed: u64,
     },
     /// Глина (М.9, [`crate::clay`]): сетка расстояний из файла `models/<file>`
     /// (`"кузница/заготовка.clay"`), которую мнут кистями в редакторе. Как `Use`,
@@ -207,6 +213,14 @@ pub struct Edit {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
     pub shape: Shape3,
+}
+
+fn is_zero_f32(v: &f32) -> bool {
+    *v == 0.0
+}
+
+fn is_zero_u64(v: &u64) -> bool {
+    *v == 0
 }
 
 fn is_zero(v: &u32) -> bool {

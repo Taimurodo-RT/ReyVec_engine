@@ -150,6 +150,8 @@ impl ModelState {
                     model: model.clone(),
                     params: BTreeMap::new(),
                     state: String::new(),
+                    wear: 0.0,
+                    wear_seed: 0,
                 }),
             });
         }
@@ -374,9 +376,13 @@ impl<'a> Resolver<'a> {
                 model,
                 params,
                 state,
+                wear,
+                wear_seed,
             } => {
                 let (model, params, state) = (model.clone(), params.clone(), state.clone());
-                *shape = self.load(&model, &params, &state, chain)?;
+                let (wear, seed) = (*wear, *wear_seed);
+                let whole = self.load(&model, &params, &state, chain)?;
+                *shape = crate::wear::apply(whole, wear, seed);
                 Ok(())
             }
             Shape3::Clay { file } => {
