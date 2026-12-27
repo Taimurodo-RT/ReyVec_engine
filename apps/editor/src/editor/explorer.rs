@@ -42,6 +42,7 @@ mod marks;
 mod migrate;
 mod nav;
 mod ops;
+mod pack;
 mod player;
 mod quick;
 mod recipe;
