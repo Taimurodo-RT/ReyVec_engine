@@ -1,6 +1,7 @@
 00-oblozhka.md
 01-znakomstvo.md
 02-ustroystvo-osnova.md
+03-ustroystvo-igra.md
 gen:luau.md
 gen:polya-2d.md
 gen:polya-3d.md
