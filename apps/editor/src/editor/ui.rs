@@ -46,6 +46,7 @@ mod build;
 mod clay;
 mod docks;
 mod foliage;
+mod kit_window;
 mod level_parts;
 mod ortho;
 mod projects;
@@ -4729,6 +4730,81 @@ mod tests {
             .filter(|c| *c == '.')
             .count();
         assert!(walls >= 8 && floor >= 1, "{:?}", top.rows);
+    }
+
+    /// Кб.4: окно набора показывает правила с числом срабатываний, правка пишется в файл
+    /// набора и перечитывает уровень, «Отменить» возвращает прошлый текст.
+    #[test]
+    fn kit_window_lists_rules_and_writes_the_kit() {
+        let ctx = new_ctx();
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/3d");
+        let root = std::env::temp_dir().join(format!("reyvec-kit-window-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("наборы")).unwrap();
+        let kit_path = root.join("наборы/бетонный-склад.rkit");
+        let original = std::fs::read_to_string(src.join("наборы/бетонный-склад.rkit")).unwrap();
+        std::fs::write(&kit_path, &original).unwrap();
+        let text = std::fs::read_to_string(src.join("blocks.rspace")).unwrap();
+        let mut ui = EditorUi::new(None);
+        let mut level = info(None, PlayState::Edit);
+        level.shape = Some(ShapeInfo {
+            name: "уровень",
+            spin: false,
+            free: false,
+            hidden: &[],
+            scale: reyvec_gpu::SpaceScale::Full,
+            triangles: false,
+            post_aa: false,
+            in_view: true,
+            passes: &[],
+            camera: reyvec_sdf::Camera3D::default(),
+            shift: [0.0; 3],
+            error: None,
+            text: &text,
+            preview: &NO_PREVIEW,
+            cost: None,
+            scene: true,
+            root: &root,
+            live: None,
+            terrain: None,
+        });
+        ui.open_workspace("Мир");
+        ui.world.build.on = true;
+        ui.world.build.kit_window = Some(kit_window::KitWindow::open(kit_path.clone()).unwrap());
+        frame(&ctx, &mut ui, &level, Vec::new());
+        let seen = labels(&ctx, &mut ui, &level);
+        assert!(
+            seen.iter()
+                .any(|l| l.starts_with("1. ") && l.contains(" · ")),
+            "правила с числом срабатываний: {seen:?}"
+        );
+        assert!(
+            seen.iter().any(|l| l == "Этот этаж"),
+            "сетки образца: {seen:?}"
+        );
+        let rules = |t: &str| super::super::kit_edit::rules(t);
+        let n = rules(&original).len();
+        ui.take_actions();
+        let mut w = ui.world.build.kit_window.take().unwrap();
+        ui.kit_apply(&mut w, kit_window::Edit::Move(false));
+        assert_eq!(w.rule, 1);
+        let moved = std::fs::read_to_string(&kit_path).unwrap();
+        assert_eq!(rules(&moved)[1].name, rules(&original)[0].name);
+        assert_eq!(rules(&moved).len(), n);
+        assert!(
+            ui.take_actions()
+                .iter()
+                .any(|a| matches!(a, Action::ShapeSlice(_))),
+            "уровень перечитывается"
+        );
+        ui.kit_apply(&mut w, kit_window::Edit::Field("turns", "Mirror".into()));
+        assert_eq!(
+            rules(&std::fs::read_to_string(&kit_path).unwrap())[1].turns,
+            reyvec_blocks::Turns::Mirror
+        );
+        ui.kit_apply(&mut w, kit_window::Edit::Undo);
+        ui.kit_apply(&mut w, kit_window::Edit::Undo);
+        assert_eq!(std::fs::read_to_string(&kit_path).unwrap(), original);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// Роман (2026-12-01): с открытым 3D-уровнем «Интерфейс» показывал уровень и писал

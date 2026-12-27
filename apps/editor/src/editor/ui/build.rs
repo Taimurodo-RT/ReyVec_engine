@@ -45,6 +45,8 @@ pub(crate) struct BuildUi {
     stroke: Option<BuildStroke>,
     /// Набор блока: имя файла и прочитанное (читается при смене файла и раз в 2 с).
     kit: Option<(String, std::time::Instant, Result<SceneKit, String>)>,
+    /// Окно набора (Кб.4), если открыто.
+    pub kit_window: Option<super::kit_window::KitWindow>,
 }
 
 /// Мазок стройки: текст сцены с ним, откуда тянули, прошлая клетка, сколько клеток.
@@ -77,6 +79,7 @@ impl Default for BuildUi {
             sent: None,
             stroke: None,
             kit: None,
+            kit_window: None,
         }
     }
 }
@@ -100,6 +103,13 @@ fn plane_hit(o: Vec3, d: Vec3, y: f32, far: f32) -> Option<Vec3> {
     }
     let t = (y - o.y) / d.y;
     (t > 0.0 && t < far).then(|| o + d * t)
+}
+
+impl BuildUi {
+    /// Срез, который сейчас у окна (его же шлют снова, чтобы уровень перечитался).
+    pub(super) fn slice_now(&self) -> Option<i32> {
+        self.sent
+    }
 }
 
 impl EditorUi {
@@ -382,6 +392,7 @@ impl EditorUi {
             .as_ref()
             .and_then(|(_, _, k)| k.as_ref().err().cloned());
         let mut add: Option<Result<(String, usize), String>> = None;
+        let mut open_kit: Option<std::path::PathBuf> = None;
         let b = &mut self.world.build;
         card(ui, "Стройка", |ui| {
             if entries.is_empty() {
@@ -436,7 +447,17 @@ impl EditorUi {
                 .on_hover_text("Только в окне: в файле и в игре этажи на месте");
             ui.add_space(GAP_S);
             match &kit {
-                Some((_, k)) => {
+                Some((e, k)) => {
+                    if ui
+                        .button("Правила набора…")
+                        .on_hover_text(
+                            "Окно правил: какая деталь встаёт в клетку, смотря по соседям. \
+                             Правка сразу видна в уровне",
+                        )
+                        .clicked()
+                    {
+                        open_kit = Some(shape.root.join(&e.kit));
+                    }
                     ui.label(
                         RichText::new(format!("Метки набора «{}»", k.name))
                             .color(MUTED)
@@ -490,6 +511,13 @@ impl EditorUi {
             Some(Err(e)) => tracing::warn!("Сетка блоков не добавлена: {e}"),
             None => {}
         }
+        if let Some(path) = open_kit {
+            match super::kit_window::KitWindow::open(path) {
+                Ok(w) => self.world.build.kit_window = Some(w),
+                Err(e) => tracing::warn!("Набор не открыт: {e}"),
+            }
+        }
+        self.kit_window(ui.ctx(), shape);
     }
 }
 

@@ -34,10 +34,15 @@ pub(crate) fn kit(dir: Option<&Path>, entry: &BlocksEntry) -> Result<SceneKit, S
         None => std::path::PathBuf::from(&entry.kit),
     };
     let text = std::fs::read_to_string(&path).map_err(|e| format!("«{}»: {e}", entry.kit))?;
+    parse_kit(&text).map_err(|e| format!("«{}»: {e}", entry.kit))
+}
+
+/// Набор из текста файла.
+pub(crate) fn parse_kit(text: &str) -> Result<SceneKit, String> {
     ron::Options::default()
         .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
-        .from_str(&text)
-        .map_err(|e| format!("«{}»: {e}", entry.kit))
+        .from_str(text)
+        .map_err(|e| e.to_string())
 }
 
 /// Буквы этажей блока: этаж → строки (каждая — буквы по x).

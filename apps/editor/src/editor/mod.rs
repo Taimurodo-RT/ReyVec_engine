@@ -46,6 +46,7 @@ mod icon_library;
 mod icon_pick;
 mod icons;
 pub(crate) mod journal;
+mod kit_edit;
 mod labels;
 mod launch;
 mod layout;
