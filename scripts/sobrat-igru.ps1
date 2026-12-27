@@ -49,14 +49,14 @@ if ($NoBuild) {
     $saved = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
     try {
-        & cargo build --release -p reyvec-sandbox --bin reyvec-igra --target-dir (Join-Path $Root "target\igra")
+        & cargo build --profile igra -p reyvec-sandbox --bin reyvec-igra --target-dir (Join-Path $Root "target\igra")
         $code = $LASTEXITCODE
     } finally {
         $ErrorActionPreference = $saved
         $env:RUSTFLAGS = $savedFlags
     }
     if ($code -ne 0) { Stop-WithError "сборка не удалась (код $code). Пришли этот текст разработчику." }
-    $built = Join-Path $Root "target\igra\release\reyvec-igra.exe"
+    $built = Join-Path $Root "target\igra\igra\reyvec-igra.exe"
 }
 
 Write-Step "Складываю папку игры"

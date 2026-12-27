@@ -55,6 +55,9 @@ dlg-studio = { path = "crates/dlg-studio" }
 matsynth = { path = "third_party/matsynth" }
 # Математика 3D (этап 7): векторы, матрицы камеры.
 glam = "0.30"
+# Быстрый хеш без случайного зерна (FxHash, MIT OR Apache-2.0) для таблиц физики по ручкам
+# тел: уже в дереве у зависимостей, обход одинаков в каждом запуске.
+rustc-hash = "2"
 # Модели из файлов glTF (8.14): только разбор файла, без картинок и встроенных data:-данных.
 gltf = { version = "1.4", default-features = false, features = ["utils", "names"] }
 # Чужие форматы моделей (С.9в): FBX и OBJ читает ufbx (код на C внутри, MIT OR Unlicense),
@@ -139,6 +142,16 @@ overflow-checks = false
 
 [profile.release]
 debug = "line-tables-only"
+
+# Сборка игры для игроков (tools\sobrat-igru.bat): код всех крейтов оптимизируется вместе
+# (thin LTO, одна единица кода на крейт). Замер 2026-12-27: шаг мира 2D с 2 000 тел —
+# на 4 % меньше работы процессора, 3D — на 1 %; мир считается до бита так же, как в обычной
+# сборке (отпечатки повтора те же). Собирается дольше, поэтому update.bat остаётся на release.
+[profile.igra]
+inherits = "release"
+lto = "thin"
+codegen-units = 1
+incremental = false
 
 # Физика Rapier и его геометрия Parry живут копией в репозитории (decisions/0015):
 # сборка не зависит от того, что выйдет на crates.io, и мы можем править их сами.

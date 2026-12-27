@@ -136,6 +136,12 @@ fn touches(
     }
 }
 
+/// Те же числа до бита (−0 и 0 разные, NaN равен себе): «не изменилось» без поправок
+/// на сравнение чисел.
+fn same_bits(a: &[f64], b: &[f64]) -> bool {
+    a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
+}
+
 /// Руки героев (9.6в): «взять» поднимает лёгкое и бросает его, тяжёлое тянется волоком.
 /// Бросок звучит взмахом.
 fn hands(
@@ -374,8 +380,15 @@ pub(super) fn physics_step(
         &mut targets,
     );
     // Места тел и обломков после шага (тело создано уже повёрнутым, поворот — его).
+    // Место пишется, только если тело сдвинулось: иначе спящее тело помечалось бы
+    // изменённым, и его итоговое место считалось бы заново (`propagate`).
     for (_, b, mut place) in &mut bodies {
-        if let Some((at, angle)) = phys.physics.pose(b.id) {
+        if let Some((at, angle)) = phys.physics.pose(b.id)
+            && !same_bits(
+                &[place.at[0], place.at[1], place.angle],
+                &[at[0], at[1], angle],
+            )
+        {
             place.at = at;
             place.angle = angle;
         }
@@ -405,8 +418,9 @@ pub(super) fn physics_step(
             place.opacity = (p.left / PIECE_FADE).min(1.0) as f32;
         }
     }
-    let ids = phys.bodies.clone();
-    phys.surfaces = phys.physics.surfaces(&ids, PLATFORM_IDS);
+    // Спящие тела отдают поверхность с прошлого шага (без пересчёта).
+    phys.physics
+        .refresh_surfaces(&phys.bodies, PLATFORM_IDS, &mut phys.surfaces);
     let soft = phys.physics.soft_surfaces(SOFT_IDS);
     phys.surfaces.extend(soft);
 }
