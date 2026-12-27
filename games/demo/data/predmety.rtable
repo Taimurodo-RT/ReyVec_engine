@@ -27,6 +27,7 @@
         (id: "ruda", values: {"name": "Руда", "vid": "osoboe", "opisanie": "Сырьё для слитка (рецепты, Иг.4): лежит в витрине «Ремесло»"}),
         (id: "slitok", values: {"name": "Слиток", "vid": "osoboe", "opisanie": "Из руды в печи"}),
         (id: "zakalennyj_mech", values: {"name": "Закалённый меч", "vid": "osoboe", "opisanie": "Меч и слиток в кузне"}),
+        (id: "gvozdi", values: {"name": "Гвозди", "vid": "osoboe", "opisanie": "Пять штук из одного слитка в кузне (возьми слиток в руку)"}),
         (id: "svetloe_pero", values: {"name": "Светящееся перо", "vid": "osoboe", "opisanie": "Перо и кристалл вместе: светится в темноте"}),
     ],
 )

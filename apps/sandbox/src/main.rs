@@ -509,6 +509,14 @@ fn economy(dir: &str, days: u32) -> ExitCode {
     }
     let run = market.run(days);
     println!("{}", run.report(&market));
+    println!();
+    println!("{}", run.chart(&market, 60));
+    // Картинка графика — во временной папке, путь печатается (открыть в браузере).
+    let svg = std::env::temp_dir().join("reyvec-ekonomika.svg");
+    if std::fs::write(&svg, run.svg(&market)).is_ok() {
+        println!();
+        println!("График картинкой (открыть в браузере): {}", svg.display());
+    }
     ExitCode::SUCCESS
 }
 
