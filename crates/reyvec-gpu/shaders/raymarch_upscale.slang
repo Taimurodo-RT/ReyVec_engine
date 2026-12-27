@@ -17,12 +17,15 @@
 #include "include/space.slang"
 #include "include/dither.slang"
 #include "include/tonemap.slang"
+#include "include/fsr1.slang"
 
 // Свечение (8.16): картинка ореола ярких мест (bloom_up.slang) — в поле `cone` констант,
 // сила — GLOW_STRENGTH, как у present.slang. Вместе с ним яркость выше белого мягко
 // сводится к белому.
 static const uint UPSCALE_FLAG_GLOW = 256;
 static const float GLOW_STRENGTH = 0.08;
+// Растяжение FSR 1 (EASU, include/fsr1.slang) вместо кривой Катмулла — Рома.
+static const uint UPSCALE_FLAG_FSR1 = 512;
 
 float4 finish(float3 c, float2 position)
 {
@@ -44,6 +47,12 @@ float4 fs_main(VertexOut input) : SV_Target
     small.GetDimensions(w, h);
     float2 size = float2(w, h);
     float2 full = float2(pc.height * pc.aspect, pc.height);
+    if ((pc.flags & UPSCALE_FLAG_FSR1) != 0)
+    {
+        uint2 dst = uint2(full + 0.5);
+        return finish(fsr_easu(small, uint2(input.position.xy), uint2(w, h), dst),
+                      input.position.xy);
+    }
     // Центр пикселя кадра в точках маленькой картинки.
     float2 at = input.position.xy * size / full;
     float2 center = floor(at - 0.5) + 0.5; // центр точки слева сверху от него

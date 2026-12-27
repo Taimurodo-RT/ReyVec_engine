@@ -1078,6 +1078,8 @@ pub(crate) struct Space3dPass {
     space_model_cull: vk::Pipeline,
     /// Включены ли кусочки моделей (панель; выключено — как до Кл.1, для сравнения).
     model_clusters: bool,
+    /// Растяжение уменьшенной «3D» через FSR 1 (EASU) вместо кривой Катмулла — Рома.
+    space_fsr1: bool,
     /// Список рисования кусков по кадрам в полёте и его размер в байтах.
     cluster_lists: Vec<Option<(BufferId, u64)>>,
     /// Куда копируется заголовок списка для панели (по кадрам в полёте).
@@ -1589,6 +1591,7 @@ impl Demo {
                 space_sun_bake: vk::Pipeline::null(),
                 space_model_cull: vk::Pipeline::null(),
                 model_clusters: true,
+                space_fsr1: false,
                 cluster_lists: vec![None; frames_in_flight],
                 cluster_counts: vec![None; frames_in_flight],
                 cluster_slots: vec![0; frames_in_flight],
@@ -2257,7 +2260,7 @@ impl Demo {
                             target: p.texture(c),
                             ..SpaceSlots::default()
                         },
-                        0,
+                        self.upscale_flags(),
                     );
                     d.cmd_bind_pipeline(
                         cmd,
@@ -2746,6 +2749,9 @@ const SPACE_FLAG_DITHER: u32 = 64;
 /// Флаг «вывода» прямого вывода «3D»: в поле `cone` — картинка свечения (8.16,
 /// UPSCALE_FLAG_GLOW в raymarch_upscale.slang).
 const UPSCALE_FLAG_GLOW: u32 = 256;
+/// Растяжение FSR 1 (EASU, `include/fsr1.slang`; как UPSCALE_FLAG_FSR1 в
+/// raymarch_upscale.slang).
+const UPSCALE_FLAG_FSR1: u32 = 512;
 /// Освещение умножает цвет материалов с текстурой на «цвет полигонов 3D» (8.14б2): её
 /// номер — старшие 16 бит `meshes` в константах.
 const SPACE_FLAG_MESH_COLOR: u32 = 128;

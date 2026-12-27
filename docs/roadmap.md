@@ -58,5 +58,6 @@
 | После фабрики ассетов: инструменты студии в одни руки (Тв, Сс, Сп, Кс, Иг, Пв, Сц, Жм, Ин) | [roadmap/posle-fabriki.md](roadmap/posle-fabriki.md) |
 | Уровни из блоков с правилами подстановки (Кб) | [roadmap/bloki.md](roadmap/bloki.md) |
 | Кусочки моделей: рисовать только видимое (Кл) | [roadmap/kusochki.md](roadmap/kusochki.md) |
+| Готовые решения графики: FSR 1 и другие (Гр) | [roadmap/gotovye-resheniya.md](roadmap/gotovye-resheniya.md) |
 
 Новое направление — новый файл в `docs/roadmap/` и строка здесь. Этот файл правится только при смене статуса этапа в таблице выше.

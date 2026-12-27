@@ -776,6 +776,21 @@ impl Demo {
             .map(|c| self.model_cluster_stats(c))
     }
 
+    /// Растяжение уменьшенной «3D» через FSR 1 (EASU): включено ли (панель).
+    pub fn space_fsr1(&self) -> bool {
+        self.space3d.space_fsr1
+    }
+
+    /// Растяжение FSR 1: выключено — кривая Катмулла — Рома (7.14), как раньше.
+    pub fn set_space_fsr1(&mut self, on: bool) {
+        self.space3d.space_fsr1 = on;
+    }
+
+    /// Флаги шейдера растяжения (`raymarch_upscale.slang`) от настроек.
+    pub(super) fn upscale_flags(&self) -> u32 {
+        u32::from(self.space3d.space_fsr1) * super::UPSCALE_FLAG_FSR1
+    }
+
     /// Отсев кусочков, закрытых другими (Кл.2): включён ли (панель).
     pub fn model_occlusion(&self) -> bool {
         self.space3d.model_occlusion

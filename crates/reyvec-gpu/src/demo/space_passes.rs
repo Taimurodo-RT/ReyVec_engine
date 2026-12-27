@@ -42,7 +42,8 @@ impl Demo {
     ) {
         let layout = bindless.pipeline_layout;
         let flags = (u32::from(self.light2d.dither) * SPACE_FLAG_DITHER)
-            | (u32::from(bloom.is_some()) * UPSCALE_FLAG_GLOW);
+            | (u32::from(bloom.is_some()) * UPSCALE_FLAG_GLOW)
+            | self.upscale_flags();
         let mut uses = vec![(color, Access::Sampled), (target, Access::ColorAttachment)];
         if let Some(b) = bloom {
             uses.push((b, Access::Sampled));

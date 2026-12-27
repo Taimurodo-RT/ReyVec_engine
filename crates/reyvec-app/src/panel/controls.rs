@@ -338,6 +338,22 @@ fn space(ui: &mut egui::Ui, info: &PanelInfo, actions: &mut Vec<PanelAction>) {
             }
         }
     });
+    let mut fsr = info.space_fsr1;
+    if ui
+        .add_enabled(
+            info.space_scale != SpaceScale::Full,
+            egui::Checkbox::new(&mut fsr, "Растяжение FSR 1"),
+        )
+        .on_hover_text(
+            "Как растягивать уменьшенную картинку 3D: способом AMD FSR 1 (следит за \
+             направлением перепадов, края резче и без лесенки) вместо прежней \
+             кривой. Тоже по одному кадру, без сглаживания по времени. Работает, \
+             когда разрешение 3D меньше 100 %",
+        )
+        .changed()
+    {
+        actions.push(PanelAction::SpaceFsr1(fsr));
+    }
 }
 
 /// Опыты и замеры 3D: счётчики лучей, поле, края, лучевые ядра.

@@ -478,6 +478,8 @@ fn render(
             #[cfg(test)]
             demo.set_space_scale(tests::SPACE_SCALE.get());
             #[cfg(test)]
+            demo.set_space_fsr1(tests::SPACE_FSR1.get());
+            #[cfg(test)]
             demo.set_level_view(tests::LEVEL_VIEW.get());
             demo.set_level_render(crate::LevelRender::Sdf);
             #[cfg(test)]
@@ -1183,6 +1185,8 @@ pub(crate) mod tests {
         pub(super) static MODEL_CLUSTERS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
         /// Отсев закрытых кусочков моделей (Кл.2); по умолчанию, как в песочнице, включён.
         pub(super) static MODEL_OCCLUSION: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+        /// Растяжение FSR 1 уменьшенной «3D»; по умолчанию, как в песочнице, выключено.
+        pub(super) static SPACE_FSR1: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         /// Тени через RT-ядра (опыт Р1); по умолчанию, как в песочнице, выключены.
         pub(super) static SPACE_RT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         /// Кэш солнца (опыт Р2); по умолчанию выключен. В тестах карта меньше и печётся
@@ -3033,6 +3037,59 @@ pub(crate) mod tests {
         let walled = models.replacen("    meshes: [\n", wall, 1);
         assert_ne!(walled, models, "стена добавлена");
         clusters_keep_the_frame(&walled, 1, true);
+    }
+
+    /// Растяжение FSR 1: сцена «модели» в разрешении 3D 50 % с FSR 1 и с прежней кривой
+    /// сравнивается с кадром в полном разрешении. FSR 1 даёт другой кадр, но не дальше от
+    /// полного, чем прежний способ (с запасом), и без ошибок валидации.
+    #[test]
+    #[ignore = "нужен драйвер Vulkan"]
+    fn gpu_fsr1_upscale_stays_close_to_full_resolution() {
+        let options = GpuOptions {
+            validation: true,
+            gpu: None,
+        };
+        let errors = validation_error_count();
+        let scene = HeadlessScene {
+            width: 320,
+            height: 240,
+            time: 0.7,
+            shader_error: false,
+            scene: DemoScene::Space,
+            msaa: Msaa::X4,
+            perceptual_edges: false,
+            fill: crate::FillMode::default(),
+            zoom: false,
+            files: crate::UserFiles {
+                space: Some(include_str!("../../../scenes/3d/models.rspace").into()),
+                space_dir: Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d").into()),
+                ..Default::default()
+            },
+        };
+        let full = render_headless(&options, &scene).expect("кадр");
+        SPACE_SCALE.set(crate::SpaceScale::Half);
+        let old = render_headless(&options, &scene).expect("кадр");
+        SPACE_FSR1.set(true);
+        let fsr = render_headless(&options, &scene).expect("кадр");
+        SPACE_FSR1.set(false);
+        SPACE_SCALE.set(crate::SpaceScale::Full);
+        let mean = |a: &[u8], b: &[u8]| {
+            let sum: u64 = a
+                .chunks_exact(4)
+                .zip(b.chunks_exact(4))
+                .map(|(x, y)| (0..3).map(|k| u64::from(x[k].abs_diff(y[k]))).sum::<u64>())
+                .sum();
+            sum as f64 / (a.len() / 4 * 3) as f64
+        };
+        let (to_old, to_fsr) = (
+            mean(&full.image.rgba, &old.image.rgba),
+            mean(&full.image.rgba, &fsr.image.rgba),
+        );
+        let between = mean(&old.image.rgba, &fsr.image.rgba);
+        eprintln!("от полного: прежний {to_old:.2}, FSR 1 {to_fsr:.2}; между ними {between:.2}");
+        assert!(between > 0.0, "FSR 1 не включился");
+        assert!(to_fsr < to_old * 1.3 + 0.5, "FSR 1 дальше от полного кадра");
+        assert_eq!(validation_error_count(), errors, "ошибки валидации");
     }
 
     /// Кадр сцены `file` с кусочками и без (в режимах «как обычно» и, при `tries` 2,

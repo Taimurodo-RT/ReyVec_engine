@@ -878,6 +878,10 @@ impl App {
                 r.settings_mut().model_clusters = on;
                 tracing::info!("Кусочки моделей {}", if on { "вкл" } else { "выкл" });
             }
+            PanelAction::SpaceFsr1(on) => {
+                r.settings_mut().space_fsr1 = on;
+                tracing::info!("Растяжение FSR 1 {}", if on { "вкл" } else { "выкл" });
+            }
             PanelAction::ModelOcclusion(on) => {
                 r.settings_mut().model_occlusion = on;
                 tracing::info!("Отсев закрытых моделей {}", if on { "вкл" } else { "выкл" });
@@ -1682,6 +1686,7 @@ impl App {
                 object_boxes: renderer.space_object_boxes(),
                 model_clusters: renderer.model_clusters(),
                 model_occlusion: renderer.model_occlusion(),
+                space_fsr1: renderer.space_fsr1(),
                 reflections: renderer.reflections(),
                 glossy: renderer.glossy(),
                 path_ref: renderer.path_ref(),
