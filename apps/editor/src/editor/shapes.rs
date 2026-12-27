@@ -191,6 +191,8 @@ pub(crate) struct ShapeView {
     /// Детали, спрятанные «глазом» в дереве (пути в дереве `shape_edit`): на подставке их
     /// нет, в файле они остаются.
     pub hidden: Vec<Vec<usize>>,
+    /// Срез уровня из блоков (Кб.3): этажи выше спрятаны в окне, в файле остаются.
+    pub slice: Option<i32>,
     /// Ручки модели на подставке не как в файле (М.6, «Посмотреть»): в файл не пишется.
     pub preview: BTreeMap<String, f32>,
     /// Замер цены модели (М.7) в своём потоке.
@@ -251,6 +253,7 @@ impl ShapeView {
             text: String::new(),
             saved: String::new(),
             hidden: Vec::new(),
+            slice: None,
             preview: BTreeMap::new(),
             cost: super::cost::CostJob::default(),
             scene,
@@ -373,7 +376,11 @@ impl ShapeView {
     /// сама без спрятанных предметов и деталей.
     pub(crate) fn stand_scene(&self) -> String {
         if self.scene {
-            return without_in_text(&self.text, &self.hidden);
+            let text = without_in_text(&self.text, &self.hidden);
+            return match self.slice {
+                Some(level) => super::blocks_edit::slice(&text, level),
+                None => text,
+            };
         }
         let values = self.preview_values();
         let (model, materials) = if self.hidden.is_empty() {
@@ -407,6 +414,12 @@ impl ShapeView {
     /// Поставить ручки на подставке (М.6). Ответ — новая сцена подставки.
     pub(crate) fn set_preview(&mut self, values: BTreeMap<String, f32>) -> String {
         self.preview = values;
+        self.stand_scene()
+    }
+
+    /// Срез уровня из блоков (Кб.3). Ответ — новая сцена окна.
+    pub(crate) fn set_slice(&mut self, level: Option<i32>) -> String {
+        self.slice = level;
         self.stand_scene()
     }
 
