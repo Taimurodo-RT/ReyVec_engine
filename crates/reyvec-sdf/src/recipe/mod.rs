@@ -30,6 +30,7 @@
 
 pub mod fence;
 pub mod rng;
+pub mod tree;
 
 use std::collections::BTreeMap;
 
@@ -151,7 +152,7 @@ pub trait Generator: Sync {
 
 /// Все генераторы движка.
 pub fn generators() -> &'static [&'static dyn Generator] {
-    &[&fence::Fence]
+    &[&fence::Fence, &tree::Tree]
 }
 
 /// Генератор по имени.
