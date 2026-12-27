@@ -70,6 +70,8 @@ pub(super) enum Edit {
     Copy,
     Remove,
     Add(String),
+    /// Новое правило по углам в конец (Кб.7в): угол, где метка одна.
+    AddCorner(String),
     /// Новое правило в конец: метка и образец этого этажа (Кб.5, из случая).
     NewRule(String, Pattern),
     /// Уроки по примеру (Кб.6): правила в начало набора, по порядку.
@@ -258,6 +260,12 @@ impl EditorUi {
             Edit::Copy => kit_edit::copy_rule(t, r),
             Edit::Remove => kit_edit::remove_rule(t, r).map(|t| (t, r.saturating_sub(1))),
             Edit::Add(on) => kit_edit::add_rule(t, &on),
+            Edit::AddCorner(on) => kit_edit::add_rule(t, &on).and_then(|(t, i)| {
+                let c = vec!["_ _".to_owned(), format!("_ {on}")];
+                let t = kit_edit::set_rule_field(&t, i, "corner", &kit_edit::corner_value(&c))?;
+                let name = super::super::ron_edit::string(&format!("{on}: угол"));
+                Ok((kit_edit::set_rule_field(&t, i, "name", &name)?, i))
+            }),
             Edit::NewRule(on, near) => kit_edit::add_rule(t, &on).and_then(|(t, i)| {
                 let t =
                     kit_edit::set_rule_field(&t, i, "near", &kit_edit::pattern_value(&near, true))?;
@@ -428,6 +436,17 @@ fn rule_list(
                 ui.close();
             }
         }
+        ui.separator();
+        for l in &kit.labels {
+            if ui
+                .button(format!("по углам для «{}»", l.name))
+                .on_hover_text("Двойная сетка: деталь в угол клетки по четырём клеткам вокруг")
+                .clicked()
+            {
+                edit = Some(Edit::AddCorner(l.name.clone()));
+                ui.close();
+            }
+        }
     });
     edit
 }
@@ -467,22 +486,34 @@ fn rule_editor(ui: &mut Ui, index: usize, r: &Rule, kit: &SceneKit) -> Option<Ed
         .color(MUTED)
         .size(FONT_SMALL),
     );
-    ui.horizontal_top(|ui| {
-        for (field, title, rows, center) in [
-            ("below", "Этаж ниже", &r.below, false),
-            ("near", "Этот этаж", &r.near, true),
-            ("above", "Этаж выше", &r.above, false),
-        ] {
-            ui.vertical(|ui| {
-                ui.label(RichText::new(title).color(TEXT).size(FONT_SMALL));
-                let p = kit_edit::pattern(rows, center);
-                if let Some(np) = pattern_grid(ui, (index, field), &p, center, &words) {
-                    edit = Some(Edit::Field(field, kit_edit::pattern_value(&np, center)));
-                }
-            });
-            ui.add_space(GAP_S);
+    if !r.corner.is_empty() {
+        // Правило по углам (Кб.7в): четыре клетки вокруг угла, деталь — в угол.
+        ui.label(
+            RichText::new("По углам: четыре клетки вокруг угла, деталь встаёт в сам угол")
+                .color(TEXT)
+                .size(FONT_SMALL),
+        );
+        if let Some(c) = corner_grid(ui, index, &r.corner, &words) {
+            edit = Some(Edit::Field("corner", kit_edit::corner_value(&c)));
         }
-    });
+    } else {
+        ui.horizontal_top(|ui| {
+            for (field, title, rows, center) in [
+                ("below", "Этаж ниже", &r.below, false),
+                ("near", "Этот этаж", &r.near, true),
+                ("above", "Этаж выше", &r.above, false),
+            ] {
+                ui.vertical(|ui| {
+                    ui.label(RichText::new(title).color(TEXT).size(FONT_SMALL));
+                    let p = kit_edit::pattern(rows, center);
+                    if let Some(np) = pattern_grid(ui, (index, field), &p, center, &words) {
+                        edit = Some(Edit::Field(field, kit_edit::pattern_value(&np, center)));
+                    }
+                });
+                ui.add_space(GAP_S);
+            }
+        });
+    }
     ui.add_space(GAP_S);
     ui.horizontal(|ui| {
         ui.label(RichText::new("Повороты").color(MUTED));
@@ -1175,4 +1206,51 @@ fn when_rows(ui: &mut Ui, w: &When) -> Option<When> {
         }
     });
     (out != *w).then_some(out)
+}
+
+/// Образец угла 2 × 2 (Кб.7в): щелчок по клетке — меню слов. Ответ — новые две строки.
+fn corner_grid(
+    ui: &mut Ui,
+    index: usize,
+    rows: &[String],
+    words: &[String],
+) -> Option<Vec<String>> {
+    let mut cells: Vec<Vec<String>> = (0..2)
+        .map(|z| {
+            let w: Vec<&str> = rows
+                .get(z)
+                .map(|r| r.split_whitespace().collect())
+                .unwrap_or_default();
+            (0..2)
+                .map(|x| w.get(x).map_or("*", |s| s).to_owned())
+                .collect()
+        })
+        .collect();
+    let mut changed = false;
+    egui::Grid::new(("kit-corner", index))
+        .spacing(egui::vec2(2.0, 2.0))
+        .show(ui, |ui| {
+            for row in cells.iter_mut() {
+                for w in row.iter_mut() {
+                    let short: String = w.chars().take(7).collect();
+                    let b = egui::Button::new(RichText::new(short).size(FONT_SMALL))
+                        .min_size(egui::vec2(72.0, 32.0));
+                    egui::containers::menu::MenuButton::from_button(b)
+                        .ui(ui, |ui| {
+                            for c in words {
+                                let label = format!("{c}  — {}", kit_edit::word_hint(c));
+                                if ui.selectable_label(c == w, label).clicked() {
+                                    *w = c.clone();
+                                    changed = true;
+                                    ui.close();
+                                }
+                            }
+                        })
+                        .0
+                        .on_hover_text(kit_edit::word_hint(w));
+                }
+                ui.end_row();
+            }
+        });
+    changed.then(|| cells.iter().map(|r| r.join(" ")).collect())
 }

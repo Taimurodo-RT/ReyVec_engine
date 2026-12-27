@@ -409,3 +409,70 @@ fn runs_place_one_long_piece_per_straight_row() {
     // Хиты — по поставленным рядам, а не по клеткам.
     assert_eq!(layout.hits, vec![8, 2]);
 }
+
+/// Кб.7в: двойная сетка — у островка травы 2 × 2 четыре внешних угла, четыре края и
+/// середина; клетки травы без клеточных правил не красные.
+#[test]
+fn corner_rules_fill_the_dual_grid() {
+    let text = r##"(
+        format: "reyvec-kit",
+        version: 1,
+        labels: [(name: "трава", char: "т")],
+        pieces: [(name: "угол", shape: "у"), (name: "край", shape: "к"),
+                 (name: "середина", shape: "с"), (name: "выемка", shape: "в")],
+        rules: [
+            (name: "середина", on: "трава", corner: ["трава трава", "трава трава"],
+                place: [(piece: "середина")]),
+            (name: "выемка", on: "трава", corner: ["трава трава", "трава _"],
+                place: [(piece: "выемка")]),
+            (name: "край", on: "трава", corner: ["_ _", "трава трава"],
+                place: [(piece: "край")]),
+            (name: "угол", on: "трава", corner: ["_ _", "_ трава"],
+                place: [(piece: "угол")]),
+        ],
+    )"##;
+    let kit: TestKit = ron::from_str(text).unwrap();
+    let rules = kit.rules().unwrap();
+    let g = grid(&rules, &[(0, &["тт", "тт"])]);
+    let layout = rules.layout(&g, 0, &[]).unwrap();
+    assert!(layout.missing.is_empty(), "{:?}", layout.missing);
+    let n = |piece: &str| {
+        layout
+            .placed
+            .iter()
+            .filter(|p| rules.pieces()[p.piece] == piece)
+            .count()
+    };
+    assert_eq!(
+        (n("угол"), n("край"), n("середина"), n("выемка")),
+        (4, 4, 1, 0)
+    );
+    // Угол (0, 0) — дальний левый: трава от него справа-спереди, как в образце, без
+    // поворота; деталь стоит в самом углу.
+    let c = layout.placed.iter().find(|p| p.cell == [0, 0, 0]).unwrap();
+    assert_eq!(rules.pieces()[c.piece], "угол");
+    assert_eq!(c.turn.rem_euclid(360.0), 0.0);
+    assert_eq!(c.at, [0.0, 0.0, 0.0]);
+    // Противоположный угол (2, 2) — тот же образец, повёрнутый на пол-оборота.
+    let c = layout.placed.iter().find(|p| p.cell == [2, 0, 2]).unwrap();
+    assert_eq!(c.turn.rem_euclid(360.0), 180.0);
+    // Островок буквой «Г»: во внутреннем углу — выемка.
+    let g = grid(&rules, &[(0, &["тт", "т"])]);
+    let layout = rules.layout(&g, 0, &[]).unwrap();
+    assert_eq!(
+        layout
+            .placed
+            .iter()
+            .filter(|p| rules.pieces()[p.piece] == "выемка")
+            .count(),
+        1
+    );
+    // corner с near — ошибка.
+    let bad = text.replacen(
+        "corner: [\"_ _\", \"_ трава\"],",
+        "corner: [\"_ _\", \"_ трава\"], near: [\"* * *\", \"* @ *\", \"* * *\"],",
+        1,
+    );
+    let kit: TestKit = ron::from_str(&bad).unwrap();
+    assert!(kit.rules().unwrap_err().contains("corner"));
+}
