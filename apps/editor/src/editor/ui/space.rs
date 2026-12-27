@@ -1,6 +1,8 @@
 //! Сцена 3D в «Формах» (М.8б): новые предметы (из палитры и моделями из «Ассетов»),
 //! лампы (кружки в окне, их тянут мышью) и материалы сцены. Правки — текстом файла
-//! сцены (`space_edit`), как и у предметов.
+//! сцены (`space_edit`), как и у предметов. Камеры уровня (Кам.2): значок с рамкой
+//! обзора в окне, его тянут мышью; у выбранной видна зона; «Поставить по виду» и
+//! «Посмотреть через камеру».
 
 use std::time::{Duration, Instant};
 
@@ -42,6 +44,8 @@ pub(crate) enum Mark {
     Mesh(usize),
     /// Герой: где он стоит в начале (Ур.3).
     Hero,
+    /// Камера уровня (номер в списке `cameras`, Кам.2).
+    Camera(usize),
 }
 
 impl SceneUi {
@@ -67,6 +71,10 @@ fn mark_at(text: &str, m: Mark) -> Option<Vec3> {
             .filter(|m| !m.held)
             .map(|m| Vec3::from(m.at)),
         Mark::Hero => space_edit::hero_at(text).map(Vec3::from),
+        Mark::Camera(i) => space_edit::cameras(text)
+            .get(i)?
+            .as_ref()
+            .map(|c| Vec3::from(c.eye)),
     }
 }
 
@@ -76,7 +84,44 @@ fn move_mark(text: &str, m: Mark, at: [f64; 3]) -> Result<String, EditError> {
         Mark::Lamp(i) => space_edit::move_lamp(text, i, at),
         Mark::Mesh(i) => space_edit::move_mesh(text, i, at),
         Mark::Hero => space_edit::move_hero(text, at),
+        Mark::Camera(i) => space_edit::move_camera(text, i, at),
     }
+}
+
+/// Рамка обзора камеры уровня в сцене: глаз и четыре угла кадра 16:9 на `depth` м
+/// впереди (Кам.2). Так в окне видно, куда камера смотрит и что попадёт в кадр.
+pub(crate) fn camera_frustum(c: &reyvec_space::Camera3Entry, depth: f32) -> (Vec3, [Vec3; 4]) {
+    let eye = Vec3::from(c.eye);
+    let view = reyvec_sdf::Camera3D::looking_at(eye, Vec3::from(c.look_at));
+    let (f, r, u) = (view.forward(), view.right(), view.up());
+    let h = (c.fov_y() * 0.5).tan() * depth;
+    let w = h * 16.0 / 9.0;
+    let mid = eye + f * depth;
+    (
+        eye,
+        [
+            mid - r * w + u * h,
+            mid + r * w + u * h,
+            mid + r * w - u * h,
+            mid - r * w - u * h,
+        ],
+    )
+}
+
+/// Двенадцать рёбер коробки с серединой `at` и размерами `size`.
+fn box_edges(at: [f32; 3], size: [f32; 3]) -> Vec<(Vec3, Vec3)> {
+    let c = Vec3::from(at);
+    let h = Vec3::from(size) * 0.5;
+    let p = |x: f32, y: f32, z: f32| c + Vec3::new(x * h.x, y * h.y, z * h.z);
+    let mut out = Vec::new();
+    for a in [-1.0, 1.0] {
+        for b in [-1.0, 1.0] {
+            out.push((p(-1.0, a, b), p(1.0, a, b)));
+            out.push((p(a, -1.0, b), p(a, 1.0, b)));
+            out.push((p(a, b, -1.0), p(a, b, 1.0)));
+        }
+    }
+    out
 }
 
 /// Лампу (модель, героя) тянут мышью.
@@ -329,6 +374,40 @@ impl EditorUi {
             );
             out.push((Mark::Lamp(i), p));
         }
+        // Камеры уровня (Кам.2): рамка обзора, у выбранной — линия взгляда и зона.
+        for (i, cam) in space_edit::cameras(shape.text).iter().enumerate() {
+            let Some(c) = cam else { continue };
+            let selected = chosen(Mark::Camera(i));
+            let color = if selected { ACCENT } else { TEXT_DIM };
+            let line = |a: Vec3, b: Vec3, w: f32| {
+                if let (Some(pa), Some(pb)) = (to_screen(a), to_screen(b)) {
+                    painter.line_segment([pa, pb], Stroke::new(w, color));
+                }
+            };
+            let (eye, corners) = camera_frustum(c, 0.8);
+            for k in 0..4 {
+                line(eye, corners[k], 1.0);
+                line(corners[k], corners[(k + 1) % 4], 1.5);
+            }
+            if selected {
+                line(eye, Vec3::from(c.look_at), 1.0);
+                if let Some(z) = &c.zone {
+                    for (a, b) in box_edges(z.at, z.size) {
+                        line(a, b, 1.5);
+                    }
+                }
+            }
+            let Some(p) = to_screen(eye) else { continue };
+            let ring = if selected { ACCENT } else { TEXT };
+            painter.circle_filled(p, LAMP_DOT + 3.0, PANEL.gamma_multiply(0.85));
+            painter.circle_stroke(
+                p,
+                LAMP_DOT + 3.0,
+                Stroke::new(if selected { 2.5 } else { 1.5 }, ring),
+            );
+            crate::editor::icons::paint_sized(&painter, p, 12.0, "video", ring);
+            out.push((Mark::Camera(i), p));
+        }
         // Модели из файлов и герой (Ур.3): значок в кружке у ног.
         let count = space_edit::meshes(shape.text).len();
         let others = (0..count)
@@ -458,6 +537,18 @@ impl EditorUi {
                 "Выбрать лампу (её кружок в окне тянут мышью)",
             ));
         }
+        for (i, c) in space_edit::cameras(text).iter().enumerate() {
+            let name = c
+                .as_ref()
+                .map(|c| c.name.clone())
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| format!("Камера {}", i + 1));
+            rows.push((
+                Mark::Camera(i),
+                name,
+                "Выбрать камеру уровня (её значок в окне тянут мышью)",
+            ));
+        }
         rows.retain(|(_, name, _)| name.to_lowercase().contains(query));
         if rows.is_empty() {
             return;
@@ -469,6 +560,7 @@ impl EditorUi {
                 Mark::Mesh(_) => "Модели",
                 Mark::Hero => "Герой",
                 Mark::Lamp(_) => "Лампы",
+                Mark::Camera(_) => "Камеры",
             };
             if last != Some(group) {
                 ui.label(RichText::new(group).color(MUTED).size(FONT_SMALL));
@@ -493,6 +585,13 @@ impl EditorUi {
             && i < space_edit::lamps(shape.text).len()
         {
             self.lamp_inspector(ui, shape, i);
+            return;
+        }
+        if self.world.shape_selected.is_empty()
+            && let Some(Mark::Camera(i)) = self.world.space.mark
+            && i < space_edit::cameras(shape.text).len()
+        {
+            self.camera_inspector(ui, shape, i);
             return;
         }
         if self.world.shape_selected.is_empty()
@@ -591,6 +690,292 @@ impl EditorUi {
                 self.world.space.mark = Some(Mark::Lamp(lamps.len()));
             }
             self.scene_send(r, true);
+        }
+        self.cameras_card(ui, shape);
+    }
+
+    /// Камера окна редактора в координатах сцены: глаз и точка в 5 м впереди.
+    fn view_in_scene(shape: &ShapeInfo) -> ([f64; 3], [f64; 3]) {
+        let shift = Vec3::from(shape.shift);
+        let eye = shape.camera.eye - shift;
+        let look = eye + shape.camera.forward() * 5.0;
+        (space_edit::rounded(eye), space_edit::rounded(look))
+    }
+
+    /// Карточка «Камеры» (Кам.2): камеры уровня строками и новая — по виду окна.
+    fn cameras_card(&mut self, ui: &mut Ui, shape: &ShapeInfo) {
+        let cams = space_edit::cameras(shape.text);
+        let mut add = false;
+        let mut pick = None;
+        card(ui, "Камеры", |ui| {
+            ui.label(
+                RichText::new(
+                    "Камера уровня показывает кадр, пока герой в её зоне или пока скрипт \
+                     включил её: scene.camera(\"имя\").",
+                )
+                .color(MUTED)
+                .size(FONT_SMALL),
+            );
+            for (i, c) in cams.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    let name = c.as_ref().map_or_else(
+                        || format!("Камера {} (не читается)", i + 1),
+                        |c| c.name.clone(),
+                    );
+                    if ui.link(name).clicked() {
+                        pick = Some(i);
+                    }
+                    if let Some(c) = c {
+                        let mut what = Vec::new();
+                        if c.zone.is_some() {
+                            what.push("зона");
+                        }
+                        if c.follow {
+                            what.push("следит");
+                        }
+                        if !what.is_empty() {
+                            ui.label(RichText::new(what.join(", ")).color(MUTED).size(FONT_SMALL));
+                        }
+                    }
+                });
+            }
+            if ui
+                .button("+ Камера по виду")
+                .on_hover_text("Новая камера уровня там, где сейчас камера окна, и смотрит туда же")
+                .clicked()
+            {
+                add = true;
+            }
+        });
+        if let Some(i) = pick {
+            self.world.space.mark = Some(Mark::Camera(i));
+            self.world.shape_selected.clear();
+        }
+        if add {
+            let (eye, look) = Self::view_in_scene(shape);
+            match space_edit::add_camera(shape.text, eye, look) {
+                Ok((text, i)) => {
+                    self.world.space.mark = Some(Mark::Camera(i));
+                    self.world.shape_selected.clear();
+                    self.actions.push(Action::ShapeText { text, commit: true });
+                }
+                Err(e) => self.scene_note(e.0),
+            }
+        }
+    }
+
+    /// Инспектор камеры уровня (Кам.2): имя, место и взгляд, угол обзора, переход,
+    /// «следить за героем», зона; по виду окна, посмотреть через неё, убрать.
+    fn camera_inspector(&mut self, ui: &mut Ui, shape: &ShapeInfo, i: usize) {
+        let text = shape.text;
+        let Some(Some(c)) = space_edit::cameras(text).get(i).cloned() else {
+            ui.label(RichText::new("Камера не читается: правьте файл").color(BAD));
+            return;
+        };
+        ui.label(RichText::new(c.name.clone()).size(FONT_TITLE).color(TEXT));
+        ui.label(
+            RichText::new(
+                "Камера уровня. Значок в окне тянут мышью по полу, с Shift — вверх и вниз; \
+                 камера смотрит в ту же сторону.",
+            )
+            .color(MUTED)
+            .size(FONT_SMALL),
+        );
+        ui.add_space(GAP_M);
+        let mut out: Vec<(Result<String, EditError>, bool)> = Vec::new();
+        let mut end = false;
+        let mut look_through = false;
+        card(ui, "Камера", |ui| {
+            ui.horizontal(|ui| {
+                prop(ui, "Имя");
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let mut name = c.name.clone();
+                    let r = ui.text_edit_singleline(&mut name);
+                    if r.changed() && !name.trim().is_empty() {
+                        out.push((
+                            space_edit::set_camera(text, i, "name", &shape_edit::quoted(&name)),
+                            false,
+                        ));
+                    }
+                    if r.lost_focus() {
+                        end = true;
+                    }
+                });
+            });
+            prop(ui, "Где стоит, м");
+            match vec3_fields(ui, c.eye.map(f64::from), 0.005, 0.1) {
+                Some((Some((x, commit)), _)) => out.push((
+                    space_edit::set_camera(text, i, "eye", &shape_edit::triple(x)),
+                    commit,
+                )),
+                Some((None, true)) => end = true,
+                _ => {}
+            }
+            prop(ui, "Куда смотрит, м");
+            match vec3_fields(ui, c.look_at.map(f64::from), 0.005, 0.1) {
+                Some((Some((x, commit)), _)) => out.push((
+                    space_edit::set_camera(text, i, "look_at", &shape_edit::triple(x)),
+                    commit,
+                )),
+                Some((None, true)) => end = true,
+                _ => {}
+            }
+            for (field, name, v, speed, step, lo, hi) in [
+                (
+                    "fov",
+                    "Угол обзора, ° (0 — как у игры)",
+                    c.fov,
+                    0.2,
+                    5.0,
+                    0.0,
+                    120.0,
+                ),
+                ("blend", "Переход, с", c.blend, 0.01, 0.1, 0.0, 10.0),
+            ] {
+                ui.horizontal(|ui| {
+                    prop(ui, name);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| match step_field(
+                        ui,
+                        f64::from(v),
+                        speed,
+                        step,
+                        lo,
+                        None,
+                    ) {
+                        Some(FieldEdit::Value(x, commit)) => {
+                            let x = x.min(hi);
+                            // Угол меньше 10° движок не берёт: такой — как у игры.
+                            let x = if field == "fov" && x > 0.0 && x < 10.0 {
+                                10.0
+                            } else {
+                                x
+                            };
+                            out.push((
+                                space_edit::set_camera(text, i, field, &ron_edit::num(x)),
+                                commit,
+                            ));
+                        }
+                        Some(FieldEdit::End) => end = true,
+                        None => {}
+                    });
+                });
+            }
+            let mut follow = c.follow;
+            if ui
+                .checkbox(&mut follow, "Следить за героем")
+                .on_hover_text("Камера стоит на месте, но поворачивается за героем")
+                .changed()
+            {
+                out.push((
+                    space_edit::set_camera(
+                        text,
+                        i,
+                        "follow",
+                        if follow { "true" } else { "false" },
+                    ),
+                    true,
+                ));
+            }
+        });
+        card(ui, "Зона", |ui| match c.zone {
+            Some(z) => {
+                ui.label(
+                    RichText::new("Пока ноги героя в этой коробке, кадр показывает камера.")
+                        .color(MUTED)
+                        .size(FONT_SMALL),
+                );
+                prop(ui, "Середина, м");
+                match vec3_fields(ui, z.at.map(f64::from), 0.005, 0.1) {
+                    Some((Some((x, commit)), _)) => out.push((
+                        space_edit::set_camera_zone(text, i, Some((x, z.size.map(f64::from)))),
+                        commit,
+                    )),
+                    Some((None, true)) => end = true,
+                    _ => {}
+                }
+                prop(ui, "Размеры, м");
+                match vec3_fields(ui, z.size.map(f64::from), 0.005, 0.1) {
+                    Some((Some((x, commit)), _)) => out.push((
+                        space_edit::set_camera_zone(
+                            text,
+                            i,
+                            Some((z.at.map(f64::from), x.map(|v| v.max(0.1)))),
+                        ),
+                        commit,
+                    )),
+                    Some((None, true)) => end = true,
+                    _ => {}
+                }
+                if ui.button("Убрать зону").clicked() {
+                    out.push((space_edit::set_camera_zone(text, i, None), true));
+                }
+            }
+            None => {
+                ui.label(
+                    RichText::new("Без зоны камеру включает только скрипт.")
+                        .color(MUTED)
+                        .size(FONT_SMALL),
+                );
+                if ui
+                    .button("+ Зона")
+                    .on_hover_text("Коробка 4 × 3 × 4 м там, куда смотрит камера")
+                    .clicked()
+                {
+                    let at = [c.look_at[0], c.look_at[1].max(1.5), c.look_at[2]].map(f64::from);
+                    out.push((
+                        space_edit::set_camera_zone(text, i, Some((at, [4.0, 3.0, 4.0]))),
+                        true,
+                    ));
+                }
+            }
+        });
+        if ui.input(|i| i.pointer.any_released()) && !out.iter().any(|(_, c)| *c) {
+            end = true;
+        }
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .button("Посмотреть через камеру")
+                .on_hover_text("Камера окна встаёт на место этой камеры")
+                .clicked()
+            {
+                look_through = true;
+            }
+            if ui
+                .button("Поставить по виду")
+                .on_hover_text("Камера встаёт туда, где сейчас камера окна, и смотрит туда же")
+                .clicked()
+            {
+                let (eye, look) = Self::view_in_scene(shape);
+                let t = space_edit::set_camera(text, i, "eye", &shape_edit::triple(eye)).and_then(
+                    |t| space_edit::set_camera(&t, i, "look_at", &shape_edit::triple(look)),
+                );
+                out.push((t, true));
+            }
+        });
+        if look_through {
+            let shift = Vec3::from(shape.shift);
+            self.actions
+                .push(Action::ShapeCamera(super::ShapeCam::LookFrom(
+                    Vec3::from(c.eye) + shift,
+                    Vec3::from(c.look_at) + shift,
+                )));
+        }
+        if ui
+            .button(RichText::new("Убрать камеру").color(BAD))
+            .on_hover_text("Убрать камеру из уровня (Delete, Ctrl+Z вернёт)")
+            .clicked()
+        {
+            out.push((space_edit::remove_camera(text, i), true));
+            self.world.space.mark = None;
+        }
+        if ui.button("← Вся сцена").clicked() {
+            self.world.space.mark = None;
+        }
+        if let Some((r, commit)) = out.pop() {
+            self.scene_send(r, commit);
+        }
+        if end {
+            self.actions.push(Action::EndEdit);
         }
     }
 
@@ -918,6 +1303,7 @@ impl EditorUi {
         let r = match self.world.space.mark {
             Some(Mark::Lamp(i)) => space_edit::remove_lamp(text, i),
             Some(Mark::Mesh(i)) => space_edit::remove_mesh(text, i),
+            Some(Mark::Camera(i)) => space_edit::remove_camera(text, i),
             _ => return false,
         };
         self.world.space.mark = None;
@@ -929,6 +1315,30 @@ impl EditorUi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Кам.2: рамка обзора камеры — впереди по взгляду, шире, чем выше (16:9), и тем
+    /// шире, чем больше угол обзора.
+    #[test]
+    fn camera_frame_points_where_it_looks() {
+        let mut c = reyvec_space::Camera3Entry {
+            name: "к".into(),
+            eye: [0.0, 1.0, 5.0],
+            look_at: [0.0, 1.0, 0.0],
+            ..Default::default()
+        };
+        let (eye, k) = camera_frustum(&c, 1.0);
+        assert_eq!(eye, Vec3::new(0.0, 1.0, 5.0));
+        for p in k {
+            assert!((p.z - 4.0).abs() < 1e-4, "{p:?}");
+        }
+        let w = (k[1] - k[0]).length();
+        let h = (k[1] - k[2]).length();
+        assert!((w / h - 16.0 / 9.0).abs() < 1e-3);
+        c.fov = 90.0;
+        let (_, wide) = camera_frustum(&c, 1.0);
+        assert!((wide[1] - wide[0]).length() > w);
+        assert_eq!(box_edges([0.0; 3], [1.0; 3]).len(), 12);
+    }
 
     #[test]
     fn lamp_moves_along_the_floor_or_up() {
