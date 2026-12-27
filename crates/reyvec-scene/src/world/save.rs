@@ -219,6 +219,32 @@ pub struct ItemState {
     /// Источник `emit` работает (Тв).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub emit: Option<bool>,
+    /// Режиссёр событий (Сц.5): случайность, что было и что отменить.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub director: Option<DirectorState>,
+}
+
+/// Режиссёр событий в сохранении (Сц.5). Времена — секунды от минуты сохранения:
+/// часы сцены после загрузки идут заново.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct DirectorState {
+    /// Состояние своей случайности: после загрузки события идут те же.
+    pub rng: u64,
+    /// Через сколько секунд следующий выбор.
+    #[serde(default)]
+    pub next_in: Option<f64>,
+    /// Строка таблицы прошлого события.
+    #[serde(default)]
+    pub last: Option<usize>,
+    /// Сколько секунд назад было каждое событие (по строкам таблицы).
+    #[serde(default)]
+    pub ago: Vec<Option<f64>>,
+    /// Отмены: через сколько секунд и какую строку.
+    #[serde(default)]
+    pub undo: Vec<(f64, usize)>,
+    /// Последние события: сколько секунд назад и название.
+    #[serde(default)]
+    pub log: Vec<(f64, String)>,
 }
 
 /// Что с предметом из материала (Тв): только то, что отличается от начала уровня.
@@ -380,6 +406,9 @@ impl SceneWorld {
                 emit: w
                     .get::<super::matter::Emitter>(e)
                     .and_then(|s| s.changed().then_some(s.run)),
+                director: w
+                    .get::<super::director::Director>(e)
+                    .map(|d| d.save(w.resource::<SceneTime>().0)),
             };
             let interesting = item.hidden
                 || item.place.is_some()
@@ -393,7 +422,8 @@ impl SceneWorld {
                 || item.pump.is_some()
                 || item.sensor.is_some()
                 || item.matter.is_some()
-                || item.emit.is_some();
+                || item.emit.is_some()
+                || item.director.is_some();
             if interesting {
                 items.push(item);
             }
@@ -703,6 +733,12 @@ impl SceneWorld {
             }
             if let (Some(run), Some(mut s)) = (i.emit, ent.get_mut::<super::matter::Emitter>()) {
                 s.run = run;
+            }
+            if let Some(state) = &i.director {
+                let now = ent.world().resource::<SceneTime>().0;
+                if let Some(mut d) = ent.get_mut::<super::director::Director>() {
+                    d.load(state, now);
+                }
             }
             // Поля `me` по поведениям (ЛА.2): первое — `script`, дальше — `more_scripts`.
             let states: Vec<&BTreeMap<String, Prop>> =

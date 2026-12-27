@@ -42,8 +42,8 @@ pub(crate) struct Director {
     /// Строка прошлого события и когда было каждое.
     last: Option<usize>,
     when: Vec<f64>,
-    /// Отмены: когда, кому, что.
-    undo: Vec<(f64, Vec<Entity>, WireAction)>,
+    /// Отмены: когда и какое событие (строка) отменить.
+    undo: Vec<(f64, usize)>,
     /// Последние события: время сцены и название.
     pub(crate) log: Vec<(f64, String)>,
 }
@@ -78,6 +78,47 @@ impl Director {
     fn gap(&mut self) -> f64 {
         let [a, b] = self.every;
         a + (b - a) * self.unit()
+    }
+
+    /// Что сохранить (Сц.5): времена — от `now`, сохранение не знает часов сцены.
+    pub(crate) fn save(&self, now: f64) -> crate::world::save::DirectorState {
+        crate::world::save::DirectorState {
+            rng: self.rng,
+            next_in: self.next.map(|t| t - now),
+            last: self.last,
+            ago: self
+                .when
+                .iter()
+                .map(|&t| t.is_finite().then_some(now - t))
+                .collect(),
+            undo: self.undo.iter().map(|&(at, row)| (at - now, row)).collect(),
+            log: self.log.iter().map(|(t, n)| (now - t, n.clone())).collect(),
+        }
+    }
+
+    /// Обратно из сохранения. Строки, которых в таблице больше нет, пропускаются.
+    pub(crate) fn load(&mut self, s: &crate::world::save::DirectorState, now: f64) {
+        let n = self.rows.len();
+        self.rng = s.rng | 1;
+        self.next = s.next_in.map(|d| now + d);
+        self.last = s.last.filter(|&i| i < n);
+        self.when = (0..n)
+            .map(|i| match s.ago.get(i).copied().flatten() {
+                Some(ago) => now - ago,
+                None => f64::NEG_INFINITY,
+            })
+            .collect();
+        self.undo = s
+            .undo
+            .iter()
+            .filter(|(_, row)| *row < n)
+            .map(|&(left, row)| (now + left, row))
+            .collect();
+        self.log = s
+            .log
+            .iter()
+            .map(|(ago, name)| (now - ago, name.clone()))
+            .collect();
     }
 
     /// Подпись F6: что было и когда следующее.
@@ -200,14 +241,23 @@ pub(super) fn direct(world: &mut World, now: f64) {
             continue;
         };
         let mut doing: Vec<(Vec<Entity>, WireAction)> = Vec::new();
-        d.undo.retain(|(at, t, a)| {
-            if *at <= now {
-                doing.push((t.clone(), *a));
+        let mut due = Vec::new();
+        d.undo.retain(|&(at, row)| {
+            if at <= now {
+                due.push(row);
                 false
             } else {
                 true
             }
         });
+        for row in due {
+            if let (Some(t), Some(r)) = (
+                d.targets.get(row),
+                d.actions.get(row).copied().and_then(reverse),
+            ) {
+                doing.push((t.clone(), r));
+            }
+        }
         let next = match d.next {
             Some(t) => t,
             None => {
@@ -243,12 +293,10 @@ pub(super) fn direct(world: &mut World, now: f64) {
                 }
                 let h = d.rows[pick].clone();
                 let (a, t) = (d.actions[pick], d.targets[pick].clone());
-                doing.push((t.clone(), a));
-                if h.lasts > 0.0
-                    && let Some(r) = reverse(a)
-                {
-                    d.undo.push((now + h.lasts, t, r));
+                if h.lasts > 0.0 && reverse(a).is_some() {
+                    d.undo.push((now + h.lasts, pick));
                 }
+                doing.push((t, a));
                 if !h.mark.is_empty() {
                     let _ = memory.add(reyvec_script::Layer::Game, &h.mark, 1.0);
                 }

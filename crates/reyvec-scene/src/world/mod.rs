@@ -88,7 +88,8 @@ pub use props::Props;
 use props::{Hazard, hazards};
 pub use ragdoll::Ragdoll;
 pub use save::{
-    BodyState, HeroState, ItemState, SAVE_FORMAT, SAVE_VERSION, SaveId, SaveKey, SaveState,
+    BodyState, DirectorState, HeroState, ItemState, SAVE_FORMAT, SAVE_VERSION, SaveId, SaveKey,
+    SaveState,
 };
 use script_api::{script_commands, script_view};
 use scripts::*;

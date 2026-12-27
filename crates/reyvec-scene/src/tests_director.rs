@@ -180,3 +180,38 @@ fn the_debug_view_tells_the_last_event() {
     );
     assert!(label.contains("следующее через"), "{label}");
 }
+
+/// Сохранение помнит режиссёра: после загрузки в новом мире события идут те же и в
+/// те же секунды, что без сохранения, и отмена начатого события не теряется.
+#[test]
+fn the_director_survives_save_and_load() {
+    let mut w = dvor();
+    let mut seen = Vec::new();
+    let t = watch(&mut w, 0.0, 30.0, &mut seen);
+    let save = w.save();
+    let text = ron::to_string(&save).unwrap();
+    assert!(text.contains("director"), "{text}");
+    let mut after = Vec::new();
+    watch(&mut w, t, 60.0, &mut after);
+    let mut again = dvor();
+    let save: SaveState = ron::from_str(&text).unwrap();
+    again.load(&save).unwrap();
+    let mut loaded = Vec::new();
+    watch(&mut again, 0.0, 60.0, &mut loaded);
+    // Последнее событие до сохранения помнится в журнале — оно первое в обоих.
+    let rel = |v: &[(f64, String)], from: f64| -> Vec<(i64, String)> {
+        v.iter()
+            .filter(|(at, _)| *at > from + 1e-6)
+            .map(|(at, n)| (((at - from) * 10.0).round() as i64, n.clone()))
+            .collect()
+    };
+    let a = rel(&after, t);
+    let b = rel(&loaded, 0.0);
+    assert!(a.len() >= 5, "{a:?}");
+    // Шаги по 1/60 в двух мирах ложатся на разные доли секунды: допуск один шаг.
+    let names = |v: &[(i64, String)]| v.iter().map(|(_, n)| n.clone()).collect::<Vec<_>>();
+    assert_eq!(names(&a), names(&b));
+    for ((x, _), (y, _)) in a.iter().zip(&b) {
+        assert!((x - y).abs() <= 1, "{a:?}\n{b:?}");
+    }
+}
