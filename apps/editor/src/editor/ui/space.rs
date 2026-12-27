@@ -209,12 +209,12 @@ impl EditorUi {
     }
 
     /// Подсказка в окне на несколько секунд.
-    fn scene_note(&mut self, text: impl Into<String>) {
+    pub(super) fn scene_note(&mut self, text: impl Into<String>) {
         self.world.space.note = Some((text.into(), Instant::now()));
     }
 
     /// Правка сцены: в файл или подсказкой, почему нельзя.
-    fn scene_send(&mut self, r: Result<String, EditError>, commit: bool) {
+    pub(super) fn scene_send(&mut self, r: Result<String, EditError>, commit: bool) {
         match r {
             Ok(text) => self.actions.push(Action::ShapeText { text, commit }),
             Err(e) => self.scene_note(e.0),
@@ -230,6 +230,8 @@ impl EditorUi {
         shape: &ShapeInfo,
         rect: Rect,
     ) {
+        // Фб.4: модель тянут к точке крепления предмета — точки видны, ближайшая ловит.
+        let target = self.socket_targets(ui, response, shape, rect);
         let is_model = |f: &AssetFile| {
             f.0.file_name()
                 .and_then(|n| n.to_str())
@@ -321,6 +323,19 @@ impl EditorUi {
             ));
             return;
         };
+        if let Some(t) = target {
+            match super::super::socket_edit::add_on_socket(shape.text, &model, &t.object, &t.socket)
+            {
+                Ok((text, i)) => {
+                    self.world.shape_selected = vec![i];
+                    self.world.space.mark = None;
+                    self.scene_note(format!("Деталь — на точке «{}» у «{}»", t.socket, t.object));
+                    self.actions.push(Action::ShapeText { text, commit: true });
+                }
+                Err(e) => self.scene_note(format!("Деталь не встала на точку: {}", e.0)),
+            }
+            return;
+        }
         let at = space_edit::rounded(self.scene_point(ui, shape, pos));
         match space_edit::add_model(shape.text, &model, at) {
             Ok((text, i)) => {
