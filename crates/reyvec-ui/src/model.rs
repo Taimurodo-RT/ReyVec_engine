@@ -2189,16 +2189,17 @@ fn weight_of(v: &Value) -> Option<f32> {
     }
 }
 
-/// Имя значка: `sword`, `lucide:sword`; буквы a–z, цифры и `-`.
+/// Имя значка: `sword`, `lucide:sword`, `ph:sword`, `gi:broadsword`; буквы a–z, цифры и `-`.
 fn icon_name(arg: &Arg) -> Result<String, UiError> {
-    let help = "Icon: имя значка в кавычках, Icon(\"sword\"); имена — как на lucide.dev, свои значки — файлы ui/icons/имя.svg";
+    let help = "Icon: имя значка в кавычках, Icon(\"sword\"); имена — как на lucide.dev, ph:имя — Phosphor, gi:имя — game-icons.net, свои значки — файлы ui/icons/имя.svg";
     let Value::Text(t) = &arg.value else {
         return Err(meaning(arg.pos, help));
     };
-    // Phosphor (И.14в2б) — с приставкой `ph:`, она остаётся в имени.
-    let (set, name) = match t.strip_prefix("ph:") {
-        Some(n) => ("ph:", n),
-        None => ("", t.strip_prefix("lucide:").unwrap_or(t)),
+    // Phosphor (И.14в2б) `ph:` и game-icons.net `gi:` — приставка остаётся в имени.
+    let (set, name) = match (t.strip_prefix("ph:"), t.strip_prefix("gi:")) {
+        (Some(n), _) => ("ph:", n),
+        (_, Some(n)) => ("gi:", n),
+        _ => ("", t.strip_prefix("lucide:").unwrap_or(t)),
     };
     if name.is_empty()
         || !name

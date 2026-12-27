@@ -187,6 +187,74 @@ screen Showcase {
         }
             .class(menu_button)
         Text("3D: герой — модель glTF с костями, анимации по ходьбе, прыжку и уступу").class(corner)
+        Button("Игровые значки", icon: "gi:crossed-swords") { open(GameIcons) }
+            .class(menu_button)
+        Text("Набор game-icons.net: 4170 силуэтов для прототипов — Icon(\"gi:broadsword\")")
+            .class(corner)
+        Button(tr("settings.back"), icon: "arrow-left") { back() }.class(menu_button)
+    }
+    .class(window)
+    .width(760)
+    .anchor(center)
+    .spacing(8)
+    .enter(right, 0.3)
+}.tier(menu)
+
+// Игровые значки (game-icons.net, приставка gi:): третий набор движка рядом с Lucide и
+// Phosphor. Силуэты одного цвета на клетке 512×512, красятся цветом текста. Лицензия
+// CC BY 3.0: авторы сами попадают в CREDITS.txt готовой игры и на экран «Авторы».
+screen GameIcons {
+    Rect().size(100%, 100%).class(backdrop).visible(game.menu_scene == false)
+    Rect().size(100%, 100%).class(veil).visible(game.menu_scene)
+
+    Column(align: stretch) {
+        Text("Игровые значки").class(window_title)
+        Text("game-icons.net: Icon(\"gi:имя\"), в редакторе — набор «Игровые» в библиотеке значков")
+            .class(tagline)
+        Text("Оружие и броня").class(corner)
+        Row(spacing: 14, align: center) {
+            Icon("gi:broadsword").text_size(44)
+            Icon("gi:crossed-swords").text_size(44)
+            Icon("gi:battle-axe").text_size(44)
+            Icon("gi:bow-arrow").text_size(44)
+            Icon("gi:crossbow").text_size(44)
+            Icon("gi:shield").text_size(44)
+            Icon("gi:visored-helm").text_size(44)
+            Icon("gi:chest-armor").text_size(44)
+        }
+        Text("Магия и чудовища").class(corner)
+        Row(spacing: 14, align: center) {
+            Icon("gi:health-potion").text_size(44).color(#E0524A)
+            Icon("gi:magic-potion").text_size(44).color(#6FA8FF)
+            Icon("gi:crystal-ball").text_size(44)
+            Icon("gi:spell-book").text_size(44)
+            Icon("gi:dragon-head").text_size(44).color(#7BC86C)
+            Icon("gi:skull-crossed-bones").text_size(44)
+            Icon("gi:ghost").text_size(44)
+            Icon("gi:spider-face").text_size(44)
+        }
+        Text("Добыча и мир").class(corner)
+        Row(spacing: 14, align: center) {
+            Icon("gi:open-treasure-chest").text_size(44).color(#F5C04A)
+            Icon("gi:two-coins").text_size(44).color(#F5C04A)
+            Icon("gi:gem-pendant").text_size(44).color(#C77DFF)
+            Icon("gi:skeleton-key").text_size(44)
+            Icon("gi:treasure-map").text_size(44)
+            Icon("gi:anvil").text_size(44)
+            Icon("gi:campfire").text_size(44).color(#FF8A3D)
+            Icon("gi:castle").text_size(44)
+        }
+        Text("Игры и знаки").class(corner)
+        Row(spacing: 14, align: center) {
+            Icon("gi:dice-six-faces-five").text_size(44)
+            Icon("gi:card-ace-spades").text_size(44)
+            Icon("gi:heart-plus").text_size(44).color(#E0524A)
+            Icon("gi:lightning-trio").text_size(44).color(#FFE066)
+            Icon("gi:fire-bowl").text_size(44).color(#FF8A3D)
+            Icon("gi:snowflake-1").text_size(44).color(#9AD7FF)
+            Icon("gi:wolf-head").text_size(44)
+            Icon("gi:torch").text_size(44)
+        }
         Button(tr("settings.back"), icon: "arrow-left") { back() }.class(menu_button)
     }
     .class(window)
@@ -250,6 +318,8 @@ screen Credits {
         Text("Движок, уровни и экраны").class(corner)
         Text("Роман и Claude").class(window_title)
         Text("Шрифт Inter · значки Lucide и Phosphor").class(corner)
+        Text("Игровые значки game-icons.net (CC BY 3.0): Lorc, Delapouite и другие — все авторы в CREDITS.txt")
+            .class(corner)
         Rect().height(24)
         Button(tr("settings.back"), icon: "arrow-left") { back() }.class(menu_button)
     }

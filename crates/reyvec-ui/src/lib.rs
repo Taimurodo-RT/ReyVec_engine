@@ -1198,10 +1198,21 @@ impl UiScreen {
         }
     }
 
-    /// Читает свой значок `ui/icons/<name>.svg`, если его ещё нет (Lucide и Phosphor
-    /// рисуются без файла).
+    /// Читает свой значок `ui/icons/<name>.svg`, если его ещё нет (Lucide, Phosphor и
+    /// game-icons.net рисуются без файла).
     fn read_icon(&mut self, dir: &std::path::Path, name: &str) -> Result<(), String> {
         if self.icon_files.contains_key(name) {
+            return Ok(());
+        }
+        // game-icons.net — тоже только с полки движка.
+        if let Some(bare) = reyvec_icons::game_icons::bare(name) {
+            let shelf = reyvec_files::engine_root();
+            if !reyvec_icons::game_icons::has(shelf, bare) {
+                return Err(format!(
+                    "значка «{name}» нет в game-icons.net на полке движка {}",
+                    shelf.join(reyvec_icons::game_icons::FOLDER).display()
+                ));
+            }
             return Ok(());
         }
         // Phosphor — только с полки движка, своих файлов у него нет.
@@ -1521,6 +1532,7 @@ impl UiScreen {
         };
         let bare = name
             .strip_prefix("ph:")
+            .or(name.strip_prefix("gi:"))
             .unwrap_or(name.strip_prefix("lucide:").unwrap_or(&name));
         if bare.is_empty()
             || !bare
@@ -1541,28 +1553,28 @@ impl UiScreen {
         }
     }
 
-    /// Рисунок значка `name` толщиной `weight` (0 — как у набора): свой файл игры или
-    /// Lucide. `None` — такого нет.
+    /// Рисунок значка `name` толщиной `weight` (0 — как у набора): свой файл игры,
+    /// Lucide, Phosphor или game-icons.net. `None` — такого нет.
     fn icon(&self, name: &str, weight: f32) -> Option<IconDrawing> {
         let key = (name.to_owned(), weight.to_bits());
         self.icons
             .borrow_mut()
             .entry(key)
             .or_insert_with(|| {
-                let phosphor = reyvec_icons::phosphor::bare(name);
-                let (text, tint) = match (self.icon_files.get(name), phosphor) {
-                    (Some((t, tint)), _) => (t.clone(), *tint),
-                    (None, Some(bare)) => (
-                        reyvec_icons::phosphor::svg(
+                let (text, tint) = match self.icon_files.get(name) {
+                    Some((t, tint)) => (t.clone(), *tint),
+                    // Phosphor и game-icons.net — с полки движка.
+                    None if reyvec_icons::Set::of(name) != reyvec_icons::Set::Lucide => (
+                        reyvec_icons::svg_any(
                             reyvec_files::engine_root(),
-                            bare,
-                            reyvec_icons::phosphor::weight_name(weight),
+                            name,
+                            weight,
                             "#FFFFFF",
                         )?,
                         true,
                     ),
                     // `fill` и `duotone` у Lucide — обычная толщина.
-                    (None, None) => {
+                    None => {
                         let w = if weight > 4.0 { 0.0 } else { weight };
                         (reyvec_icons::svg(name, w, "#FFFFFF")?, true)
                     }
@@ -11211,6 +11223,7 @@ mod tests {
                     Icon("sword").size(10, 10).weight(bold)
                     Icon("ph:sword").weight(fill)
                     Icon("sword").weight(fill)
+                    Icon("gi:broadsword")
                 }
             }"#,
         )
@@ -11221,7 +11234,11 @@ mod tests {
             .iter()
             .filter(|q| matches!(q.kind, QuadKind::Image { .. }))
             .collect();
-        assert_eq!(icons.len(), 6, "Phosphor — с полки движка в репозитории");
+        assert_eq!(
+            icons.len(),
+            7,
+            "Phosphor и game-icons — с полки движка в репозитории"
+        );
         let size = |q: &UiQuad| (q.rect[2] - q.rect[0], q.rect[3] - q.rect[1]);
         assert_eq!(size(icons[0]), (model::DEFAULT_FONT, model::DEFAULT_FONT));
         assert_eq!(size(icons[1]), (48.0, 48.0));
@@ -11231,13 +11248,14 @@ mod tests {
         assert_eq!(icons[1].color[1], 0.0, "значок красится цветом букв");
         // Другая толщина — другой рисунок; одинаковые значки — одна картинка.
         // Меч 2, сердце, меч 1, мелкий меч 2.5, меч Phosphor fill, меч Lucide fill —
-        // обычной толщины, но со своим номером.
-        assert_eq!(d.images.len(), 6);
+        // обычной толщины, но со своим номером; меч game-icons.
+        assert_eq!(d.images.len(), 7);
         assert!(d.solid.is_empty(), "значок не забирает нажатия, как плашка");
 
         let e = |src: &str| UiScreen::parse(src).err().unwrap().to_string();
         assert!(e(r#"screen A { Icon(sword) }"#).contains("имя значка в кавычках"));
         assert!(e(r#"screen A { Icon("ph:") }"#).contains("имя значка"));
+        assert!(e(r#"screen A { Icon("gi:") }"#).contains("имя значка"));
         assert!(e(r#"screen A { Icon("sword").weight(9) }"#).contains("thin, light"));
         // У других блоков .weight — толщина букв внутри (СП.2), число 100–900.
         assert!(e(r#"screen A { Rect().weight(1) }"#).contains("от 100 до 900"));
@@ -11272,6 +11290,9 @@ mod tests {
         std::fs::write(dir.join("t.rui"), r#"screen T { Icon("ph:no-such-icon") }"#).unwrap();
         let e = UiScreen::load(&dir, "t.rui").err().unwrap().to_string();
         assert!(e.contains("нет в Phosphor"), "{e}");
+        std::fs::write(dir.join("t.rui"), r#"screen T { Icon("gi:no-such-icon") }"#).unwrap();
+        let e = UiScreen::load(&dir, "t.rui").err().unwrap().to_string();
+        assert!(e.contains("нет в game-icons.net"), "{e}");
         std::fs::write(dir.join("t.rui"), r#"screen T { Icon("no-such-icon") }"#).unwrap();
         let e = UiScreen::load(&dir, "t.rui").err().unwrap().to_string();
         assert!(e.contains("ни в Lucide"), "{e}");

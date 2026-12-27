@@ -741,3 +741,50 @@ fn wood_floats_stone_sinks_and_the_flow_carries() {
     let (s, _) = w.pose(stone).unwrap();
     assert!((s[1] - (-0.8 + 0.075)).abs() < 0.02, "камень: {s:?}");
 }
+
+/// Поверхность одинакова до бита: посчитанная заново и взятая с прошлого шага.
+fn same_surface(a: &Surface, b: &Surface) -> bool {
+    let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+    a.id == b.id
+        && a.pose == b.pose
+        && std::sync::Arc::ptr_eq(&a.shape.0, &b.shape.0)
+        && bits(&[a.aabb.min[0], a.aabb.min[1], a.aabb.max[0], a.aabb.max[1]])
+            == bits(&[b.aabb.min[0], b.aabb.min[1], b.aabb.max[0], b.aabb.max[1]])
+        && bits(&[a.moved[0], a.moved[1], a.turned, a.center[0], a.center[1]])
+            == bits(&[b.moved[0], b.moved[1], b.turned, b.center[0], b.center[1]])
+        && (a.oneway, a.slope, a.pushable, a.layer, a.mask)
+            == (b.oneway, b.slope, b.pushable, b.layer, b.mask)
+}
+
+#[test]
+fn sleeping_surfaces_from_the_last_step_are_the_same() {
+    // Куча ящиков падает, засыпает, её будит взрыв, одно тело переносят: на каждом шаге
+    // поверхности с прошлого шага у спящих те же, что посчитанные заново.
+    let mut w = Physics::new(9.3);
+    let ids: Vec<BodyId> = (0..30)
+        .map(|k| {
+            let at = [-0.6 + 0.2 * (k % 6) as f64, -0.5 + 0.2 * (k / 6) as f64];
+            w.add(at, 7.0 * k as f64, [0.0, 0.0], &boxy(0.15))
+        })
+        .collect();
+    let mut cached = Vec::new();
+    let mut reused = 0;
+    for step in 0..900 {
+        w.set_solids([floor()]);
+        if step == 500 {
+            w.blast([0.0, -0.7], 0.6, 3.0);
+        }
+        if step == 700 {
+            w.set_place(ids[3], [1.5, -0.5], 30.0);
+        }
+        w.step(DT);
+        w.refresh_surfaces(&ids, 100, &mut cached);
+        let fresh = w.surfaces(&ids, 100);
+        assert_eq!(cached.len(), fresh.len(), "шаг {step}");
+        for (a, b) in cached.iter().zip(&fresh) {
+            assert!(same_surface(a, b), "шаг {step}: тело {}", a.id);
+        }
+        reused += ids.iter().filter(|id| w.is_sleeping(**id)).count();
+    }
+    assert!(reused > 1000, "куча засыпала: {reused}");
+}
