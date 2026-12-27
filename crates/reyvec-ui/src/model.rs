@@ -1019,6 +1019,8 @@ pub struct Screen {
     pub role: Option<String>,
     /// Слой экрана (МЭ.6): `.tier(menu)` (старое слово `.layer`) или по роли.
     pub layer: Layer,
+    /// Первая ошибка строки `for`, которую пропустили при сборке (Вт.15).
+    pub skipped: Option<UiError>,
 }
 
 /// Слои экранов сверху вниз (МЭ.6, одна таблица с сюжетными): верхний первым получает
@@ -2276,6 +2278,25 @@ struct Ctx<'a> {
     ancestors: Vec<Info>,
     /// Номер строки ближайшего повтора вокруг ([`Element::row`]).
     row: Option<usize>,
+    /// Первая ошибка строки повтора, которую пропустили (Вт.15): сломанная строка
+    /// убирается одна, остальные блоки экрана собираются.
+    skipped: std::rc::Rc<std::cell::RefCell<Option<UiError>>>,
+}
+
+/// Дети блока; ребёнок из строки `for` с ошибкой пропускается, ошибка — в `skipped`.
+fn children_of(nodes: &[Node], ctx: &Ctx<'_>) -> Result<Vec<Element>, UiError> {
+    let n = nodes.len();
+    let mut out = Vec::with_capacity(n);
+    for (i, c) in nodes.iter().enumerate() {
+        match element(c, ctx, i, n) {
+            Ok(el) => out.push(el),
+            Err(e) if c.modifiers.iter().any(|m| m.name == crate::repeat::ROW) => {
+                ctx.skipped.borrow_mut().get_or_insert(e);
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(out)
 }
 
 /// Классы из `.class(a, b)` у самого блока.
@@ -4586,12 +4607,7 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
         inner.states = states;
         inner.row = el.row;
         inner.ancestors.push(me);
-        let n = children.len();
-        el.children = children
-            .iter()
-            .enumerate()
-            .map(|(i, c)| element(c, &inner, i, n))
-            .collect::<Result<_, _>>()?;
+        el.children = children_of(&children, &inner)?;
     }
     Ok(el)
 }
@@ -4639,6 +4655,7 @@ pub fn screen(
         states: 0,
         ancestors: Vec::new(),
         row: None,
+        skipped: Default::default(),
     };
     let me = Info {
         kind: decl.name.clone(),
@@ -4762,13 +4779,8 @@ pub fn screen(
         ancestors: vec![me],
         ..root_ctx
     };
-    let n = expanded.nodes.len();
-    root.children = expanded
-        .nodes
-        .iter()
-        .enumerate()
-        .map(|(i, c)| element(c, &inner, i, n))
-        .collect::<Result<_, _>>()?;
+    root.children = children_of(&expanded.nodes, &inner)?;
+    let skipped = inner.skipped.borrow_mut().take();
     Ok(Screen {
         name: decl.name.clone(),
         kind: decl.kind,
@@ -4778,6 +4790,7 @@ pub fn screen(
         base_color,
         role,
         layer,
+        skipped,
     })
 }
 

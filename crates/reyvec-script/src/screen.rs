@@ -4,7 +4,7 @@
 //!
 //! - Обработчики: `ui.on_open("Shop", f)`, `ui.on_close("Shop", f)`,
 //!   `ui.on_click("buy", function(row) … end)`, `ui.on_change("music", function(value, row))`,
-//!   `ui.on_submit("promo", function(text, row))`, `ui.on_drop("slot", function(what, row))`,
+//!   `ui.on_submit("promo", function(text, row))` (поле шлёт и `on_change` на каждую букву, Вт.15), `ui.on_drop("slot", function(what, row))`,
 //!   `ui.on_hover("card", function(row))`, `ui.on_leave("card", function(row))` — мышь
 //!   пришла на блок и ушла (Вз.7), `ui.on_hold("charge", function(row))` — блок держат
 //!   нажатым дольше 0,5 с. `ui.on_key("up", function(key))` — нажата клавиша (Вт.1):

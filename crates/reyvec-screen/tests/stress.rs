@@ -149,6 +149,19 @@ fn the_app_sorts_selects_deletes_and_moves_cards() {
         rows.iter().all(|r| r[3] <= status.rect[1] + 1.0),
         "строки таблицы налезли на строку состояния"
     );
+    // Вт.15: живой поиск — список сужается по мере набора, без Enter.
+    tap(&mut h, "search", 0);
+    assert!(h.ui().typing(), "в поле поиска не пишется");
+    h.ui_mut().type_text("Вера");
+    frames(&mut h);
+    let found: usize = text(&h, "screen.shown_count").parse().unwrap();
+    assert!(found > 0 && found < 60, "найдено {found}");
+    h.ui_mut().key(reyvec_ui::UiKey::Back);
+    for _ in 0..4 {
+        tap(&mut h, "search", 0);
+        h.ui_mut().key(reyvec_ui::UiKey::Backspace);
+    }
+    frames(&mut h);
     // Сортировка по сумме: первая строка — самая дешёвая.
     tap(&mut h, "sort_sum", 0);
     let first: f32 = text(&h, "screen.orders.0.sum").parse().unwrap();
@@ -207,6 +220,38 @@ fn the_app_sorts_selects_deletes_and_moves_cards() {
     frames(&mut h);
     let done_after = text(&h, "screen.columns.3.n");
     assert_ne!(done_before, done_after, "карточка не переехала");
+    // Вт.15: бросок прямо на карточку другой колонки тоже засчитывается колонкой.
+    let draw = h.ui_mut().draw(VIEW).clone();
+    let cards: Vec<[f32; 4]> = draw
+        .targets
+        .iter()
+        .filter(|t| t.drag.is_some())
+        .map(|t| t.rect)
+        .collect();
+    let col2 = targets(&mut h, "column")[2];
+    let from = cards[0];
+    let onto = *cards
+        .iter()
+        .find(|r| r[0] >= col2[0] && r[2] <= col2[2])
+        .expect("карточка в третьей колонке");
+    let before = text(&h, "screen.columns.2.n");
+    let ui = h.ui_mut();
+    let a = [(from[0] + from[2]) / 2.0, (from[1] + from[3]) / 2.0];
+    let b = [(onto[0] + onto[2]) / 2.0, (onto[1] + onto[3]) / 2.0];
+    ui.pointer_move(a);
+    ui.pointer_down();
+    for i in 1..=10 {
+        let t = i as f32 / 10.0;
+        ui.pointer_move([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+        ui.draw(VIEW);
+    }
+    ui.pointer_up();
+    frames(&mut h);
+    assert_ne!(
+        before,
+        text(&h, "screen.columns.2.n"),
+        "бросок на карточку не дошёл"
+    );
 }
 
 #[test]

@@ -187,6 +187,12 @@ ui.on_open("Main", function()
     show_board()
 end)
 
+-- Живой поиск (Вт.15): поле шлёт change на каждую букву.
+ui.on_change("search", function(value)
+    screen.search = value
+    show_table()
+end)
+
 ui.on_submit("search", function(value)
     screen.search = value
     show_table()

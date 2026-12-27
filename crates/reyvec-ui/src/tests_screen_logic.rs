@@ -115,14 +115,21 @@ fn changes_and_enter_reach_the_script() {
     tap(&mut ui, promo);
     assert!(ui.type_text("ЛЕТО"));
     ui.key(UiKey::Activate);
-    // Поле пишет буквы в данные, но событие у него одно — Enter с готовым текстом.
+    // Поле шлёт `change` на набранное (Вт.15) и `submit` на Enter с готовым текстом.
     assert_eq!(
         ui.take_events(),
-        [ScreenEvent::Submit {
-            id: "promo".into(),
-            row: None,
-            text: "ЛЕТО".into(),
-        }]
+        [
+            ScreenEvent::Change {
+                id: "promo".into(),
+                row: None,
+                value: syntax::Value::Text("ЛЕТО".into()),
+            },
+            ScreenEvent::Submit {
+                id: "promo".into(),
+                row: None,
+                text: "ЛЕТО".into(),
+            },
+        ]
     );
 }
 
@@ -200,7 +207,7 @@ fn facts_list_screens_named_blocks_and_screen_keys() {
             (
                 "promo",
                 "Shop",
-                &["submit", "hover", "leave", "hold"][..],
+                &["change", "submit", "hover", "leave", "hold"][..],
                 false
             ),
             (

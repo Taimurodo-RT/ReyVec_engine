@@ -48,6 +48,8 @@ pub mod syntax;
 #[cfg(test)]
 mod tests_data_fit;
 #[cfg(test)]
+mod tests_input_fit;
+#[cfg(test)]
 mod tests_layout_fit;
 #[cfg(test)]
 mod tests_screen_logic;
@@ -1961,8 +1963,11 @@ impl UiScreen {
                 let _ = text.add_fallback_font(f.clone());
             }
         }
+        // Неизвестный шрифт (Вт.15) — не повод ломать экран: надпись пишется обычным
+        // шрифтом, ошибка видна в `problem()`.
+        let mut font_problem = None;
         for s in &screens {
-            check_fonts(&s.root, &self.project_fonts)?;
+            check_fonts(&s.root, &self.project_fonts, &mut font_problem)?;
         }
         let mut text_ids = Vec::new();
         let ctx = self.text_ctx();
@@ -1975,7 +1980,9 @@ impl UiScreen {
         self.text_ids = text_ids;
         self.theme = theme;
         self.fresh = false;
-        self.built_problem = None;
+        // Сломанная строка списка (Вт.15) убрана одна; её ошибка — в `problem()`.
+        self.built_problem =
+            font_problem.or_else(|| self.screens.iter().find_map(|s| s.skipped.clone()));
         // Деревья новые: уходящий экран просто исчезает.
         self.leaving = None;
         self.generation += 1;
@@ -3330,13 +3337,10 @@ impl UiScreen {
         };
         if changed {
             self.changed(path);
-            // Имя для логики — у блока, связанного с этим путём (у поля событие — Enter).
-            let named = |t: &&UiTarget| {
-                t.id.is_some()
-                    && t.bind
-                        .as_ref()
-                        .is_some_and(|b| b.path == path && b.control != model::Control::Field)
-            };
+            // Имя для логики — у блока, связанного с этим путём. Поле шлёт `change` на
+            // каждую букву (Вт.15: живой поиск), а Enter — ещё и `submit`.
+            let named =
+                |t: &&UiTarget| t.id.is_some() && t.bind.as_ref().is_some_and(|b| b.path == path);
             let source = match by {
                 Some(i) => self.draw.targets.get(i).filter(named),
                 None => self.draw.targets.iter().find(named),
@@ -4197,7 +4201,10 @@ impl UiScreen {
             // Ошибка сборки (например, `for` по не тому пути) — плашкой, как ошибка
             // пересчёта; экраны остаются прежними.
             let t = std::time::Instant::now();
-            self.built_problem = self.rebuild_keep_theme().err();
+            // Успешная сборка сама ставит свою мягкую ошибку (шрифт, строка списка).
+            if let Err(e) = self.rebuild_keep_theme() {
+                self.built_problem = Some(e);
+            }
             self.cost.part(cost::Part::Rebuild, t);
         }
         if self.restyle {
@@ -6492,7 +6499,13 @@ const CAP_FILL: f32 = 0.12;
 const BUILT_IN_FONT_FILES: usize = 2;
 
 /// Каждый свой шрифт текстов (`.font("Pixel")`) есть: встроенный или в `ui/fonts`.
-fn check_fonts(el: &Element, fonts: &[std::sync::Arc<fonts::ProjectFont>]) -> Result<(), UiError> {
+/// Ошибка разметки ломает сборку; нет шрифта (Вт.15) — первая такая в `missing`, текст
+/// пишется обычным шрифтом.
+fn check_fonts(
+    el: &Element,
+    fonts: &[std::sync::Arc<fonts::ProjectFont>],
+    missing: &mut Option<UiError>,
+) -> Result<(), UiError> {
     // Разметка текста (ТК.3): ошибка тега видна сразу. Текст из данных игры не
     // проверяется — ошибочный тег там остаётся текстом.
     if let Kind::Text(spec) = &el.kind
@@ -6515,7 +6528,7 @@ fn check_fonts(el: &Element, fonts: &[std::sync::Arc<fonts::ProjectFont>]) -> Re
             if let reyvec_text::markup::SpanStyle::Font(name) = &span.style
                 && fonts::family_of(fonts, name).is_none()
             {
-                return Err(bad(format!(
+                missing.get_or_insert(bad(format!(
                     "в тексте «{}»: шрифта «{name}» нет: есть {}",
                     spec.text,
                     fonts::names(fonts).join(", ")
@@ -6526,16 +6539,18 @@ fn check_fonts(el: &Element, fonts: &[std::sync::Arc<fonts::ProjectFont>]) -> Re
     if let Some(f) = el.family {
         let wanted = fonts::name(f);
         if fonts::family_of(fonts, &wanted).is_none() {
-            return Err(UiError::Meaning {
+            missing.get_or_insert(UiError::Meaning {
                 pos: el.pos,
                 message: format!(
-                    "шрифта «{wanted}» нет: есть {} (свои шрифты — файлы .ttf и .otf в папке ui/fonts)",
+                    "шрифта «{wanted}» нет: есть {} (свои шрифты — файлы .ttf и .otf в папке ui/fonts); надпись — обычным шрифтом",
                     fonts::names(fonts).join(", ")
                 ),
             });
         }
     }
-    el.children.iter().try_for_each(|c| check_fonts(c, fonts))
+    el.children
+        .iter()
+        .try_for_each(|c| check_fonts(c, fonts, missing))
 }
 
 /// Курсор не дальше конца текста и на границе буквы.
@@ -7094,13 +7109,16 @@ mod tests {
         for (bad, says) in [
             (r#"Text("ok {zap}")"#, "незнакомый тег {zap}"),
             (r#"Text("{color=red}a")"#, "#F5A54A"),
-            (r#"Text("{font=Nope}a")"#, "шрифта «Nope» нет"),
         ] {
             let Err(err) = UiScreen::parse(&format!("screen S {{ {bad} }}")) else {
                 panic!("{bad} собрался");
             };
             assert!(err.to_string().contains(says), "{bad}: {err}");
         }
+        // Нет шрифта (Вт.15) — экран собран, ошибка видна в problem().
+        let ui = UiScreen::parse(r#"screen S { Text("{font=Nope}a") }"#).unwrap();
+        let p = ui.problem().map(|e| e.to_string()).unwrap_or_default();
+        assert!(p.contains("шрифта «Nope» нет"), "{p}");
     }
 
     /// Эффекты по буквам (ТК.7): `{wave}` двигает только свои буквы, и только пока
@@ -9528,10 +9546,9 @@ mod tests {
             "шрифт берётся у предка: {inherited}"
         );
         let bad = src.replace("\"Mono\"", "\"Pixel\"");
-        let err = UiScreen::load_text(&dir, "s.rui", &bad)
-            .err()
-            .expect("ошибка")
-            .to_string();
+        // Нет шрифта (Вт.15): экран собран, ошибка — в problem().
+        let ui = UiScreen::load_text(&dir, "s.rui", &bad).unwrap();
+        let err = ui.problem().map(|e| e.to_string()).unwrap_or_default();
         assert!(err.contains("Pixel") && err.contains("Mono"), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
     }
