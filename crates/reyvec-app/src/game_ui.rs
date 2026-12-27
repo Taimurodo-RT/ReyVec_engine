@@ -195,7 +195,7 @@ impl GameUi {
             note: None,
             toast: None,
             quit: false,
-            last: Instant::now(),
+            last: crate::clock::now(),
             console: Console::new(),
             story: StoryWindow::new(),
             talk: StoryScreen::typing(),
@@ -542,7 +542,7 @@ impl GameUi {
 
     /// Рисует интерфейс кадра.
     pub(crate) fn draw(&mut self, ctx: &egui::Context, view: &GameView) {
-        let now = Instant::now();
+        let now = crate::clock::now();
         // На паузе числа не летят и надпись не гаснет.
         let dt = if self.menu_open() {
             0.0

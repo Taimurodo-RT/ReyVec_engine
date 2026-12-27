@@ -2,10 +2,18 @@
 # CI check: every test of reyvec-gpu, each in its own process, as many at once as there
 # are CPU cores. In one process the software Vulkan driver keeps growing (10 GB after
 # 6 minutes), and a GitHub machine with 16 GB shuts down in the middle of the run.
-# Usage: scripts/ci/gpu-tests.sh
+#
+# The tests can be split between several CI jobs (SHARD of COUNT). Times of the last run
+# (scripts/ci/gpu-test-times.txt) split them evenly: the longest test goes to the job with
+# the least work so far, and every job starts its longest tests first, so no long test is
+# left alone at the end. A test missing from the file counts as 30 s.
+# Usage: scripts/ci/gpu-tests.sh [SHARD COUNT]   (default: 1 1, all tests)
 set -euo pipefail
 
+SHARD=${1:-1}
+COUNT=${2:-1}
 cd "$(dirname "$0")/../.."
+TIMES="$PWD/scripts/ci/gpu-test-times.txt"
 OUT=$(mktemp -d)
 export OUT
 cargo test -p reyvec-gpu --no-run --message-format=json-render-diagnostics >"$OUT/build.json"
@@ -17,10 +25,26 @@ test -s "$OUT/bins"
 cd crates/reyvec-gpu
 while read -r bin; do
   "$bin" --list --format terse | sed -n 's/: test$//p' | sed "s|^|$bin |"
-done <"$OUT/bins" >"$OUT/tests"
-total=$(wc -l <"$OUT/tests")
+done <"$OUT/bins" >"$OUT/all"
+total=$(wc -l <"$OUT/all")
 echo "tests: $total"
 test "$total" -gt 0
+
+# "seconds bin name", longest first; then greedy split between the jobs.
+awk -v shard="$SHARD" -v count="$COUNT" '
+  FNR == NR { if ($0 !~ /^#/ && NF == 2) known[$2] = $1; next }
+  { t = ($2 in known) ? known[$2] : 30; print t, $1, $2 }
+' "$TIMES" "$OUT/all" | sort -k1,1rn -k3 | awk -v shard="$SHARD" -v count="$COUNT" '
+  {
+    best = 1
+    for (i = 2; i <= count; i++) if (load[i] < load[best]) best = i
+    load[best] += $1
+    if (best == shard) print $2, $3
+  }
+  END { printf "job %d of %d: about %d s of tests\n", shard, count, load[shard] > "/dev/stderr" }
+' >"$OUT/tests"
+mine=$(wc -l <"$OUT/tests")
+echo "this job: $mine of $total"
 
 one() {
   local bin=$1 name=$2 log start code=0
@@ -37,13 +61,17 @@ one() {
   fi
 }
 export -f one
-xargs -P "$(nproc)" -L 1 bash -c 'one "$@"' _ <"$OUT/tests"
+if [ "$mine" -gt 0 ]; then
+  xargs -P "$(nproc)" -L 1 bash -c 'one "$@"' _ <"$OUT/tests"
+fi
 
 if [ -s "$OUT/failed" ]; then
-  echo "failed: $(wc -l <"$OUT/failed") of $total"
+  echo "failed: $(wc -l <"$OUT/failed") of $mine"
   cat "$OUT/failed"
   exit 1
 fi
-echo "all $total passed"
+echo "all $mine passed"
 cd ../..
-cargo test -p reyvec-gpu --doc
+if [ "$SHARD" -eq 1 ]; then
+  cargo test -p reyvec-gpu --doc
+fi
