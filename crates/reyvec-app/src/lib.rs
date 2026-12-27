@@ -32,6 +32,7 @@ mod lab;
 pub use lab::Lab;
 mod desktop;
 mod logging;
+pub mod model_views;
 mod panel;
 mod puzzles;
 mod rui_demo;
