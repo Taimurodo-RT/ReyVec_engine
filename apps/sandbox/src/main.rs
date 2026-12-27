@@ -62,6 +62,9 @@
 //! - `--model-views <модель>`: снять модель (`.rshape`, `.rrecipe`, `.clay` из папки
 //!   `models`) с четырёх сторон без окна и сложить листом 2×2 (Фб.3; `--out <папка>`,
 //!   `--size` — размер одного вида, по умолчанию 960x540);
+//! - `--sprites <модель|сцена.rspace> [сторон]`: спрайты по кругу без окна (Сп.1) —
+//!   модель или каждый предмет-ссылка сцены с 8 (или N) сторон на прозрачном фоне, кадры
+//!   и лист `лист.png` с описанием `лист.ron` (`--out`, `--size`, по умолчанию 256x256);
 //! - `--version`: показать версию.
 
 use std::process::ExitCode;
@@ -214,6 +217,10 @@ const HELP: &str = "\
                          models) спереди, сбоку, сверху и вблизи, плюс лист 2×2
                          (в папку --out, по умолчанию snapshots\\модели\\<имя>;
                          --size — размер одного вида, по умолчанию 960x540)
+  --sprites <файл> [N]   без окна: спрайты модели или всех предметов Use сцены .rspace
+                         с N сторон (по умолчанию 8) на прозрачном фоне и лист кадров
+                         (в папку --out, по умолчанию snapshots\\спрайты\\<имя>;
+                         --size — кадр, по умолчанию 256x256)
   --version, -V          версия
   --help, -h             эта справка
 
@@ -234,6 +241,8 @@ struct Args {
     /// Прогон экономики (Иг.5): папка проекта и сколько игровых дней.
     economy: Option<(String, u32)>,
     residents: Option<(String, usize, u64)>,
+    /// `--sprites <файл> [сторон]` (Сп.1).
+    sprites: Option<(String, usize)>,
     town: Option<(String, u32, u64)>,
     town_day: Option<(String, u64)>,
     factions: Option<(String, u32, u64)>,
@@ -550,6 +559,16 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             }
             "--snapshot" => {
                 out.snapshot = Some(it.next().ok_or("после --snapshot нужно имя файла")?);
+            }
+            "--sprites" => {
+                let file = it
+                    .next()
+                    .ok_or("после --sprites нужен файл модели или сцены")?;
+                let sides = it
+                    .next_if(|x| x.parse::<usize>().is_ok())
+                    .and_then(|x| x.parse::<usize>().ok())
+                    .unwrap_or(8);
+                out.sprites = Some((file, sides));
             }
             "--model-views" => {
                 out.model_views = Some(it.next().ok_or("после --model-views нужен файл модели")?);
@@ -1318,6 +1337,105 @@ fn model_views_headless(model: &str, args: &Args, validation: bool) -> ExitCode 
     ExitCode::SUCCESS
 }
 
+/// Спрайты по кругу без окна (Сп.1): каждый предмет с `sides` сторон на прозрачном фоне,
+/// кадры по папкам предметов и общий лист (ряд — предмет) с описанием.
+fn sprites_headless(file: &str, sides: usize, args: &Args, validation: bool) -> ExitCode {
+    use reyvec_app::sprites;
+    let (width, height) = args.size.unwrap_or((256, 256));
+    let source = std::path::Path::new(file);
+    let plan = match sprites::plan(source, sides) {
+        Ok(p) => p,
+        Err(e) => {
+            tracing::error!("Спрайты не снять: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let stem = source
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "спрайты".into());
+    let dir = args.out.as_ref().map_or_else(
+        || {
+            reyvec_app::snapshot::snapshot_dir()
+                .join("спрайты")
+                .join(&stem)
+        },
+        std::path::PathBuf::from,
+    );
+    let dir = std::path::absolute(&dir).unwrap_or(dir);
+    let options = reyvec_app::GpuOptions {
+        validation,
+        gpu: args.gpu.clone(),
+    };
+    let render = |text: &str| {
+        let scene = reyvec_app::HeadlessScene {
+            width,
+            height,
+            time: args.time.unwrap_or(1.0),
+            shader_error: false,
+            scene: reyvec_app::DemoScene::Space,
+            msaa: args.msaa.unwrap_or_default(),
+            perceptual_edges: args.editor_edges,
+            fill: args.fill.unwrap_or_default(),
+            zoom: false,
+            files: reyvec_app::UserFiles {
+                space: Some(text.into()),
+                space_dir: Some(plan.space_dir.clone()),
+                ..Default::default()
+            },
+        };
+        reyvec_app::render_headless_world(&options, &scene, None, None)
+            .map(|i| i.image)
+            .map_err(|e| e.to_string())
+    };
+    let mut all = Vec::new();
+    for item in &plan.items {
+        for (side, (with, empty)) in item.scenes.iter().zip(&item.empty).enumerate() {
+            let frame = render(with).and_then(|a| {
+                let b = render(empty)?;
+                sprites::cut_out(&a, &b)
+            });
+            let frame = match frame {
+                Ok(f) => f,
+                Err(e) => {
+                    tracing::error!("«{}», сторона {side}: {e}", item.name);
+                    return ExitCode::FAILURE;
+                }
+            };
+            let path = dir.join(&item.name).join(format!("{side}.png"));
+            if let Err(e) = reyvec_app::snapshot::save_png(&path, &frame) {
+                tracing::error!("Кадр не сохранён: {e}");
+                return ExitCode::FAILURE;
+            }
+            all.push(frame);
+        }
+    }
+    let sheet = match sprites::grid(&all, plan.sides) {
+        Ok(s) => s,
+        Err(e) => {
+            tracing::error!("Лист не собран: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let path = dir.join("лист.png");
+    if let Err(e) = reyvec_app::snapshot::save_png(&path, &sheet) {
+        tracing::error!("Лист не сохранён: {e}");
+        return ExitCode::FAILURE;
+    }
+    let note = sprites::sheet_note(&plan, (width, height));
+    if let Err(e) = std::fs::write(dir.join("лист.ron"), note) {
+        tracing::error!("Описание листа не записано: {e}");
+        return ExitCode::FAILURE;
+    }
+    tracing::info!(
+        "Спрайты: {} предм. × {} сторон, кадр {width}×{height} — {}",
+        plan.items.len(),
+        plan.sides,
+        path.display()
+    );
+    ExitCode::SUCCESS
+}
+
 /// Рисует кадр без окна и сохраняет его в `path`.
 fn snapshot_headless(
     path: &str,
@@ -1700,6 +1818,9 @@ pub(crate) fn run(player: bool) -> ExitCode {
     if let Some(model) = &args.model_views {
         return model_views_headless(model, &args, validation);
     }
+    if let Some((file, sides)) = &args.sprites {
+        return sprites_headless(file, *sides, &args, validation);
+    }
     // Для строки замера (Дм.0): что именно мерили.
     let report = args.report.clone();
     let report_name = match (&args.scene_file, &args.space_file, args.scene) {
@@ -1993,6 +2114,15 @@ mod tests {
         let a = parse("--residents games/demo").unwrap();
         assert_eq!(a.residents, Some(("games/demo".into(), 200, 1)));
         assert!(parse("--residents").is_err());
+    }
+
+    #[test]
+    fn sprites_flag() {
+        let a = parse("--sprites scenes/3d/states.rspace 4").unwrap();
+        assert_eq!(a.sprites, Some(("scenes/3d/states.rspace".into(), 4)));
+        let a = parse("--sprites a.rshape").unwrap();
+        assert_eq!(a.sprites, Some(("a.rshape".into(), 8)));
+        assert!(parse("--sprites").is_err());
     }
 
     #[test]

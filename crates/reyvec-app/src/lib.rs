@@ -53,6 +53,7 @@ mod scenario;
 mod shots;
 pub mod snapshot;
 mod sound;
+pub mod sprites;
 mod story_screen;
 mod story_window;
 mod ui_video;
