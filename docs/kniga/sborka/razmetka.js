@@ -44,6 +44,14 @@
     if (!h.id) h.id = "zag" + hn++;
   }
 
+  // Номера глав ставятся здесь, по порядку: в файлах глав их нет, поэтому новая глава
+  // в середине книги не требует перенумеровывать остальные.
+  let glava = 0;
+  for (const h of document.querySelectorAll("h1")) {
+    if (h.classList.contains("chast") || h.closest(".bez-oglavleniya") || h.classList.contains("bez-oglavleniya")) continue;
+    h.textContent = `${++glava}. ${h.textContent}`;
+  }
+
   // 2. Оглавление: части (h1.chast), главы (h1) и разделы (h2) глав.
   const toc = document.querySelector("#oglavlenie-spisok");
   if (toc) {

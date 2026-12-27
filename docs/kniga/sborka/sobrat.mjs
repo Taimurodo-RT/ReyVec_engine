@@ -45,7 +45,42 @@ const order = readFileSync(join(kniga, "poryadok.txt"), "utf8")
   .filter(Boolean)
   .filter((f) => only.length === 0 || only.some((p) => f.startsWith(p)));
 
-const missing = order.filter((f) => !existsSync(join(kniga, "glavy", f)));
+// Главы, которые собираются из кода движка: «gen:имя» в poryadok.txt, описание —
+// в spravochnik.json. Каждый сборщик печатает Markdown главы.
+const genConf = JSON.parse(readFileSync(join(here, "spravochnik.json"), "utf8"));
+const runGen = (script, args) =>
+  execFileSync(
+    "python3",
+    [join(here, script), ...args.map((a) => (a.startsWith("crates/") ? join(repo, a) : a))],
+    { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+  );
+const generators = Object.fromEntries(
+  Object.entries(genConf)
+    .filter(([k]) => k !== "_")
+    .map(([name, g]) => [
+      name,
+      () =>
+        g.multi
+          ? `# ${g.title}\n\n` +
+            g.multi
+              .map((a) => runGen(g.script, a).replace(/^# (.*)$/m, "## $1").replace(/^## (?!Поля)/gm, "### "))
+              .join("\n")
+          : runGen(g.script, g.args),
+    ]),
+);
+const genDir = join(outDir, "gen");
+mkdirSync(genDir, { recursive: true });
+const pathOf = (f) => (f.startsWith("gen:") ? join(genDir, f.slice(4)) : join(kniga, "glavy", f));
+for (const f of order.filter((f) => f.startsWith("gen:"))) {
+  const make = generators[f.slice(4)];
+  if (!make) {
+    console.error("Нет сборщика главы", f);
+    process.exit(1);
+  }
+  writeFileSync(pathOf(f), make());
+}
+
+const missing = order.filter((f) => !existsSync(pathOf(f)));
 if (missing.length) {
   console.error("Нет файлов глав:", missing.join(", "));
   process.exit(1);
@@ -53,7 +88,7 @@ if (missing.length) {
 
 // Pandoc: каждая глава отдельно, чтобы ошибка показывала файл.
 const parts = order.map((f) => {
-  const src = join(kniga, "glavy", f);
+  const src = pathOf(f);
   const html = execFileSync(
     "pandoc",
     [
@@ -61,7 +96,7 @@ const parts = order.map((f) => {
       "--from=markdown+fenced_divs+bracketed_spans+pipe_tables+grid_tables+footnotes+smart-implicit_figures",
       "--to=html5",
       "--section-divs",
-      `--id-prefix=k${f.replace(/\.md$/, "").replace(/[^a-z0-9-]/gi, "")}-`,
+      `--id-prefix=k${f.replace(/^gen:/, "g").replace(/\.md$/, "").replace(/[^a-z0-9-]/gi, "")}-`,
       "--wrap=none",
       "--no-highlight",
     ],
