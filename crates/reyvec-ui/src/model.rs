@@ -137,6 +137,10 @@ pub struct Look {
     /// `.sound("…")` внутри состояния (Вз.6): номер в [`Element::sounds`]; звучит,
     /// когда блок входит в это состояние.
     pub sound: Option<u8>,
+    /// `.z(5)` (Вт.13): кто сверху среди соседей. Больше — рисуется позже и ловит мышь
+    /// первым; равные — по порядку в файле. Раскладку не меняет; можно в состояниях:
+    /// `.hover { .z(10) }` поднимает наведённую карту веера.
+    pub z: f32,
 }
 
 /// Как блок играет анимацию: номер в [`Element::motions`], длина, задержка, по кругу.
@@ -271,6 +275,7 @@ impl Default for Look {
             motion: None,
             weight: 0.0,
             sound: None,
+            z: 0.0,
         }
     }
 }
@@ -435,6 +440,10 @@ pub enum Kind {
     /// строка. Ширина столбца — по самому широкому блоку в нём.
     Grid {
         columns: u16,
+        /// `Grid(cell: 300)` (Вт.13): столбцов сколько влезет, каждый не уже `cell`
+        /// пикселей, поровну по ширине сетки. Окно уже — столбцов меньше. `columns` тогда
+        /// не пишется (здесь 0).
+        cell: Option<u16>,
     },
     /// Прокрутка (И.8б): дети столбцом, как у `Column`; что не влезло в высоту блока,
     /// прокручивается колесом мыши, а выбранная клавишами кнопка сама въезжает в окно.
@@ -1168,6 +1177,7 @@ pub(crate) const MODIFIERS: &[&str] = &[
     "radius",
     "border",
     "opacity",
+    "z",
     "visible",
     "value",
     "fill",
@@ -1757,6 +1767,10 @@ fn apply(m: &Modifier, el: &mut Element) -> Result<(), UiError> {
             count(1..=1)?;
             el.look.opacity = number(&m.args[0], &what)?.clamp(0.0, 1.0);
         }
+        "z" => {
+            count(1..=1)?;
+            el.look.z = number(&m.args[0], &what)?;
+        }
         // `.transition(0.15)` — всё плавно; `.transition(background, color, 0.15)` — только
         // названное.
         "transition" => {
@@ -2199,10 +2213,10 @@ fn container_args(node: &Node, p: &mut Placement) -> Result<(), UiError> {
                 };
             }
             // Число столбцов сетки берёт сам блок (`Kind::Grid`).
-            Some("columns") if node.kind == "Grid" => {}
+            Some("columns" | "cell") if node.kind == "Grid" => {}
             Some(other) => {
                 let known: &[&str] = if node.kind == "Grid" {
-                    &["columns", "spacing", "align", "justify"]
+                    &["columns", "cell", "spacing", "align", "justify"]
                 } else {
                     &["spacing", "align", "justify"]
                 };
@@ -4102,7 +4116,31 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
                 .args
                 .iter()
                 .find(|a| a.name.as_deref() == Some("columns"));
+            let cell = node.args.iter().find(|a| a.name.as_deref() == Some("cell"));
+            let cell = match cell {
+                None => None,
+                Some(c) => {
+                    if let Some(a) = columns {
+                        return Err(meaning(
+                            a.pos,
+                            "у сетки либо число столбцов (columns), либо ширина клетки (cell): \
+                         Grid(cell: 300) сама решит, сколько столбцов влезет",
+                        ));
+                    }
+                    let w = match number(c, "cell") {
+                        Ok(n) if (1.0..=10000.0).contains(&n) => n.round() as u16,
+                        _ => {
+                            return Err(meaning(
+                                c.pos,
+                                "cell: самая узкая ширина клетки в пикселях, Grid(cell: 300)",
+                            ));
+                        }
+                    };
+                    Some(w)
+                }
+            };
             let n = match columns.map(|a| (a, number(a, "columns"))) {
+                None if cell.is_some() => 0,
                 Some((_, Ok(n))) if (1.0..=1000.0).contains(&n) && n.fract() == 0.0 => n as u16,
                 Some((a, _)) => {
                     return Err(meaning(
@@ -4113,11 +4151,12 @@ fn element(node: &Node, ctx: &Ctx<'_>, index: usize, siblings: usize) -> Result<
                 None => {
                     return Err(meaning(
                         node.pos,
-                        "у сетки пишется число столбцов: Grid(columns: 6, spacing: 8) { … }",
+                        "у сетки пишется число столбцов или ширина клетки: \
+                         Grid(columns: 6, spacing: 8) или Grid(cell: 300) { … }",
                     ));
                 }
             };
-            Kind::Grid { columns: n }
+            Kind::Grid { columns: n, cell }
         }
         "Button" => {
             if let Some(k) = button_parts(node, kids.is_some())? {

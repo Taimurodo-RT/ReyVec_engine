@@ -44,7 +44,7 @@ style Text.tab {
 overlay Kotel {
     // Сцена-подложка: тёмная лаборатория (в игре здесь был бы мир).
     Rect().size(100%, 100%).background(gradient(#1A1226, #07060B, 0))
-    Rect().size(1000, 1000).radius(500).background(#3A245010).glow(#6B4FA030, 200).anchor(center)
+    Rect().size(1400, 1400).radius(700).background(#3A245010).glow(#6B4FA030, 200).anchor(center)
 
     // ── Веер карт заклинаний снизу ───────────────────────────────────────
     Stack {
@@ -65,6 +65,8 @@ overlay Kotel {
             .align(bottom)
             .offset(c.x, c.y)
             .rotate(c.angle)
+            .z(c.z)
+            .hover { .z(10) }
             .press()
             .id(card)
             .drag(c.id)

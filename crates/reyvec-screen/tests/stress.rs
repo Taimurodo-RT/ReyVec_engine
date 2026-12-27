@@ -124,6 +124,23 @@ fn the_app_sorts_selects_deletes_and_moves_cards() {
     let mut h = open("prilozhenie.rui");
     assert_eq!(text(&h, "screen.shown_count"), "60");
     inside_width(&mut h, "приложение");
+    // Вт.13: таблица в резиновой колонке прокручивается, а строка состояния — в окне.
+    h.ui_mut().draw(VIEW);
+    let status = h
+        .ui()
+        .labels()
+        .into_iter()
+        .find(|l| l.text.contains("v 0.9"))
+        .expect("строка состояния");
+    assert!(
+        status.rect[3] <= VIEW[1] + 1.0,
+        "строка состояния за краем: {status:?}"
+    );
+    let rows = targets(&mut h, "row");
+    assert!(
+        rows.iter().all(|r| r[3] <= status.rect[1] + 1.0),
+        "строки таблицы налезли на строку состояния"
+    );
     // Сортировка по сумме: первая строка — самая дешёвая.
     tap(&mut h, "sort_sum", 0);
     let first: f32 = text(&h, "screen.orders.0.sum").parse().unwrap();
@@ -188,6 +205,21 @@ fn the_game_screen_puts_slots_on_a_circle_and_brews() {
     for k in &cards {
         assert!(k[1] < VIEW[1] - 100.0, "карта за краем: {k:?}");
     }
+    // Средняя карта (`.z`) поверх соседей: её цель — последняя, мышь ловит её первой.
+    let all = h.ui_mut().draw(VIEW).targets.clone();
+    let last = all
+        .iter()
+        .rev()
+        .find(|t| t.id.as_deref() == Some("card"))
+        .unwrap();
+    assert_eq!(last.row, Some(3), "{:?}", last.row);
+    // Вт.13: свечение 1400×1400 больше окна не сдвигает веер вниз — средняя карта
+    // (без сдвига дугой) целиком в окне.
+    assert!(
+        last.rect[3] <= VIEW[1] + 1.0,
+        "карта ниже окна: {:?}",
+        last.rect
+    );
     // Мята и роса дают рецепт, комбо растёт, котёл варит.
     tap(&mut h, "slot", 0);
     tap(&mut h, "slot", 4);

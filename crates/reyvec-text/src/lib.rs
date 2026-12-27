@@ -391,6 +391,9 @@ pub struct LaidOutText {
     pub bounds: [f32; 4],
     /// Сколько получилось строк.
     pub lines: usize,
+    /// Самое длинное слово (кусок без места для переноса), единицы сцены: уже этого
+    /// блок не сжать, перенос не поможет.
+    pub min_width: f32,
     pub color: Color,
     /// Места курсора, если их просили ([`TextBlock::with_carets`]): по одному на каждую
     /// границу букв по порядку, первый — перед текстом, последний — после.
@@ -859,6 +862,7 @@ impl TextLibrary {
         }
         let max = block.max_width.filter(|w| *w > 0.0).map(|w| w / scale);
         let (mut layout, mut paints) = self.shape(block, &rich, max);
+        let min_width = layout.calculate_content_widths().min * scale;
         // Не больше N строк (ТК.4): режем после последней видимой строки и ставим
         // многоточие; пока с ним строк больше — убираем по букве.
         if let Some(n) = block.max_lines.filter(|n| *n > 0)
@@ -1105,6 +1109,7 @@ impl TextLibrary {
             atoms,
             bounds,
             lines: layout.len(),
+            min_width,
             color: block.color,
         }
     }

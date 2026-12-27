@@ -183,8 +183,7 @@ screen Main {
                                 Text("Ничего не нашлось. Попробуйте другой поиск.").class(muted)
                                     .padding(40).visible(screen.shown_count == 0)
                             }
-                            // .grow(1) сам не ограничивает высоту: высота числом.
-                            .height(740)
+                            .grow(1)
                         }
                         .class(panel)
                         .grow(1)

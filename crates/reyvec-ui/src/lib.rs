@@ -46,6 +46,8 @@ pub mod schema;
 pub mod style;
 pub mod syntax;
 #[cfg(test)]
+mod tests_layout_fit;
+#[cfg(test)]
 mod tests_screen_logic;
 
 use std::path::{Path, PathBuf};
@@ -4684,10 +4686,23 @@ impl UiScreen {
         let mut tree: TaffyTree<usize> = TaffyTree::new();
         let mut next_text = first_text;
         let node = build(&mut tree, root, None, &mut next_text).ok()?;
-        let sizes: Vec<(f32, f32)> = self
+        // У текста три ширины (Вт.13): какой он сейчас, без переносов и самое длинное
+        // слово. Резиновая колонка и клетка сетки сжимаются до слова, а не до строки.
+        let sizes: Vec<TextFit> = self
             .text_ids
             .iter()
-            .map(|id| self.text.get(*id).map_or((0.0, 0.0), |t| t.size()))
+            .map(|id| {
+                let Some(t) = self.text.get(*id) else {
+                    return TextFit::default();
+                };
+                let (w, h) = t.size();
+                let natural = self.wraps.get(id).map_or(w, |&(_, n)| n.max(w));
+                TextFit {
+                    size: (w, h),
+                    natural,
+                    word: t.min_width.min(natural),
+                }
+            })
             .collect();
         let available = Size {
             width: AvailableSpace::Definite(viewport[0] / scale),
@@ -4698,11 +4713,17 @@ impl UiScreen {
                 inputs,
                 style,
                 |_, _| 0.0,
-                |known, _| {
-                    let (w, h) = context.map_or((0.0, 0.0), |i| sizes[*i]);
+                |known, room| {
+                    let fit = context.map_or(TextFit::default(), |i| sizes[*i]);
+                    let width = known.width.unwrap_or(match room.width {
+                        AvailableSpace::MinContent => fit.word,
+                        AvailableSpace::MaxContent => fit.natural,
+                        // Как `fit-content` в CSS: строка, но не шире места и не уже слова.
+                        AvailableSpace::Definite(r) => fit.natural.min(r).max(fit.word),
+                    });
                     Size {
-                        width: known.width.unwrap_or(w),
-                        height: known.height.unwrap_or(h),
+                        width,
+                        height: known.height.unwrap_or(fit.size.1),
                     }
                 },
             )
@@ -5475,12 +5496,37 @@ impl UiScreen {
             None
         };
         let inner = [x, y - scrolled.map_or(0.0, |s| s.0)];
-        for (i, (child, el)) in children.into_iter().zip(&el.children).enumerate() {
-            path.push(i);
-            self.paint(
-                tree, child, el, inner, opacity, scale, next_text, path, ghost, out,
-            );
-            path.pop();
+        if el.children.iter().any(|c| c.look.z != 0.0) {
+            // `.z` (Вт.13): соседи по возрастанию z, равные — по порядку. Номера текстов
+            // у каждого — свои, как без перестановки.
+            let mut first = Vec::with_capacity(el.children.len());
+            let mut at = *next_text;
+            for c in &el.children {
+                first.push(at);
+                at += count_text(c);
+            }
+            let mut order: Vec<usize> = (0..el.children.len()).collect();
+            order.sort_by(|a, b| el.children[*a].look.z.total_cmp(&el.children[*b].look.z));
+            for i in order {
+                let (Some(child), Some(c)) = (children.get(i), el.children.get(i)) else {
+                    continue;
+                };
+                let mut n = first[i];
+                path.push(i);
+                self.paint(
+                    tree, *child, c, inner, opacity, scale, &mut n, path, ghost, out,
+                );
+                path.pop();
+            }
+            *next_text = at;
+        } else {
+            for (i, (child, el)) in children.into_iter().zip(&el.children).enumerate() {
+                path.push(i);
+                self.paint(
+                    tree, child, el, inner, opacity, scale, next_text, path, ghost, out,
+                );
+                path.pop();
+            }
         }
         if let Some((_, q0, t0, s0)) = scrolled {
             clip_since(out, q0, t0, s0, rect);
@@ -5508,6 +5554,14 @@ const EDGE_SPEED: f32 = 900.0;
 /// Сколько раз раскладка пробует перенести длинные тексты (И.10б) и уже какой ширины
 /// текст не переносится (пиксели экрана 1920×1080).
 const WRAP_PASSES: usize = 3;
+
+/// Ширины текста для раскладки (Вт.13): сейчас, без переносов, самое длинное слово.
+#[derive(Clone, Copy, Default)]
+struct TextFit {
+    size: (f32, f32),
+    natural: f32,
+    word: f32,
+}
 const WRAP_MIN: f32 = 24.0;
 
 /// Прозрачность следа тащимого блока на его месте и самого блока под мышью (И.8в).
@@ -6494,7 +6548,9 @@ fn self_align(edge: Edge) -> AlignSelf {
 /// Какой родитель у элемента: от этого зависит, что значит `.align`.
 #[derive(Clone, Copy)]
 enum Parent {
-    Column,
+    /// `true` — у колонки есть резиновый (`.grow`) ребёнок: остальные не сжимаются, всё
+    /// лишнее отдаёт он (Вт.13).
+    Column(bool),
     /// В прокрутке дети не сжимаются под её высоту: лишнее прокручивается.
     Scroll,
     Row,
@@ -6528,7 +6584,10 @@ fn layout_blocks(el: &Element, out: &mut Vec<LayoutBlock>) {
         Kind::Column => (0, 0),
         Kind::Row => (1, 0),
         Kind::Scroll => (2, 0),
-        Kind::Grid { columns } => (3, *columns as usize),
+        Kind::Grid { columns, cell } => (
+            3,
+            *columns as usize + (usize::from(cell.unwrap_or(0)) << 16),
+        ),
         Kind::Stack => (4, 0),
         Kind::Text(_) => (5, 0),
         Kind::Spacer => (6, 0),
@@ -6578,7 +6637,17 @@ fn build(
     };
     let (h, v) = p.align;
     match parent {
-        Some(Parent::Column) => style.align_self = h.map(self_align),
+        Some(Parent::Column(grows)) => {
+            style.align_self = h.map(self_align);
+            // Резиновый по высоте (Вт.13) отдаёт место, когда окна мало: прокрутка внутри
+            // сжимается, а не выталкивает соседей ниже за край окна. Соседи без `.grow`
+            // при этом держат свою высоту (шапка таблицы не сплющивается).
+            if p.grow > 0.0 {
+                style.min_size.height = length(0.0);
+            } else if grows {
+                style.flex_shrink = 0.0;
+            }
+        }
         Some(Parent::Scroll) => {
             style.align_self = h.map(self_align);
             style.flex_shrink = 0.0;
@@ -6663,17 +6732,24 @@ fn build(
                 style.scrollbar_width = 0.0;
             }
             Some(if matches!(el.kind, Kind::Column) {
-                Parent::Column
+                Parent::Column(el.children.iter().any(|c| c.placement.grow > 0.0))
             } else if matches!(el.kind, Kind::Scroll) {
                 Parent::Scroll
             } else {
                 Parent::Row
             })
         }
-        Kind::Grid { columns } => {
+        Kind::Grid { columns, cell } => {
             style.display = Display::Grid;
-            // Столбцы по самому широкому блоку, строки — сколько понадобится.
-            style.grid_template_columns = vec![auto(); usize::from(*columns)];
+            style.grid_template_columns = match cell {
+                // Столбцов сколько влезет, не уже клетки, поровну (Вт.13).
+                Some(w) => vec![repeat(
+                    "auto-fill",
+                    vec![minmax(length(f32::from(*w)), fr(1.0))],
+                )],
+                // Столбцы по самому широкому блоку, строки — сколько понадобится.
+                None => vec![auto(); usize::from(*columns)],
+            };
             style.gap = Size {
                 width: LengthPercentage::length(p.spacing),
                 height: LengthPercentage::length(p.spacing),
@@ -6695,8 +6771,11 @@ fn build(
         }
         Kind::Stack => {
             style.display = Display::Grid;
-            style.grid_template_columns = vec![fr(1.0)];
-            style.grid_template_rows = vec![fr(1.0)];
+            // Клетка — ровно стопка (Вт.13): `minmax(0, 1fr)`, а не `1fr`. Иначе блок
+            // больше стопки (свечение больше окна, длинный список) растит клетку, и всё,
+            // что прижато к низу или к середине, уезжает за край.
+            style.grid_template_columns = vec![minmax(length(0.0), fr(1.0))];
+            style.grid_template_rows = vec![minmax(length(0.0), fr(1.0))];
             Some(Parent::Stack)
         }
         Kind::Text(_) => {

@@ -147,7 +147,7 @@ screen Home {
         Column(align: center) {
             Text("Возможности").class(kicker)
             Text("Всё, что между «сохранил» и «игроки скачали»").class(h2).text_align(center)
-            Grid(columns: 3, spacing: 24) {
+            Grid(cell: 340, spacing: 24) {
                 for f in screen.features {
                     Column {
                         Badge(f.icon)
@@ -159,7 +159,6 @@ screen Home {
                         }
                     }
                     .class(card)
-                    .width(397)   // без ширины числом текст не переносится
                     .press()
                     .id(feature)
                 }
