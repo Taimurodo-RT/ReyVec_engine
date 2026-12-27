@@ -1,0 +1,34 @@
+// Модели: scenes/3d/models/geroi (KayKit CC0, лиса Khronos CC-BY 4.0, источники в models/README.md).
+// Рыцарь (KayKit, CC0) — герой: стоит Idle, идёт Walk, в воздухе Jump, на уступе Climb, удар F — Strike.
+// Сзади в ряд те же модели играют по кругу: Walk, Run, Idle, Strike, Climb; лиса — Walk.
+// W A S D — идти, Shift — бегом, пробел — прыжок, F — удар. Справа уступ, слева лестница.
+// Слабое место: тень героя от позы покоя. Запуск: run.bat --space-file scenes\3d\geroi.rspace
+(
+    format: "reyvec-space",
+    version: 1,
+    title: "Ассеты: герои со скелетом",
+    haze: 60.0,
+    camera: Some((eye: (0.0, 2.0, 9.0), look_at: (0.0, 1.0, 0.0))),
+    hero: Some((at: (0.0, 0.0, 4.0), distance: 4.5, height: 1.8, climb: 1.4, air_jumps: 1,
+        model: (mesh: "рыцарь", idle: "Idle", walk: "Walk", air: "Jump", climb: "Climb", strike: "Strike"))),
+    materials: [
+        (name: "трава", color: "#4f7a3a"),
+        (name: "камень", color: "#9a958a"),
+        (name: "дерево", color: "#6b4a2e"),
+    ],
+    objects: [
+        (name: "поляна", material: "трава", shape: Plane(normal: (0.0, 1.0, 0.0), offset: 0.0)),
+        (name: "уступ", material: "камень", at: (4.0, 0.6, 3.0), shape: Box(size: (2.0, 1.2, 2.0))),
+        (name: "площадка", material: "камень", at: (-4.0, 1.25, 2.0), shape: Box(size: (2.0, 2.5, 2.0))),
+        (name: "лестница", material: "дерево", tags: ["лестница"], at: (-4.0, 1.25, 3.1), shape: Box(size: (0.8, 2.5, 0.2))),
+    ],
+    meshes: [
+        (name: "рыцарь", mesh: Model(file: "models/geroi/Knight.glb"), at: (0.0, 0.0, 4.0), turn: (0.0, 0.0, 0.0)),
+        (name: "Rogue Walk", mesh: Model(file: "models/geroi/Rogue.glb"), at: (-6.0, 0.0, -2.0), turn: (0.0, 0.0, 0.0), play: "Walk"),
+        (name: "Skeleton_Minion Run", mesh: Model(file: "models/geroi/Skeleton_Minion.glb"), at: (-3.6, 0.0, -2.0), turn: (0.0, 0.0, 0.0), play: "Run"),
+        (name: "Fox Walk", mesh: Model(file: "models/geroi/Fox.glb"), at: (-1.2, 0.0, -2.0), turn: (0.0, 0.0, 0.0), play: "Walk"),
+        (name: "Rogue Idle", mesh: Model(file: "models/geroi/Rogue.glb"), at: (1.2, 0.0, -2.0), turn: (0.0, 0.0, 0.0), play: "Idle"),
+        (name: "Skeleton_Minion Strike", mesh: Model(file: "models/geroi/Skeleton_Minion.glb"), at: (3.6, 0.0, -2.0), turn: (0.0, 0.0, 0.0), play: "Strike"),
+        (name: "Knight Climb", mesh: Model(file: "models/geroi/Knight.glb"), at: (6.0, 0.0, -2.0), turn: (0.0, 0.0, 0.0), play: "Climb"),
+    ],
+)
