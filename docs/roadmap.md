@@ -52,6 +52,6 @@
 | Визуальная новелла (Нв) | [roadmap/novella.md](roadmap/novella.md) |
 | Пять жанров: общий план и витрина в примере (Жн) | [roadmap/zhanry.md](roadmap/zhanry.md) |
 | Материалы из формул: Matsynth и другие источники (Мт) | [roadmap/materialy.md](roadmap/materialy.md) |
-| После фабрики ассетов: инструменты студии в одни руки (Вз, Сс, Сп, Кс, Иг, Пр, Сц, Жм, Ин) | [roadmap/posle-fabriki.md](roadmap/posle-fabriki.md) |
+| После фабрики ассетов: инструменты студии в одни руки (Тв, Сс, Сп, Кс, Иг, Пв, Сц, Жм, Ин) | [roadmap/posle-fabriki.md](roadmap/posle-fabriki.md) |
 
 Новое направление — новый файл в `docs/roadmap/` и строка здесь. Этот файл правится только при смене статуса этапа в таблице выше.
