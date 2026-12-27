@@ -4166,6 +4166,7 @@ pub use reyvec_data::crafting;
 pub use reyvec_data::economy;
 pub use reyvec_data::progression;
 pub use reyvec_data::residents;
+pub use reyvec_data::town_day;
 pub use reyvec_data::town_life;
 /// Способности героя (Иг.2): таблица и записи памяти с маной.
 pub mod skills {

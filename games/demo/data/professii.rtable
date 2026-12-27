@@ -1,6 +1,6 @@
 // Профессии демо (Жм.1): правила фабрики жителей. Строка — профессия: с какого и до
 // какого возраста, как часто встречается (вес), в каком районе работа, доход в день.
-// Дом семьи — в районе работы главы. `run.bat --residents games\demo 200`.
+// Дом семьи — в районе работы главы. Часы работы — для распорядка дня (Жм.2). `run.bat --residents games\demo 200`.
 (
     format: "reyvec-table",
     version: 1,
@@ -13,15 +13,17 @@
         (id: "ves", title: "Как часто", kind: Float(min: 0), note: "вес: 2 — вдвое чаще, чем 1"),
         (id: "rajon", title: "Район", kind: Text),
         (id: "dohod", title: "Доход в день", kind: Float(min: 0)),
+        (id: "nachalo", title: "Работа с", kind: Int(min: 0, max: 23), note: "час; пусто — 8"),
+        (id: "konec", title: "Работа до", kind: Int(min: 1, max: 24), note: "час; пусто — 17"),
     ],
     rows: [
-        (id: "fermer", values: {"name": "Фермер", "ot": 16.0, "do": 70.0, "ves": 3.0, "rajon": "поля", "dohod": 3.0}),
-        (id: "kuznec", values: {"name": "Кузнец", "ot": 20.0, "do": 60.0, "ves": 1.0, "rajon": "слобода", "dohod": 6.0}),
-        (id: "melnik", values: {"name": "Мельник", "ot": 25.0, "do": 65.0, "ves": 0.5, "rajon": "поля", "dohod": 5.0}),
-        (id: "pekar", values: {"name": "Пекарь", "ot": 18.0, "do": 65.0, "ves": 1.0, "rajon": "рынок", "dohod": 4.0}),
-        (id: "torgovec", values: {"name": "Торговец", "ot": 20.0, "do": 70.0, "ves": 1.5, "rajon": "рынок", "dohod": 5.0}),
-        (id: "strazh", values: {"name": "Стражник", "ot": 18.0, "do": 50.0, "ves": 1.0, "rajon": "центр", "dohod": 4.0}),
-        (id: "trakt", values: {"name": "Трактирщик", "ot": 25.0, "do": 70.0, "ves": 0.4, "rajon": "центр", "dohod": 6.0}),
-        (id: "uchenik", values: {"name": "Ученик", "ot": 12.0, "do": 17.0, "ves": 1.0, "rajon": "слобода", "dohod": 1.0}),
+        (id: "fermer", values: {"nachalo": 5.0, "konec": 15.0, "name": "Фермер", "ot": 16.0, "do": 70.0, "ves": 3.0, "rajon": "поля", "dohod": 3.0}),
+        (id: "kuznec", values: {"nachalo": 6.0, "konec": 16.0, "name": "Кузнец", "ot": 20.0, "do": 60.0, "ves": 1.0, "rajon": "слобода", "dohod": 6.0}),
+        (id: "melnik", values: {"nachalo": 6.0, "konec": 16.0, "name": "Мельник", "ot": 25.0, "do": 65.0, "ves": 0.5, "rajon": "поля", "dohod": 5.0}),
+        (id: "pekar", values: {"nachalo": 4.0, "konec": 12.0, "name": "Пекарь", "ot": 18.0, "do": 65.0, "ves": 1.0, "rajon": "рынок", "dohod": 4.0}),
+        (id: "torgovec", values: {"nachalo": 8.0, "konec": 18.0, "name": "Торговец", "ot": 20.0, "do": 70.0, "ves": 1.5, "rajon": "рынок", "dohod": 5.0}),
+        (id: "strazh", values: {"nachalo": 8.0, "konec": 20.0, "name": "Стражник", "ot": 18.0, "do": 50.0, "ves": 1.0, "rajon": "центр", "dohod": 4.0}),
+        (id: "trakt", values: {"nachalo": 12.0, "konec": 23.0, "name": "Трактирщик", "ot": 25.0, "do": 70.0, "ves": 0.4, "rajon": "центр", "dohod": 6.0}),
+        (id: "uchenik", values: {"nachalo": 7.0, "konec": 15.0, "name": "Ученик", "ot": 12.0, "do": 17.0, "ves": 1.0, "rajon": "слобода", "dohod": 1.0}),
     ],
 )

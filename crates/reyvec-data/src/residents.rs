@@ -4,7 +4,7 @@
 //!
 //! Таблица [`JOBS`] (`professii`): профессия, с какого и до какого возраста (`ot`,
 //! `do`), как часто встречается (`ves`), в каком районе работа (`rajon`), доход в день
-//! (`dohod`). Таблица [`NAMES`] (`imena`): строка — имя (`vid` «муж» или «жен») или
+//! (`dohod`), часы работы (`nachalo`, `konec`, Жм.2). Таблица [`NAMES`] (`imena`): строка — имя (`vid` «муж» или «жен») или
 //! фамилия (`vid` «фамилия», мужская форма: «Кузнецов» → «Кузнецова»).
 //!
 //! Жители появляются семьями: глава (20–65 лет), у большинства супруг(а) близкого
@@ -36,6 +36,9 @@ pub struct Job {
     pub weight: f64,
     pub district: String,
     pub income: f64,
+    /// Часы работы (Жм.2): с `start` до `end`, по умолчанию 8–17.
+    pub start: u32,
+    pub end: u32,
 }
 
 /// Правила фабрики из таблиц.
@@ -84,6 +87,12 @@ pub fn rules(data: &Data) -> Option<(Rules, Vec<String>)> {
         let v = t.resolved(row);
         let name = text(&v, "name");
         let (from, to) = (num(&v, "ot", 18.0) as u32, num(&v, "do", 65.0) as u32);
+        if num(&v, "nachalo", 8.0) >= num(&v, "konec", 17.0) {
+            problems.push(format!(
+                "{}: работа начинается не раньше, чем кончается",
+                row.id
+            ));
+        }
         if from > to {
             problems.push(format!(
                 "{}: возраст «с {from}» больше, чем «до {to}»",
@@ -102,6 +111,8 @@ pub fn rules(data: &Data) -> Option<(Rules, Vec<String>)> {
             weight: num(&v, "ves", 1.0),
             district: text(&v, "rajon"),
             income: num(&v, "dohod", 0.0),
+            start: (num(&v, "nachalo", 8.0) as u32).min(23),
+            end: (num(&v, "konec", 17.0) as u32).min(24),
         });
     }
     let mut r = Rules {
