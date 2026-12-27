@@ -110,7 +110,10 @@ const BY_MOUSE: &[(&str, &str)] = &[
 ];
 
 /// Только в тексте файла: имя и почему.
-const TEXT_ONLY: &[(&str, &str)] = &[("anchor", "то же, что .align: правится как «Место»")];
+const TEXT_ONLY: &[(&str, &str)] = &[
+    ("anchor", "то же, что .align: правится как «Место»"),
+    ("z", "кто сверху среди соседей (Вт.13): пока только текстом"),
+];
 
 mod tests {
     use super::{BY_MOUSE, TEXT_ONLY};

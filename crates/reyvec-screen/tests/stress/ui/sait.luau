@@ -45,9 +45,12 @@ local function fill_home()
         { text = "Мы вчетвером, без своего админа. Горн и есть наш админ: сборки, ключи, выкладка, всё в одном месте.", who = "Аня Ким", studio = "Карась Games", color = "#E06C9F" },
     }
     -- Вложенный список скрипт записать не может: у подвала три отдельных списка.
-    screen.foot1 = { { text = "Возможности" }, { text = "Цены" }, { text = "Что нового" }, { text = "Дорожная карта" } }
-    screen.foot2 = { { text = "Истории" }, { text = "Перенос" }, { text = "Скидки инди" } }
-    screen.foot3 = { { text = "Документация" }, { text = "Статус печей" }, { text = "Связаться" }, { text = "Сообщество" } }
+    -- Подвал: колонки со своими ссылками — список в списке (Вт.14).
+    screen.footer = {
+        { title = "Продукт", links = { { text = "Возможности" }, { text = "Цены" }, { text = "Что нового" }, { text = "Дорожная карта" } } },
+        { title = "Студиям", links = { { text = "Истории" }, { text = "Перенос" }, { text = "Скидки инди" } } },
+        { title = "Помощь", links = { { text = "Документация" }, { text = "Статус печей" }, { text = "Связаться" }, { text = "Сообщество" } } },
+    }
     screen.email = ""
     screen.email_note = "Отписаться можно в любом письме."
     screen.email_bad = false
@@ -88,13 +91,11 @@ ui.on_change("yearly", function(value)
 end)
 
 ui.on_click("faq", function(row)
-    -- Открыт один вопрос: щелчок по открытому закрывает его.
-    -- Строку списка не поменять: собираем список заново.
-    local list = {}
+    -- Открыт один вопрос: щелчок по открытому закрывает его. Поле строки меняется на
+    -- месте (Вт.14), список целиком не пересобирается.
     for i, q in ipairs(screen.faq) do
-        list[i] = { q = q.q, a = q.a, open = (i == row) and not q.open }
+        q.open = (i == row) and not q.open
     end
-    screen.faq = list
 end)
 
 ui.on_click("subscribe", function()

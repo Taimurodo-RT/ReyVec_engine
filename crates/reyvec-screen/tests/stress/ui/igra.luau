@@ -30,7 +30,7 @@ local function show_slots()
     local slots = {}
     for i, g in ipairs(ING) do
         local a = (i - 1) / #ING * math.pi * 2 - math.pi / 2
-        slots[i] = { icon = g.icon, color = g.color, n = counts[i],
+        slots[i] = { icon = g.icon, color = g.color, n = counts[i], name = g.name,
             x = math.floor(math.cos(a) * 300), y = math.floor(math.sin(a) * 300) }
     end
     screen.slots = slots
@@ -54,6 +54,8 @@ local function show_pot()
     screen.potion = RECIPES[key] or (#names >= 2 and "Мутная жижа" or "Котёл")
     screen.heat = 60 + #mix * 25
     screen.mixing = #mix > 0
+    -- Свечение котла — цветом последнего брошенного ингредиента (Вт.14: цвет из данных).
+    screen.brew_glow = #mix > 0 and (ING[mix[#mix]].color .. "A0") or "#7FF0B030"
 end
 
 local function show_cards()
@@ -71,7 +73,9 @@ local function show_cards()
     for i, c in ipairs(CARDS) do
         local t = (i - (n + 1) / 2) -- -3..3
         out[i] = { id = i, name = c.name, text = c.text, cost = c.cost, icon = c.icon, art = c.art,
-            x = math.floor(t * 120), y = math.floor(math.abs(t) * math.abs(t) * 6), angle = t * 7 }
+            x = math.floor(t * 120), y = math.floor(math.abs(t) * math.abs(t) * 6), angle = t * 7,
+            -- Средняя карта сверху, к краям — ниже (Вт.13: .z).
+            z = -math.abs(t) }
     end
     screen.cards = out
 end

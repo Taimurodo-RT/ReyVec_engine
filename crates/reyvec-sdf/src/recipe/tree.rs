@@ -289,13 +289,22 @@ fn wood_parts(levels: u32, children: usize, sub: usize) -> usize {
 /// Кора — не больше этой доли предела деталей: остальное листве.
 const WOOD_SHARE: usize = SPLIT_MAX_PARTS * 2 / 3;
 
-/// Уровни и дети веток глубже первого, чтобы кора влезла в [`WOOD_SHARE`]: сначала
+/// Версия 2: сколько отрезков коры можно густому дереву (листва 1) и голому (листва 0).
+/// Под листвой мелких веток не видно, а каждая — своя деталь, своя тень и свой край:
+/// замер на RTX 5080 (2026-12-27) — девять деревьев версии 1 стоили 6,9 мс.
+const WOOD_LEAFY: f32 = 56.0;
+const WOOD_BARE: f32 = 120.0;
+/// Версия 2: купы листвы сливаются в столько шаров (густое дерево; у редкого меньше).
+const CLUMPS_MAX: f32 = 26.0;
+const CLUMPS_MIN: f32 = 8.0;
+
+/// Уровни и дети веток глубже первого, чтобы кора влезла в `budget` отрезков: сначала
 /// меньше детей (4 → 2), потом меньше уровней.
-fn plan(levels: u32, children: usize) -> (u32, usize) {
+fn plan(levels: u32, children: usize, budget: usize) -> (u32, usize) {
     let mut levels = levels;
     loop {
         for sub in (2..=4).rev() {
-            if wood_parts(levels, children, sub) <= WOOD_SHARE {
+            if wood_parts(levels, children, sub) <= budget {
                 return (levels, sub);
             }
         }
@@ -444,6 +453,62 @@ fn material(name: &str, color: [f32; 3]) -> MaterialEntry {
     }
 }
 
+/// Сливает купы листвы в `target` шаров (k-средних по серединам, несколько проходов):
+/// шар — в середине своих куп, по объёму чуть пышнее их суммы, но не меньше их разлёта.
+fn merge_clumps(clumps: &[(Vec3, f32, u32)], target: usize) -> Vec<(Vec3, f32, u32)> {
+    if clumps.len() <= target || target == 0 {
+        return clumps.to_vec();
+    }
+    let step = clumps.len() as f32 / target as f32;
+    let mut centers: Vec<Vec3> = (0..target)
+        .map(|k| clumps[((k as f32 + 0.5) * step) as usize].0)
+        .collect();
+    let mut owner = vec![0usize; clumps.len()];
+    for _ in 0..6 {
+        for (i, c) in clumps.iter().enumerate() {
+            owner[i] = (0..centers.len())
+                .min_by(|&a, &b| {
+                    let da = centers[a].distance_squared(c.0);
+                    let db = centers[b].distance_squared(c.0);
+                    da.total_cmp(&db)
+                })
+                .unwrap_or(0);
+        }
+        for (k, center) in centers.iter_mut().enumerate() {
+            let (sum, weight) = clumps.iter().zip(&owner).filter(|(_, o)| **o == k).fold(
+                (Vec3::ZERO, 0.0),
+                |(s, w), (c, _)| {
+                    let v = c.1 * c.1 * c.1;
+                    (s + c.0 * v, w + v)
+                },
+            );
+            if weight > 0.0 {
+                *center = sum / weight;
+            }
+        }
+    }
+    let mut out = Vec::with_capacity(target);
+    for (k, &center) in centers.iter().enumerate() {
+        let mine: Vec<&(Vec3, f32, u32)> = clumps
+            .iter()
+            .zip(&owner)
+            .filter(|(_, o)| **o == k)
+            .map(|(c, _)| c)
+            .collect();
+        let Some(first) = mine.first() else {
+            continue;
+        };
+        let volume: f32 = mine.iter().map(|c| c.1 * c.1 * c.1).sum();
+        let spread = mine
+            .iter()
+            .map(|c| c.0.distance(center) + c.1)
+            .fold(0.0, f32::max);
+        let radius = (volume.cbrt() * 1.25).max(spread * 0.8);
+        out.push((center, radius, first.2));
+    }
+    out
+}
+
 fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
     [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t)
 }
@@ -454,14 +519,14 @@ impl Generator for Tree {
     }
 
     fn version(&self) -> u32 {
-        1
+        2
     }
 
     fn params(&self) -> &'static [ParamSpec] {
         PARAMS
     }
 
-    fn build(&self, _version: u32, seed: u64, v: &Values) -> Result<Built, String> {
+    fn build(&self, version: u32, seed: u64, v: &Values) -> Result<Built, String> {
         let sp = species(v.choice("порода"));
         let height = v.number("высота");
         let lean = v.number("наклон").to_radians();
@@ -479,14 +544,25 @@ impl Generator for Tree {
         } else {
             v.number("ветки").round() as usize
         };
-        let (levels, sub_children) = plan(v.number("ветвление").round() as u32, children);
+        let foliage = v.number("листва");
+        // Версия 1 — прежнее дерево (до 2/3 предела деталей на кору, каждая купа — свой
+        // шар); версия 2 — дешёвое: меньше мелких веток под листвой, купы слиты.
+        let wood_budget = if version >= 2 {
+            let dead = v.number("сухие");
+            let bare = (1.0 - foliage).max(dead);
+            (WOOD_LEAFY + (WOOD_BARE - WOOD_LEAFY) * bare) as usize
+        } else {
+            WOOD_SHARE
+        };
+        let (levels, sub_children) =
+            plan(v.number("ветвление").round() as u32, children, wood_budget);
         let mut g = Grower {
             sp: &sp,
             levels,
             children,
             sub_children,
             gnarl: v.number("изгиб"),
-            foliage: v.number("листва"),
+            foliage,
             dead_share: v.number("сухие"),
             height,
             wood: Vec::new(),
@@ -506,6 +582,10 @@ impl Generator for Tree {
             &mut rng,
         );
         debug_assert!(g.wood.len() <= WOOD_SHARE);
+        if version >= 2 {
+            let target = (CLUMPS_MIN + (CLUMPS_MAX - CLUMPS_MIN) * foliage).round() as usize;
+            g.clumps = merge_clumps(&g.clumps, target);
+        }
         let mut out = std::mem::take(&mut g.wood);
         let room = SPLIT_MAX_PARTS - out.len();
 

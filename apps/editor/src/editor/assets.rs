@@ -477,6 +477,8 @@ pub(crate) fn kind_of(name: &str, folder: bool, prefab: bool) -> (&'static str, 
     match ext {
         _ if folder => ("папка", ACCENT),
         _ if is_shape(&lower) => ("модель формы", FILE_SHAPE),
+        // Фб.1б: рецепт генератора — тоже модель, только её строит генератор по ручкам.
+        "rrecipe" => ("рецепт", FILE_SHAPE),
         "ron" if prefab => ("заготовка", KIND_SCRIPT),
         "ron" | "rscene" | "rspace" | "rlevel" => ("сцена", SELECT),
         "rtable" => ("таблица", SELECT),
@@ -546,7 +548,10 @@ fn chip(painter: &egui::Painter, at: egui::Pos2, align: Align2, text: &str, colo
 /// У файла бывает картинка на плитке: модель формы, экран, рисунок, звук, шрифт, сетка.
 /// Уровни отмечаются отдельно (по содержимому, а не по имени).
 fn has_thumb(name: &str) -> bool {
-    is_shape(name) || name.to_lowercase().ends_with(".rui") || has_media_thumb(name)
+    is_shape(name)
+        || reyvec_sdf::recipe::is_recipe_file(name)
+        || name.to_lowercase().ends_with(".rui")
+        || has_media_thumb(name)
 }
 
 /// Плитка файла или папки: цветная полоса и подпись по виду файла; если у файла есть
@@ -752,6 +757,7 @@ mod tests {
                 assert_ne!(a.1, b.1, "{} и {} одного цвета", a.0, b.0);
             }
         }
+        assert_eq!(kind_of("дуб.rrecipe", false, false).0, "рецепт");
         assert_eq!(capital("звук"), "Звук");
     }
 

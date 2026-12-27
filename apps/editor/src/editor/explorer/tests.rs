@@ -1473,3 +1473,127 @@ fn right_click_anywhere_on_a_row_selects_and_opens_the_menu() {
     }
     assert_eq!(ex.renaming.as_ref().map(|r| r.0.clone()), Some(b));
 }
+
+/// Фб.1б: у выбранного рецепта в свойствах ручки генератора. «Другой» берёт следующее
+/// число случайности, ползунок пишет файл, только когда его отпустили, комментарий в
+/// начале файла остаётся.
+#[test]
+fn recipe_knobs_write_the_file_when_released() {
+    let recipe = "// Забор для проверки.\n(\n    format: \"reyvec-recipe\",\n    version: 1,\n    \
+                  generator: \"забор\",\n    generator_version: 1,\n    seed: 1,\n    \
+                  params: { \"длина\": 4.0 },\n)\n";
+    let t = project(&[("scenes/3d/models/забор.rrecipe", recipe)]);
+    let ctx = ctx();
+    ctx.enable_accesskit();
+    let mut ex = Explorer::new(Some(&t.0));
+    let mut time = 0.0;
+    let file = t.0.join("scenes/3d/models/забор.rrecipe");
+    let read = || reyvec_sdf::recipe::RecipeFile::parse(&std::fs::read_to_string(&file).unwrap());
+    ex.go(t.0.join("scenes/3d/models"));
+    for _ in 0..3 {
+        frame(&ctx, &mut ex, &mut time, vec![]);
+    }
+    ex.selected = vec![file.clone()];
+    let mut labels = Vec::new();
+    for _ in 0..3 {
+        labels = frame_labels(&ctx, &mut ex, &mut time, vec![]);
+    }
+    let find = |labels: &[(String, Rect)], name: &str| {
+        labels
+            .iter()
+            .find(|(l, _)| l == name)
+            .unwrap_or_else(|| panic!("нет «{name}»: {labels:?}"))
+            .1
+    };
+    assert!(labels.iter().any(|(l, _)| l == "Другой"), "{labels:?}");
+    let click = |ctx: &egui::Context, ex: &mut Explorer, time: &mut f64, at: Pos2| {
+        frame(ctx, ex, time, vec![egui::Event::PointerMoved(at)]);
+        for pressed in [true, false] {
+            frame(
+                ctx,
+                ex,
+                time,
+                vec![egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                }],
+            );
+        }
+    };
+    click(&ctx, &mut ex, &mut time, find(&labels, "Другой").center());
+    assert_eq!(read().unwrap().seed, 2);
+    assert!(
+        std::fs::read_to_string(&file)
+            .unwrap()
+            .starts_with("// Забор для проверки.\n")
+    );
+
+    // Подписи ручек — простой текст без доступности, поэтому строку «длина» (первая
+    // после числа случайности) ищем между «Другой» и «Ручки по умолчанию»: у забора
+    // семь ручек, строки одной высоты.
+    let labels = frame_labels(&ctx, &mut ex, &mut time, vec![]);
+    let seed = find(&labels, "Другой");
+    let reset = find(&labels, "Ручки по умолчанию");
+    let step = (reset.center().y - seed.center().y) / 8.0;
+    let start = pos2(reset.left() + 110.0 + 30.0, seed.center().y + step);
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![egui::Event::PointerMoved(start)],
+    );
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![egui::Event::PointerButton {
+            pos: start,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        }],
+    );
+    let end = start + vec2(60.0, 0.0);
+    for k in 1..=4 {
+        let at = start + vec2(15.0 * k as f32, 0.0);
+        frame(
+            &ctx,
+            &mut ex,
+            &mut time,
+            vec![egui::Event::PointerMoved(at)],
+        );
+    }
+    let length = |f: &reyvec_sdf::recipe::RecipeFile| match f.params.get("длина") {
+        Some(reyvec_sdf::recipe::Value::Number(v)) => *v,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(length(&read().unwrap()), 4.0, "пока тянут, файл прежний");
+    assert!(ex.recipe_draft.is_some(), "правка в черновике");
+    frame(
+        &ctx,
+        &mut ex,
+        &mut time,
+        vec![egui::Event::PointerButton {
+            pos: end,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        }],
+    );
+    frame(&ctx, &mut ex, &mut time, vec![]);
+    assert!(length(&read().unwrap()) > 4.0, "отпустили — записано");
+    assert!(ex.recipe_draft.is_none());
+
+    let labels = frame_labels(&ctx, &mut ex, &mut time, vec![]);
+    click(
+        &ctx,
+        &mut ex,
+        &mut time,
+        find(&labels, "Ручки по умолчанию").center(),
+    );
+    let f = read().unwrap();
+    assert!(f.params.is_empty());
+    assert_eq!(f.seed, 2, "число случайности осталось");
+}

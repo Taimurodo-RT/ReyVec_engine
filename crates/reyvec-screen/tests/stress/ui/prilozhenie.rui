@@ -61,7 +61,7 @@ screen Main {
                 .padding(8, 8, 24, 8)
                 for s in screen.sections {
                     Row(align: center) {
-                        Text("{icon=\(s.icon)}").text_size(20).color(var(muted))
+                        Icon(s.icon).size(20).color(var(muted))
                         Text("\(s.name)").text_size(18)
                         Spacer()
                         Text("\(s.count)").class(pill).background(#FFFFFF10).color(var(muted))
@@ -183,8 +183,7 @@ screen Main {
                                 Text("Ничего не нашлось. Попробуйте другой поиск.").class(muted)
                                     .padding(40).visible(screen.shown_count == 0)
                             }
-                            // .grow(1) сам не ограничивает высоту: высота числом.
-                            .height(740)
+                            .grow(1)
                         }
                         .class(panel)
                         .grow(1)
