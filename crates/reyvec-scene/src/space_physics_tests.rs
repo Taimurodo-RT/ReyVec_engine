@@ -2171,7 +2171,9 @@ fn scripts_place_and_remove_blocks() {
     let kit = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../scenes/3d/наборы/бетонный-склад.rkit"
-    );
+    )
+    // На Windows в пути обратные черты: в строке RON это начало escape.
+    .replace('\\', "/");
     let text = format!(
         r#"(format: "reyvec-space", version: 1,
         materials: [(name: "м", color: (0.5, 0.5, 0.5))],
