@@ -4906,6 +4906,7 @@ dependencies = [
  "glam 0.30.10",
  "image",
  "meshopt",
+ "parry3d",
  "reyvec-sdf",
  "serde_json",
  "tar",

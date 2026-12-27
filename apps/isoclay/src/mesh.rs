@@ -67,6 +67,10 @@ pub struct MeshView {
     pub wire: bool,
     edges: Vec<Edge>,
     wire_cache: Option<Wire>,
+    /// Рёбра форм столкновений из файла (С.9п), в размере подставки.
+    pub hull_edges: Vec<[Vec3; 2]>,
+    /// Треугольников в каждой дальней версии (С.9п).
+    pub lod_triangles: Vec<usize>,
     /// Подставке нужна новая сцена.
     pub changed: bool,
     stamp: Option<SystemTime>,
@@ -236,6 +240,16 @@ impl MeshView {
             wire: false,
             edges: wire::edges(&rest),
             wire_cache: None,
+            hull_edges: model
+                .hulls
+                .iter()
+                .flat_map(|h| reyvec_mesh_import::edit::hull_edges(h))
+                .collect(),
+            lod_triangles: model
+                .lods
+                .iter()
+                .map(|l| l.iter().map(|p| p.triangles.len()).sum())
+                .collect(),
             changed: true,
             stamp: None,
             looked: Instant::now(),
