@@ -313,6 +313,19 @@ fn cases() -> Vec<Case> {
                 ..at(DemoScene::Space, 1.0, false)
             },
         },
+        // Кб.1: склад из букв по этажам (`scenes/3d/blocks.rspace`) — стены, углы, окна,
+        // лестницу и перила подбирают правила набора `наборы/бетонный-склад.rkit`.
+        Case {
+            name: "space-blocks-1s",
+            scene: HeadlessScene {
+                files: reyvec_app::UserFiles {
+                    space: Some(include_str!("../../../scenes/3d/blocks.rspace").into()),
+                    space_dir: Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d").into()),
+                    ..Default::default()
+                },
+                ..at(DemoScene::Space, 1.0, false)
+            },
+        },
         // 8.16: сцена «эффекты» (`scenes/3d/effects.rspace`): светящиеся материалы с ореолом
         // и переходом к белому, их отражения в глянцевом полу и хромовом шаре.
         Case {
