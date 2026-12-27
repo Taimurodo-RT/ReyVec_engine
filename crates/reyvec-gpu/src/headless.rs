@@ -659,6 +659,7 @@ fn render(
             demo.set_plane_shadows(tests::PLANE_SHADOWS.get());
             demo.set_models_per_frame(tests::MODELS_PER_FRAME.get());
             demo.set_model_clusters(tests::MODEL_CLUSTERS.get());
+            demo.set_model_occlusion(tests::MODEL_OCCLUSION.get());
             demo.set_space_rt(tests::SPACE_RT.get());
             demo.set_sun_cache(tests::SUN_CACHE.get());
             demo.set_shadow_reuse(tests::SHADOW_REUSE.get());
@@ -707,6 +708,7 @@ fn render(
             tests::PATH_FRAMES
                 .get()
                 .max(tests::LIVE_FRAMES.get())
+                .max(tests::FRAMES.get())
                 .saturating_sub(1)
         };
         #[cfg(test)]
@@ -1179,6 +1181,8 @@ pub(crate) mod tests {
         pub(super) static MODELS_PER_FRAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         /// Кусочки моделей (Кл.1); по умолчанию, как в песочнице, включены.
         pub(super) static MODEL_CLUSTERS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+        /// Отсев закрытых кусочков моделей (Кл.2); по умолчанию, как в песочнице, включён.
+        pub(super) static MODEL_OCCLUSION: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
         /// Тени через RT-ядра (опыт Р1); по умолчанию, как в песочнице, выключены.
         pub(super) static SPACE_RT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         /// Кэш солнца (опыт Р2); по умолчанию выключен. В тестах карта меньше и печётся
@@ -1195,6 +1199,9 @@ pub(crate) mod tests {
         pub(super) static PATH_FRAMES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
         /// Режим «качество»: сколько кадров снимать (снимается последний); 0 — выключен.
         pub(super) static LIVE_FRAMES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+        /// Сколько кадров рисовать подряд и снять последний (0 и 1 — один; Кл.2: второму
+        /// кадру есть пирамида глубины прошлого).
+        pub(super) static FRAMES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
         /// Отскоки путей эталона и режима «качество».
         pub(super) static PATH_BOUNCES: std::cell::Cell<u32> =
             const { std::cell::Cell::new(crate::path_ref::PATH_BOUNCES) };
@@ -3003,26 +3010,34 @@ pub(crate) mod tests {
         assert!(tensor_err < 1e-3, "тензорные ядра считают не то");
     }
 
-    /// Кусочки моделей (Кл.1): с ними кадр тот же до пикселя, что и без них (видеокарта
-    /// выбросила только куски, которые не дали бы ни одного пикселя), а счётчики видимых
-    /// кусков прочитаны с видеокарты. Сам выбор кусков сверен с перебором в тестах
-    /// `clusters.rs`.
+    /// Кусочки моделей (Кл.1) и отсев закрытых (Кл.2): с ними кадр тот же до пикселя, что
+    /// и без них (видеокарта выбросила только куски, которые не дали бы ни одного
+    /// пикселя), а счётчики видимых кусков прочитаны с видеокарты. Сам выбор кусков сверен
+    /// с перебором в тестах `clusters.rs` и `hiz.rs`.
     #[test]
     #[ignore = "нужен драйвер Vulkan"]
     fn gpu_model_clusters_keep_the_frame() {
         // Модели из файлов (станки, ящик) и деревья фабрики (листва — треугольниками,
         // тысячи кусков: тут отсев виден).
+        let models = include_str!("../../../scenes/3d/models.rspace");
         for (file, tries) in [
-            (include_str!("../../../scenes/3d/models.rspace"), 2),
+            (models, 2),
             (include_str!("../../../scenes/3d/trees.rspace"), 1),
         ] {
-            clusters_keep_the_frame(file, tries);
+            clusters_keep_the_frame(file, tries, false);
         }
+        // Кл.2: стена между камерой и станками — их куски закрыты, отсев должен сработать.
+        let wall = "    meshes: [\n        (name: \"стена\", material: \"синий\", \
+                    at: (1.4, 1.2, 1.9), turn: (0.0, 36.0, 0.0), \
+                    mesh: Block(size: (2.6, 2.4, 0.2))),\n";
+        let walled = models.replacen("    meshes: [\n", wall, 1);
+        assert_ne!(walled, models, "стена добавлена");
+        clusters_keep_the_frame(&walled, 1, true);
     }
 
     /// Кадр сцены `file` с кусочками и без (в режимах «как обычно» и, при `tries` 2,
-    /// «треугольники»).
-    fn clusters_keep_the_frame(file: &str, tries: usize) {
+    /// «треугольники»). `hidden` — кадр должен отбросить закрытые другими куски.
+    fn clusters_keep_the_frame(file: &str, tries: usize, hidden: bool) {
         let options = GpuOptions {
             validation: true,
             gpu: None,
@@ -3044,12 +3059,20 @@ pub(crate) mod tests {
                 ..Default::default()
             },
         };
-        for triangles in [false, true].into_iter().take(tries) {
+        for (triangles, occlusion) in [(false, false), (false, true), (true, true)]
+            .into_iter()
+            .filter(|&(t, _)| !t || tries > 1)
+        {
             TRIANGLES.set(triangles);
+            MODEL_OCCLUSION.set(occlusion);
+            // Два кадра: первому пирамиды прошлого кадра нет, второй отсеивает по ней.
+            FRAMES.set(2);
             let with = render_headless(&options, &scene).expect("кадр");
             MODEL_CLUSTERS.set(false);
             let without = render_headless(&options, &scene).expect("кадр");
+            FRAMES.set(0);
             MODEL_CLUSTERS.set(true);
+            MODEL_OCCLUSION.set(true);
             TRIANGLES.set(false);
             let differ = with
                 .image
@@ -3062,8 +3085,15 @@ pub(crate) mod tests {
                 .space_stats
                 .and_then(|s| s.model_clusters)
                 .expect("кадр шёл с кусочками");
-            eprintln!("«треугольники» {triangles}: {clusters:?}, пикселей отличается {differ}");
-            assert!(clusters.seen > 0 && clusters.seen <= clusters.checked);
+            eprintln!(
+                "«треугольники» {triangles}, отсев закрытых {occlusion}: {clusters:?}, \
+                 пикселей отличается {differ}"
+            );
+            assert_eq!(clusters.occlusion, occlusion);
+            if hidden && occlusion {
+                assert!(clusters.hidden > 0, "закрытые стеной куски нарисованы");
+            }
+            assert!(clusters.seen > 0 && clusters.seen + clusters.hidden <= clusters.checked);
             assert!(clusters.checked > 0 && clusters.total > 0);
             assert!(
                 without.space_stats.and_then(|s| s.model_clusters).is_none(),

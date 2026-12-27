@@ -713,6 +713,23 @@ fn space_experiments(ui: &mut egui::Ui, info: &PanelInfo, actions: &mut Vec<Pane
         {
             actions.push(PanelAction::ModelClusters(clusters));
         }
+        let mut occlusion = info.model_occlusion;
+        if ui
+            .add_enabled(
+                info.model_clusters,
+                egui::Checkbox::new(&mut occlusion, "Отсев закрытых моделей"),
+            )
+            .on_hover_text(
+                "Кусочки моделей, закрытые другими моделями (деревья за деревьями), не \
+             рисуются. Видеокарта проверяет их по глубине уже нарисованного, в два \
+             прохода, как в Nanite: сначала по прошлому кадру, потом заново по этому, \
+             поэтому ничего не пропадает. Вид тот же. Выключите, чтобы сравнить время \
+             «полигонов 3D»",
+            )
+            .changed()
+        {
+            actions.push(PanelAction::ModelOcclusion(occlusion));
+        }
         let mut object_boxes = info.object_boxes;
         if ui
             .checkbox(&mut object_boxes, "Коробки предметов в шаге луча")

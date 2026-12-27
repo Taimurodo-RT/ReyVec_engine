@@ -29,7 +29,7 @@ use crate::lights::{LIGHT_SIZE, MAX_LIGHTS};
 use crate::pipeline::Blend;
 use crate::pipeline::{
     CLEAR_COLOR, Stencil, StencilUse, begin_color_pass, begin_color_pass_with, begin_depth_pass,
-    begin_depth_pass_targets, begin_scene_pass, graphics_pipeline_stencil,
+    begin_scene_pass, graphics_pipeline_stencil,
 };
 use crate::resources::{BufferId, BufferMemory, GpuResources, TextureId};
 use crate::shaders::ShaderLibrary;
@@ -113,6 +113,10 @@ pub struct ModelClusters {
     pub checked: u32,
     /// Кусков у всех разных моделей сцены (по одному разу на модель).
     pub total: u32,
+    /// Кусков в кадре, но закрытых другими (Кл.2: отброшены по пирамиде глубины).
+    pub hidden: u32,
+    /// Отсев закрытых другими был включён в этом кадре.
+    pub occlusion: bool,
 }
 
 /// Значок над моделью сцены «3D» (И.9б): имя модели из файла, где на экране точка над
@@ -798,7 +802,23 @@ pub(crate) struct ClusterFrame {
     counts: vk::Buffer,
     /// Окон в списке (команд рисования).
     slots: u32,
+    /// Пирамида глубины для отсева закрытых другими (Кл.2); `None` — без него.
+    hiz: Option<HizFrame>,
 }
+
+/// Пирамида глубины (Кл.2, `crate::hiz`) в кадре: одна на все кадры, первый проход
+/// «кусочков моделей» читает её с прошлого кадра, «пирамида глубины» строит заново.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct HizFrame {
+    buffer: vk::Buffer,
+    address: vk::DeviceAddress,
+    /// Буфер только что создан: обнулить заголовок до чтения (пирамиды ещё нет).
+    reset: bool,
+}
+
+/// Слов заголовка списка кусочков: видно кусков и треугольников в первом и во втором
+/// проходе, сколько окон отложено на второй, три запасных.
+pub(crate) const CLUSTER_HEADER_WORDS: u32 = 8;
 
 /// Всё, что проходам кадра нужно знать о сцене. Готовится до сборки графа.
 #[derive(Clone, Copy, Debug)]
@@ -1064,8 +1084,16 @@ pub(crate) struct Space3dPass {
     cluster_counts: Vec<Option<BufferId>>,
     /// Сколько окон было в списке кадра ячейки (0 — кадр шёл без кусков).
     cluster_slots: Vec<u32>,
-    /// Счётчики кусков прошлого кадра ячейки: видно кусков, треугольников, проверено.
-    cluster_seen: Option<[u32; 3]>,
+    /// Счётчики кусков прошлого кадра ячейки (`ModelClusters` без числа кусков у моделей).
+    cluster_seen: Option<ModelClusters>,
+    /// Отсев закрытых другими (Кл.2, `hiz_build.slang`): строит пирамиду глубины.
+    space_hiz_build: vk::Pipeline,
+    /// Включён ли отсев закрытых другими (панель).
+    model_occlusion: bool,
+    /// Пирамида глубины и её размер в словах; общая для кадров в полёте.
+    hiz: Option<(BufferId, usize)>,
+    /// Отсев закрытых был в кадре ячейки (для счётчиков).
+    cluster_occlusion: Vec<bool>,
     /// Запас карты кэша солнца (`sun_envelope.slang`).
     space_sun_envelope: vk::Pipeline,
     /// Тени из прошлого кадра, пока камера стоит (опыт Р3).
@@ -1341,6 +1369,7 @@ mod light_passes;
 mod pipelines;
 mod prepare;
 mod space;
+mod space_occlusion;
 mod space_passes;
 mod view;
 
@@ -1564,6 +1593,10 @@ impl Demo {
                 cluster_counts: vec![None; frames_in_flight],
                 cluster_slots: vec![0; frames_in_flight],
                 cluster_seen: None,
+                space_hiz_build: vk::Pipeline::null(),
+                model_occlusion: true,
+                hiz: None,
+                cluster_occlusion: vec![false; frames_in_flight],
                 space_sun_envelope: vk::Pipeline::null(),
                 shadow_reuse: crate::shadow_reuse::ShadowReuse::new(),
                 tensor_bench: crate::tensor_bench::TensorBench::new(),
@@ -1841,6 +1874,11 @@ impl Demo {
                 &ctx.device,
                 res.bindless.pipeline_layout,
                 shaders.compute("model_cull"),
+            )?;
+            demo.space3d.space_hiz_build = crate::pipeline::compute_pipeline(
+                &ctx.device,
+                res.bindless.pipeline_layout,
+                shaders.compute("hiz_build"),
             )?;
             demo.space3d.space_sun_envelope = crate::pipeline::compute_pipeline(
                 &ctx.device,

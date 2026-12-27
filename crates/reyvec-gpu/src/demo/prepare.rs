@@ -950,7 +950,7 @@ impl Demo {
                                 cluster_at,
                             )
                         {
-                            space_clusters = self.cluster_list(ctx, res, slot, slots);
+                            space_clusters = self.cluster_list(ctx, res, slot, slots, ray_extent);
                         }
                     }
                 }

@@ -942,6 +942,11 @@ impl WindowRenderer {
         self.demo.as_ref().is_none_or(|d| d.glossy())
     }
 
+    /// Отсев кусочков моделей, закрытых другими (Кл.2): включён ли.
+    pub fn model_occlusion(&self) -> bool {
+        self.demo.as_ref().is_none_or(|d| d.model_occlusion())
+    }
+
     /// Кусочки моделей из файлов (Кл.1): включены ли.
     pub fn model_clusters(&self) -> bool {
         self.demo.as_ref().is_none_or(|d| d.model_clusters())

@@ -46,6 +46,7 @@ pub use game_ui::WorldUi;
 mod game_ui_fx;
 mod graph;
 mod headless;
+mod hiz;
 mod lab;
 mod level3d;
 mod lights;
