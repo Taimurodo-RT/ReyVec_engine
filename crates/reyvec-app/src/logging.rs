@@ -27,6 +27,9 @@ pub fn init_logging() -> LogGuard {
 /// Как [`init_logging`], но в файл с другим именем рядом с программой (у редактора свой
 /// лог `reyvec-editor.log`, чтобы не затирать лог песочницы).
 pub fn init_logging_to(file_name: &str) -> LogGuard {
+    // Программа запускается: кэш готовых моделей на диске включается здесь же (его
+    // берут и песочница, и редактор).
+    reyvec_sdf::bake_cache::use_default();
     let filter = || EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
     let console = tracing_subscriber::fmt::layer()
         .with_target(false)

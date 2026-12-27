@@ -2618,11 +2618,17 @@ impl SpaceScene {
         let mut notes = Vec::new();
         let mut textures = Vec::new();
         let mut texture_keys: Vec<(std::path::PathBuf, usize)> = Vec::new();
+        let mut model_materials: std::collections::HashMap<String, Vec<(String, u32)>> =
+            std::collections::HashMap::new();
         let mut screens: Vec<WorldScreen> = Vec::new();
         let mut brick_keys: Vec<String> = Vec::new();
         let mut shared_keys: Vec<(String, SharedParts)> = Vec::new();
         // Кирпичи моделей — после кирпичей глины: номер ключа + `clay_bricks`.
         let clay_bricks = bricks.len();
+        // Каждый файл модели читается один раз, сколько бы копий ни стояло в сцене, и все
+        // файлы — сразу на нескольких ядрах (вместе с заменителями теней и кирпичом поля).
+        let preloaded = preload_models(&file.meshes, dir);
+        let mut first_use = std::collections::HashSet::new();
         for (i, m) in file.meshes.iter().enumerate() {
             let label = if m.name.is_empty() {
                 format!("модель {}", i + 1)
@@ -2644,15 +2650,7 @@ impl SpaceScene {
             // Ключ кирпича: та же модель того же размера — тот же кирпич.
             let brick_key = match &m.mesh {
                 Mesh3::Model { file: path, scale } => {
-                    let full = reyvec_files::path_of(dir, path);
-                    let note = model_settings(&full).map_err(|e| format!("{label}: {e}"))?;
-                    format!(
-                        "{}|{}|{}|{:?}",
-                        full.display(),
-                        scale.to_bits(),
-                        note.scale.to_bits(),
-                        note.up
-                    )
+                    model_key(dir, path, *scale).map_err(|e| format!("{label}: {e}"))?
                 }
                 mesh => format!("{mesh:?}"),
             };
@@ -2661,14 +2659,17 @@ impl SpaceScene {
             let mut file_lods: Vec<Vec<MeshFrame>> = Vec::new();
             let mut file_hulls: Vec<Vec<Vec3>> = Vec::new();
             let (parts, proxies) = match &m.mesh {
-                Mesh3::Model { file: path, scale } => {
+                Mesh3::Model { file: path, .. } => {
                     let full = reyvec_files::path_of(dir, path);
                     // Настройки импорта (записка `.rset` рядом с файлом): размер из
                     // сцены умножается на размер из записки, `up: z` ставит модель на ноги.
-                    let note = model_settings(&full).map_err(|e| format!("{label}: {e}"))?;
-                    let z_up = note.up == reyvec_files::import::Up::Z;
-                    let model = reyvec_sdf::model3d::load_turned(&full, *scale * note.scale, z_up)
-                        .map_err(|e| format!("{label}: {e}"))?;
+                    let pre = match preloaded.get(&brick_key) {
+                        Some(Ok(pre)) => pre.clone(),
+                        Some(Err(e)) => return Err(format!("{label}: {e}")),
+                        None => return Err(format!("{label}: модель не прочитана")),
+                    };
+                    let first_copy = first_use.insert(brick_key.clone());
+                    let model = &*pre.model;
                     if !m.play.is_empty() && model.skeleton.is_none() {
                         return Err(format!(
                             "{label}: в файле нет скелета, анимацию «{}» (play) играть нечем",
@@ -2691,8 +2692,10 @@ impl SpaceScene {
                             parts: model.parts.clone(),
                         });
                     }
-                    // Материал части по имени: у упрощённых версий те же, что у полной.
-                    let mut made: Vec<(String, u32)> = Vec::new();
+                    // Материал части по имени: у упрощённых версий и у всех копий
+                    // одного файла те же самые — сто одинаковых стульев берут одни
+                    // материалы, а не сто наборов.
+                    let made = model_materials.entry(brick_key.clone()).or_default();
                     let mut frame = |part: reyvec_sdf::model3d::ModelPart| -> MeshFrame {
                         // Текстура: одна картинка одного файла — одна на сцену, сколько бы
                         // моделей её ни брали.
@@ -2747,23 +2750,22 @@ impl SpaceScene {
                             },
                         }
                     };
-                    let parts: Vec<MeshFrame> = model.parts.into_iter().map(&mut frame).collect();
+                    let parts: Vec<MeshFrame> =
+                        model.parts.iter().cloned().map(&mut frame).collect();
                     file_lods = model
                         .lods
-                        .into_iter()
-                        .map(|l| l.into_iter().map(&mut frame).collect())
-                        .collect();
-                    file_hulls = model.hulls;
-                    let all: Vec<[Vec3; 3]> = parts
                         .iter()
-                        .flat_map(|p| p.triangles.iter().copied())
+                        .map(|l| l.iter().cloned().map(&mut frame).collect())
                         .collect();
+                    file_hulls = model.hulls.clone();
                     let (proxies, skipped) = if m.shadow {
-                        reyvec_sdf::model3d::convex_proxies(&all)
+                        let (proxies, skipped) = &*pre.proxies;
+                        (proxies.clone(), *skipped)
                     } else {
                         (Vec::new(), 0)
                     };
-                    if skipped > 0 {
+                    // Одна строка на файл, а не на каждую копию.
+                    if skipped > 0 && first_copy {
                         notes.push(format!(
                             "{label}: {skipped} кусков без тени (невыпуклые, плоские или больше {})",
                             reyvec_sdf::model3d::MAX_PROXIES
@@ -2894,17 +2896,23 @@ impl SpaceScene {
                             .iter()
                             .flat_map(|p| p.triangles.iter().copied())
                             .collect();
-                        let (brick, open) = Brick::bake(&all);
+                        let (brick, open) = match preloaded.get(&brick_key) {
+                            Some(Ok(pre)) if matches!(m.mesh, Mesh3::Model { .. }) => {
+                                (pre.brick.0.clone().map(BrickRef), pre.brick.1)
+                            }
+                            _ => {
+                                let (brick, open) = Brick::bake(&all);
+                                (brick.map(|b| BrickRef(std::sync::Arc::new(b))), open)
+                            }
+                        };
                         if open > 0 {
                             notes.push(format!(
                                 "{label}: {open} незамкнутых кусков без тени (у них нет «внутри»)"
                             ));
                         }
-                        brick.map(|b| {
-                            let b = BrickRef(std::sync::Arc::new(b));
+                        brick.inspect(|b| {
                             brick_keys.push(brick_key.clone());
                             bricks.push(b.clone());
-                            b
                         })
                     }
                 };
@@ -3768,6 +3776,203 @@ fn collect_bricks(shape: &Shape3, out: &mut Vec<BrickRef>) {
 }
 
 /// Настройки импорта файла модели: записка `.rset` рядом с ним, без записки — умолчания.
+/// Модель из файла, прочитанная один раз на сцену: сама модель, её заменители теней
+/// (выпуклые куски и сколько осталось без тени) и кирпич поля для теней.
+#[derive(Clone)]
+struct Preloaded {
+    model: std::sync::Arc<reyvec_sdf::model3d::Model>,
+    proxies: std::sync::Arc<(Vec<Shape3>, usize)>,
+    brick: std::sync::Arc<(Option<std::sync::Arc<Brick>>, usize)>,
+}
+
+/// Ключ модели из файла: путь, размер из сцены, размер и ось «вверх» из записки `.rset`.
+/// Тот же ключ — та же модель, тот же кирпич и те же треугольники на видеокарте.
+fn model_key(dir: Option<&Path>, path: &str, scale: f32) -> Result<String, String> {
+    let full = reyvec_files::path_of(dir, path);
+    let note = model_settings(&full)?;
+    Ok(format!(
+        "{}|{}|{}|{:?}",
+        full.display(),
+        scale.to_bits(),
+        note.scale.to_bits(),
+        note.up
+    ))
+}
+
+/// Читает все разные модели из файлов сцены параллельно (по ядрам процессора): разбор
+/// glTF, картинки с уменьшенными копиями, заменители теней и кирпич поля. Раньше это
+/// делалось по очереди и заново для каждой копии — сцена из 1000 предметов на 200
+/// моделях читалась под минуту. Ошибка файла — строка без имени модели сцены (его
+/// добавляет цикл по моделям).
+fn preload_models(
+    meshes: &[MeshEntry],
+    dir: Option<&Path>,
+) -> std::collections::HashMap<String, Result<Preloaded, String>> {
+    use reyvec_sdf::model3d::{Model, load_turned};
+    use std::sync::Arc;
+    // Задача — один ключ (файл + размер); файл — один на все размеры.
+    let mut jobs: Vec<(String, usize, f32)> = Vec::new();
+    let mut files: Vec<(std::path::PathBuf, bool)> = Vec::new();
+    let mut out = std::collections::HashMap::new();
+    for m in meshes {
+        let Mesh3::Model { file: path, scale } = &m.mesh else {
+            continue;
+        };
+        let key = match model_key(dir, path, *scale) {
+            Ok(key) => key,
+            // Ошибку записки покажет цикл по моделям (он считает ключ заново).
+            Err(_) => continue,
+        };
+        if out.contains_key(&key) || jobs.iter().any(|j| j.0 == key) {
+            continue;
+        }
+        let full = reyvec_files::path_of(dir, path);
+        let note = match model_settings(&full) {
+            Ok(note) => note,
+            Err(e) => {
+                out.insert(key, Err(e));
+                continue;
+            }
+        };
+        let file = (full, note.up == reyvec_files::import::Up::Z);
+        let at = match files.iter().position(|f| *f == file) {
+            Some(at) => at,
+            None => {
+                files.push(file);
+                files.len() - 1
+            }
+        };
+        jobs.push((key, at, *scale * note.scale));
+    }
+    // Большие файлы — первыми, чтобы самая долгая работа не досталась последней.
+    let size = |f: &(std::path::PathBuf, bool)| std::fs::metadata(&f.0).map_or(0, |m| m.len());
+    let mut order: Vec<usize> = (0..jobs.len()).collect();
+    order.sort_by_key(|&j| std::cmp::Reverse(size(&files[jobs[j].1])));
+    let jobs: Vec<(String, usize, f32)> = order.into_iter().map(|j| jobs[j].clone()).collect();
+    // Ход загрузки: файл и каждый его размер — по шагу.
+    LOAD_DONE.store(0, std::sync::atomic::Ordering::Relaxed);
+    LOAD_TOTAL.store(
+        files.len() + jobs.len(),
+        std::sync::atomic::Ordering::Relaxed,
+    );
+    let step = || {
+        LOAD_DONE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    };
+    // Шаг 1: каждый файл читается один раз, в размере 1 (картинки, разбор .glb).
+    let read: Vec<Result<Arc<Model>, String>> = in_parallel(&files, |(full, z_up)| {
+        let model = load_turned(full, 1.0, *z_up).map(Arc::new);
+        step();
+        model
+    });
+    // Шаг 2: для каждого размера — свои треугольники, тени-оболочки и кирпич поля.
+    let done = in_parallel(&jobs, |(_, at, scale)| {
+        let (full, z_up) = &files[*at];
+        let base = read[*at].clone()?;
+        let model = if *scale == 1.0 {
+            base
+        } else if base.skeleton.is_some() {
+            // Скелет хранит размер в костях и клипах: такой файл читается заново.
+            Arc::new(load_turned(full, *scale, *z_up)?)
+        } else {
+            Arc::new(scaled(&base, *scale))
+        };
+        let all: Vec<[Vec3; 3]> = model
+            .parts
+            .iter()
+            .flat_map(|p| p.triangles.iter().copied())
+            .collect();
+        // Оболочки для теней и кирпич поля — две независимые работы: у большой
+        // модели каждая идёт секунды, поэтому параллельно.
+        // Готовые — из кэша на диске (вторая загрузка той же модели).
+        let ((brick, open), proxies) = reyvec_sdf::bake_cache::baked(&all, || {
+            std::thread::scope(|scope| {
+                let proxies = scope.spawn(|| reyvec_sdf::model3d::convex_proxies(&all));
+                let brick = Brick::bake(&all);
+                (brick, proxies.join().expect("поток оболочек"))
+            })
+        });
+        step();
+        Ok(Preloaded {
+            model,
+            proxies: Arc::new(proxies),
+            brick: Arc::new((brick.map(Arc::new), open)),
+        })
+    });
+    out.extend(jobs.into_iter().map(|j| j.0).zip(done));
+    out
+}
+
+/// Сколько моделей из файлов уже готово и сколько всего у сцены, которая сейчас
+/// читается ([`SpaceScene::parse_in`]): окно показывает это, пока идёт загрузка.
+/// Общее на программу — если читаются две сцены сразу, числа у последней начатой.
+pub fn load_progress() -> (usize, usize) {
+    use std::sync::atomic::Ordering;
+    (
+        LOAD_DONE.load(Ordering::Relaxed),
+        LOAD_TOTAL.load(Ordering::Relaxed),
+    )
+}
+
+static LOAD_DONE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static LOAD_TOTAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Модель без скелета в другом размере: все точки умножаются на `s` (нормали и
+/// текстуры те же — размер одинаков по всем осям).
+fn scaled(model: &reyvec_sdf::model3d::Model, s: f32) -> reyvec_sdf::model3d::Model {
+    let part = |p: &reyvec_sdf::model3d::ModelPart| {
+        let mut p = p.clone();
+        for t in &mut p.triangles {
+            *t = t.map(|v| v * s);
+        }
+        p
+    };
+    reyvec_sdf::model3d::Model {
+        parts: model.parts.iter().map(part).collect(),
+        lods: model
+            .lods
+            .iter()
+            .map(|l| l.iter().map(part).collect())
+            .collect(),
+        hulls: model
+            .hulls
+            .iter()
+            .map(|h| h.iter().map(|v| *v * s).collect())
+            .collect(),
+        ..model.clone()
+    }
+}
+
+/// `f` для каждого элемента на всех ядрах процессора; ответы — в том же порядке.
+fn in_parallel<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let next = AtomicUsize::new(0);
+    let workers = std::thread::available_parallelism()
+        .map_or(4, |n| n.get())
+        .clamp(1, 32)
+        .min(items.len().max(1));
+    let mut done: Vec<(usize, R)> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut mine = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(item) = items.get(i) else { break };
+                        mine.push((i, f(item)));
+                    }
+                    mine
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|h| h.join().expect("поток чтения моделей"))
+            .collect()
+    });
+    done.sort_by_key(|d| d.0);
+    done.into_iter().map(|d| d.1).collect()
+}
+
 fn model_settings(file: &Path) -> Result<reyvec_files::import::MeshSettings, String> {
     use reyvec_files::import::{ImportSettings, MeshSettings, settings_of};
     Ok(match settings_of(file)? {

@@ -925,6 +925,15 @@ fn is_convex(triangles: &[[Vec3; 3]], center: Vec3) -> bool {
         .flatten()
         .fold(0.0f32, |m, v| m.max((*v - center).length()));
     let eps = 1.0e-3 * size.max(1.0e-6);
+    // Каждая вершина входит в несколько треугольников: проверяется один раз
+    // (у гладкой сферы так в шесть раз меньше работы).
+    let mut seen = std::collections::HashSet::new();
+    let points: Vec<Vec3> = triangles
+        .iter()
+        .flatten()
+        .filter(|v| seen.insert(v.to_array().map(f32::to_bits)))
+        .copied()
+        .collect();
     triangles.iter().all(|t| {
         let mut n = (t[1] - t[0]).cross(t[2] - t[0]).normalize_or_zero();
         if n == Vec3::ZERO {
@@ -933,7 +942,7 @@ fn is_convex(triangles: &[[Vec3; 3]], center: Vec3) -> bool {
         if n.dot(t[0] - center) < 0.0 {
             n = -n;
         }
-        triangles.iter().flatten().all(|v| n.dot(*v - t[0]) <= eps)
+        points.iter().all(|v| n.dot(*v - t[0]) <= eps)
     })
 }
 
