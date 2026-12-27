@@ -4,7 +4,9 @@
 //! Стандарт системы — [Lucide](https://lucide.dev) (лицензия ISC, часть значков — MIT
 //! от Feather, `lucide/LICENSE`): 24×24, линии толщиной 2, концы скруглены. Толщину
 //! линий можно менять ([`svg`], `weight`) — так у значков темы появляется «вес».
-//! Вторым набором для интерфейсов игры будет Phosphor (с весами thin…bold, fill, duotone).
+//! Второй набор для интерфейсов игры — [`phosphor`] (`ph:`, веса thin…bold, fill, duotone),
+//! третий — игровые силуэты [`game_icons`] (`gi:`, game-icons.net, CC BY 3.0). Значок
+//! любого набора по имени — [`svg_any`], [`has_any`].
 //!
 //! Данные лежат текстом внутри программы: `lucide/icons.txt` — строка на значок,
 //! `имя|<элементы SVG>`; `lucide/tags.txt` — `имя|слово,слово` для поиска;
@@ -44,9 +46,10 @@ fn categories_table() -> &'static HashMap<&'static str, &'static str> {
     T.get_or_init(|| table(CATEGORIES))
 }
 
-/// Категория значков по-русски (Зн.1): одна на оба набора. `lucide` и `phosphor` —
+/// Категория значков по-русски (Зн.1): одна на все наборы. `lucide` и `phosphor` —
 /// названия категорий в исходниках наборов (`lucide/categories.txt`,
-/// `icons/phosphor/categories.txt` на полке), пусто — у набора такой нет.
+/// `icons/phosphor/categories.txt` на полке), пусто — у набора такой нет. У game-icons.net
+/// категорий нет, поэтому `game` — слова в имени значка (`crossed-swords` → `swords`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Category {
     /// Как называется в окне выбора.
@@ -55,6 +58,8 @@ pub struct Category {
     pub lucide: &'static [&'static str],
     /// Категории Phosphor, которые сюда входят.
     pub phosphor: &'static [&'static str],
+    /// Слова в имени значка game-icons.net (`gi:`), по которым он входит сюда.
+    pub game: &'static [&'static str],
 }
 
 const fn cat(
@@ -66,41 +71,331 @@ const fn cat(
         name,
         lucide,
         phosphor,
+        game: &[],
+    }
+}
+
+/// Категория со словами для game-icons.net.
+const fn catg(
+    name: &'static str,
+    lucide: &'static [&'static str],
+    phosphor: &'static [&'static str],
+    game: &'static [&'static str],
+) -> Category {
+    Category {
+        name,
+        lucide,
+        phosphor,
+        game,
     }
 }
 
 /// Все категории по алфавиту; «Игры» первой — движок для игр.
 pub const CATEGORY_LIST: &[Category] = &[
-    cat("Игры", &["gaming"], &["games"]),
+    catg(
+        "Игры",
+        &["gaming"],
+        &["games"],
+        &[
+            "dice", "card", "chess", "meeple", "tarot", "poker", "ace", "joker", "domino", "pawn",
+            "rook", "bishop", "token", "gamepad", "joystick", "puzzle",
+        ],
+    ),
     cat("Безопасность", &["security"], &[]),
     cat("Бренды", &[], &["brands"]),
+    catg(
+        "Броня",
+        &[],
+        &[],
+        &[
+            "shield",
+            "helmet",
+            "helm",
+            "armor",
+            "gauntlet",
+            "breastplate",
+            "boots",
+        ],
+    ),
     cat("Буквы и цифры", &["letters-digits"], &[]),
-    cat("Время", &["time"], &[]),
+    catg(
+        "Время",
+        &["time"],
+        &[],
+        &["hourglass", "clock", "stopwatch", "sundial"],
+    ),
     cat("Графики", &["charts"], &[]),
-    cat("Деньги", &["finance"], &["finances"]),
-    cat("Дизайн", &["design"], &["design"]),
-    cat("Дом", &["home"], &[]),
+    catg(
+        "Деньги",
+        &["finance"],
+        &["finances"],
+        &[
+            "coin", "coins", "gold", "money", "cash", "wallet", "purse", "gem", "gems", "jewel",
+            "treasure", "bank",
+        ],
+    ),
+    catg(
+        "Дизайн",
+        &["design"],
+        &["design"],
+        &["brush", "paint", "palette", "pencil", "quill"],
+    ),
+    catg(
+        "Дом",
+        &["home"],
+        &[],
+        &[
+            "bed",
+            "chair",
+            "table",
+            "lamp",
+            "candle",
+            "sofa",
+            "bathtub",
+            "kitchen",
+            "fireplace",
+        ],
+    ),
     cat("Доставка", &["logistics"], &[]),
     cat("Доступность", &["accessibility"], &[]),
-    cat("Еда и напитки", &["food-beverage"], &[]),
-    cat("Животные", &["animals"], &[]),
-    cat("Здания", &["buildings"], &[]),
+    catg(
+        "Еда и напитки",
+        &["food-beverage"],
+        &[],
+        &[
+            "apple", "bread", "meat", "cheese", "cake", "carrot", "food", "mug", "beer", "wine",
+            "cup", "banana", "grapes", "pizza", "egg", "sausage", "ham", "honey", "pie", "cookie",
+            "milk", "coffee", "pear", "cherry", "lemon", "corn",
+        ],
+    ),
+    catg(
+        "Животные",
+        &["animals"],
+        &[],
+        &[
+            "wolf",
+            "bear",
+            "cat",
+            "dog",
+            "horse",
+            "bird",
+            "fish",
+            "snake",
+            "spider",
+            "bat",
+            "rat",
+            "fox",
+            "owl",
+            "deer",
+            "pig",
+            "cow",
+            "bull",
+            "rabbit",
+            "frog",
+            "crab",
+            "eagle",
+            "raven",
+            "crow",
+            "beetle",
+            "bee",
+            "butterfly",
+            "scorpion",
+            "lion",
+            "tiger",
+            "shark",
+            "whale",
+            "octopus",
+            "paw",
+            "hound",
+            "boar",
+            "goat",
+            "sheep",
+            "turtle",
+            "lizard",
+            "monkey",
+            "elephant",
+            "mouse",
+            "duck",
+            "chicken",
+            "rooster",
+            "squid",
+            "ant",
+            "fly",
+            "worm",
+            "snail",
+        ],
+    ),
+    catg(
+        "Здания",
+        &["buildings"],
+        &[],
+        &[
+            "castle",
+            "tower",
+            "house",
+            "temple",
+            "church",
+            "gate",
+            "bridge",
+            "fort",
+            "hut",
+            "tent",
+            "barn",
+            "pyramid",
+            "mill",
+            "lighthouse",
+            "village",
+            "city",
+            "factory",
+            "shop",
+            "tavern",
+            "ruins",
+            "dungeon",
+            "windmill",
+        ],
+    ),
     cat("ИИ", &["ai"], &[]),
-    cat("Инструменты", &["tools"], &[]),
+    catg(
+        "Инструменты",
+        &["tools"],
+        &[],
+        &[
+            "hammer", "saw", "wrench", "anvil", "screw", "gear", "chisel", "spanner", "rake",
+            "trowel", "crowbar", "nail", "drill",
+        ],
+    ),
     cat("Курсоры", &["cursors"], &[]),
-    cat("Люди", &["people"], &["people"]),
+    catg(
+        "Люди",
+        &["people"],
+        &["people"],
+        &[
+            "person",
+            "man",
+            "woman",
+            "king",
+            "queen",
+            "knight",
+            "wizard",
+            "ninja",
+            "pirate",
+            "viking",
+            "face",
+            "head",
+            "hand",
+            "prince",
+            "monk",
+            "priest",
+            "farmer",
+            "soldier",
+            "archer",
+            "character",
+        ],
+    ),
+    catg(
+        "Магия",
+        &[],
+        &[],
+        &[
+            "magic",
+            "spell",
+            "wand",
+            "staff",
+            "potion",
+            "orb",
+            "crystal",
+            "rune",
+            "scroll",
+            "pentagram",
+            "aura",
+            "portal",
+            "fairy",
+            "totem",
+            "cauldron",
+            "witch",
+        ],
+    ),
     cat("Математика", &["math"], &[]),
     cat("Медиа", &["multimedia"], &["media"]),
-    cat("Медицина", &["medical"], &["health & wellness"]),
+    catg(
+        "Медицина",
+        &["medical"],
+        &["health & wellness"],
+        &[
+            "medical",
+            "pill",
+            "pills",
+            "syringe",
+            "bandage",
+            "health",
+            "healing",
+            "medicine",
+            "stethoscope",
+        ],
+    ),
     cat("Навигация", &["navigation"], &[]),
-    cat("Наука", &["science"], &[]),
+    catg(
+        "Наука",
+        &["science"],
+        &[],
+        &[
+            "atom",
+            "molecule",
+            "flask",
+            "microscope",
+            "magnet",
+            "telescope",
+            "chemical",
+            "radioactive",
+        ],
+    ),
     cat("Общение", &["communication"], &["communications"]),
+    catg(
+        "Оружие",
+        &[],
+        &[],
+        &[
+            "sword", "swords", "dagger", "knife", "axe", "spear", "bow", "crossbow", "arrow",
+            "arrows", "mace", "flail", "gun", "pistol", "rifle", "revolver", "cannon", "grenade",
+            "bomb", "shuriken", "blade", "saber", "katana", "scythe", "trident", "halberd", "whip",
+            "sling", "missile", "sickle", "musket", "bullet", "bullets",
+        ],
+    ),
     cat("Офис", &[], &["office"]),
-    cat("Погода", &["weather"], &["weather"]),
+    catg(
+        "Погода",
+        &["weather"],
+        &["weather"],
+        &[
+            "sun",
+            "cloud",
+            "rain",
+            "snow",
+            "snowflake",
+            "tornado",
+            "wind",
+            "storm",
+            "moon",
+            "cloudy",
+        ],
+    ),
     cat("Почта", &["mail"], &[]),
     cat("Предметы", &[], &["objects"]),
-    cat("Природа", &["nature"], &["nature"]),
-    cat("Путешествия", &["travel"], &["maps & travel"]),
+    catg(
+        "Природа",
+        &["nature"],
+        &["nature"],
+        &[
+            "tree", "leaf", "flower", "plant", "mushroom", "rock", "stone", "mountain", "grass",
+            "forest", "wave", "water", "oak", "pine", "rose", "seed", "sprout", "vine",
+        ],
+    ),
+    catg(
+        "Путешествия",
+        &["travel"],
+        &["maps & travel"],
+        &["map", "compass", "backpack"],
+    ),
     cat("Раскладка", &["layout"], &[]),
     cat(
         "Разработка",
@@ -110,16 +405,102 @@ pub const CATEGORY_LIST: &[Category] = &[
     cat("Связь", &["connectivity"], &[]),
     cat("Система", &[], &["system"]),
     cat("Соцсети", &["social"], &[]),
-    cat("Спорт", &["sports"], &[]),
+    catg(
+        "Спорт",
+        &["sports"],
+        &[],
+        &[
+            "ball",
+            "soccer",
+            "basketball",
+            "football",
+            "tennis",
+            "bowling",
+            "golf",
+            "boxing",
+            "trophy",
+        ],
+    ),
+    catg(
+        "Стихии и эффекты",
+        &[],
+        &[],
+        &[
+            "fire",
+            "flame",
+            "ice",
+            "lightning",
+            "bolt",
+            "explosion",
+            "blast",
+            "splash",
+            "energy",
+            "beam",
+            "burst",
+            "impact",
+            "frozen",
+            "burning",
+            "sparkles",
+            "smoke",
+            "poison",
+            "acid",
+        ],
+    ),
     cat("Стрелки", &["arrows"], &["arrows"]),
+    catg(
+        "Существа",
+        &[],
+        &[],
+        &[
+            "dragon", "monster", "skull", "skeleton", "ghost", "zombie", "troll", "orc", "goblin",
+            "vampire", "werewolf", "tentacle", "kraken", "golem", "ogre", "imp", "devil", "beast",
+            "cyclops", "minotaur", "griffin", "unicorn", "mummy", "evil", "cultist",
+        ],
+    ),
     cat("Текст", &["text"], &["editor"]),
-    cat("Транспорт", &["transportation"], &[]),
+    catg(
+        "Транспорт",
+        &["transportation"],
+        &[],
+        &[
+            "car",
+            "truck",
+            "ship",
+            "boat",
+            "train",
+            "plane",
+            "airplane",
+            "rocket",
+            "jeep",
+            "wagon",
+            "cart",
+            "submarine",
+            "helicopter",
+        ],
+    ),
     cat("Уведомления", &["notifications"], &[]),
-    cat("Устройства", &["devices"], &[]),
+    catg(
+        "Устройства",
+        &["devices"],
+        &[],
+        &[
+            "phone",
+            "smartphone",
+            "computer",
+            "laptop",
+            "battery",
+            "radio",
+        ],
+    ),
     cat("Учёба", &["education"], &[]),
     cat("Учётная запись", &["account"], &[]),
     cat("Файлы", &["files"], &[]),
-    cat("Фигуры", &["shapes"], &[]),
+    catg(
+        "Фигуры",
+        &["shapes"],
+        &[],
+        &["circle", "triangle", "square", "spiral", "abstract", "cube"],
+    ),
     cat("Фото", &["photography"], &[]),
     cat("Покупки", &["shopping"], &["commerce"]),
     cat("Экология", &["sustainability"], &[]),
@@ -209,7 +590,7 @@ fn term_rank<'a>(
 fn search_ru<'a>(
     query: &str,
     names: impl Iterator<Item = &'a str>,
-    words: impl Fn(&str) -> Vec<&'a str>,
+    words: impl Fn(&'a str) -> Vec<&'a str>,
     in_cat: impl Fn(&str, &Category) -> bool,
 ) -> Vec<&'a str> {
     let terms = ru_terms(query);
@@ -302,9 +683,7 @@ pub fn svg(name: &str, weight: f32, color: &str) -> Option<String> {
 /// `LICENSE` — MIT. Папку полки даёт вызывающий (`reyvec_files::engine_root`), так
 /// крейт остаётся без зависимостей. Файл веса читается один раз, при первом значке.
 pub mod phosphor {
-    use std::collections::HashMap;
-    use std::path::{Path, PathBuf};
-    use std::sync::{Mutex, OnceLock};
+    use std::path::Path;
 
     /// Версия Phosphor, из которой собраны файлы полки.
     pub const VERSION: &str = "2.1.1";
@@ -315,27 +694,10 @@ pub mod phosphor {
     /// Папка набора от корня полки.
     pub const FOLDER: &str = "icons/phosphor";
 
-    type Table = HashMap<String, String>;
-
-    /// Прочитанные файлы полки: (папка, файл) → таблица (`None` — файла нет).
-    fn tables() -> &'static Mutex<HashMap<PathBuf, Option<&'static Table>>> {
-        static T: OnceLock<Mutex<HashMap<PathBuf, Option<&'static Table>>>> = OnceLock::new();
-        T.get_or_init(|| Mutex::new(HashMap::new()))
-    }
+    use super::shelf::Table;
 
     fn table(shelf: &Path, file: &str) -> Option<&'static Table> {
-        let path = shelf.join(FOLDER).join(file);
-        let mut all = tables().lock().unwrap_or_else(|e| e.into_inner());
-        *all.entry(path.clone()).or_insert_with(|| {
-            let text = std::fs::read_to_string(&path).ok()?;
-            let t: Table = text
-                .lines()
-                .filter_map(|l| l.split_once('|'))
-                .map(|(n, b)| (n.to_owned(), b.to_owned()))
-                .collect();
-            // Таблица живёт до конца программы: значки нужны всё время.
-            Some(&*Box::leak(Box::new(t)))
-        })
+        super::shelf::table(&shelf.join(FOLDER).join(file))
     }
 
     /// Вес Phosphor по толщине линий Lucide (`.weight(1.5)` → light) или слову.
@@ -424,6 +786,246 @@ pub mod phosphor {
     }
 }
 
+/// Файлы наборов на полке движка: строка `имя|значение`, читаются один раз.
+mod shelf {
+    use std::collections::HashMap;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Mutex, OnceLock};
+
+    pub(crate) type Table = HashMap<String, String>;
+
+    /// Прочитанные файлы полки: путь → таблица (`None` — файла нет).
+    fn tables() -> &'static Mutex<HashMap<PathBuf, Option<&'static Table>>> {
+        static T: OnceLock<Mutex<HashMap<PathBuf, Option<&'static Table>>>> = OnceLock::new();
+        T.get_or_init(|| Mutex::new(HashMap::new()))
+    }
+
+    pub(crate) fn table(path: &Path) -> Option<&'static Table> {
+        let mut all = tables().lock().unwrap_or_else(|e| e.into_inner());
+        *all.entry(path.to_path_buf()).or_insert_with(|| {
+            let text = std::fs::read_to_string(path).ok()?;
+            let t: Table = text
+                .lines()
+                .filter_map(|l| l.split_once('|'))
+                .map(|(n, b)| (n.to_owned(), b.to_owned()))
+                .collect();
+            // Таблица живёт до конца программы: значки нужны всё время.
+            Some(&*Box::leak(Box::new(t)))
+        })
+    }
+}
+
+/// Игровые значки [game-icons.net](https://game-icons.net) — третий набор, для прототипов
+/// игр: оружие, броня, зелья, чудовища, карты и кости. Имена с приставкой `gi:`
+/// (`gi:broadsword`, `gi:health-potion`). Каждый значок — залитый силуэт одного цвета на
+/// клетке 512×512, веса у него нет.
+///
+/// Около 4200 значков (6,5 МБ текста) лежат на полке движка, как Phosphor:
+/// `engine-content/icons/game-icons/icons.txt` — `имя|<path d=…/>`, `authors.txt` —
+/// `имя|папка автора`, `people.txt` — `папка|имя|сайт|лицензия`, `LICENSE.txt` — лицензия
+/// набора. Лицензия **CC BY 3.0**: в игре нужно назвать авторов значков; список даёт
+/// [`game_icons::credits`], сборка игры кладёт его в `CREDITS.txt` рядом с программой.
+/// Собраны скриптом `tools/game_icons.py` из пакета npm `game-icons-transparent`
+/// (версия в [`game_icons::SOURCE`]). Своих слов для поиска у набора нет: ищется по словам
+/// имени и по русскому словарю `ru.txt`.
+pub mod game_icons {
+    use std::path::Path;
+
+    use super::shelf::Table;
+
+    /// Откуда собраны файлы полки.
+    pub const SOURCE: &str =
+        "game-icons-transparent 1.0.2 (npm), рисунки github.com/game-icons/icons";
+    /// Приставка имени: `gi:broadsword`.
+    pub const PREFIX: &str = "gi:";
+    /// Папка набора от корня полки.
+    pub const FOLDER: &str = "icons/game-icons";
+    /// Сайт набора — для титров.
+    pub const SITE: &str = "https://game-icons.net";
+
+    fn table(shelf: &Path, file: &str) -> Option<&'static Table> {
+        super::shelf::table(&shelf.join(FOLDER).join(file))
+    }
+
+    /// Имя без `gi:`; `None` — не значок game-icons.net.
+    pub fn bare(name: &str) -> Option<&str> {
+        name.strip_prefix(PREFIX)
+    }
+
+    /// Есть значок `name` (без приставки) на полке `shelf`.
+    pub fn has(shelf: &Path, name: &str) -> bool {
+        table(shelf, "icons.txt").is_some_and(|t| t.contains_key(name))
+    }
+
+    /// Значок `name` (без приставки) как SVG 512×512 цвета `color`. `None` — нет полки
+    /// или значка.
+    pub fn svg(shelf: &Path, name: &str, color: &str) -> Option<String> {
+        let body = table(shelf, "icons.txt")?.get(name)?;
+        Some(format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"512\" height=\"512\" viewBox=\"0 0 512 512\" fill=\"{color}\">{body}</svg>"
+        ))
+    }
+
+    /// Все имена значков по алфавиту (без приставки).
+    pub fn names(shelf: &Path) -> Vec<&'static str> {
+        let mut v: Vec<&str> = table(shelf, "icons.txt")
+            .map(|t| t.keys().map(String::as_str).collect())
+            .unwrap_or_default();
+        v.sort_unstable();
+        v
+    }
+
+    /// Слова для поиска: части имени (`crossed-swords` → crossed, swords).
+    pub fn words(name: &str) -> Vec<&str> {
+        name.split('-').filter(|w| !w.is_empty()).collect()
+    }
+
+    /// Слова для русского поиска: части имени и хвосты длинных слов от четырёх букв
+    /// (`broadsword` → sword, word…), чтобы «меч» находил и `broadsword`, и `shortsword`.
+    fn search_words(name: &str) -> Vec<&str> {
+        let mut out = Vec::new();
+        for w in words(name) {
+            out.push(w);
+            if w.len() >= 7 {
+                out.extend((1..=w.len() - 4).filter_map(|i| w.get(i..)));
+            }
+        }
+        out
+    }
+
+    /// Значок `name` (без приставки) входит в категорию `c`: в имени есть её слово или
+    /// слово, которое им кончается (`broadsword` — `sword`; от четырёх букв, чтобы `ant`
+    /// не находил `giant`).
+    pub fn in_category(name: &str, c: &super::Category) -> bool {
+        words(name).iter().any(|w| {
+            c.game
+                .iter()
+                .any(|k| w == k || (k.len() >= 4 && w.ends_with(k)))
+        })
+    }
+
+    /// Автор значка `name` (без приставки): имя, сайт (может быть пустым) и лицензия
+    /// (`CC BY 3.0` или `CC0`). `None` — нет полки или значка.
+    pub fn author(shelf: &Path, name: &str) -> Option<(String, String, String)> {
+        let folder = table(shelf, "authors.txt")?.get(name)?;
+        let row = table(shelf, "people.txt")?.get(folder)?;
+        let mut it = row.splitn(3, '|');
+        let who = it.next()?.to_owned();
+        let site = it.next().unwrap_or("").to_owned();
+        let kind = it.next().unwrap_or("CC BY 3.0").to_owned();
+        Some((who, site, kind))
+    }
+
+    /// Текст титров: кто нарисовал значки `used` (имена с `gi:` или без; пусто — весь
+    /// набор, он целиком лежит на полке готовой игры). Строка на автора, по алфавиту.
+    pub fn credits(shelf: &Path, used: &[&str]) -> String {
+        let all;
+        let used: Vec<&str> = if used.is_empty() {
+            all = names(shelf);
+            all.clone()
+        } else {
+            used.iter().map(|n| bare(n).unwrap_or(n)).collect()
+        };
+        let mut who: Vec<(String, String, String)> =
+            used.iter().filter_map(|n| author(shelf, n)).collect();
+        who.sort_by_key(|(n, _, _)| n.to_lowercase());
+        who.dedup();
+        let mut out = format!(
+            "Игровые значки: {SITE}, лицензия CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/).\n\
+             Icons made by the authors below, from {SITE}.\n"
+        );
+        for (n, site, kind) in who {
+            let site = if site.is_empty() {
+                String::new()
+            } else {
+                format!(", {site}")
+            };
+            let kind = if kind == "CC0" { " (CC0)" } else { "" };
+            out.push_str(&format!("- {n}{site}{kind}\n"));
+        }
+        out
+    }
+
+    /// Значки, у которых в имени есть `query`: сначала начинающиеся с него и короткие.
+    /// По-русски — по словарю `ru.txt` и категориям.
+    pub fn search(shelf: &Path, query: &str, limit: usize) -> Vec<String> {
+        let names = names(shelf);
+        if super::is_russian(query) {
+            let mut out: Vec<String> =
+                super::search_ru(query, names.into_iter(), search_words, |n, c| {
+                    in_category(n, c)
+                })
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
+            out.truncate(limit);
+            return out;
+        }
+        let q = query.trim().to_lowercase();
+        let mut found: Vec<&str> = names.into_iter().filter(|n| n.contains(&q)).collect();
+        // Целое слово имени — выше, чем кусок слова (`axe` не тонет в `relaxed`).
+        found.sort_by_key(|n| (!words(n).contains(&q.as_str()), !n.starts_with(&q), n.len()));
+        found.into_iter().take(limit).map(str::to_owned).collect()
+    }
+}
+
+/// Набор значка по имени: `ph:…` — Phosphor, `gi:…` — game-icons.net, иначе Lucide.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Set {
+    /// Lucide (`sword`, `lucide:sword`) — вшит в программу.
+    Lucide,
+    /// Phosphor (`ph:sword`) — с полки движка.
+    Phosphor,
+    /// game-icons.net (`gi:broadsword`) — с полки движка.
+    Game,
+}
+
+impl Set {
+    /// Набор имени `name`.
+    pub fn of(name: &str) -> Set {
+        if name.starts_with(phosphor::PREFIX) {
+            Set::Phosphor
+        } else if name.starts_with(game_icons::PREFIX) {
+            Set::Game
+        } else {
+            Set::Lucide
+        }
+    }
+
+    /// Приставка имени набора (у Lucide пустая).
+    pub fn prefix(self) -> &'static str {
+        match self {
+            Set::Lucide => "",
+            Set::Phosphor => phosphor::PREFIX,
+            Set::Game => game_icons::PREFIX,
+        }
+    }
+}
+
+/// Есть значок `name` любого набора (Phosphor и game-icons.net — на полке `shelf`).
+pub fn has_any(shelf: &std::path::Path, name: &str) -> bool {
+    match Set::of(name) {
+        Set::Lucide => has(name),
+        Set::Phosphor => phosphor::has(shelf, &name[phosphor::PREFIX.len()..]),
+        Set::Game => game_icons::has(shelf, &name[game_icons::PREFIX.len()..]),
+    }
+}
+
+/// Значок `name` любого набора как SVG цвета `color`; `weight` — толщина линий Lucide
+/// или вес Phosphor по толщине ([`phosphor::weight_name`]), у game-icons.net не важна.
+pub fn svg_any(shelf: &std::path::Path, name: &str, weight: f32, color: &str) -> Option<String> {
+    match Set::of(name) {
+        Set::Lucide => svg(name, weight, color),
+        Set::Phosphor => phosphor::svg(
+            shelf,
+            &name[phosphor::PREFIX.len()..],
+            phosphor::weight_name(weight),
+            color,
+        ),
+        Set::Game => game_icons::svg(shelf, &name[game_icons::PREFIX.len()..], color),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -451,11 +1053,16 @@ mod tests {
         // Имя категории: «погода» — значки категории тоже.
         assert!(search("погода", 400).contains(&"cloud-sun-rain"));
         assert!(phosphor::search(&shelf, "меч", 10).contains(&"sword".to_owned()));
-        // Каждая строка словаря что-то находит.
+        // Каждая строка словаря что-то находит в Lucide или в игровых значках.
+        let game = game_icons::names(&shelf);
         for (ru, en) in ru_table() {
             let hits = names()
                 .filter(|n| term_rank(n, words(n), en).is_some())
-                .count();
+                .count()
+                + game
+                    .iter()
+                    .filter(|n| term_rank(n, game_icons::words(n).into_iter(), en).is_some())
+                    .count();
             assert!(hits > 0, "«{}» ничего не находит", ru.join(","));
         }
     }
@@ -469,9 +1076,24 @@ mod tests {
                 .iter()
                 .filter(|n| phosphor::in_category(&shelf, n, c))
                 .count();
-            assert!(lucide + ph > 0, "пустая категория «{}»", c.name);
+            let gi = game_icons::names(&shelf)
+                .iter()
+                .filter(|n| game_icons::in_category(n, c))
+                .count();
+            assert!(lucide + ph + gi > 0, "пустая категория «{}»", c.name);
             assert_eq!(lucide > 0, !c.lucide.is_empty(), "{}", c.name);
             assert_eq!(ph > 0, !c.phosphor.is_empty(), "{}", c.name);
+            assert_eq!(gi > 0, !c.game.is_empty(), "{}", c.name);
+            // Каждое слово категории есть в именах игровых значков (список не врёт).
+            for w in c.game {
+                assert!(
+                    game_icons::names(&shelf)
+                        .iter()
+                        .any(|n| game_icons::words(n).contains(w)),
+                    "«{w}» в «{}» ничего не находит",
+                    c.name
+                );
+            }
         }
         // Каждая категория исходников попала в какую-то нашу.
         let used = |x: &str, ph: bool| {
@@ -518,6 +1140,99 @@ mod tests {
         assert!(phosphor::search(&shelf, "dagger", 50).contains(&"sword".to_owned()));
         // Без полки — просто нет значков.
         assert!(phosphor::svg(std::path::Path::new("/нет"), "sword", "regular", "red").is_none());
+    }
+
+    #[test]
+    fn game_icons_are_read_from_the_shelf() {
+        let shelf = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine-content");
+        let all = game_icons::names(&shelf);
+        assert!(all.len() > 4000, "{}", all.len());
+        assert!(game_icons::has(&shelf, "broadsword") && !game_icons::has(&shelf, "no-such"));
+        let s = game_icons::svg(&shelf, "broadsword", "#FFFFFF").unwrap();
+        assert!(s.starts_with("<svg") && s.contains("viewBox=\"0 0 512 512\""));
+        assert!(s.contains("fill=\"#FFFFFF\"") && s.contains("<path d="));
+        // Свой цвет у рисунка не задан: красит обёртка.
+        assert!(!s.contains("currentColor"));
+        // Одинаковые имена у разных авторов: второй — с приставкой автора.
+        assert!(game_icons::has(&shelf, "bat") && game_icons::has(&shelf, "bat-skoll"));
+        // У каждого значка есть автор с именем.
+        for n in &all {
+            let (who, _, kind) = game_icons::author(&shelf, n).unwrap_or_else(|| panic!("{n}"));
+            assert!(
+                !who.is_empty() && (kind == "CC BY 3.0" || kind == "CC0"),
+                "{n}"
+            );
+        }
+        assert_eq!(game_icons::author(&shelf, "broadsword").unwrap().0, "Lorc");
+        // Поиск: целое слово выше куска, по-русски — через словарь и категории.
+        assert_eq!(game_icons::search(&shelf, "broadsword", 3)[0], "broadsword");
+        assert!(
+            game_icons::search(&shelf, "axe", 5)
+                .iter()
+                .all(|n| n.contains("axe"))
+        );
+        assert!(
+            game_icons::search(&shelf, "дракон", 20)
+                .iter()
+                .any(|n| n.contains("dragon"))
+        );
+        assert!(game_icons::search(&shelf, "оружие", 400).contains(&"broadsword".to_owned()));
+        assert!(game_icons::search(&shelf, "меч", 200).contains(&"broadsword".to_owned()));
+        assert!(
+            game_icons::search(&shelf, "зелье", 50)
+                .iter()
+                .any(|n| n.contains("potion"))
+        );
+        // Без полки — просто нет значков.
+        assert!(game_icons::svg(std::path::Path::new("/нет"), "broadsword", "red").is_none());
+        assert!(game_icons::search(std::path::Path::new("/нет"), "axe", 5).is_empty());
+    }
+
+    #[test]
+    fn credits_name_the_authors() {
+        let shelf = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine-content");
+        let some = game_icons::credits(&shelf, &["gi:broadsword", "bat-skoll", "gi:broadsword"]);
+        assert!(
+            some.contains("CC BY 3.0") && some.contains("game-icons.net"),
+            "{some}"
+        );
+        assert!(
+            some.contains("- Lorc, http://lorcblog.blogspot.com\n"),
+            "{some}"
+        );
+        assert!(some.contains("- Skoll\n"), "{some}");
+        assert_eq!(some.matches("- ").count(), 2, "автор один раз: {some}");
+        // Пусто — весь набор: все 36 авторов, CC0 помечены.
+        let all = game_icons::credits(&shelf, &[]);
+        assert_eq!(all.matches("\n- ").count(), 36, "{all}");
+        assert!(all.contains("Viscious Speed, http://viscious-speed.deviantart.com (CC0)"));
+        // Файл титров на полке (его кладёт в готовую игру сборка) — тот же текст.
+        let file = std::fs::read_to_string(shelf.join("icons/game-icons/CREDITS.txt")).unwrap();
+        assert_eq!(file, all, "пересобери полку: tools/game_icons.py");
+    }
+
+    #[test]
+    fn lucide_licence_goes_with_the_game() {
+        let shelf = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine-content");
+        let here = include_str!("../lucide/LICENSE");
+        let there = std::fs::read_to_string(shelf.join("icons/lucide/LICENSE")).unwrap();
+        assert_eq!(
+            here, there,
+            "скопируй lucide/LICENSE в engine-content/icons/lucide"
+        );
+    }
+
+    #[test]
+    fn any_set_by_prefix() {
+        let shelf = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine-content");
+        assert_eq!(Set::of("sword"), Set::Lucide);
+        assert_eq!(Set::of("ph:sword"), Set::Phosphor);
+        assert_eq!(Set::of("gi:broadsword"), Set::Game);
+        for n in ["sword", "lucide:sword", "ph:sword", "gi:broadsword"] {
+            assert!(has_any(&shelf, n), "{n}");
+            assert!(svg_any(&shelf, n, 2.0, "#FFFFFF").is_some(), "{n}");
+        }
+        assert!(!has_any(&shelf, "gi:sword-no-such") && !has_any(&shelf, "ph:broadsword"));
     }
 
     #[test]

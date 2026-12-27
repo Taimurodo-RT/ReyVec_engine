@@ -1,6 +1,6 @@
 [package]
 name = "reyvec-icons"
-description = "ReyVec: библиотека значков — Lucide (стандарт системы и интерфейсов игры по умолчанию), позже Phosphor вторым набором. Значки не рисуются кодом, а берутся отсюда."
+description = "ReyVec: библиотека значков — Lucide (стандарт системы и интерфейсов игры по умолчанию), Phosphor и игровые game-icons.net с полки движка. Значки не рисуются кодом, а берутся отсюда."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
