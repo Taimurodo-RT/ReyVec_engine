@@ -109,6 +109,12 @@ impl EditorEngine {
         self.renderer.present_mode_name()
     }
 
+    /// Игра шагает вместе с кадрами (Бп.4): логика 2D делает ровно столько шагов,
+    /// сколько прошло времени кадров, кадр 3D ждёт свой шаг физики.
+    pub(crate) fn set_lockstep(&mut self, on: bool) {
+        self.game.set_lockstep(on);
+    }
+
     /// Всё отпущено (окно потеряло фокус).
     pub(crate) fn release_game_input(&mut self) {
         self.game.flat.release_all()

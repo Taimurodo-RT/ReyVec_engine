@@ -3,8 +3,8 @@
 # с ошибками, скоростью и сравнением с прошлой проверкой.
 # Запуск: tools\proverit.bat, tools\proverit.bat -Gpu radeon, tools\proverit.bat -Only nachalo.
 # -Bin target\release — взять программы не из dist, а из другой папки.
-# -Fast — игра проходит сценарии ровным шагом 60 и без vsync, так быстро, как рисует
-#   видеокарта (Бп.3); -Hidden — окна игры не видно. Редактор пока идёт обычным темпом.
+# -Fast — игра и редактор проходят сценарии ровным шагом 60 и без vsync, так быстро, как
+#   рисует видеокарта (Бп.3, Бп.4); -Hidden — окна игры не видно (редактор пока виден).
 # Мышь и клавиатура не нужны, окна ввод человека не слушают и сами закрываются.
 
 param(
@@ -89,9 +89,9 @@ foreach ($g in $Gpu) {
         $dir = Join-Path $out $name
         New-Item -ItemType Directory -Force $dir | Out-Null
         $more = @()
+        if ($Fast) { $more += "--fast" }
         if ($j.Kind -eq "game") {
             $more += "--no-tracy"
-            if ($Fast) { $more += "--fast" }
             if ($Hidden) { $more += "--hidden" }
         }
         # Запись в stderr — не ошибка скрипта: итог говорит код выхода и result.json.
