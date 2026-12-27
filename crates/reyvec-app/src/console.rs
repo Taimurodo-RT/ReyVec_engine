@@ -127,6 +127,10 @@ const HELP: &[(&str, &str)] = &[
         "осмотр [имя]",
         "что с предметом и почему: здоровье, материал, печь, режиссёр, свойства, провода, сигналы; без имени — сводка мира (inspect)",
     ),
+    (
+        "решения",
+        "какие решения игрок уже принял: выбранные ответы и переменные сюжета, которые уже не как в начале (decisions)",
+    ),
     ("очистить", "очистить журнал (clear)"),
 ];
 
@@ -221,6 +225,7 @@ pub(crate) fn parse(line: &str) -> Result<Command, String> {
             _ => Err("запись — без слов, или «запись тест»".into()),
         },
         "бот" | "bot" => bot(&args),
+        "решения" | "decisions" => none(&args, Command::World(DebugCommand::Decisions)),
         "осмотр" | "inspect" => Ok(Command::World(DebugCommand::Inspect(
             (!args.is_empty()).then(|| args.join(" ")),
         ))),
@@ -726,6 +731,10 @@ mod tests {
         assert_eq!(
             parse("бот выкл"),
             Ok(Command::World(DebugCommand::Bot(None)))
+        );
+        assert_eq!(
+            parse("решения"),
+            Ok(Command::World(DebugCommand::Decisions))
         );
         assert_eq!(
             parse("осмотр"),

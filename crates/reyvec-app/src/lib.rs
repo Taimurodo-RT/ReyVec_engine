@@ -27,6 +27,8 @@ pub use reyvec_scene::repeat;
 pub use reyvec_scene::replay;
 /// Энциклопедия мира (Сц.1): карточки и где каждая упомянута.
 pub use reyvec_story::lore;
+/// Следы решений (Сц.3): где каждая переменная сюжета ставится и где читается.
+pub use reyvec_story::traces;
 /// Ролики AV1 (Вд.1): открыть, распаковать, перемотать.
 pub use reyvec_video as video;
 mod gamepad;

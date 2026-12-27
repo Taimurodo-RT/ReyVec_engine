@@ -191,4 +191,12 @@ fn the_inspector_tells_what_is_with_a_thing() {
         .debug(&DebugCommand::Inspect(Some("руда".into())))
         .unwrap_err();
     assert!(err.contains("похожие") && err.contains("руда 1"), "{err}");
+    // Решения (Сц.3): в ремесле выборов нет — ответ, что решений ещё нет.
+    let said = match w.debug(&DebugCommand::Decisions) {
+        Ok(t) | Err(t) => t,
+    };
+    assert!(
+        said.contains("решений ещё нет") || said.contains("нет сюжета"),
+        "{said}"
+    );
 }

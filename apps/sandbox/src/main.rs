@@ -104,6 +104,9 @@ const HELP: &str = "\
                          события и где каждый упомянут (диалоги, описания, сцены); с именем —
                          одна карточка; весь список пишется в settings/entsiklopediya.md
                          (пример: --lore games\\demo мастер)
+  --decisions <проект>   без окна: следы решений — у каждой переменной сюжета, где её
+                         ставят (выбор в диалоге, награда, скрипт) и где читают
+                         (пример: --decisions .)
   --craft <проект>       без окна: цепочки крафта — дерево рецептов до сырья, сколько
                          сырья на штуку, круги и где цепочка рвётся (пример: --craft games\\demo)
   --balance <сцена> [N]  без окна: лаборатория баланса — бот проходит уровень с каждым
@@ -207,6 +210,8 @@ struct Args {
     economy: Option<(String, u32)>,
     /// `--craft <проект>`: цепочки крафта без окна (Иг.4).
     craft: Option<String>,
+    /// `--decisions <проект>`: следы решений без окна (Сц.3).
+    decisions: Option<String>,
     /// `--lore <проект> [имя]`: энциклопедия мира без окна (Сц.1).
     lore: Option<(String, Option<String>)>,
     /// `--levels <проект> [опыт]`: кривая уровней героя без окна (Иг.6).
@@ -300,6 +305,9 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                     edits.push(e);
                 }
                 out.save = Some((target, edits));
+            }
+            "--decisions" => {
+                out.decisions = Some(it.next().ok_or("после --decisions нужна папка проекта")?);
             }
             "--lore" => {
                 let dir = it.next().ok_or("после --lore нужна папка проекта")?;
@@ -561,15 +569,19 @@ fn data_root(dir: &str) -> Option<std::path::PathBuf> {
 }
 
 /// Энциклопедия мира (Сц.1): сводка или одна карточка; весь список — в Markdown.
-fn lore(dir: &str, name: Option<&str>) -> ExitCode {
+/// Папка проекта с `story/`: сама папка или та, где лежит `project.ron`.
+fn story_root(dir: &str) -> Option<std::path::PathBuf> {
     let given = std::path::PathBuf::from(dir);
-    let root = if given.join("story").is_dir() {
+    if given.join("story").is_dir() {
         Some(given)
     } else {
         project_file(&format!("{dir}/project.ron"))
             .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
-    };
-    let Some(root) = root else {
+    }
+}
+
+fn lore(dir: &str, name: Option<&str>) -> ExitCode {
+    let Some(root) = story_root(dir) else {
         println!("Не нашлась папка проекта {dir} с папкой story (пример: --lore games\\demo).");
         return ExitCode::FAILURE;
     };
@@ -1200,6 +1212,15 @@ pub(crate) fn run(player: bool) -> ExitCode {
     if let Some((target, edits)) = &args.save {
         return save_tool(target, edits);
     }
+    if let Some(dir) = &args.decisions {
+        let root = story_root(dir);
+        let Some(root) = root else {
+            println!("Не нашлась папка проекта {dir} с папкой story (пример: --decisions .).");
+            return ExitCode::FAILURE;
+        };
+        println!("Следы решений:\n{}", reyvec_app::traces::project(&root));
+        return ExitCode::SUCCESS;
+    }
     if let Some((dir, name)) = &args.lore {
         return lore(dir, name.as_deref());
     }
@@ -1695,6 +1716,8 @@ mod tests {
         );
         assert_eq!(parse("--lore .").unwrap().lore, Some((".".into(), None)));
         assert!(parse("--lore").is_err());
+        assert_eq!(parse("--decisions .").unwrap().decisions, Some(".".into()));
+        assert!(parse("--decisions").is_err());
     }
 
     #[test]
