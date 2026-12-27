@@ -218,6 +218,8 @@ fn command(world: &mut World, c: SceneCommand) {
         }
         // Образцы объёма (С.6г) листу не приходят: его скрипты шлют `Spawn`.
         SceneCommand::Spawn3 { .. } => {}
+        // Блоки (Кб.8) — только у сцен 3D.
+        SceneCommand::Block { .. } => {}
         // Камеры уровня (Кам.1) пока только у сцен 3D; у листа своя камера с зонами.
         SceneCommand::Camera { .. } => {}
         SceneCommand::Cue {

@@ -493,6 +493,13 @@ impl Demo {
                         for edit in &game.terrain_edits {
                             self.space3d.space.edit_terrain(edit);
                         }
+                        // Правки сеток блоков (Кб.8): поток уже перестроил свои твёрдые
+                        // тела, рисование раскладывает детали у себя так же.
+                        for edit in &game.block_edits {
+                            if let Err(e) = self.space3d.space.edit_blocks(edit) {
+                                tracing::warn!("Блоки не перестроились: {e}");
+                            }
+                        }
                         // Модели, которые ведёт мир (Жн.25: герой-модель).
                         self.space3d.space.set_mesh_places(&game.meshes);
                         let mut frame = self.space3d.space.frame_with(time, &game.places);
