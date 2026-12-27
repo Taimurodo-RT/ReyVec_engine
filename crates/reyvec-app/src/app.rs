@@ -188,7 +188,10 @@ pub fn run_with(
         .unwrap_or_default();
     // Настройки игрока прошлого запуска: громкости (Пр.4), размер интерфейса и
     // скорость текста (ТК.6).
-    let mut audio = if config.mute {
+    // Ролик (Рл.2): звук не в звуковую карту, а в ролик, по часам игры.
+    let mut audio = if config.movie.is_some() {
+        reyvec_audio::Audio::offline(true)
+    } else if config.mute {
         reyvec_audio::Audio::silent(true)
     } else {
         reyvec_audio::Audio::new(true)
@@ -329,6 +332,8 @@ pub fn run_with(
         scenario_ok: None,
         acting: false,
         movie: None,
+        movie_sound: Vec::new(),
+        sound_frames: 0,
     };
     event_loop
         .run_app(&mut app)
@@ -525,6 +530,11 @@ struct App {
     acting: bool,
     /// Запись ролика (Рл.1): начинается с первым снятым кадром, его размером.
     movie: Option<reyvec_video::Recorder>,
+    /// Звук ролика (Рл.2), который ещё не отдан записи: она начинается с первым снятым
+    /// кадром, а звук идёт с первого нарисованного.
+    movie_sound: Vec<f32>,
+    /// Сколько отсчётов звука ролика уже снято (на канал).
+    sound_frames: u64,
 }
 
 impl App {
@@ -2058,6 +2068,16 @@ impl App {
                 if self.config.movie.is_some() {
                     images.extend(shot);
                     movie_push(&mut self.movie, self.config.movie.as_deref(), images);
+                    // Звук этого кадра: ровно столько, сколько игры прошло за кадр.
+                    let fps = u64::from(crate::clock::fixed_fps().unwrap_or(60).max(1));
+                    let rate = u64::from(reyvec_audio::OFFLINE_RATE);
+                    let until = crate::clock::frames() * rate / fps;
+                    let n = until.saturating_sub(self.sound_frames);
+                    self.sound_frames += n;
+                    self.movie_sound.extend(self.audio.render(n as usize));
+                    if let Some(m) = self.movie.as_mut() {
+                        m.push_audio(&std::mem::take(&mut self.movie_sound));
+                    }
                 }
                 if let Some(client) = tracy_client::Client::running() {
                     client.frame_mark();
@@ -3338,7 +3358,8 @@ fn movie_push(
     for image in images {
         if movie.is_none() {
             let fps = crate::clock::fixed_fps().unwrap_or(60);
-            match reyvec_video::Recorder::start(path, image.width, image.height, fps) {
+            let rate = Some(reyvec_audio::OFFLINE_RATE);
+            match reyvec_video::Recorder::start(path, image.width, image.height, fps, rate) {
                 Ok(r) => {
                     tracing::info!(
                         "Ролик: пишу {} ({}×{}, {fps} кадров в секунду)",
@@ -3368,9 +3389,10 @@ impl App {
             Ok(m) => {
                 let seconds = m.frames as f64 / f64::from(m.fps.max(1));
                 tracing::info!(
-                    "Ролик записан: {} — {} кадров ({seconds:.1} с), {:.0} МБ{}{}",
+                    "Ролик записан: {} — {} кадров ({seconds:.1} с, звука {:.1} с), {:.0} МБ{}{}",
                     m.path.display(),
                     m.frames,
+                    m.audio_seconds,
                     m.bytes as f64 / 1e6,
                     if m.skipped > 0 {
                         format!(", пропущено кадров другого размера: {}", m.skipped)
