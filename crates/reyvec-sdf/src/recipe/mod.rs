@@ -30,6 +30,7 @@
 
 pub mod cliff;
 pub mod fence;
+pub mod land;
 pub mod rng;
 pub mod stone;
 pub mod tree;
@@ -167,7 +168,13 @@ pub trait Generator: Sync {
 
 /// Все генераторы движка.
 pub fn generators() -> &'static [&'static dyn Generator] {
-    &[&fence::Fence, &tree::Tree, &stone::Stone, &cliff::Cliff]
+    &[
+        &fence::Fence,
+        &tree::Tree,
+        &stone::Stone,
+        &cliff::Cliff,
+        &land::LandGen,
+    ]
 }
 
 /// Генератор по имени.
