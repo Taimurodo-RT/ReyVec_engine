@@ -1,0 +1,11 @@
+{
+  "name": "reyvec-kniga",
+  "private": true,
+  "description": "Сборка книги ReyVec в PDF (pandoc + Chromium + Paged.js + Mermaid)",
+  "type": "module",
+  "scripts": { "sobrat": "node sobrat.mjs" },
+  "dependencies": {
+    "mermaid": "^11.4.0",
+    "pagedjs": "^0.4.3"
+  }
+}
