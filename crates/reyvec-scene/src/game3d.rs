@@ -58,6 +58,9 @@ pub fn ease_zone(prev: Option<(f32, f32)>, target: (f32, f32), dt: f32) -> (f32,
     (p.0 + (target.0 - p.0) * k, p.1 + (target.1 - p.1) * k)
 }
 
+/// Сколько кадр ведомых часов ждёт физику 3D (Бп.1).
+const LOCKSTEP_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// Игра сцены «3D»: поток физики и логики, если в сцене есть тела (или человечек
 /// попросил мир столкновений), и ошибка последнего файла.
 #[derive(Default)]
@@ -78,6 +81,8 @@ pub struct Game3d {
     boom_len: Option<f32>,
     /// Расстояние и высота камеры зон прошлого кадра (Жн.15 в 3D, [`ease_zone`]).
     zone_cam: Option<(f32, f32)>,
+    /// Ведомые часы (Бп.1): кадр ждёт, пока физика догонит его время.
+    lockstep: bool,
 }
 
 impl Game3d {
@@ -196,6 +201,12 @@ impl Game3d {
         Ok(())
     }
 
+    /// Ведомые часы (Бп.1, прогон быстрее жизни): кадр [`Self::frame`] ждёт, пока поток
+    /// прошагает до его времени. Без них поток догоняет часы, когда успеет.
+    pub fn set_lockstep(&mut self, on: bool) {
+        self.lockstep = on;
+    }
+
     /// Есть ли поток физики.
     pub fn running(&self) -> bool {
         self.logic.is_some()
@@ -206,6 +217,9 @@ impl Game3d {
     pub fn frame(&self, time: f32) -> Option<SpaceMotion> {
         let logic = self.logic.as_ref()?;
         logic.set_clock(f64::from(time));
+        if self.lockstep && !logic.wait_clock(f64::from(time), LOCKSTEP_WAIT) {
+            tracing::warn!("Физика 3D не успела за кадром ведомых часов");
+        }
         Some(SpaceMotion {
             terrain_edits: logic.take_terrain_edits(),
             places: logic.places(f64::from(time)),

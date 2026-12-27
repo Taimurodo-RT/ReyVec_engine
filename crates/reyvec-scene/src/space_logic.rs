@@ -377,6 +377,25 @@ impl SpaceLogic {
         lock(&self.shared.snaps).1.time
     }
 
+    /// Ждать, пока поток возьмёт в расчёт часы `time` (ведомые часы, Бп.1), но не
+    /// дольше `timeout`. `false` — не дождались.
+    pub fn wait_clock(&self, time: f64, timeout: Duration) -> bool {
+        let deadline = std::time::Instant::now() + timeout;
+        loop {
+            let seen = self.seen_clock();
+            if seen.is_finite() && seen >= time - 1e-9 {
+                return true;
+            }
+            if std::time::Instant::now() >= deadline {
+                return false;
+            }
+            if let Some(t) = &self.thread {
+                t.thread().unpark();
+            }
+            std::thread::sleep(Duration::from_micros(200));
+        }
+    }
+
     fn call<T>(&self, make: impl FnOnce(Sender<T>) -> Command) -> Option<T> {
         let (tx, rx) = channel();
         self.commands.send(make(tx)).ok()?;
@@ -655,6 +674,25 @@ mod tests {
             assert_eq!(a.at, b.at, "тот же шаг — то же место");
         }
         assert!(b[0].at[1] < 1.0, "ящик упал: {:?}", b[0].at);
+    }
+
+    /// Ведомые часы (Бп.1): после `wait_clock` шаги этого кадра уже сделаны, без
+    /// отдельного ожидания шагов; полтора шага на кадр — остаток копится.
+    #[test]
+    fn wait_clock_returns_after_the_frame_steps() {
+        let s = scene();
+        let logic = SpaceLogic::start(SpacePhysics::new(&s).unwrap().unwrap());
+        set_clock_seen(&logic, 0.0);
+        let step = f64::from(STEP);
+        for k in 1..=10u32 {
+            let t = f64::from(k) * step * 1.5;
+            logic.set_clock(t);
+            assert!(
+                logic.wait_clock(t, Duration::from_secs(20)),
+                "поток не догнал"
+            );
+            assert_eq!(logic.steps(), (f64::from(k) * 1.5 + 1e-6).floor() as u64);
+        }
     }
 
     #[test]

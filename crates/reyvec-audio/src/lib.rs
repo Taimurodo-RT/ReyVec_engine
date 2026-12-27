@@ -127,6 +127,20 @@ pub struct Audio {
     voice_until: Option<std::time::Instant>,
     /// Настройки импорта файлов (Зв.6), которые назвал хозяин.
     settings: HashMap<PathBuf, FileSettings>,
+    /// Звук для ролика (Рл.2): смеситель без звуковой карты, отсчёты забирает хозяин
+    /// ([`Audio::render`]) по часам игры.
+    offline: Option<Mixer>,
+}
+
+/// Частота звука ролика (Рл.2), Гц.
+pub const OFFLINE_RATE: u32 = 48_000;
+
+/// Откуда идёт звук.
+#[derive(Clone, Copy, PartialEq)]
+enum Out {
+    Device,
+    Silent,
+    Offline,
 }
 
 /// Настройки импорта звука (Зв.6): хозяин читает их из записки `.rset` рядом с файлом и
@@ -180,6 +194,34 @@ impl Audio {
     /// Открывает звуковую карту по умолчанию и начинает собирать звуки в фоне. Ошибки не
     /// мешают игре: без звуковой карты звук просто молчит.
     pub fn new(music: bool) -> Self {
+        Self::build(music, Out::Device)
+    }
+
+    /// Звук для ролика (Рл.2): всё звучит как обычно, но не в звуковую карту, а в
+    /// отсчёты, которые хозяин забирает сам ([`Self::render`]) — сколько времени игры
+    /// прошло за кадр, столько и звука.
+    pub fn offline(music: bool) -> Self {
+        Self::build(music, Out::Offline)
+    }
+
+    /// Следующие `frames` отсчётов звука (два канала подряд: левый, правый) — только
+    /// у звука для ролика ([`Self::offline`]); у остальных пусто.
+    pub fn render(&mut self, frames: usize) -> Vec<f32> {
+        let Some(mixer) = self.offline.as_mut() else {
+            return Vec::new();
+        };
+        let mut out = vec![0.0; frames * 2];
+        mixer.fill(&mut out, 2);
+        out
+    }
+
+    /// Без звуковой карты (Бп.1, прогон быстрее жизни): звуки не звучат, а всё
+    /// остальное — громкости, музыка уровня, файлы — работает как обычно.
+    pub fn silent(music: bool) -> Self {
+        Self::build(music, Out::Silent)
+    }
+
+    fn build(music: bool, out: Out) -> Self {
         let (file_tx, file_rx) = channel();
         let (music_errors, music_failed) = channel();
         let mut audio = Self {
@@ -207,12 +249,28 @@ impl Audio {
             voice_id: None,
             voice_until: None,
             settings: HashMap::new(),
+            offline: None,
         };
-        match open() {
+        let opened = match out {
+            Out::Device => open().map(|(s, c, r, n)| (Some(s), c, r, n)),
+            Out::Silent => Err("звук выключен на время прогона".to_owned()),
+            Out::Offline => {
+                let (tx, rx) = channel();
+                audio.offline = Some(Mixer::new(rx));
+                Ok((
+                    None,
+                    tx,
+                    OFFLINE_RATE,
+                    format!("в ролик, {OFFLINE_RATE} Гц"),
+                ))
+            }
+        };
+        let device = out == Out::Device;
+        match opened {
             Ok((stream, commands, rate, name)) => {
                 tracing::info!("Звук: {name}");
                 audio.stats.device = Some(name);
-                audio.stream = Some(stream);
+                audio.stream = stream;
                 audio.commands = Some(commands);
                 audio.rate = rate;
                 let (tx, rx) = channel();
@@ -229,7 +287,11 @@ impl Audio {
                 }
             }
             Err(e) => {
-                tracing::warn!("Звука не будет: {e}");
+                if device {
+                    tracing::warn!("Звука не будет: {e}");
+                } else {
+                    tracing::info!("Звука не будет: {e}");
+                }
                 audio.stats.error = Some(e);
             }
         }
@@ -686,6 +748,27 @@ mod tests {
 
     /// Без звуковой карты (как на сервере проверок) игра не падает: звуки молчат, а
     /// причина видна на панели. Со звуковой картой звуки собираются в фоне.
+    /// Звук для ролика (Рл.2): сыгранный звук приходит в отсчёты, сколько попросили.
+    #[test]
+    fn offline_audio_renders_what_plays() {
+        let mut audio = Audio::offline(false);
+        for _ in 0..500 {
+            audio.poll();
+            if audio.stats().load_ms.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(audio.stats().load_ms.is_some(), "звуки не собрались");
+        let quiet = audio.render(800);
+        assert_eq!(quiet.len(), 1600);
+        assert!(quiet.iter().all(|s| *s == 0.0), "без звуков — тишина");
+        audio.play(Sound::Hit, 0.0, 0.0);
+        let loud: f32 = (0..6).flat_map(|_| audio.render(800)).map(f32::abs).sum();
+        assert!(loud > 1.0, "удара не слышно: {loud}");
+        assert!(Audio::silent(false).render(800).is_empty());
+    }
+
     #[test]
     fn works_with_or_without_a_sound_card() {
         let mut audio = Audio::new(false);

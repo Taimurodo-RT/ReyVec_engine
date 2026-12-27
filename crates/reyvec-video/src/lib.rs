@@ -10,13 +10,17 @@
 //! Распаковка идёт на процессоре через rav1d в несколько потоков. Для показа в игре —
 //! [`Player`] (Вд.2): свой поток распаковывает наперёд, часы ролика выбирают кадр.
 //! Звук ролика — следующий шаг (Вд.3).
+//!
+//! Запись (Рл.1): [`Recorder`] пишет кадры игры в `.avi` (кадр — картинка JPEG).
 
 mod av1;
 mod color;
 mod demux;
 mod player;
+mod record;
 
 pub use player::{AHEAD, Frame, Player, PlayerOptions};
+pub use record::{MovieSummary, Recorder};
 
 use std::collections::VecDeque;
 use std::fmt;
