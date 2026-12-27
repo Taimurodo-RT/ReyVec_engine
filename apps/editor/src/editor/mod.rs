@@ -140,6 +140,7 @@ mod shape_edit;
 mod shapes;
 mod socket_edit;
 mod space_edit;
+mod space_sound;
 mod speech_ui;
 mod story_play;
 mod story_refs;

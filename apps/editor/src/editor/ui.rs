@@ -52,6 +52,7 @@ mod ortho;
 mod projects;
 mod sockets;
 mod space;
+mod space_sound;
 mod spline;
 mod terrain;
 mod world;
