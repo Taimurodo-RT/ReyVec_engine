@@ -326,6 +326,20 @@ fn cases() -> Vec<Case> {
                 ..at(DemoScene::Space, 1.0, false)
             },
         },
+        // Кб.10: уровень 2D из букв (`scenes/autotiles.rscene`), вид клеток — по правилам
+        // набора `наборы-2d/травяной-склон.rkit`: трава поверху, кончики, обрез, камни.
+        Case {
+            name: "file-autotiles-1s-msaa4",
+            scene: HeadlessScene {
+                msaa: Msaa::X4,
+                files: reyvec_app::UserFiles {
+                    scene: Some(include_str!("../../../scenes/autotiles.rscene").into()),
+                    scene_dir: Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes").into()),
+                    ..Default::default()
+                },
+                ..at(DemoScene::File, 1.0, false)
+            },
+        },
         // Фб.7: камни по рецептам (`scenes/3d/stones.rspace`) — три породы и три вида
         // генератора «камни», осыпь и россыпь гальки.
         Case {

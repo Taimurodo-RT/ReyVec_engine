@@ -3159,6 +3159,7 @@ impl SceneFile {
         upgrade::level(&mut file)?;
         file.dir = dir.map(Path::to_path_buf);
         prefab::expand_all(&mut file.nodes, dir)?;
+        tiles::lay_kits(&mut file.nodes, dir).map_err(SceneError::new)?;
         file.check()?;
         Ok(file)
     }
@@ -3169,6 +3170,7 @@ impl SceneFile {
         let mut file = Self::read(text)?;
         upgrade::level(&mut file)?;
         prefab::expand_all(&mut file.nodes, None)?;
+        tiles::lay_kits(&mut file.nodes, None).map_err(SceneError::new)?;
         file.check()?;
         Ok(file)
     }
@@ -4000,6 +4002,12 @@ impl SceneWatcher {
                             .and_then(Path::file_name)
                             .is_some_and(|d| d == "parts")
                 };
+                // Набор тайлов 2D (Кб.10) — тот же `.rkit`, что у блоков 3D.
+                let kit = |p: &Path| {
+                    p.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(reyvec_blocks::is_kit_file)
+                };
                 // Файлы поз (9.13а) где угодно рядом со сценой.
                 let anim = |p: &Path| {
                     p.file_name()
@@ -4012,6 +4020,7 @@ impl SceneWatcher {
                         || live(p)
                         || part(p)
                         || anim(p)
+                        || kit(p)
                 }) {
                     let _ = tx.send(());
                 }
