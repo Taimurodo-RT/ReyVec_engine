@@ -833,6 +833,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "crater-mesh"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0337a498a37cf686e8941252936e8eb6b588b4282bd6093899bf5aaaa66d360e"
+dependencies = [
+ "bytemuck",
+ "glam 0.33.12",
+ "parking_lot",
+ "rayon",
+ "robust",
+ "smallvec",
+ "spade",
+ "thiserror 2.0.21",
+ "web-time",
+ "xxhash-rust",
+]
+
+[[package]]
 name = "crc32fast"
 version = "1.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2020,6 +2038,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "37bfe73dc8ec21f54d181e5a60554327ec3f1c600c455a75ccbfc65d2106a6c4"
 dependencies = [
  "approx",
+ "bytemuck",
  "libm",
  "serde_core",
 ]
@@ -4902,6 +4921,7 @@ name = "reyvec-mesh-import"
 version = "0.1.0"
 dependencies = [
  "baby_shark",
+ "crater-mesh",
  "flate2",
  "glam 0.30.10",
  "image",
@@ -6925,6 +6945,12 @@ name = "xkeysym"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b9cc00251562a284751c9973bace760d86c0276c471b4be569fe6b068ee97a56"
+
+[[package]]
+name = "xxhash-rust"
+version = "0.8.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "40de123dbb523ebcc00d61ec01840ad192578afc378d859f3429caa38308fad5"
 
 [[package]]
 name = "yoke"

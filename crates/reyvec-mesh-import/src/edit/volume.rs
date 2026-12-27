@@ -405,6 +405,14 @@ impl Source {
             d => d.clamp(8, MAX_DETAIL),
         };
         let voxel = side / detail as f32;
+        // Только вырезы и сложения: сперва точно по треугольникам. Не вышло (модель не
+        // замкнута, библиотека отказала) — прежним путём через объём.
+        if r.grow == 0.0
+            && !r.remesh
+            && let Some((triangles, from)) = super::exact::exact_cuts(&soup.corners, &r.cuts)
+        {
+            return self.replace_meshes(&soup, &triangles, Some(&from), voxel);
+        }
         let corners = soup.corners.clone();
         let (grow, cuts) = (r.grow, r.cuts.clone());
         // Сторонняя библиотека в редких случаях падает: тогда это ошибка правки, а не окна.
@@ -438,24 +446,31 @@ impl Source {
         // тянут): тогда ровные места не упрощаются.
         let error = if r.remesh { 0.0 } else { 0.1 / detail as f32 };
         let triangles = tidy(&raw, error)?;
-        self.replace_meshes(&soup, &triangles, voxel)
+        self.replace_meshes(&soup, &triangles, None, voxel)
     }
 
+    /// `from` — точный путь: у треугольника номер исходного, из которого он вырезан
+    /// (материал и точки картинки берутся прямо у него); нет номера — ближайший.
     fn replace_meshes(
         &mut self,
         soup: &Soup,
         triangles: &[[Vec3; 3]],
+        from: Option<&[Option<usize>]>,
         voxel: f32,
     ) -> Result<(), String> {
         let cell = voxel * 2.0;
+        let source = |i: usize| from.and_then(|f| f.get(i).copied().flatten());
         // Материал треугольника — у прежнего треугольника, ближайшего к его середине.
         let all = Grid::new(&soup.corners, |_| true, cell);
         let mut groups: Vec<(Option<usize>, Vec<usize>)> = Vec::new();
         for (i, t) in triangles.iter().enumerate() {
             let mid = (t[0] + t[1] + t[2]) / 3.0;
-            let m = all
-                .closest(&soup.corners, mid)
-                .and_then(|(k, _)| soup.materials[k]);
+            let m = match source(i) {
+                Some(k) => soup.materials[k],
+                None => all
+                    .closest(&soup.corners, mid)
+                    .and_then(|(k, _)| soup.materials[k]),
+            };
             match groups.iter_mut().find(|g| g.0 == m) {
                 Some(g) => g.1.push(i),
                 None => groups.push((m, vec![i])),
@@ -470,19 +485,40 @@ impl Source {
                 .iter()
                 .zip(&soup.uvs)
                 .any(|(m, u)| *m == material && u.is_some());
-            let mut index: HashMap<[u32; 3], u32> = HashMap::new();
+            // Вершина одна на место и точку картинки: швы картинки остаются швами.
+            let mut index: HashMap<[u32; 5], u32> = HashMap::new();
+            let mut near_cache: HashMap<[u32; 3], Option<Vec2>> = HashMap::new();
             let (mut points, mut uvs, mut indices) = (Vec::new(), Vec::new(), Vec::new());
             for t in &list {
+                let own_source = source(*t);
                 for p in triangles[*t] {
-                    let bits = p.to_array().map(f32::to_bits);
-                    let at = *index.entry(bits).or_insert_with(|| {
+                    let uv = if textured {
+                        let near = match own_source {
+                            Some(k) => {
+                                let w = closest_on_triangle(p, &soup.corners[k]).1;
+                                soup.uvs[k].map(|u| u[0] * w.x + u[1] * w.y + u[2] * w.z)
+                            }
+                            // Ближайший ищем раз на место: в сетке из объёма вершина
+                            // общая у шести треугольников.
+                            None => *near_cache
+                                .entry(p.to_array().map(f32::to_bits))
+                                .or_insert_with(|| {
+                                    own.closest(&soup.corners, p).and_then(|(k, w)| {
+                                        let u = soup.uvs[k]?;
+                                        Some(u[0] * w.x + u[1] * w.y + u[2] * w.z)
+                                    })
+                                }),
+                        };
+                        near.unwrap_or_default()
+                    } else {
+                        Vec2::ZERO
+                    };
+                    let [x, y, z] = p.to_array().map(f32::to_bits);
+                    let [u, v] = uv.to_array().map(f32::to_bits);
+                    let at = *index.entry([x, y, z, u, v]).or_insert_with(|| {
                         points.extend_from_slice(&p.to_array());
                         if textured {
-                            let uv = own.closest(&soup.corners, p).and_then(|(k, w)| {
-                                let u = soup.uvs[k]?;
-                                Some(u[0] * w.x + u[1] * w.y + u[2] * w.z)
-                            });
-                            uvs.extend_from_slice(&uv.unwrap_or_default().to_array());
+                            uvs.extend_from_slice(&uv.to_array());
                         }
                         (points.len() / 3 - 1) as u32
                     });
