@@ -1140,24 +1140,34 @@ impl Scripts {
                 .keys
                 .as_ref()
                 .ok_or_else(|| mlua::Error::runtime("нет ключей полей"))?;
-            me.raw_set(&k.x, input.x)?;
-            me.raw_set(&k.y, input.y)?;
-            me.raw_set(&k.z, input.z)?;
-            me.raw_set(&k.vx, input.vx)?;
-            me.raw_set(&k.vy, input.vy)?;
-            me.raw_set(&k.vz, input.vz)?;
-            me.raw_set(&k.on_ground, input.on_ground)?;
-            me.raw_set(&k.wall, input.wall)?;
-            me.raw_set(&k.edge, input.edge)?;
-            me.raw_set(&k.arrived, input.arrived)?;
-            me.raw_set(&k.no_path, input.no_path)?;
-            me.raw_set(&k.face, input.face)?;
-            me.raw_set(&k.hurt_hero, 0)?;
-            me.raw_set(&k.hp, input.hp)?;
-            me.raw_set(&k.alive, input.alive)?;
-            me.raw_set(&k.touching, input.touching)?;
-            me.raw_set(&k.time, input.time)?;
-            me.raw_set(&k.jump, false)?;
+            // Поля пишет движок, а не скрипт: их число не растёт, поэтому потолок памяти
+            // (MEMORY_LIMIT) на время записи снимается. С потолком mlua оборачивает каждую
+            // запись в защищённый вызов с новым замыканием Luau — это было около половины
+            // шага сцены со 200 скриптами.
+            let _ = self.lua.set_memory_limit(0);
+            let wrote = (|| -> mlua::Result<()> {
+                me.raw_set(&k.x, input.x)?;
+                me.raw_set(&k.y, input.y)?;
+                me.raw_set(&k.z, input.z)?;
+                me.raw_set(&k.vx, input.vx)?;
+                me.raw_set(&k.vy, input.vy)?;
+                me.raw_set(&k.vz, input.vz)?;
+                me.raw_set(&k.on_ground, input.on_ground)?;
+                me.raw_set(&k.wall, input.wall)?;
+                me.raw_set(&k.edge, input.edge)?;
+                me.raw_set(&k.arrived, input.arrived)?;
+                me.raw_set(&k.no_path, input.no_path)?;
+                me.raw_set(&k.face, input.face)?;
+                me.raw_set(&k.hurt_hero, 0)?;
+                me.raw_set(&k.hp, input.hp)?;
+                me.raw_set(&k.alive, input.alive)?;
+                me.raw_set(&k.touching, input.touching)?;
+                me.raw_set(&k.time, input.time)?;
+                me.raw_set(&k.jump, false)?;
+                Ok(())
+            })();
+            let _ = self.lua.set_memory_limit(MEMORY_LIMIT);
+            wrote?;
             self.wake(actor, input.time);
             let asleep = self
                 .sleepers
@@ -1325,12 +1335,18 @@ impl Scripts {
 
     /// Таблица `hero` для `update`: одна на всех, пока герой тот же (обычно весь шаг).
     /// Если скрипт поменял в ней x или y, следующий получит свежую копию.
+    /// Поля сверяются готовыми строками ([`Keys`]): строка из `&str` на каждый предмет
+    /// стоила десятую часть шага сцены со 200 скриптами.
     fn step_hero(&mut self, hero: &HeroIn) -> mlua::Result<Table> {
+        let k = self
+            .keys
+            .as_ref()
+            .ok_or_else(|| mlua::Error::runtime("нет ключей полей"))?;
         if let Some((was, t)) = &self.hero_cache
             && was == hero
-            && t.raw_get::<f64>("x")? == hero.x
-            && t.raw_get::<f64>("y")? == hero.y
-            && t.raw_get::<f64>("z")? == hero.z
+            && t.raw_get::<f64>(&k.x)? == hero.x
+            && t.raw_get::<f64>(&k.y)? == hero.y
+            && t.raw_get::<f64>(&k.z)? == hero.z
         {
             return Ok(t.clone());
         }
@@ -1703,6 +1719,27 @@ mod tests {
         let (aa, bb) = (s.actor(a).unwrap(), s.actor(b).unwrap());
         assert_eq!(s.run(&aa, &input(), &HeroIn::default(), 0.0).move_x, 1.0);
         assert_eq!(s.run(&bb, &input(), &HeroIn::default(), 0.0).move_x, 0.5);
+    }
+
+    /// Движок пишет поля `me` без потолка памяти (так быстрее), но скрипт после этого
+    /// снова упирается в потолок: жадный скрипт обрывается ошибкой памяти, а не съедает
+    /// всю память игры.
+    #[test]
+    fn memory_limit_still_stops_a_greedy_script() {
+        let mut s = Scripts::new();
+        let id = s.load_text(
+            "greedy.luau",
+            "local keep = {} function update(me) for i = 1, 1e9 do keep[i] = string.rep('x', 4096) .. i end end",
+        );
+        let a = s.actor(id).unwrap();
+        s.run(&a, &input(), &HeroIn::default(), 0.016);
+        let e = s.errors();
+        assert!(
+            e.first()
+                .is_some_and(|e| e.contains("memory") || e.contains("памят")),
+            "{e:?}"
+        );
+        assert!(s.memory() < MEMORY_LIMIT + (1 << 20), "{}", s.memory());
     }
 
     /// Предел вызова считается проверками Luau, а не часами (CI 2026-11-11: под нагрузкой

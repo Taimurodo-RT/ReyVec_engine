@@ -111,7 +111,7 @@ pub(super) fn gather_solids(
                         slope,
                     };
                     legacy = Some(c);
-                    Surface::of_collider(&c)
+                    Surface::of_collider_in(&c, &mut s.rect_shape)
                 }
             }
         };
