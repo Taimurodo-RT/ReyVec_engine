@@ -396,74 +396,88 @@ impl Demo {
         } else {
             Vec::new()
         };
-        let meshes = (frame.space_vertices > 0 || frame.space_shapes).then(|| {
-            let samples = mesh_msaa.samples();
-            let meshes = graph.create_multisampled("полигоны 3D", ext, MESH_FORMAT, samples);
-            let colors = textured.then(|| {
-                graph.create_multisampled("цвет полигонов 3D", ext, MESH_COLOR_FORMAT, samples)
-            });
-            let depth =
-                graph.create_multisampled("глубина полигонов 3D", ext, MESH_DEPTH_FORMAT, samples);
-            let mut uses = vec![
-                (meshes, Access::ColorAttachment),
-                (depth, Access::StencilAttachment),
-            ];
-            if let Some(c) = colors {
-                uses.push((c, Access::ColorAttachment));
-            }
-            let mesh_pipeline = if colors.is_some() {
-                color_pipeline
-            } else {
-                mesh_pipeline
-            };
-            graph.add_pass("полигоны 3D", &uses, move |p| {
-                let push = space_push(
-                    &camera,
+        // Модели из файлов на видеокарте (С.9е): своими вызовами, места с битом
+        // MODEL_INSTANCE.
+        let model_draws = if frame.space_models {
+            self.space3d.model_draws.clone()
+        } else {
+            Vec::new()
+        };
+        let meshes =
+            (frame.space_vertices > 0 || frame.space_shapes || frame.space_models).then(|| {
+                let samples = mesh_msaa.samples();
+                let meshes = graph.create_multisampled("полигоны 3D", ext, MESH_FORMAT, samples);
+                let colors = textured.then(|| {
+                    graph.create_multisampled("цвет полигонов 3D", ext, MESH_COLOR_FORMAT, samples)
+                });
+                let depth = graph.create_multisampled(
+                    "глубина полигонов 3D",
                     ext,
-                    frame.time,
-                    frame.space_address,
-                    SpaceSlots::default(),
-                    0,
+                    MESH_DEPTH_FORMAT,
+                    samples,
                 );
-                let (d, cmd) = (p.device, p.cmd);
-                // SAFETY: граф перевёл картинки в цели рисования; буфер сцены
-                // этого кадра жив, пока кадр рисуется.
-                unsafe {
-                    // Нули: бит попадания упакованной точки — 0 (pack_mesh). Цвет
-                    // полигонов читается только там, где полигоны есть.
-                    match colors {
-                        Some(c) => begin_depth_pass_targets(
-                            d,
-                            cmd,
-                            &[p.view(meshes), p.view(c)],
-                            p.view(depth),
-                            ext,
-                            [0.0, 0.0, 0.0, 0.0],
-                        ),
-                        None => begin_depth_pass(
-                            d,
-                            cmd,
-                            p.view(meshes),
-                            p.view(depth),
-                            ext,
-                            [0.0, 0.0, 0.0, 0.0],
-                        ),
-                    }
-                    bindless.bind(d, cmd);
-                    d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, mesh_pipeline);
-                    d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
-                    if frame.space_vertices > 0 {
-                        d.cmd_draw(cmd, frame.space_vertices, 1, 0, 0);
-                    }
-                    // Сетки из форм (8.20б): место 0 — модели, у сеток места с 1.
-                    for &[first, count, instances, first_instance] in &shape_draws {
-                        d.cmd_draw(cmd, count, instances, first, first_instance);
-                    }
-                    d.cmd_end_rendering(cmd);
+                let mut uses = vec![
+                    (meshes, Access::ColorAttachment),
+                    (depth, Access::StencilAttachment),
+                ];
+                if let Some(c) = colors {
+                    uses.push((c, Access::ColorAttachment));
                 }
+                let mesh_pipeline = if colors.is_some() {
+                    color_pipeline
+                } else {
+                    mesh_pipeline
+                };
+                graph.add_pass("полигоны 3D", &uses, move |p| {
+                    let push = space_push(
+                        &camera,
+                        ext,
+                        frame.time,
+                        frame.space_address,
+                        SpaceSlots::default(),
+                        0,
+                    );
+                    let (d, cmd) = (p.device, p.cmd);
+                    // SAFETY: граф перевёл картинки в цели рисования; буфер сцены
+                    // этого кадра жив, пока кадр рисуется.
+                    unsafe {
+                        // Нули: бит попадания упакованной точки — 0 (pack_mesh). Цвет
+                        // полигонов читается только там, где полигоны есть.
+                        match colors {
+                            Some(c) => begin_depth_pass_targets(
+                                d,
+                                cmd,
+                                &[p.view(meshes), p.view(c)],
+                                p.view(depth),
+                                ext,
+                                [0.0, 0.0, 0.0, 0.0],
+                            ),
+                            None => begin_depth_pass(
+                                d,
+                                cmd,
+                                p.view(meshes),
+                                p.view(depth),
+                                ext,
+                                [0.0, 0.0, 0.0, 0.0],
+                            ),
+                        }
+                        bindless.bind(d, cmd);
+                        d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, mesh_pipeline);
+                        d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
+                        if frame.space_vertices > 0 {
+                            d.cmd_draw(cmd, frame.space_vertices, 1, 0, 0);
+                        }
+                        // Сетки из форм (8.20б): место 0 — модели, у сеток места с 1.
+                        for &[first, count, instances, first_instance] in
+                            shape_draws.iter().chain(&model_draws)
+                        {
+                            d.cmd_draw(cmd, count, instances, first, first_instance);
+                        }
+                        d.cmd_end_rendering(cmd);
+                    }
+                });
+                (meshes, colors)
             });
-            (meshes, colors)
-        });
         // Полигоны и их цвет (8.14б2), если в кадре есть текстуры.
         let tint = meshes.and_then(|(m, c)| c.map(|c| (m, c)));
         let meshes = meshes.map(|(m, _)| m);
@@ -781,6 +795,12 @@ impl Demo {
         } else {
             (Vec::new(), Vec::new())
         };
+        // Модели из файлов (С.9е) по квадратам карт: лампы, потом солнце.
+        let model_map_draws = if frame.space_models {
+            self.space3d.model_map_draws.clone()
+        } else {
+            Vec::new()
+        };
         let shadow_maps = (frame.space_shadow_maps > 0 || frame.space_sun_maps > 0).then(|| {
             let lamps = frame.space_shadow_maps;
             let count = lamps + frame.space_sun_maps;
@@ -841,7 +861,8 @@ impl Demo {
                                 Some(c) => sun_draws.get(c as usize),
                                 None => lamp_draws.get(k as usize),
                             };
-                            if let Some(draws) = draws {
+                            let models = model_map_draws.get(k as usize);
+                            for draws in draws.into_iter().chain(models) {
                                 for &[first, count, instances, first_instance] in draws {
                                     d.cmd_draw(
                                         cmd,

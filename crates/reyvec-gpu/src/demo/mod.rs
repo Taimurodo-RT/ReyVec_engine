@@ -755,6 +755,18 @@ struct ShapeBuffer {
     source: u64,
 }
 
+/// Модели из файлов на видеокарте (С.9е, `space::model_mesh_words`): треугольники
+/// неподвижных по форме моделей сцены «3D» грузятся один раз, кадр пишет только места.
+struct ModelBuffer {
+    id: BufferId,
+    /// Для каких частей собран: адреса общих частей моделей ([`ModelPlace::parts`]).
+    ///
+    /// [`ModelPlace::parts`]: reyvec_space::space_file::ModelPlace::parts
+    keys: Vec<usize>,
+    /// У каждой модели у каждой части: первая вершина и число вершин в буфере.
+    ranges: Vec<Vec<(u32, u32)>>,
+}
+
 /// Всё, что проходам кадра нужно знать о сцене. Готовится до сборки графа.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct FrameData {
@@ -777,6 +789,8 @@ pub(crate) struct FrameData {
     space_solid: bool,
     /// Есть ли в кадре сетки из форм (8.20б): проход «полигоны 3D» нужен и без моделей.
     space_shapes: bool,
+    /// Есть ли в кадре модели из файлов на видеокарте (С.9е).
+    space_models: bool,
     /// Карт теней ламп от треугольников (7.9б; 0 — тени ламп только по формам SDF).
     space_shadow_maps: u32,
     /// Карт теней солнца по сеткам из форм (8.20в): квадраты сразу после карт ламп.
@@ -1128,6 +1142,17 @@ pub(crate) struct Space3dPass {
     sun_draws: Vec<Vec<[u32; 4]>>,
     /// Те же вызовы для карт ламп сцены «3D» (8.20в2), по лампе.
     lamp_draws: Vec<Vec<[u32; 4]>>,
+    /// Модели из файлов на видеокарте (С.9е).
+    model_buffer: Option<ModelBuffer>,
+    /// Модели из файлов собираются в кадре, как до С.9е (сравнение).
+    space_models_per_frame: bool,
+    /// Для каких частей буфер моделей не создался (не пробовать каждый кадр).
+    model_buffer_failed: Option<Vec<usize>>,
+    /// Вызовы рисования моделей из файлов этого кадра для глаза: первая вершина, число
+    /// вершин, мест, первое место (с битом `space::MODEL_INSTANCE`).
+    model_draws: Vec<[u32; 4]>,
+    /// Те же вызовы для квадратов карт теней: сначала лампы, потом солнце.
+    model_map_draws: Vec<Vec<[u32; 4]>>,
     /// Сколько фигур последнего кадра сцены «3D» нарисовано через поле слоя и сколько
     /// выдавленных фигур верхнего уровня в кадре было.
     field_shapes: (usize, usize),
@@ -1544,6 +1569,11 @@ impl Demo {
                 shape_draws: Vec::new(),
                 sun_draws: Vec::new(),
                 lamp_draws: Vec::new(),
+                model_buffer: None,
+                space_models_per_frame: false,
+                model_buffer_failed: None,
+                model_draws: Vec::new(),
+                model_map_draws: Vec::new(),
                 field_shapes: (0, 0),
                 space_field: crate::field::SpaceField::new(
                     frames_in_flight,

@@ -161,6 +161,22 @@ impl Mirrors {
                 }
             }
         }
+        // Модели на видеокарте (С.9е): шары частей посчитаны при загрузке.
+        for m in &frame.models {
+            for (k, p) in m.parts.iter().enumerate() {
+                if !materials
+                    .get(p.material as usize)
+                    .is_some_and(|m| m.shine > 0.0)
+                {
+                    continue;
+                }
+                if let Some((c, r)) = m.part_sphere(k)
+                    && frustum.sphere(c, r)
+                {
+                    out.reach.push((c, r + REFLECT_FAR + SUN_FAR));
+                }
+            }
+        }
         out
     }
 
@@ -375,6 +391,7 @@ mod tests {
             ],
             lamps: Vec::new(),
             meshes: Vec::new(),
+            models: Vec::new(),
             proxies: Vec::new(),
             glows: Vec::new(),
             still: Vec::new(),
@@ -423,6 +440,7 @@ mod tests {
             ],
             lamps: Vec::new(),
             meshes: Vec::new(),
+            models: Vec::new(),
             proxies: Vec::new(),
             glows: Vec::new(),
             still: Vec::new(),

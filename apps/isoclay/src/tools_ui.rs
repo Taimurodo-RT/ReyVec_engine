@@ -88,7 +88,7 @@ impl Ui {
                         "В файле {} треугольников, движок рисует до {}. Показана упрощённая \
                          модель; «Сохранить» запишет её",
                         thousands(t.base.triangles),
-                        thousands(reyvec_sdf::mesh3d::MAX_TRIANGLES)
+                        thousands(t.base.limit)
                     ),
                 );
             }
