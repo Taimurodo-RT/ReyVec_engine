@@ -613,6 +613,12 @@ impl Rules {
         }
     }
 
+    /// Правило `rule` — по углам клетки (Кб.7в, `corner`): его детали встают в углы, а
+    /// [`Placed::cell`] у них — номер угла (угол у меньших x и z клетки с тем же номером).
+    pub fn corner_rule(&self, rule: usize) -> bool {
+        self.rules.get(rule).is_some_and(|r| r.corner.is_some())
+    }
+
     pub fn pieces(&self) -> &[String] {
         &self.pieces
     }
