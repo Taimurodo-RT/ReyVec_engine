@@ -1581,6 +1581,10 @@ fn hero_model_plays_what_the_hero_does() {
     let mut p = SpacePhysics::build(&s).unwrap();
     assert!(p.mesh_places().is_empty(), "без человечка модель стоит");
     p.start_walk([0.0, EYE_HEIGHT, 0.0]);
+    // Первая анимация — сразу, без перехода из позы покоя (иначе первый кадр и снимок
+    // показывают Т-позу).
+    p.advance(1.0 / 60.0);
+    assert_eq!(p.mesh_places()[0].fade, 0.0, "{:?}", p.mesh_places()[0]);
     for _ in 0..30 {
         p.advance(1.0 / 60.0);
     }

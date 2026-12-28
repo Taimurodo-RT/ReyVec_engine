@@ -1870,7 +1870,9 @@ impl SpacePhysics {
         if clip != a.clip {
             a.from = a.clip;
             a.from_time = a.time;
-            a.left = ANIM_FADE;
+            // Из позы покоя (первая анимация героя) — сразу, без перехода: иначе первый
+            // кадр и снимок без шагов мира показывают Т-позу.
+            a.left = if a.clip.is_none() { 0.0 } else { ANIM_FADE };
         } else {
             a.left = (a.left - dt).max(0.0);
         }
