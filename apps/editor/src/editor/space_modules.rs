@@ -1,10 +1,9 @@
 //! Модули уровня 3D: «Что добавим в уровень?» для сцены `.rspace`, как окно модулей
 //! уровня 2D (Ил.11а).
 //!
-//! Модуль — обычные предметы сцены 3D (кнопка, дверь, тело физики, «Место», враг) с
-//! проводами между собой; поставленный правится в инспекторе, как всё остальное. В
-//! список входит только то, что движок в 3D уже умеет: у объёма нет зон, финиша и
-//! контрольных точек, поэтому этих модулей здесь нет.
+//! Модуль — обычные предметы сцены 3D (кнопка, дверь, тело физики, «Место», враг,
+//! зона) с проводами между собой; поставленный правится в инспекторе, как всё
+//! остальное. Финиш, флажок и ловушка — зоны объёма (`zone`).
 
 use super::ron_edit::{EditError, insert_item, set_root_field};
 use super::shape_edit::{quoted, triple};
@@ -67,6 +66,32 @@ pub(crate) const MODULES: &[Module3] = &[
         icon: "user-round",
         about: "Тот, кем играют: ходит, прыгает, лезет на уступы; камера за плечом",
         kind: Kind::Hero,
+    },
+    Module3 {
+        group: "Начало и цель",
+        title: "Финиш",
+        icon: "trophy",
+        about: "Золотая колонна: герой дошёл — «Уровень пройден!»",
+        kind: Kind::Objects(&[Obj {
+            name: "финиш",
+            material: ("финиш", "#ffd75e"),
+            at: [0.0, 1.0, 0.0],
+            rest: "shape: Move(at: (1.2, 0.5, 0.0), shape: Cylinder(height: 3.0, radius: 0.2)), \
+                   zone: (size: (2.0, 2.0, 1.5), finish: true)",
+        }]),
+    },
+    Module3 {
+        group: "Начало и цель",
+        title: "Флажок",
+        icon: "flag",
+        about: "Точка сохранения: герой коснулся — после падения встанет здесь",
+        kind: Kind::Objects(&[Obj {
+            name: "флажок",
+            material: ("флажок", "#50d070"),
+            at: [0.0, 1.0, 0.0],
+            rest: "shape: Move(at: (0.8, 0.0, 0.0), shape: Cylinder(height: 2.0, radius: 0.04)), \
+                   zone: (size: (2.0, 2.0, 1.0), checkpoint: true)",
+        }]),
     },
     Module3 {
         group: "Механизмы",
@@ -204,6 +229,41 @@ pub(crate) const MODULES: &[Module3] = &[
         }]),
     },
     Module3 {
+        group: "Препятствия и опоры",
+        title: "Ловушка с шипами",
+        icon: "triangle-exclamation-point",
+        about: "Шипы на полу: ранят героя, пока он на них",
+        kind: Kind::Objects(&[Obj {
+            name: "шипы",
+            material: ("шипы", "#c0c4cc"),
+            at: [0.0, 1.0, 0.0],
+            rest: "shape: Move(at: (0.0, -0.95, 0.0), shape: Box(size: (2.0, 0.1, 1.5))), \
+                   zone: (size: (2.0, 2.0, 1.5), damage: 1)",
+        }]),
+    },
+    Module3 {
+        group: "Свет",
+        title: "Зона с лампой",
+        icon: "lamp",
+        about: "Герой вошёл в зону — над ней загорается лампа, вышел — гаснет",
+        kind: Kind::Objects(&[
+            Obj {
+                name: "лампа зоны",
+                material: ("лампа", "#ffe8b0"),
+                at: [0.0, 2.6, 0.0],
+                rest: "shape: Sphere(radius: 0.12)",
+            },
+            Obj {
+                name: "зона",
+                material: ("пол зоны", "#6a7080"),
+                at: [0.0, 1.0, 0.0],
+                rest: "shape: Move(at: (0.0, -0.99, 0.0), shape: Box(size: (2.0, 0.01, 2.0))), \
+                       zone: (size: (2.0, 2.0, 2.0)), \
+                       wires: [(on: Entered, to: {0}, do: Show), (on: Left, to: {0}, do: Hide)]",
+            },
+        ]),
+    },
+    Module3 {
         group: "Свет",
         title: "Лампа",
         icon: "lightbulb",
@@ -241,6 +301,14 @@ pub(crate) const MODULES: &[Module3] = &[
 /// Чего уровню 3D не хватает для игры: героя.
 pub(crate) fn needs_hero(text: &str) -> bool {
     space_edit::hero_at(text).is_none()
+}
+
+/// У уровня 3D нет финиша: ни одной зоны с `finish`.
+pub(crate) fn needs_finish(text: &str) -> bool {
+    !space_edit::objects(text)
+        .into_iter()
+        .flatten()
+        .any(|o| o.zone.is_some_and(|z| z.finish))
 }
 
 /// Материал `name` есть в сцене; нет — добавить с цветом `color`.
@@ -389,6 +457,15 @@ mod tests {
             "материалы не повторяются"
         );
         SpaceScene::parse(&t).unwrap();
+    }
+
+    /// Финиш — зона с `finish`: после него уровню финиша хватает.
+    #[test]
+    fn finish_is_a_zone() {
+        let m = MODULES.iter().find(|m| m.title == "Финиш").unwrap();
+        assert!(needs_finish(EMPTY));
+        let (t, _) = put(EMPTY, m, [0.0; 3]).unwrap();
+        assert!(!needs_finish(&t));
     }
 
     /// Герой ставится один раз: второй — понятная ошибка.

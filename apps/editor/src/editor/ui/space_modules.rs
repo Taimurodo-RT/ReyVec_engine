@@ -30,6 +30,7 @@ impl EditorUi {
             return;
         };
         let need_hero = space_modules::needs_hero(shape.text);
+        let need_finish = space_modules::needs_finish(shape.text);
         let mut open = true;
         let mut put: Option<&'static Module3> = None;
         let mut play = false;
@@ -56,33 +57,47 @@ impl EditorUi {
                     .color(TEXT_DIM),
                 );
                 ui.add_space(GAP_M);
-                let hero = MODULES.iter().find(|m| m.title == "Герой");
-                if let (true, Some(hero)) = (need_hero, hero) {
-                    ui.label(RichText::new("Уровню не хватает").strong().color(WARN));
-                    Frame::NONE
-                        .fill(CARD)
-                        .corner_radius(RADIUS_M)
-                        .stroke(Stroke::new(1.0, WARN.gamma_multiply(0.6)))
-                        .inner_margin(Margin::same(GAP_S as i8))
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            if row(
-                                ui,
-                                hero.title,
-                                "Без героя «Играть» только облетает уровень",
-                                hero.icon,
-                                None,
-                            ) {
-                                put = Some(hero);
-                            }
-                        });
-                } else {
+                let need: Vec<(&'static Module3, &str)> = [
+                    (
+                        need_hero,
+                        "Герой",
+                        "Без героя «Играть» только облетает уровень",
+                    ),
+                    (
+                        need_finish,
+                        "Финиш",
+                        "Финиш показывает, куда идти и что уровень пройден",
+                    ),
+                ]
+                .into_iter()
+                .filter(|(n, ..)| *n)
+                .filter_map(|(_, t, why)| MODULES.iter().find(|m| m.title == t).map(|m| (m, why)))
+                .collect();
+                if need.is_empty() {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("Герой на месте: можно играть.").color(GOOD));
+                        ui.label(
+                            RichText::new("Для игры всё есть: герой и финиш на месте.").color(GOOD),
+                        );
                         if ui.button(RichText::new("Играть").strong()).clicked() {
                             play = true;
                         }
                     });
+                } else {
+                    ui.label(RichText::new("Уровню не хватает").strong().color(WARN));
+                    for (m, why) in need {
+                        Frame::NONE
+                            .fill(CARD)
+                            .corner_radius(RADIUS_M)
+                            .stroke(Stroke::new(1.0, WARN.gamma_multiply(0.6)))
+                            .inner_margin(Margin::same(GAP_S as i8))
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                if row(ui, m.title, why, m.icon, None) {
+                                    put = Some(m);
+                                }
+                            });
+                        ui.add_space(GAP_XS);
+                    }
                 }
                 ui.add_space(GAP_M);
                 egui::ScrollArea::vertical()
@@ -103,14 +118,6 @@ impl EditorUi {
                         }
                     });
                 ui.separator();
-                ui.label(
-                    RichText::new(
-                        "В 3D пока нет зон: финиша, ловушек и контрольных точек, как в 2D, \
-                         здесь нет.",
-                    )
-                    .small()
-                    .color(MUTED),
-                );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui.button(RichText::new("Играть").strong()).clicked() {
                         play = true;
