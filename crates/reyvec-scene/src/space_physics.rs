@@ -106,6 +106,8 @@ pub struct SpacePhysics {
     sleepers: Vec<Npc>,
     /// Арены (Жн.17 в 3D).
     arenas: Vec<arena::Arena>,
+    /// Зоны объёма: финиш, флажки, ловушки и просто зоны с проводами.
+    zones: Vec<zones::Zone>,
     nav: Option<crate::nav3d::NavGrid>,
     /// Где предметы сцены (без плоскостей): по ним границы сетки навигации.
     nav_bounds: Option<([f32; 2], [f32; 2], f32)>,
@@ -293,6 +295,9 @@ mod save;
 
 #[path = "space_arena.rs"]
 mod arena;
+
+#[path = "space_zones.rs"]
+mod zones;
 pub use save::{Body3State, Part3State, SpaceSave};
 
 pub use parts::{Event3, REACH, SpaceDebug, WIRE_FLASH};
@@ -315,6 +320,8 @@ fn water_at(
 
 /// Имя героя в сигналах (удар врага — `Touched`, здоровье кончилось — `Broken`).
 pub const HERO_NAME: &str = "герой";
+/// Имя в событиях 3D, когда герой дошёл до зоны-финиша: уровень пройден.
+pub const LEVEL_DONE: &str = "уровень пройден";
 /// Сколько секунд героя не бьют после удара.
 const HERO_SAFE: f32 = 1.0;
 
@@ -602,6 +609,7 @@ impl SpacePhysics {
             npcs: Vec::new(),
             sleepers: Vec::new(),
             arenas: Vec::new(),
+            zones: Vec::new(),
             spots: scene
                 .objects()
                 .iter()
@@ -899,6 +907,7 @@ impl SpacePhysics {
         }
         out.hide_pools(scene);
         out.build_arenas(scene);
+        out.build_zones(scene);
         out.scripts = scripts::ScriptSys::new(scene, &out);
         out.load_story(scene);
         // Провода: от предмета к двери, ленте, мотору, скрипту или любому предмету
@@ -1301,6 +1310,7 @@ impl SpacePhysics {
         self.hero_anim_step(dt);
         self.npcs_step(dt);
         self.arenas_step();
+        self.zones_step();
         self.age_spawned(dt);
         self.shake[2] = (self.shake[2] - dt).max(0.0);
         self.logic(dt);

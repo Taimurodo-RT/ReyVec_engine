@@ -30,7 +30,7 @@ pub use space_file::{
     HeroModel3, Hinge3Entry, Limb3Entry, MAX_MARK_HOLES, MarkKind, MeshPlace, ModelTop,
     Motor3Entry, Npc3Act, Npc3Entry, ObjectEntry, ObjectPlace, ScreenFace, ScreenHit, Sight,
     SoundZone3, SoundZoneEntry, SpaceFrame, SpaceMark, SpaceMotion, SpaceScene, Spawn3Entry,
-    SpawnPool, Spot3Entry, StreamPart, Wire3Entry, screen_file,
+    SpawnPool, Spot3Entry, StreamPart, Wire3Entry, Zone3Entry, screen_file,
 };
 
 #[cfg(test)]

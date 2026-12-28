@@ -1263,6 +1263,13 @@ impl App {
                         _ => {}
                     }
                 }
+                // Зоны объёма: финиш и флажок — на экран.
+                if e.name == reyvec_scene::space_physics::LEVEL_DONE {
+                    self.game_ui.toast("Уровень пройден!", false);
+                } else if e.signal == reyvec_frame::Signal::Reached {
+                    self.game_ui
+                        .toast("Флажок: после падения герой встанет здесь", false);
+                }
             }
             // Звуки из скриптов 3D (С.6в): те же отклики, что у листа, по центру.
             for cue in self.game.space.take_cues() {
