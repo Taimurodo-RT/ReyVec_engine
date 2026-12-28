@@ -166,6 +166,12 @@ pub struct ObjectEntry {
     /// одна на выбор (награды — «Места»: E у одной, остальные пропадают).
     #[serde(default)]
     pub arena: Option<Arena3Entry>,
+    /// Зона объёма: коробка `size` вокруг места предмета. Герой вошёл — сигнал
+    /// `Entered`, вышел — `Left` (провода на них, как у листа). `finish` — уровень
+    /// пройден; `checkpoint` — после падения герой встаёт здесь (сигнал `Reached`);
+    /// `damage` — пока герой внутри, ранит его (ловушка).
+    #[serde(default)]
+    pub zone: Option<Zone3Entry>,
     /// Переходы состояний по «Месту» (Сс.4): у предмета-ссылки `Use` со `spot` —
     /// следующие состояния модели. E у предмета — он прячется, виден предмет в
     /// следующем состоянии; после последнего — снова первый. При чтении каждое состояние
@@ -175,6 +181,27 @@ pub struct ObjectEntry {
     /// Спрятан с начала (копия состояния Сс.4). В файле не пишется.
     #[serde(skip)]
     pub start_hidden: bool,
+}
+
+/// Зона объёма: коробка вокруг места предмета, что делает герой внутри.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Zone3Entry {
+    pub size: [f32; 3],
+    pub finish: bool,
+    pub checkpoint: bool,
+    pub damage: u32,
+}
+
+impl Default for Zone3Entry {
+    fn default() -> Self {
+        Self {
+            size: [2.0; 3],
+            finish: false,
+            checkpoint: false,
+            damage: 0,
+        }
+    }
 }
 
 /// Арена объёма (Жн.17 в 3D).
@@ -374,7 +401,10 @@ impl Default for Door3Entry {
 
 /// Сигналы, которые в объёме бывают: слова те же, что на листе (шаг С.0,
 /// `docs/world-merge.md`), остальные чтение файла 3D не принимает.
-const SIGNALS3: [Signal; 6] = [
+const SIGNALS3: [Signal; 9] = [
+    Signal::Entered,
+    Signal::Left,
+    Signal::Reached,
     Signal::Pressed,
     Signal::Released,
     Signal::Opened,
@@ -430,6 +460,11 @@ impl Default for BodyEntry {
 /// Кнопки, двери и провода предмета (9.17б): понятные ошибки вместо тихо не работающей
 /// логики.
 fn check_logic(o: &ObjectEntry, label: &str, all: &[ObjectEntry]) -> Result<(), String> {
+    if let Some(z) = &o.zone
+        && !z.size.iter().all(|v| v.is_finite() && *v > 0.0)
+    {
+        return Err(format!("{label}: zone: size — три размера больше нуля"));
+    }
     if let Some(a) = &o.arena {
         if !a.size.iter().all(|v| v.is_finite() && *v > 0.0) {
             return Err(format!("{label}: arena: size — три размера больше нуля"));
@@ -538,7 +573,8 @@ fn check_logic(o: &ObjectEntry, label: &str, all: &[ObjectEntry]) -> Result<(), 
     for w in &o.wires {
         if !SIGNALS3.contains(&w.on) {
             return Err(format!(
-                "{label}: провод на {:?} — в 3D пока есть Pressed, Released, Opened, Closed, Used, Broken",
+                "{label}: провод на {:?} — в 3D пока есть Pressed, Released, Opened, Closed, Used, \
+                 Broken, Entered, Left, Reached",
                 w.on
             ));
         }
@@ -555,6 +591,8 @@ fn check_logic(o: &ObjectEntry, label: &str, all: &[ObjectEntry]) -> Result<(), 
             Signal::Pressed | Signal::Released => o.button.is_some(),
             Signal::Used => o.spot.is_some(),
             Signal::Broken => o.npc.is_some(),
+            Signal::Entered | Signal::Left => o.zone.is_some(),
+            Signal::Reached => o.zone.as_ref().is_some_and(|z| z.checkpoint),
             _ => o.door.is_some(),
         };
         if !from_ok {
@@ -562,6 +600,8 @@ fn check_logic(o: &ObjectEntry, label: &str, all: &[ObjectEntry]) -> Result<(), 
                 Signal::Pressed | Signal::Released => "button",
                 Signal::Used => "spot",
                 Signal::Broken => "npc",
+                Signal::Entered | Signal::Left => "zone",
+                Signal::Reached => "zone с checkpoint: true",
                 _ => "door",
             };
             return Err(format!(

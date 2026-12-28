@@ -2406,3 +2406,96 @@ fn crate_lands_on_a_generated_cliff() {
     let at = p.places()[0].at;
     assert!(at[1] > 1.0, "ящик провалился сквозь скалу: {at:?}");
 }
+
+/// Зоны объёма: вошёл — `Entered` и провод показывает лампу, вышел — `Left`; флажок
+/// меняет место после падения; ловушка у героя без здоровья — сразу на флажок;
+/// финиш — событие «уровень пройден».
+#[test]
+fn zones_signal_checkpoint_trap_and_finish() {
+    let s = scene(
+        r#"(name: "зона", material: "м", at: (2.0, 1.0, 0.0), shape: Move(at: (0.0, 3.0, 0.0), shape: Sphere(radius: 0.05)),
+               zone: (size: (1.0, 2.0, 1.0)), wires: [(on: Entered, to: "лампа", do: Show), (on: Left, to: "лампа", do: Hide)]),
+           (name: "лампа", material: "м", at: (2.0, 3.0, 3.0), shape: Box(size: (0.1, 0.1, 0.1))),
+           (name: "флажок", material: "м", at: (4.0, 1.0, 0.0), shape: Move(at: (0.0, 3.0, 0.0), shape: Sphere(radius: 0.05)),
+               zone: (size: (1.0, 2.0, 1.0), checkpoint: true)),
+           (name: "шипы", material: "м", at: (6.0, 1.0, 0.0), shape: Move(at: (0.0, 3.0, 0.0), shape: Sphere(radius: 0.05)),
+               zone: (size: (1.0, 2.0, 1.0), damage: 1)),
+           (name: "финиш", material: "м", at: (4.0, 1.0, 3.0), shape: Move(at: (0.0, 3.0, 0.0), shape: Sphere(radius: 0.05)),
+               zone: (size: (1.0, 2.0, 1.0), finish: true))"#,
+    );
+    let mut p = SpacePhysics::build(&s).unwrap();
+    p.start_walk([0.0, EYE_HEIGHT, 0.0]);
+    let names = |p: &mut SpacePhysics| -> Vec<(String, Signal)> {
+        p.take_events()
+            .into_iter()
+            .map(|e| (e.name, e.signal))
+            .collect()
+    };
+    walk_to(&mut p, [2.0, 0.0], 2.0);
+    let e = names(&mut p);
+    assert!(e.contains(&("зона".into(), Signal::Entered)), "{e:?}");
+    walk_to(&mut p, [4.0, 0.0], 2.0);
+    let e = names(&mut p);
+    assert!(e.contains(&("зона".into(), Signal::Left)), "{e:?}");
+    assert!(e.contains(&("флажок".into(), Signal::Reached)), "{e:?}");
+    // Шипы: героя без здоровья сразу возвращает на флажок.
+    walk_to(&mut p, [6.0, 0.0], 2.0);
+    let e = names(&mut p);
+    assert!(e.contains(&(HERO_NAME.into(), Signal::Broken)), "{e:?}");
+    assert_eq!(
+        [p.hero_home[0], p.hero_home[2]],
+        [4.0, 0.0],
+        "встаёт посреди флажка"
+    );
+    // Сразу после шипов герой стоит на флажке.
+    let mut p2 = SpacePhysics::build(&s).unwrap();
+    p2.start_walk([4.0, EYE_HEIGHT, 0.0]);
+    run(&mut p2, 0.2);
+    p2.take_events();
+    let mut back = None;
+    for _ in 0..240 {
+        p2.walk([1.6, 0.0, 0.0], false);
+        p2.advance(1.0 / 60.0);
+        if p2.take_events().iter().any(|e| e.name == HERO_NAME) {
+            back = p2.walker_eye();
+            break;
+        }
+    }
+    let (eye, _) = back.expect("шипы вернули героя");
+    assert!(
+        (eye[0] - 4.0).abs() < 0.1 && eye[2].abs() < 0.1,
+        "на флажке: {eye:?}"
+    );
+    walk_to(&mut p, [4.0, 3.0], 2.0);
+    let e = names(&mut p);
+    assert!(e.contains(&(LEVEL_DONE.into(), Signal::Entered)), "{e:?}");
+}
+
+#[test]
+fn zone_needs_a_size_and_reached_needs_a_checkpoint() {
+    let bad = |objects: &str| {
+        let text = format!(
+            r#"(format: "reyvec-space", version: 1, materials: [(name: "м", color: (0.5, 0.5, 0.5))],
+                objects: [{objects}])"#
+        );
+        SpaceScene::parse(&text).unwrap_err()
+    };
+    let e = bad(
+        r#"(name: "з", material: "м", shape: Sphere(radius: 0.1), zone: (size: (0.0, 1.0, 1.0)))"#,
+    );
+    assert!(e.to_string().contains("zone: size"), "{e}");
+    let e = bad(
+        r#"(name: "з", material: "м", shape: Sphere(radius: 0.1), zone: (), wires: [(on: Reached, to: "з", do: Hide)])"#,
+    );
+    assert!(e.to_string().contains("checkpoint"), "{e}");
+}
+
+/// Пример `scenes/3d/zones.rspace` читается, и в нём четыре зоны.
+#[test]
+fn zones_example_reads() {
+    let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+    let text = std::fs::read_to_string(dir.join("zones.rspace")).unwrap();
+    let s = SpaceScene::parse_in(&text, Some(dir)).unwrap();
+    let p = SpacePhysics::build(&s).unwrap();
+    assert_eq!(p.zones.len(), 4);
+}

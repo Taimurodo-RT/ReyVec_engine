@@ -1,0 +1,40 @@
+// Зоны 3D: флажок, шипы и финиш. Идти вперёд (W): у флажка внизу «Флажок: после
+// падения герой встанет здесь», шипы возвращают на флажок, у колонны «Уровень пройден!».
+// Лампа у входа гаснет, когда герой выходит из зоны входа, и зажигается снова. Запуск: run.bat --space-file scenes\3d\zones.rspace
+(
+    format: "reyvec-space",
+    version: 1,
+    title: "Зоны 3D",
+    camera: Some((eye: (0.0, 2.0, 6.0), look_at: (0.0, 1.0, 0.0))),
+    hero: Some((at: (0.0, 0.0, 4.0), body: "герой", climb: 1.4)),
+    materials: [
+        (name: "пол", color: (0.30, 0.30, 0.31), grid: true),
+        (name: "герой", color: "#3b5f8a"),
+        (name: "флажок", color: "#50d070", glow: 1.0),
+        (name: "шипы", color: "#c0c4cc"),
+        (name: "финиш", color: "#ffd75e", glow: 2.0),
+        (name: "лампа", color: "#ffe8b0", glow: 3.0),
+    ],
+    lamps: [
+        (at: (0.0, 3.0, 0.0), color: (1.0, 0.95, 0.88), power: 6.0, range: 9.0),
+        (at: (0.0, 3.0, -8.0), color: (1.0, 0.95, 0.88), power: 6.0, range: 9.0),
+    ],
+    objects: [
+        (name: "пол", material: "пол", shape: Plane(normal: (0.0, 1.0, 0.0), offset: 0.0)),
+        (name: "герой", material: "герой", shape: Union(shapes: [
+            Move(at: (0.0, 0.92, 0.0), shape: Capsule(height: 0.5, radius: 0.24)),
+            Move(at: (0.0, 1.5, 0.0), shape: Sphere(radius: 0.19)),
+        ])),
+        // Зона у входа: вышел — лампа над ней гаснет, вошёл — горит.
+        (name: "вход", material: "пол", at: (0.0, 1.0, 1.5), shape: Move(at: (0.0, -0.99, 0.0), shape: Box(size: (2.0, 0.01, 2.0))),
+            zone: (size: (2.0, 2.0, 2.0)),
+            wires: [(on: Entered, to: "лампа входа", do: Show), (on: Left, to: "лампа входа", do: Hide)]),
+        (name: "лампа входа", material: "лампа", at: (0.0, 2.6, 1.5), shape: Sphere(radius: 0.12)),
+        (name: "флажок", material: "флажок", at: (0.0, 1.0, -1.5), shape: Move(at: (0.8, 0.0, 0.0), shape: Cylinder(height: 2.0, radius: 0.04)),
+            zone: (size: (2.0, 2.0, 1.0), checkpoint: true)),
+        (name: "шипы", material: "шипы", at: (0.0, 1.0, -4.0), shape: Move(at: (0.0, -0.95, 0.0), shape: Box(size: (2.0, 0.1, 1.5))),
+            zone: (size: (2.0, 2.0, 1.5), damage: 1)),
+        (name: "финиш", material: "финиш", at: (0.0, 1.0, -8.0), shape: Move(at: (1.2, 0.5, 0.0), shape: Cylinder(height: 3.0, radius: 0.2)),
+            zone: (size: (2.0, 2.0, 1.5), finish: true)),
+    ],
+)
