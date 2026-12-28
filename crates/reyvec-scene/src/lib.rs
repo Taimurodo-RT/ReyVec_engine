@@ -4032,6 +4032,8 @@ impl SceneWatcher {
                                 || reyvec_sdf::recipe::is_recipe_file(n)
                                 // Набор блоков (Кб.4): правка правил перестраивает уровень.
                                 || reyvec_space::space_file::is_kit_file(n)
+                                // Кисть мира (Кс.2): правка правил перезаполняет зоны.
+                                || reyvec_space::brush::is_brush_file(n)
                         }))
                 };
                 // Готовые детали (9.11б) из папки `parts` рядом со сценой.
@@ -4169,11 +4171,16 @@ pub mod bots;
 /// Прогон экономики (Иг.5): рынок по таблицам «Данных» без графики.
 /// Документы в мире (Сц.6): ключи памяти открытого документа.
 pub mod documents {
-    pub use crate::world::documents::{KIND, TEXT, TITLE};
+    pub use crate::world::documents::{BACK, ID, KIND, LINKS, TEXT, TITLE};
 }
 pub use reyvec_data::crafting;
 pub use reyvec_data::economy;
+pub use reyvec_data::factions;
 pub use reyvec_data::progression;
+pub use reyvec_data::residents;
+pub use reyvec_data::town_day;
+pub use reyvec_data::town_life;
+pub use reyvec_data::town_talk;
 /// Способности героя (Иг.2): таблица и записи памяти с маной.
 pub mod skills {
     pub use crate::world::skills::{MANA, MANA_MAX};

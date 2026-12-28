@@ -73,7 +73,7 @@ pub fn plan(model: &Path, aspect: f32) -> Result<ModelViews, String> {
 }
 
 /// Папка сцены, имя модели и ссылка на неё по пути к файлу внутри `.../models/...`.
-fn locate(model: &Path) -> Result<(PathBuf, String, Shape3), String> {
+pub(crate) fn locate(model: &Path) -> Result<(PathBuf, String, Shape3), String> {
     let model = std::path::absolute(model).map_err(|e| e.to_string())?;
     let parts: Vec<_> = model.components().collect();
     let at = parts
@@ -106,6 +106,9 @@ fn locate(model: &Path) -> Result<(PathBuf, String, Shape3), String> {
                 model: name.clone(),
                 params: Default::default(),
                 state: String::new(),
+                wear: 0.0,
+                wear_seed: 0,
+                burnt: 0.0,
             };
             Ok((space_dir, name, shape))
         }

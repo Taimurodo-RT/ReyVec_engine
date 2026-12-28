@@ -74,6 +74,7 @@ mod spawn;
 mod speak;
 mod sprites;
 mod steer;
+mod time_machine;
 pub use sprites::HeroSprite;
 use sprites::{Images, sprite_frames};
 mod walking;
@@ -388,6 +389,7 @@ impl SceneWorld {
             world.insert_resource(bot);
         }
         world.insert_resource(walking::ClickUse::default());
+        world.insert_resource(time_machine::TimeMachine::default());
         world.insert_resource(walking::SceneCamera(
             file.camera.as_ref().map(|c| std::sync::Arc::new(c.rig())),
         ));
@@ -487,6 +489,49 @@ impl SceneWorld {
         self.puzzle_before();
         self.schedule.run(&mut self.world);
         self.puzzle_after();
+        self.remember_moment();
+    }
+
+    /// Машина времени (Пв.1): снимок мира раз в секунду времени сцены.
+    fn remember_moment(&mut self) {
+        let now = self.world.resource::<SceneTime>().0;
+        let Some(mut tm) = self.world.remove_resource::<time_machine::TimeMachine>() else {
+            return;
+        };
+        if tm.due(now) {
+            let shot = self.save();
+            tm.push(now, shot);
+        }
+        self.world.insert_resource(tm);
+    }
+
+    /// Машина времени (Пв.1): вернуть мир на `seconds` секунд времени сцены назад.
+    /// Дальше — новая ветка: то, что было после снимка, забывается.
+    pub fn rewind(&mut self, seconds: f64) -> Result<String, String> {
+        if seconds.is_nan() || seconds <= 0.0 {
+            return Err("назад — на сколько секунд, больше нуля".into());
+        }
+        let now = self.world.resource::<SceneTime>().0;
+        let mut tm = self
+            .world
+            .remove_resource::<time_machine::TimeMachine>()
+            .ok_or("машина времени выключена")?;
+        let reach = tm.reach(now);
+        let shot = tm.take(now, seconds);
+        self.world.insert_resource(tm);
+        let Some((at, shot)) = shot else {
+            return Err("мир ещё ничего не запомнил".into());
+        };
+        let notes = self.load(&shot)?;
+        self.refresh();
+        let mut text = format!("мир на {:.1} с назад (снимок с {at:.1} с сцены)", now - at);
+        if seconds > reach + time_machine::EVERY {
+            text += &format!("; дальше {reach:.0} с не помню");
+        }
+        for n in notes {
+            text += &format!("\n{n}");
+        }
+        Ok(text)
     }
 
     /// Автопрохождение (Жн.20): бот уровня решает за игрока, что нажать на этом шаге.
@@ -758,6 +803,9 @@ impl SceneWorld {
             DebugCommand::Signals => return Ok(self.signals_text()),
             DebugCommand::Inspect(Some(name)) => return inspect::one(&mut self.world, name),
             DebugCommand::Inspect(None) => return Ok(inspect::all(&mut self.world, 16)),
+            DebugCommand::Page(Some(id)) => return documents::follow(&self.world, id),
+            DebugCommand::Page(None) => return documents::back(&self.world),
+            &DebugCommand::Rewind(seconds) => return self.rewind(seconds),
             DebugCommand::Decisions => {
                 let Some(story) = self.world.resource::<ScriptRes>().scripts.story().cloned()
                 else {
@@ -848,6 +896,8 @@ impl SceneWorld {
             | DebugCommand::Spawn { .. }
             | DebugCommand::Bot(_)
             | DebugCommand::Inspect(_)
+            | DebugCommand::Page(_)
+            | DebugCommand::Rewind(_)
             | DebugCommand::Decisions => {
                 unreachable!("ответ выше")
             }

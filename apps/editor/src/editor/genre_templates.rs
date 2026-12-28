@@ -137,7 +137,12 @@ impl Genre {
                 out
             }
             // Скрипт флажка (Кам.1): сундук показывает флажок камерой уровня.
-            Genre::Adventure3d => vec![("scripts/flag-kamera.luau", FLAG_KAMERA.to_owned())],
+            // Шкаф с состояниями (Сс.4) и слитки для его полок — модели сцены.
+            Genre::Adventure3d => vec![
+                ("scripts/flag-kamera.luau", FLAG_KAMERA.to_owned()),
+                ("scenes/models/мебель/шкаф.rshape", SHKAF.to_owned()),
+                ("scenes/models/кузница/слитки.rshape", SLITKI.to_owned()),
+            ],
             Genre::Quest | Genre::Puzzle => Vec::new(),
         }
     }
@@ -187,6 +192,9 @@ const ARENA: &str = include_str!("../../../../games/demo/scenes/vitrina/arena-1.
 const BASHNYA: &str = include_str!("../../../../games/demo/scenes/vitrina/bashnya-1.rspace");
 const ITEMS: &str = include_str!("../../../../games/demo/data/predmety.rtable");
 const FLAG_KAMERA: &str = include_str!("../../../../games/demo/scripts/vitrina-flag-kamera.luau");
+const SHKAF: &str = include_str!("../../../../games/demo/scenes/vitrina/models/мебель/шкаф.rshape");
+const SLITKI: &str =
+    include_str!("../../../../games/demo/scenes/vitrina/models/кузница/слитки.rshape");
 const STRAZH: &[u8] = include_bytes!("../../../../games/demo/modeli/strazh.glb");
 /// Герой демо: описание и листы кадров. Сцены витрины ссылаются на `../../geroy/…`,
 /// в проекте он лежит в `geroy/` рядом с `scenes/`.

@@ -150,6 +150,9 @@ impl ModelState {
                     model: model.clone(),
                     params: BTreeMap::new(),
                     state: String::new(),
+                    wear: 0.0,
+                    wear_seed: 0,
+                    burnt: 0.0,
                 }),
             });
         }
@@ -291,6 +294,8 @@ pub struct Resolver<'a> {
     /// Точки крепления рецептов (Фб.5) по паре «имя, ручки»: у дома с другим числом окон
     /// другие точки.
     recipe_sockets: HashMap<ValuesKey, BTreeMap<String, Socket>>,
+    /// Обугленные копии материалов (Сс.3): (материал, десятые доли) → номер копии.
+    charred: HashMap<(u32, u8), u32>,
     /// Файлы прочитанных моделей и глины (для слежки за сохранением).
     pub files: Vec<PathBuf>,
     /// Сетки и формы для тени, которые построили рецепты (Фб.2в), по той же паре
@@ -333,6 +338,7 @@ impl<'a> Resolver<'a> {
             extras: HashMap::new(),
             sockets: HashMap::new(),
             recipe_sockets: HashMap::new(),
+            charred: HashMap::new(),
         }
     }
 
@@ -363,6 +369,29 @@ impl<'a> Resolver<'a> {
             .filter(|e| !e.meshes.is_empty() || !e.shadows.is_empty())
     }
 
+    /// Обгорелость `burnt` (Сс.3): цвета модели заменяются обугленными копиями её
+    /// материалов (одна копия на материал и десятую долю обгорелости).
+    fn char(&mut self, shape: &mut Shape3, burnt: f32) {
+        let level = (burnt.clamp(0.0, 1.0) * 10.0).round() as u8;
+        if level == 0 {
+            return;
+        }
+        let mut map = |m: u32| -> u32 {
+            if let Some(&c) = self.charred.get(&(m, level)) {
+                return c;
+            }
+            let Some(base) = self.materials.get(m as usize) else {
+                return m;
+            };
+            let charred = char_material(base, f32::from(level) / 10.0);
+            let c = self.materials.len() as u32;
+            self.materials.push(charred);
+            self.charred.insert((m, level), c);
+            c
+        };
+        map_paint(shape, &mut map);
+    }
+
     /// Заменяет все `Use` в форме деревьями моделей.
     pub fn resolve(&mut self, shape: &mut Shape3) -> Result<(), String> {
         self.walk(shape, &mut Vec::new())
@@ -374,9 +403,15 @@ impl<'a> Resolver<'a> {
                 model,
                 params,
                 state,
+                wear,
+                wear_seed,
+                burnt,
             } => {
                 let (model, params, state) = (model.clone(), params.clone(), state.clone());
-                *shape = self.load(&model, &params, &state, chain)?;
+                let (wear, seed, burnt) = (*wear, *wear_seed, *burnt);
+                let mut whole = self.load(&model, &params, &state, chain)?;
+                self.char(&mut whole, burnt);
+                *shape = crate::wear::apply(whole, wear, seed);
                 Ok(())
             }
             Shape3::Clay { file } => {
@@ -578,6 +613,50 @@ pub fn recipe_path(dir: &Path, name: &str) -> Result<PathBuf, String> {
 
 /// Сдвигает номера материалов всех `Paint` на `base`. Ссылки `Use` не трогает: их
 /// материалы сдвигаются, когда модель читается.
+/// Цвет угля (линейный): тёмно-бурый, не чисто чёрный — так видна форма.
+const CHAR: [f32; 3] = [0.018, 0.013, 0.010];
+
+/// Обугленная копия материала (Сс.3): цвет к углю на долю `burnt` (до 90 %, чтобы
+/// дерево и металл всё же различались), блеск пропадает, формулы Matsynth выключаются
+/// (их цвет не знает про огонь). Имя — «<материал> (обгорел N%)».
+pub fn char_material(base: &MaterialEntry, burnt: f32) -> MaterialEntry {
+    let t = burnt.clamp(0.0, 1.0) * 0.9;
+    let c = base.color.linear().unwrap_or([0.5; 3]);
+    let mix = |i: usize| c[i] + (CHAR[i] - c[i]) * t;
+    MaterialEntry {
+        name: format!("{} (обгорел {}%)", base.name, (burnt * 100.0).round()),
+        color: crate::material_file::Color3::Linear([mix(0), mix(1), mix(2)]),
+        glow: base.glow * (1.0 - t),
+        grid: base.grid,
+        shine: base.shine * (1.0 - t),
+        rough: base.rough + (1.0 - base.rough) * t,
+        solid: if t > 0.3 { None } else { base.solid.clone() },
+    }
+}
+
+/// Заменяет номера материалов во всех `Paint` формы.
+fn map_paint(shape: &mut Shape3, f: &mut impl FnMut(u32) -> u32) {
+    match shape {
+        Shape3::Paint { material, shape } => {
+            *material = f(*material);
+            map_paint(shape, f);
+        }
+        Shape3::Union { shapes, .. } | Shape3::Intersect { shapes, .. } => {
+            shapes.iter_mut().for_each(|s| map_paint(s, f));
+        }
+        Shape3::Subtract { base: b, cut, .. } => {
+            map_paint(b, f);
+            cut.iter_mut().for_each(|s| map_paint(s, f));
+        }
+        Shape3::Move { shape, .. }
+        | Shape3::Animate { shape, .. }
+        | Shape3::Mirror { shape, .. }
+        | Shape3::Repeat { shape, .. } => map_paint(shape, f),
+        Shape3::Stack { edits } => edits.iter_mut().for_each(|e| map_paint(&mut e.shape, f)),
+        _ => {}
+    }
+}
+
 pub fn shift_paint(shape: &mut Shape3, base: u32) {
     match shape {
         Shape3::Paint { material, shape } => {

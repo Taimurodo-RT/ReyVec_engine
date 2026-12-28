@@ -518,7 +518,12 @@ impl Demo {
                         frame.flow = game.flow;
                         frame
                     }
-                    None => self.space3d.space.frame(time),
+                    None => {
+                        let mut frame = self.space3d.space.frame(time);
+                        // Без логики игры копии состояний (Сс.4) не видны.
+                        space_gone = frame.remove_objects(&self.space3d.space.start_hidden());
+                        frame
+                    }
                 };
                 self.space3d.space_marks = if self.space3d.space_marks_on && !world_view {
                     let _zone = crate::cpu_zone!("значки над моделями");
