@@ -2497,7 +2497,7 @@ impl Sight<'_> {
         }
         let dir = span / span.length();
         // Сначала шары, в которых формы целиком: до отрезка дотягиваются немногие.
-        let near: Vec<&Shape3> = self
+        let near: Vec<&(&Shape3, Option<(Vec3, f32)>)> = self
             .shapes
             .iter()
             .filter(|(_, b)| match b {
@@ -2507,7 +2507,6 @@ impl Sight<'_> {
                 }
                 None => true,
             })
-            .map(|(s, _)| *s)
             .collect();
         if near.is_empty() {
             return true;
@@ -2518,10 +2517,7 @@ impl Sight<'_> {
                 return true;
             }
             let p = from + dir * t;
-            let d = near
-                .iter()
-                .map(|s| s.distance(p))
-                .fold(f32::INFINITY, f32::min);
+            let d = Self::nearest(&near, p);
             if d < 0.002 {
                 return false;
             }
@@ -2529,6 +2525,24 @@ impl Sight<'_> {
         }
         // Шагов не хватило (луч скользит вдоль стены) — считаем видимым.
         true
+    }
+
+    /// Шаг луча из точки `p`: наименьшее расстояние до форм `near`. Форма, до чьего шара
+    /// дальше уже найденного, не считается: до неё самой не ближе, чем до шара, и шаг
+    /// остаётся безопасным. В Bistro (1296 моделей) на луч приходятся десятки больших
+    /// форм, и полный перебор на каждом шаге стоил 4 мс процессора на 16 лучей (5080);
+    /// в контейнере на сцене из 1300 моделей 200 лучей — 81 мс → 27 мс.
+    fn nearest(near: &[&(&Shape3, Option<(Vec3, f32)>)], p: Vec3) -> f32 {
+        let mut best = f32::INFINITY;
+        for (s, b) in near {
+            if let Some((c, r)) = b
+                && p.distance(*c) - r >= best
+            {
+                continue;
+            }
+            best = best.min(s.distance(p));
+        }
+        best
     }
 }
 
@@ -6236,6 +6250,74 @@ mod tests {
             .count();
         eprintln!("значки: видно {seen}, из-за стены {through}, 96 лучей за {took:?}");
         assert!(through < 10, "из-за стены видно {through}");
+    }
+
+    #[test]
+    fn clear_between_skips_far_shapes_with_the_same_answer() {
+        // Сетка ящиков и шаров: у них расстояние точное, поэтому отброс по шарам даёт
+        // тот же шаг, что полный перебор, и тот же ответ на каждом луче.
+        let mut objects = String::new();
+        for i in 0..12 {
+            for j in 0..12 {
+                let (x, z) = (i as f32 * 1.7 - 10.0, j as f32 * 1.3 - 8.0);
+                let shape = if (i + j) % 2 == 0 {
+                    "Box(size: (0.8, 1.6, 0.5))".to_string()
+                } else {
+                    "Sphere(radius: 0.45)".to_string()
+                };
+                objects.push_str(&format!(
+                    "(name: \"п{i}_{j}\", material: \"камень\", at: ({x}, 0.8, {z}), shape: {shape}),\n"
+                ));
+            }
+        }
+        let scene = SpaceScene::parse(&format!(
+            r#"(format: "reyvec-space", version: 1,
+                materials: [(name: "камень", color: (0.5, 0.5, 0.5))], objects: [{objects}])"#
+        ))
+        .unwrap();
+        let frame = scene.frame(0.0);
+        let sight = frame.sight();
+        // Полный перебор на каждом шаге — как было до отброса.
+        let full = |from: Vec3, to: Vec3| {
+            let span = to - from;
+            let reach = span.length() - CLEAR_END;
+            let dir = span / span.length();
+            let mut t = 0.0;
+            for _ in 0..128 {
+                if t >= reach {
+                    return true;
+                }
+                let p = from + dir * t;
+                let d = sight
+                    .shapes
+                    .iter()
+                    .map(|(s, _)| s.distance(p))
+                    .fold(f32::INFINITY, f32::min);
+                if d < 0.002 {
+                    return false;
+                }
+                t += d;
+            }
+            true
+        };
+        let mut seed = 7u32;
+        let mut rnd = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) as f32 / (1u32 << 24) as f32
+        };
+        let (mut hidden, mut seen) = (0, 0);
+        for _ in 0..400 {
+            let from = Vec3::new(rnd() * 22.0 - 11.0, rnd() * 2.5, rnd() * 18.0 - 9.0);
+            let to = Vec3::new(rnd() * 22.0 - 11.0, 0.5 + rnd() * 3.0, rnd() * 18.0 - 9.0);
+            let fast = sight.clear_between(from, to);
+            assert_eq!(fast, full(from, to), "луч {from} → {to}");
+            if fast {
+                seen += 1;
+            } else {
+                hidden += 1;
+            }
+        }
+        assert!(hidden > 50 && seen > 50, "видно {seen}, закрыто {hidden}");
     }
 
     #[test]
