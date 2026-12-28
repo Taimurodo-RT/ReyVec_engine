@@ -767,6 +767,7 @@ impl EditorUi {
         if part.kind == "Use" {
             use_card(ui, text, part, shape.root, &mut send, &mut end);
             // Переходы по E у предмета уровня с «Местом» (Сс.4, Пд.13).
+            // `moved` — скобка записи предмета в файле сцены.
             if object
                 && let Some(o) = part.moved
                 && let Some(model) = shape_edit::read_string(text, part.open, "model")
@@ -2515,9 +2516,14 @@ pub(in crate::editor::ui) fn quality_menu(
         .passes
         .first()
         .map_or(String::new(), |(_, ms)| format!(" · {ms:.1} мс"));
-    ui.menu_button(
-        RichText::new(format!("Качество{total}")).size(FONT_CHIP),
-        |ui| {
+    // Меню не закрывается после каждой галочки (находка проверки на 5080): только щелчком
+    // мимо него или повторно по кнопке.
+    let button = ui
+        .button(RichText::new(format!("Качество{total}")).size(FONT_CHIP))
+        .on_hover_text("Сколько стоит кадр и как его удешевить");
+    egui::Popup::from_toggle_button_response(&button)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
             ui.set_min_width(260.0);
             ui.label(RichText::new("Видеокарта на кадр, среднее за секунду").color(TEXT_DIM));
             if shape.passes.is_empty() {
@@ -2589,10 +2595,7 @@ pub(in crate::editor::ui) fn quality_menu(
             {
                 actions.push(Action::ModelOcclusion(occ));
             }
-        },
-    )
-    .response
-    .on_hover_text("Сколько стоит кадр и как его удешевить");
+        });
 }
 
 /// Кнопка режима новой детали значком: два круга — объединение, круг с вырезом —
@@ -2719,7 +2722,17 @@ pub(in crate::editor::ui) fn use_card(
         .unwrap_or_default();
     card(ui, "Модель", |ui| {
         ui.label(RichText::new(&model).color(TEXT));
-        if file.is_none() {
+        // Модель по рецепту (`models/<имя>.rrecipe`): своего файла формы нет, ручки
+        // рецепта — в свойствах файла в «Ассетах».
+        let recipe = file.is_none()
+            && reyvec_sdf::shape_model::recipe_path(root, &model).is_ok_and(|p| p.is_file());
+        if recipe {
+            ui.label(
+                RichText::new("Модель по рецепту: ручки рецепта — в «Ассетах», у файла .rrecipe")
+                    .color(MUTED)
+                    .size(FONT_SMALL),
+            );
+        } else if file.is_none() {
             ui.label(
                 RichText::new("Файл модели не прочитать")
                     .color(BAD)

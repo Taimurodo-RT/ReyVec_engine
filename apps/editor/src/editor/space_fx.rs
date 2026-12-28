@@ -91,6 +91,24 @@ pub(crate) fn face_word(face: EffectFace) -> &'static str {
     }
 }
 
+/// Повернуть эффект `i` с серединой `at` лицом к точке `eye` (поворот только вокруг
+/// вертикали): лицо без поворота смотрит на +Z.
+pub(crate) fn face_towards(
+    text: &str,
+    i: usize,
+    at: [f32; 3],
+    eye: [f64; 3],
+) -> Result<String, EditError> {
+    let dx = eye[0] - f64::from(at[0]);
+    let dz = eye[2] - f64::from(at[2]);
+    let yaw = if dx == 0.0 && dz == 0.0 {
+        0.0
+    } else {
+        (dx.atan2(dz).to_degrees() * 10.0).round() / 10.0
+    };
+    set_effect(text, i, "turn", &triple([0.0, yaw, 0.0]))
+}
+
 /// Подпись, куда смотрит эффект.
 pub(crate) fn face_label(face: EffectFace) -> &'static str {
     match face {
@@ -175,6 +193,11 @@ mod tests {
         let t = resize_effect(&t, 1, [2.2, 0.0]).unwrap();
         let t = set_fx(&t, 1, "engine:/fx/portal.slang").unwrap();
         let t = set_face(&t, 1, EffectFace::Fixed).unwrap();
+        // Окно смотрит со стороны −Z: лицо (без поворота на +Z) поворачивается к нему.
+        let t = face_towards(&t, 1, [-3.0, 1.3, -1.5], [-3.0, 1.6, -8.0]).unwrap();
+        assert_eq!(effects(&t)[1].as_ref().unwrap().turn, [0.0, 180.0, 0.0]);
+        let t = face_towards(&t, 1, [-3.0, 1.3, -1.5], [2.0, 1.6, -1.5]).unwrap();
+        assert_eq!(effects(&t)[1].as_ref().unwrap().turn, [0.0, 90.0, 0.0]);
         let args = vec![
             ("radius".to_owned(), "0.34".to_owned()),
             ("tint".to_owned(), "#FF8000".to_owned()),

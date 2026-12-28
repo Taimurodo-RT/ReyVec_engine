@@ -152,7 +152,17 @@ impl EditorUi {
                                 .clicked()
                                 && f != e.face
                             {
-                                out.push((space_fx::set_face(text, i, f), true));
+                                // «Как поставлен» без поворота смотрит на +Z: со спины
+                                // эффект не виден. Сразу поворачиваем лицом к окну.
+                                let (eye, _) = Self::view_in_scene(shape);
+                                let r = space_fx::set_face(text, i, f).and_then(|t| {
+                                    if f == reyvec_space::effects::EffectFace::Fixed {
+                                        space_fx::face_towards(&t, i, e.at, eye)
+                                    } else {
+                                        Ok(t)
+                                    }
+                                });
+                                out.push((r, true));
                             }
                         }
                     });

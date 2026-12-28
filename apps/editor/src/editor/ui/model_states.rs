@@ -296,24 +296,19 @@ pub(in crate::editor::ui) fn use_wear_rows(
 pub(in crate::editor::ui) fn states_cycle_card(
     ui: &mut Ui,
     text: &str,
-    object: usize,
+    // Скобка записи предмета в файле сцены (`Part::moved`): раньше сюда шёл номер
+    // предмета, и карточка не находила его и не показывалась.
+    open: usize,
     file: Option<&str>,
     send: &mut impl FnMut(Result<String, EditError>, bool),
 ) {
     let all = file.map(model_states::states).unwrap_or_default();
-    let Some(open) = super::super::space_edit::object_open(text, object) else {
+    let Some(now) = cycle_of(text, open) else {
         return;
     };
-    let f = ron_edit::fields(text.as_bytes(), open).unwrap_or_default();
-    let has_spot = f.iter().any(|f| f.name == "spot");
-    if all.is_empty() || !has_spot {
+    if all.is_empty() {
         return;
     }
-    let now: Vec<String> = f
-        .iter()
-        .find(|f| f.name == "states")
-        .and_then(|f| ron::from_str(&text[f.value.clone()]).ok())
-        .unwrap_or_default();
     card(ui, "Переключать по E", |ui| {
         ui.label(
             RichText::new(
@@ -332,19 +327,37 @@ pub(in crate::editor::ui) fn states_cycle_card(
                 } else {
                     list.retain(|n| n != name);
                 }
-                let r = if list.is_empty() {
-                    match f.iter().position(|x| x.name == "states") {
-                        Some(k) => Ok(ron_edit::remove_span(text, f[k].name_start, f[k].value.end)),
-                        None => Ok(text.to_owned()),
-                    }
-                } else {
-                    let v: Vec<String> = list.iter().map(|n| shape_edit::quoted(n)).collect();
-                    ron_edit::set_field_at(text, open, "states", &format!("[{}]", v.join(", ")))
-                };
-                send(r, true);
+                send(write_cycle(text, open, &list), true);
             }
         }
     });
+}
+
+/// Переходы по E предмета со скобкой `open`: `None` — у предмета нет «Места» (`spot`).
+fn cycle_of(text: &str, open: usize) -> Option<Vec<String>> {
+    let f = ron_edit::fields(text.as_bytes(), open)?;
+    if !f.iter().any(|f| f.name == "spot") {
+        return None;
+    }
+    Some(
+        f.iter()
+            .find(|f| f.name == "states")
+            .and_then(|f| ron::from_str(&text[f.value.clone()]).ok())
+            .unwrap_or_default(),
+    )
+}
+
+/// Записать переходы по E: пустой список — поле убирается.
+fn write_cycle(text: &str, open: usize, list: &[String]) -> Result<String, EditError> {
+    if list.is_empty() {
+        let f = ron_edit::fields(text.as_bytes(), open).ok_or_else(|| EditError("поля".into()))?;
+        return Ok(match f.iter().find(|x| x.name == "states") {
+            Some(x) => ron_edit::remove_span(text, x.name_start, x.value.end),
+            None => text.to_owned(),
+        });
+    }
+    let v: Vec<String> = list.iter().map(|n| shape_edit::quoted(n)).collect();
+    ron_edit::set_field_at(text, open, "states", &format!("[{}]", v.join(", ")))
 }
 
 #[cfg(test)]
@@ -410,5 +423,37 @@ mod tests {
         let t = write_use_field(&t, &part_of(&t), "burnt", None).unwrap();
         assert_eq!(use_number(&t, &part_of(&t), "burnt"), 0.0);
         assert!(read(&t).is_ok());
+    }
+    /// Находка проверки на 5080: у шкафа «Лесной башни» карточка «Переключать по E» не
+    /// показывалась — ей давали номер предмета вместо скобки его записи. Теперь по
+    /// скобке из дерева сцены (`Part::moved`) переходы читаются и пишутся.
+    #[test]
+    fn cabinet_cycle_is_found_by_its_entry() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../games/demo/scenes/vitrina/bashnya-1.rspace");
+        let text = std::fs::read_to_string(path).unwrap();
+        let open_of = |t: &str| {
+            shape_edit::parse(t)
+                .unwrap()
+                .children
+                .iter()
+                .find(|p| p.name.as_deref() == Some("шкаф"))
+                .and_then(|p| p.moved)
+                .expect("шкаф в сцене")
+        };
+        let now = cycle_of(&text, open_of(&text)).expect("у шкафа есть «Место»");
+        assert_eq!(now, ["открыт", "пустой", "заполненный"]);
+        let t = write_cycle(
+            &text,
+            open_of(&text),
+            &["открыт".into(), "заполненный".into()],
+        )
+        .unwrap();
+        assert_eq!(
+            cycle_of(&t, open_of(&t)).unwrap(),
+            ["открыт", "заполненный"]
+        );
+        let t = write_cycle(&t, open_of(&t), &[]).unwrap();
+        assert!(cycle_of(&t, open_of(&t)).unwrap().is_empty());
     }
 }
