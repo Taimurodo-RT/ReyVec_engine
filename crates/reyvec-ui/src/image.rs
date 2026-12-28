@@ -254,8 +254,9 @@ pub fn nine_parts(
 /// (`reyvec-gpu`), здесь только прочитанный файл.
 #[derive(Debug, PartialEq)]
 pub struct UiEffect {
-    /// Растёт с каждым чтением: видеокарта по нему понимает, что программу пора собрать
-    /// заново.
+    /// По тексту файла: тот же текст — тот же ключ, и видеокарта берёт уже собранную
+    /// программу (сборка slangc — доли секунды на каждый эффект); правка файла — новый
+    /// ключ, программа собирается заново.
     pub key: u64,
     /// Путь от папки `ui/`, как в файле экрана: для сообщений об ошибках.
     pub path: String,
@@ -273,7 +274,7 @@ impl UiEffect {
             Err(e) => (Default::default(), Some(e)),
         };
         Arc::new(Self {
-            key: NEXT_KEY.fetch_add(1, Ordering::Relaxed),
+            key: effect_key(&source),
             path: path.to_owned(),
             source,
             spec,
@@ -285,6 +286,15 @@ impl UiEffect {
     pub fn prelude(&self) -> String {
         crate::effect::prelude(&self.spec)
     }
+}
+
+/// Ключ живого фона по тексту его файла. Старший бит поднят: с ключами картинок
+/// (счётчик с 1) не совпадает.
+fn effect_key(source: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    source.hash(&mut h);
+    h.finish() | (1 << 63)
 }
 
 /// Векторный рисунок SVG, разобранный один раз.
