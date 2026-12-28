@@ -363,6 +363,8 @@ struct Tri {
     p: [Vec3; 3],
     n: [Vec3; 3],
     color: Vec3,
+    /// Вырез по прозрачности (листья, Мк.1): точки текстуры вершин, текстура и порог.
+    cut: Option<([Vec2; 3], usize, f32)>,
 }
 
 fn mesh(path: &Path) -> Result<Picture, String> {
@@ -385,12 +387,33 @@ fn mesh(path: &Path) -> Result<Picture, String> {
                 Vec3::new(lin(l[0]), lin(l[1]), lin(l[2]))
             });
         let color = Vec3::from(part.color) * tex;
+        // Стекло (Мк.3) на миниатюре не рисуется, если у модели есть что-то кроме него:
+        // сквозь него видно то, что за ним.
+        let glass = part.glass.is_some();
         for (i, p) in part.triangles.iter().enumerate() {
             let face = (p[1] - p[0]).cross(p[2] - p[0]).normalize_or_zero();
             let n = part.normals.get(i).copied().unwrap_or([face; 3]);
-            tris.push(Tri { p: *p, n, color });
+            let cut = match (part.cutout, part.texture, part.uvs.get(i)) {
+                (Some(c), Some(t), Some(uv)) => Some((*uv, t, c)),
+                _ => None,
+            };
+            tris.push((
+                glass,
+                Tri {
+                    p: *p,
+                    n,
+                    color,
+                    cut,
+                },
+            ));
         }
     }
+    let solid = tris.iter().any(|(glass, _)| !glass);
+    let tris: Vec<Tri> = tris
+        .into_iter()
+        .filter(|(glass, _)| !glass || !solid)
+        .map(|(_, t)| t)
+        .collect();
     if tris.is_empty() {
         return Err("в сетке нет треугольников".into());
     }
@@ -455,6 +478,21 @@ fn mesh(path: &Path) -> Result<Picture, String> {
                 let i = y * big + x;
                 if z >= depth[i] {
                     continue;
+                }
+                // Прозрачная точка листа — дыра (ближайшая точка текстуры, без уменьшения).
+                if let Some((uv, tex, cut)) = &t.cut
+                    && let Some(texture) = model.textures.get(*tex)
+                {
+                    let q = uv[0] * w0 + uv[1] * w1 + uv[2] * w2;
+                    let (w, h) = (texture.width.max(1), texture.height.max(1));
+                    let tx = (q.x.rem_euclid(1.0) * w as f32) as u32 % w;
+                    let ty = (q.y.rem_euclid(1.0) * h as f32) as u32 % h;
+                    let alpha = texture.levels[0]
+                        .get(((ty * w + tx) * 4 + 3) as usize)
+                        .map_or(255, |a| *a);
+                    if f32::from(alpha) / 255.0 < *cut {
+                        continue;
+                    }
                 }
                 depth[i] = z;
                 let mut nrm = (t.n[0] * w0 + t.n[1] * w1 + t.n[2] * w2).normalize_or_zero();
@@ -560,6 +598,17 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert_ne!(plain.rgba, turned.rgba, "модель повернулась");
         assert!(covered(&turned) > 500);
+    }
+
+    /// Мк.1, Мк.3: у листьев на миниатюре дыры, стекло не закрывает то, что за ним.
+    #[test]
+    fn mesh_thumbnail_sees_through_leaves_and_glass() {
+        let r = repo();
+        let leaves = mesh(&r.join("scenes/3d/models/foliage.glb")).unwrap();
+        assert!(covered(&leaves) > 500);
+        // Модель только из стекла рисуется: иначе миниатюра была бы пустой.
+        let glass = mesh(&r.join("scenes/3d/models/glass.glb")).unwrap();
+        assert!(covered(&glass) > 500);
     }
 
     /// Вд.5: у ролика миниатюра — его кадр со значком «играть»; ролик не AV1 — ошибка
