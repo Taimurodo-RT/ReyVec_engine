@@ -1,6 +1,7 @@
 //! Середина проводника: плитки и список, подписи, переименование на месте, миниатюры.
 
 use super::*;
+use crate::editor::labels::Stage;
 
 impl Explorer {
     /// Плитки или список файлов открытой папки.
@@ -96,11 +97,12 @@ impl Explorer {
                             .then(|| self.thumbs.get(&item.path, now, false))
                             .flatten();
                         let marks = self.marks(&item.path);
+                        let stage = self.stage(&item.path);
                         let renaming = self.renaming_text(&item.path);
                         let r = if list {
-                            row(ui, item, selected, renaming, pic, &marks)
+                            row(ui, item, selected, renaming, pic, &marks, stage)
                         } else {
-                            tile(ui, item, selected, renaming, pic, &marks)
+                            tile(ui, item, selected, renaming, pic, &marks, stage)
                         };
                         let (r, edit) = r;
                         if let Some(edit) = edit {
@@ -312,6 +314,7 @@ pub(super) fn row(
     renaming: bool,
     pic: Option<egui::TextureId>,
     marks: &[u8],
+    stage: Option<Stage>,
 ) -> (egui::Response, Option<Rect>) {
     let (rect, r) = ui.allocate_exact_size(
         vec2(ui.available_width(), ROW_HEIGHT),
@@ -356,6 +359,15 @@ pub(super) fn row(
         // Метки — сразу за именем.
         let right = r.right() + GAP_M + marks.len() as f32 * 7.0 + 2.0;
         marks::paint_marks(p, pos2(right, rect.center().y), marks, Color32::TRANSPARENT);
+        // Ступень готовности — за метками.
+        if let Some(s) = stage {
+            stages::paint_stage(
+                p,
+                pos2(right + GAP_M, rect.center().y),
+                s,
+                Color32::TRANSPARENT,
+            );
+        }
     }
     let cells = [
         capital(item.kind),
@@ -386,6 +398,7 @@ pub(super) fn tile(
     renaming: bool,
     pic: Option<egui::TextureId>,
     marks: &[u8],
+    stage: Option<Stage>,
 ) -> (egui::Response, Option<Rect>) {
     let (rect, r) = ui.allocate_exact_size(TILE, Sense::click_and_drag());
     let p = ui.painter();
@@ -398,6 +411,10 @@ pub(super) fn tile(
     thumb(p, t, item, r.hovered(), pic);
     // Метки — в правом верхнем углу образца.
     marks::paint_marks(p, t.right_top() + vec2(-6.0, 11.0), marks, CARD);
+    // Ступень готовности — в левом верхнем.
+    if let Some(s) = stage {
+        stages::paint_stage(p, t.left_top() + vec2(5.0, 11.0), s, CARD);
+    }
     let name_rect = Rect::from_min_max(
         pos2(rect.left() - 2.0, t.bottom() + GAP_S),
         pos2(rect.right() + 2.0, t.bottom() + GAP_S + 22.0),

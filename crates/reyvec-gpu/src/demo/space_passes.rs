@@ -1499,32 +1499,85 @@ impl Demo {
         let post_aa = frame.scene == DemoScene::Space && self.post_aa_on();
         // Свечение 3D (8.16) тоже читает освещённую картинку.
         let glow = frame.scene == DemoScene::Space && self.light2d.glow;
-        let window = direct.filter(|_| ext == frame.extent && !post_aa && !glow);
-        let lit = (direct.is_some() || ext != frame.extent || post_aa).then(|| {
-            let color = window.unwrap_or_else(|| graph.create("цвет 3D", ext, SPACE_COLOR_FORMAT));
-            let mut uses = vec![
-                (gbuffer, Access::Sampled),
-                (shadows, Access::Sampled),
-                (color, Access::ColorAttachment),
-            ];
-            if let Some(e) = edges {
-                uses.push((e, Access::Sampled));
-            }
-            if let Some((m, c)) = tint {
-                uses.push((m, Access::Sampled));
-                uses.push((c, Access::Sampled));
-            }
-            if let Some(r) = reflect {
-                uses.push((r, Access::Sampled));
-            }
-            let (pipeline, dither) = match window {
-                Some(_) => (
-                    self.space_shade_for(frame.space_solid, 2),
-                    u32::from(self.light2d.dither) * SPACE_FLAG_DITHER,
-                ),
-                None => (self.space_shade_for(frame.space_solid, 1), 0),
-            };
-            graph.add_pass("освещение 3D", &uses, move |p| {
+        // Эффекты прямо в мире (Эф.3) рисуются поверх освещённой картинки.
+        let fx = frame
+            .space_fx
+            .filter(|_| frame.scene == DemoScene::Space && !self.space3d.fx_draws.is_empty());
+        // Стекло (Мк.3) рисуется поверх освещённой картинки: освещение тогда красит «цвет
+        // 3D», а не окно.
+        let glass_draws = if frame.scene == DemoScene::Space
+            && self
+                .space3d
+                .space_glass
+                .iter()
+                .all(|p| *p != vk::Pipeline::null())
+        {
+            self.space3d.glass_draws.clone()
+        } else {
+            Vec::new()
+        };
+        let glass = !glass_draws.is_empty();
+        let window =
+            direct.filter(|_| ext == frame.extent && !post_aa && !glow && !glass && fx.is_none());
+        let lit = (direct.is_some() || ext != frame.extent || post_aa || glass || fx.is_some())
+            .then(|| {
+                let color =
+                    window.unwrap_or_else(|| graph.create("цвет 3D", ext, SPACE_COLOR_FORMAT));
+                let mut uses = vec![
+                    (gbuffer, Access::Sampled),
+                    (shadows, Access::Sampled),
+                    (color, Access::ColorAttachment),
+                ];
+                if let Some(e) = edges {
+                    uses.push((e, Access::Sampled));
+                }
+                if let Some((m, c)) = tint {
+                    uses.push((m, Access::Sampled));
+                    uses.push((c, Access::Sampled));
+                }
+                if let Some(r) = reflect {
+                    uses.push((r, Access::Sampled));
+                }
+                let (pipeline, dither) = match window {
+                    Some(_) => (
+                        self.space_shade_for(frame.space_solid, 2),
+                        u32::from(self.light2d.dither) * SPACE_FLAG_DITHER,
+                    ),
+                    None => (self.space_shade_for(frame.space_solid, 1), 0),
+                };
+                graph.add_pass("освещение 3D", &uses, move |p| {
+                    let push = space_push(
+                        &camera,
+                        ext,
+                        frame.time,
+                        frame.space_address,
+                        SpaceSlots {
+                            gbuffer: p.texture(gbuffer),
+                            shadows: shadow_slot(p, shadows, reflect),
+                            target: edges.map_or(0, |e| p.texture(e)),
+                            meshes: tint.map_or(0, |t| tint_slot(p, t)),
+                            ..SpaceSlots::default()
+                        },
+                        (u32::from(edges.is_some()) * SPACE_FLAG_EDGES) | dither | tint_bits,
+                    );
+                    let (d, cmd) = (p.device, p.cmd);
+                    // SAFETY: граф перевёл картинки 3D в чтение, а цвет (или окно) в цель
+                    // рисования; буфер сцены этого кадра жив, пока кадр рисуется.
+                    unsafe {
+                        begin_color_pass(d, cmd, p.view(color), ext);
+                        bindless.bind(d, cmd);
+                        d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, pipeline);
+                        d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
+                        d.cmd_draw(cmd, 3, 1, 0, 0);
+                        d.cmd_end_rendering(cmd);
+                    }
+                });
+                color
+            });
+        if let Some(color) = lit.filter(|_| glass) {
+            let uses = [(gbuffer, Access::Sampled), (color, Access::ColorAttachment)];
+            let pipelines = self.space3d.space_glass;
+            graph.add_pass("стекло 3D", &uses, move |p| {
                 let push = space_push(
                     &camera,
                     ext,
@@ -1532,27 +1585,29 @@ impl Demo {
                     frame.space_address,
                     SpaceSlots {
                         gbuffer: p.texture(gbuffer),
-                        shadows: shadow_slot(p, shadows, reflect),
-                        target: edges.map_or(0, |e| p.texture(e)),
-                        meshes: tint.map_or(0, |t| tint_slot(p, t)),
                         ..SpaceSlots::default()
                     },
-                    (u32::from(edges.is_some()) * SPACE_FLAG_EDGES) | dither | tint_bits,
+                    0,
                 );
                 let (d, cmd) = (p.device, p.cmd);
-                // SAFETY: граф перевёл картинки 3D в чтение, а цвет (или окно) в цель
-                // рисования; буфер сцены этого кадра жив, пока кадр рисуется.
+                // SAFETY: граф перевёл буфер геометрии в чтение, а освещённую картинку в
+                // цель рисования (без очистки); буфер сцены и моделей этого кадра живы,
+                // пока кадр рисуется.
                 unsafe {
-                    begin_color_pass(d, cmd, p.view(color), ext);
+                    crate::pipeline::begin_color_pass_load(d, cmd, p.view(color), ext);
                     bindless.bind(d, cmd);
-                    d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, pipeline);
                     d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
-                    d.cmd_draw(cmd, 3, 1, 0, 0);
+                    // Сначала пропускание всех стёкол, потом их свой свет.
+                    for pipeline in pipelines {
+                        d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, pipeline);
+                        for &[first, count, instances, first_instance] in &glass_draws {
+                            d.cmd_draw(cmd, count, instances, first, first_instance);
+                        }
+                    }
                     d.cmd_end_rendering(cmd);
                 }
             });
-            color
-        });
+        }
         let lit = match lit {
             Some(lit) if post_aa => {
                 let smooth = graph.create("цвет 3D сглаженный", ext, SPACE_COLOR_FORMAT);
@@ -1591,6 +1646,37 @@ impl Demo {
             }
             other => other,
         };
+        if let (Some(lit), Some(words)) = (lit, fx) {
+            let draws = self.space3d.fx_draws.clone();
+            let uses = [(gbuffer, Access::Sampled), (lit, Access::ColorAttachment)];
+            graph.add_pass("эффекты 3D", &uses, move |p| {
+                let push = space_push(
+                    &camera,
+                    ext,
+                    frame.time,
+                    words,
+                    SpaceSlots {
+                        gbuffer: p.texture(gbuffer),
+                        ..SpaceSlots::default()
+                    },
+                    0,
+                );
+                let (d, cmd) = (p.device, p.cmd);
+                // SAFETY: граф перевёл буфер геометрии в чтение, а освещённую картинку в
+                // цель рисования; слова эффектов лежат в буфере сцены этого кадра, их
+                // программы живут до пересборки шейдеров (после ожидания видеокарты).
+                unsafe {
+                    crate::pipeline::begin_color_pass_load(d, cmd, p.view(lit), ext);
+                    bindless.bind(d, cmd);
+                    d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
+                    for (i, &pipeline) in draws.iter().enumerate() {
+                        d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, pipeline);
+                        d.cmd_draw(cmd, 6, 1, 0, i as u32);
+                    }
+                    d.cmd_end_rendering(cmd);
+                }
+            });
+        }
         let color = lit.filter(|_| window.is_none());
         (
             gbuffer,

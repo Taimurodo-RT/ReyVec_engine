@@ -46,6 +46,10 @@ const SEA: usize = 28; // где раздел воды (10.19), 0 — воды �
 /// Слово заголовка: где карта текущей воды (10.20) — раздел того же вида, приписанный
 /// следом при сборке кадра (0 — нет).
 pub const FLOW_WORD: usize = 29;
+/// Слово заголовка: где нетронутые высоты (Мт.5, 0 — нет) — копия высот, какой земля
+/// была при сборке раздела. Правки (воронки, лопата) меняют только высоты, поэтому
+/// «глубина под нетронутой поверхностью» показывает в раскопе слои почвы.
+const UNTOUCHED: usize = 30;
 /// Сколько раз луч может пройти вырез насквозь и искать землю дальше.
 pub const CUT_ROUNDS: u32 = 8;
 /// Шагов по пустоте одного выреза (шаг — расстояние до стенки).
@@ -74,20 +78,59 @@ impl TerrainRays {
     /// вторая (четвёртая…), шаг растёт. `materials` — номер материала сцены для каждого
     /// правила карты.
     pub fn new(map: &HeightMap, materials: &[u32], budget: usize) -> Self {
+        Self::sized(map, materials, budget, None)
+    }
+
+    /// То же, с копией нетронутых высот (Мт.5, слово 30): для материалов-почв, у которых
+    /// в раскопе видны слои. `untouched` — карта того же размера, какой земля была до
+    /// лепки (обычно до `sculpt` файла); копия входит в `budget`.
+    pub fn with_untouched(
+        map: &HeightMap,
+        untouched: &HeightMap,
+        materials: &[u32],
+        budget: usize,
+    ) -> Self {
+        Self::sized(map, materials, budget, Some(untouched))
+    }
+
+    fn sized(
+        map: &HeightMap,
+        materials: &[u32],
+        budget: usize,
+        untouched: Option<&HeightMap>,
+    ) -> Self {
         let [pw, ph] = map.points();
         let mut stride = 1;
-        // Высоты, пирамида (около трети) и маска (четверть слова на точку).
+        // Высоты, пирамида (около трети), маска (четверть слова на точку) и копия высот.
+        let copy = if untouched.is_some() { 5 } else { 0 };
         while {
             let (w, h) = (pw.div_ceil(stride), ph.div_ceil(stride));
-            HEADER + MAX_RULES * RULE_WORDS + w * h * 8 / 5 + w * h / 4 > budget
+            HEADER + MAX_RULES * RULE_WORDS + w * h * (8 + copy) / 5 + w * h / 4 > budget
         } && stride < 64
         {
             stride *= 2;
         }
-        Self::build(map, materials, stride)
+        let untouched = untouched.map(|u| {
+            let (w, h) = (pw.div_ceil(stride), ph.div_ceil(stride));
+            (0..h)
+                .flat_map(|j| {
+                    (0..w).map(move |i| {
+                        u.point((i * stride) as isize, (j * stride) as isize)
+                            .to_bits()
+                    })
+                })
+                .collect()
+        });
+        Self::build(map, materials, stride, untouched)
     }
 
-    fn build(map: &HeightMap, materials: &[u32], stride: usize) -> Self {
+    /// `untouched`: слова копии нетронутых высот (той же сетки) или `None` — без копии.
+    fn build(
+        map: &HeightMap,
+        materials: &[u32],
+        stride: usize,
+        untouched: Option<Vec<u32>>,
+    ) -> Self {
         let [pw, ph] = map.points();
         let (w, h) = (pw.div_ceil(stride), ph.div_ceil(stride));
         let step = map.step() * stride as f32;
@@ -178,6 +221,11 @@ impl TerrainRays {
             }
             words.extend(packed);
         }
+        if let Some(copy) = untouched {
+            debug_assert_eq!(copy.len(), w * h);
+            words[UNTOUCHED] = words.len() as u32;
+            words.extend(copy);
+        }
         let mut out = Self { words, stride };
         out.write_cuts(map);
         out
@@ -228,7 +276,12 @@ impl TerrainRays {
     /// Раздел заново по карте, с той же водой.
     fn rebuilt(&self, map: &HeightMap, stride: usize) -> Self {
         let sea = self.sea_words().map(<[u32]>::to_vec);
-        let mut out = Self::build(map, &self.materials(), stride);
+        let untouched = (self.words[UNTOUCHED] != 0).then(|| {
+            let (w, h) = self.size();
+            let at = self.words[UNTOUCHED] as usize;
+            self.words[at..at + (w * h) as usize].to_vec()
+        });
+        let mut out = Self::build(map, &self.materials(), stride, untouched);
         if sea.is_some() {
             let cuts = out.cut_words().to_vec();
             out.write_tail(sea, out.words[CUTS] as usize, cuts);
@@ -422,6 +475,37 @@ impl TerrainRays {
         let (w, h) = self.size();
         let (i, j) = (i.clamp(0, w - 1), j.clamp(0, h - 1));
         self.f(self.words[HEIGHTS] as usize + (j * w + i) as usize)
+    }
+
+    /// Нетронутая высота над (x, z) (Мт.5): по копии высот, без неё — нынешняя. Как
+    /// `terrain_untouched_height` в шейдере.
+    pub fn untouched_height(&self, x: f32, z: f32) -> f32 {
+        let at = self.words[UNTOUCHED] as usize;
+        if at == 0 {
+            return self.height(x, z);
+        }
+        let (w, h) = self.size();
+        let point = |i: i32, j: i32| {
+            let (i, j) = (i.clamp(0, w - 1), j.clamp(0, h - 1));
+            self.f(at + (j * w + i) as usize)
+        };
+        let s = self.f(STEP);
+        let fx = (x - self.f(OX)) / s;
+        let fz = (z - self.f(OZ)) / s;
+        let (i, j) = (fx.floor(), fz.floor());
+        let (tx, tz) = (fx - i, fz - j);
+        let (i, j) = (i as i32, j as i32);
+        let (a, b, c, d) = (
+            point(i, j),
+            point(i + 1, j),
+            point(i, j + 1),
+            point(i + 1, j + 1),
+        );
+        if tx >= tz {
+            a + (b - a) * tx + (d - b) * tz
+        } else {
+            a + (c - a) * tz + (d - c) * tx
+        }
     }
 
     /// Высота над (x, z) по треугольникам ячейки — как [`HeightMap::height`].
@@ -829,6 +913,36 @@ mod tests {
     fn norm(v: [f32; 3]) -> [f32; 3] {
         let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
         v.map(|c| c / l)
+    }
+
+    /// Мт.5: копия нетронутых высот не меняется от правок, а без неё нетронутая высота —
+    /// нынешняя. Перестройка раздела (кисть по карте без маски) копию сохраняет.
+    #[test]
+    fn untouched_heights_stay_after_digging() {
+        let mut map = hills(2);
+        let plain = TerrainRays::new(&map, &[5, 6, 7], 1 << 21);
+        assert_eq!(plain.words[UNTOUCHED], 0);
+        let mut rays = TerrainRays::with_untouched(&map, &map, &[5, 6, 7], 1 << 22);
+        assert_eq!(rays.stride, 1);
+        let [x, z] = map.point_xz(40, 50);
+        let before = rays.height(x, z);
+        assert_eq!(rays.untouched_height(x, z), before);
+        // Яма в 1,5 м: точка и соседи ниже.
+        for (i, j) in [(40, 50), (41, 50), (40, 51), (39, 50), (40, 49)] {
+            let y = map.point(i, j);
+            map.set_point(i as usize, j as usize, y - 1.5);
+        }
+        let dirty = map.take_dirty();
+        rays.update(&map, &dirty);
+        assert!((rays.height(x, z) - (before - 1.5)).abs() < 1e-4);
+        assert_eq!(rays.untouched_height(x, z), before);
+        // Кисть на карте без маски — раздел собирается заново, копия та же.
+        map.paint(x, z, 2.0, Some(1));
+        let dirty = map.take_dirty();
+        rays.update(&map, &dirty);
+        assert_ne!(rays.words[MASK], 0);
+        assert_eq!(rays.untouched_height(x, z), before);
+        assert_eq!(plain.untouched_height(x, z), plain.height(x, z));
     }
 
     #[test]

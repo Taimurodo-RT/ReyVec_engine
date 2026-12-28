@@ -123,7 +123,7 @@ pub(crate) fn relative(dir: &Path, to: &Path) -> Option<String> {
 }
 
 /// Скобка записи предмета `i` в списке `objects`.
-fn object_open(text: &str, i: usize) -> Option<usize> {
+pub(crate) fn object_open(text: &str, i: usize) -> Option<usize> {
     let s = text.as_bytes();
     let root = skip_ws(s, 0);
     let f = fields(s, root)?.into_iter().find(|f| f.name == "objects")?;
@@ -197,6 +197,8 @@ pub(crate) struct Monitor {
     pub pixels: [u32; 2],
     pub glow: f32,
     pub stand: bool,
+    /// Один живой экран на все общие мониторы с этим экраном.
+    pub shared: bool,
 }
 
 impl Monitor {
@@ -207,6 +209,7 @@ impl Monitor {
             pixels: [0, 0],
             glow: 1.0,
             stand: true,
+            shared: false,
         }
     }
 
@@ -219,12 +222,14 @@ impl Monitor {
                 pixels,
                 glow,
                 stand,
+                shared,
             } => Some(Self {
                 ui: ui.clone(),
                 size: *size,
                 pixels: *pixels,
                 glow: *glow,
                 stand: *stand,
+                shared: *shared,
             }),
             _ => None,
         }
@@ -249,6 +254,9 @@ pub(crate) fn monitor_text(m: &Monitor) -> String {
     }
     if !m.stand {
         parts.push("stand: false".into());
+    }
+    if m.shared {
+        parts.push("shared: true".into());
     }
     format!("Monitor({})", parts.join(", "))
 }
@@ -1026,6 +1034,11 @@ mod tests {
             Monitor::of(&meshes(&t)[1].clone().unwrap().mesh),
             Some(other)
         );
+        let common = Monitor {
+            shared: true,
+            ..mon.clone()
+        };
+        assert_eq!(monitor_text(&common), "Monitor(ui: \"hud\", shared: true)");
         let off = Monitor {
             ui: String::new(),
             ..mon

@@ -364,6 +364,20 @@ fn space(ui: &mut egui::Ui, info: &PanelInfo, actions: &mut Vec<PanelAction>) {
     {
         actions.push(PanelAction::SpaceFsr1(fsr));
     }
+    let mut rcas = info.space_rcas;
+    if ui
+        .add_enabled(
+            info.space_fsr1 && info.space_scale != SpaceScale::Full,
+            egui::Checkbox::new(&mut rcas, "Резкость FSR 1 (RCAS)"),
+        )
+        .on_hover_text(
+            "После растяжения FSR 1 ещё чуть поднять резкость, как задумано в AMD FSR 1 \
+             (тоже по одному кадру). Выключите, чтобы сравнить: без неё мягче",
+        )
+        .changed()
+    {
+        actions.push(PanelAction::SpaceRcas(rcas));
+    }
 }
 
 /// Опыты и замеры 3D: счётчики лучей, поле, края, лучевые ядра.

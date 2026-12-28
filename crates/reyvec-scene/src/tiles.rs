@@ -38,6 +38,58 @@ pub struct TilesDesc {
     pub plank: Option<Hex>,
     /// Строки клеток сверху вниз.
     pub rows: Vec<String>,
+    /// Набор с правилами подстановки (Кб.10, тот же формат `.rkit`, что у блоков 3D):
+    /// вид клеток подбирают его правила по соседям — трава поверху, углы, внутренние
+    /// углы, — а твёрдое остаётся по буквам (`#`, `=`, `/`, `\`). Буквы набора, которых
+    /// нет среди этих, — украшения без твёрдого. Детали набора — фигуры уровня 2D
+    /// (`Rect`, `Circle`, `Polygon`, `Line`, `Path`) в метрах от середины клетки.
+    #[serde(default)]
+    pub kit: Option<String>,
+    /// Число случайности для вариантов правил набора.
+    #[serde(default)]
+    pub seed: u64,
+    /// Фигуры, разложенные набором ([`TilesDesc::lay_kit`]).
+    #[serde(skip)]
+    laid: Option<Vec<ShapeDesc>>,
+    /// Буквы набора без твёрдого (украшения).
+    #[serde(skip)]
+    decor: Vec<char>,
+}
+
+/// Деталь набора в место `at` с поворотом `turn` (градусы против часовой): её
+/// собственное место поворачивается вокруг середины клетки вместе с ней.
+fn place(shape: &ShapeDesc, at: (f64, f64), turn: f64) -> ShapeDesc {
+    let (sin, cos) = turn.to_radians().sin_cos();
+    let moved = |p: &mut (f64, f64)| {
+        *p = (at.0 + p.0 * cos - p.1 * sin, at.1 + p.0 * sin + p.1 * cos);
+    };
+    let mut out = shape.clone();
+    match &mut out {
+        ShapeDesc::Rect { at, angle, .. }
+        | ShapeDesc::Polygon { at, angle, .. }
+        | ShapeDesc::Line { at, angle, .. }
+        | ShapeDesc::Path { at, angle, .. } => {
+            moved(at);
+            *angle += turn;
+        }
+        ShapeDesc::Circle { at, .. } => moved(at),
+    }
+    out
+}
+
+/// Наборы тайлов (Кб.10) у всех предметов сцены и их детей.
+pub(crate) fn lay_kits(
+    nodes: &mut [crate::NodeDesc],
+    dir: Option<&std::path::Path>,
+) -> Result<(), String> {
+    for n in nodes {
+        if let Some(t) = &mut n.tiles {
+            t.lay_kit(dir)
+                .map_err(|e| format!("предмет «{}», tiles: {e}", n.name))?;
+        }
+        lay_kits(&mut n.children, dir)?;
+    }
+    Ok(())
 }
 
 /// Самая большая сетка: строк × столбцов.
@@ -100,6 +152,7 @@ impl TilesDesc {
                     '/' => Cell::Up,
                     '\\' => Cell::Down,
                     '.' | ' ' => Cell::Empty,
+                    c if self.decor.contains(&c) => Cell::Empty,
                     other => {
                         return Err(format!(
                             "строка {}, клетка {}: «{other}» — бывают # (блок), / и \\ (склоны), \
@@ -117,6 +170,75 @@ impl TilesDesc {
             grid.push(cells);
         }
         Ok(grid)
+    }
+
+    /// Читает набор `kit` (путь от папки сцены `dir`) и раскладывает по нему вид клеток
+    /// (Кб.10). Клетка `(столбец, строка)` — клетка сетки блоков `[x, 0, z]`: верхняя
+    /// строка образца правила — клетки выше, четверть оборота поворачивает деталь против
+    /// часовой. Клетка без правила — красный квадрат.
+    pub(crate) fn lay_kit(&mut self, dir: Option<&std::path::Path>) -> Result<(), String> {
+        let Some(name) = &self.kit else {
+            return Ok(());
+        };
+        let path = dir.map_or_else(|| std::path::PathBuf::from(name), |d| d.join(name));
+        let text = std::fs::read_to_string(&path).map_err(|e| format!("kit «{name}»: {e}"))?;
+        let kit: reyvec_blocks::Kit<ShapeDesc, serde::de::IgnoredAny> = ron::Options::default()
+            .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
+            .from_str(&text)
+            .map_err(|e| format!("kit «{name}»: {e}"))?;
+        let rules = kit.rules().map_err(|e| format!("kit «{name}»: {e}"))?;
+        let s = self.cell;
+        if (f64::from(kit.cell[0]) - s).abs() > 1e-4 || (f64::from(kit.cell[2]) - s).abs() > 1e-4 {
+            return Err(format!(
+                "kit «{name}»: набор для клетки {} × {}, а у тайлов cell {s}",
+                kit.cell[0], kit.cell[2]
+            ));
+        }
+        self.decor = kit
+            .labels
+            .iter()
+            .filter_map(|l| l.char.chars().next())
+            .filter(|c| !matches!(c, '#' | '=' | '/' | '\\'))
+            .collect();
+        // Пусто в тайлах — точка или пробел; у сетки блоков — только пробел.
+        let entry = reyvec_blocks::BlocksEntry {
+            kit: name.clone(),
+            at: [0.0; 3],
+            seed: self.seed,
+            legend: Default::default(),
+            floors: vec![reyvec_blocks::FloorEntry {
+                level: 0,
+                rows: self.rows.iter().map(|r| r.replace('.', " ")).collect(),
+            }],
+            pinned: Vec::new(),
+        };
+        let grid = rules
+            .grid(&entry)
+            .map_err(|e| format!("kit «{name}»: {e}"))?;
+        let layout = rules
+            .layout(&grid, self.seed, &[])
+            .map_err(|e| format!("kit «{name}»: {e}"))?;
+        let mut laid = Vec::new();
+        for p in &layout.placed {
+            let piece = &kit.pieces[p.piece];
+            let at = (f64::from(p.at[0]), -f64::from(p.at[2]));
+            laid.push(place(&piece.shape, at, f64::from(p.turn)));
+        }
+        for c in &layout.missing {
+            let side = s * 0.6;
+            laid.push(ShapeDesc::Rect {
+                at: ((c[0] as f64 + 0.5) * s, -(c[2] as f64 + 0.5) * s),
+                size: (side, side),
+                angle: 0.0,
+                corner: side * 0.1,
+                color: Hex::parse("#e61410").expect("цвет"),
+                stroke: None,
+                solid: false,
+                oneway: false,
+            });
+        }
+        self.laid = Some(laid);
+        Ok(())
     }
 
     /// Фигуры и твёрдое уровня.
@@ -154,10 +276,16 @@ impl TilesDesc {
 
         let mut level = TileLevel::default();
         let color = self.color;
+        // Вид от набора (Кб.10): фигуры уже разложены, своих не рисуем.
+        let drawn = self.laid.is_some();
+        if let Some(laid) = &self.laid {
+            level.shapes.extend(laid.iter().cloned());
+        }
+        let mut shapes = Vec::new();
         // Фигуры блоков: все блоки, слитые в прямоугольники.
         for (r0, c0, r1, c1) in merge(rows, cols, |r, c| at(r, c) == Cell::Block) {
             let (center, half) = rect(r0, c0, r1, c1);
-            level.shapes.push(ShapeDesc::Rect {
+            shapes.push(ShapeDesc::Rect {
                 at: (center[0], center[1]),
                 size: (half[0] * 2.0, half[1] * 2.0),
                 angle: 0.0,
@@ -190,7 +318,7 @@ impl TilesDesc {
                 let (x0, y0) = (c as f64 * s, -((r + 1) as f64) * s);
                 // Точки от угла клетки: все склоны одного направления — одна форма.
                 let tip = if cell == Cell::Up { (s, s) } else { (0.0, s) };
-                level.shapes.push(ShapeDesc::Polygon {
+                shapes.push(ShapeDesc::Polygon {
                     points: vec![(0.0, 0.0), (s, 0.0), tip],
                     at: (x0, y0),
                     angle: 0.0,
@@ -220,7 +348,7 @@ impl TilesDesc {
             let top = -(r as f64) * s;
             let center = [(x0 + x1) * 0.5, top - thick * 0.5];
             let half = [(x1 - x0) * 0.5, thick * 0.5];
-            level.shapes.push(ShapeDesc::Rect {
+            shapes.push(ShapeDesc::Rect {
                 at: (center[0], center[1]),
                 size: (half[0] * 2.0, thick),
                 angle: 0.0,
@@ -244,7 +372,7 @@ impl TilesDesc {
                 |r: usize, c: usize| r == 0 || matches!(at(r - 1, c), Cell::Empty | Cell::Plank);
             // Точки от начала линии: одинаковые кромки — одна форма.
             let mut line = |from: (f64, f64), to: (f64, f64)| {
-                level.shapes.push(ShapeDesc::Line {
+                shapes.push(ShapeDesc::Line {
                     points: vec![(0.0, 0.0), (to.0 - from.0, to.1 - from.1)],
                     width,
                     at: from,
@@ -269,6 +397,9 @@ impl TilesDesc {
                     }
                 }
             }
+        }
+        if !drawn {
+            level.shapes.extend(shapes);
         }
         Ok(level)
     }
@@ -342,7 +473,132 @@ mod tests {
             edge: Some(Hex::parse("#887766").unwrap()),
             plank: None,
             rows: rows.iter().map(|r| (*r).to_string()).collect(),
+            kit: None,
+            seed: 0,
+            laid: None,
+            decor: Vec::new(),
         }
+    }
+
+    fn scenes() -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes")
+    }
+
+    /// Уровень по набору «Травяной склон» (клетка 0,25).
+    fn by_kit(rows: &[&str]) -> TileLevel {
+        let mut d = desc(rows);
+        d.cell = 0.25;
+        d.kit = Some("наборы-2d/травяной-склон.rkit".into());
+        d.lay_kit(Some(&scenes())).unwrap();
+        d.build().unwrap()
+    }
+
+    fn colored(level: &TileLevel, hex: &str) -> usize {
+        let c = Hex::parse(hex).unwrap();
+        level
+            .shapes
+            .iter()
+            .filter(|s| match s {
+                ShapeDesc::Rect { color, .. }
+                | ShapeDesc::Circle { color, .. }
+                | ShapeDesc::Polygon { color, .. }
+                | ShapeDesc::Line { color, .. }
+                | ShapeDesc::Path { color, .. } => *color == c,
+            })
+            .count()
+    }
+
+    #[test]
+    fn kit_grows_grass_on_top_and_keeps_the_solids() {
+        // Холмик в три клетки на полу в пять.
+        let rows = ["..ц..", ".###.", "#####"];
+        let level = by_kit(&rows);
+        // Трава: три клетки холмика и две крайние клетки пола (над ними воздух).
+        let grass = level
+            .shapes
+            .iter()
+            .filter(|s| {
+                matches!(s, ShapeDesc::Rect { size, color, .. }
+                if (size.1 - 0.06).abs() < 1e-6 && *color == Hex::parse("#62a03c").unwrap())
+            })
+            .count();
+        assert_eq!(grass, 5);
+        // Трава на верхней кромке клетки: холмик — строка 1 (середина y = −0,375).
+        let tops: Vec<(f64, f64)> = level
+            .shapes
+            .iter()
+            .filter_map(|s| match s {
+                ShapeDesc::Rect { at, size, .. } if (size.1 - 0.06).abs() < 1e-6 => Some(*at),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            tops.iter()
+                .any(|t| (t.0 - 0.625).abs() < 1e-6 && (t.1 + 0.275).abs() < 1e-6),
+            "{tops:?}"
+        );
+        // Кончики травы: края холмика и края пола под ним.
+        assert_eq!(
+            level
+                .shapes
+                .iter()
+                .filter(|s| matches!(s, ShapeDesc::Circle { r, .. } if (r - 0.035).abs() < 1e-6))
+                .count(),
+            4
+        );
+        // Цветы стоят, но твёрдое — то же, что без набора: цветы не твёрдые.
+        assert_eq!(colored(&level, "#e86aa0"), 1);
+        let plain = desc(&[".....", ".###.", "#####"]);
+        let mut plain = plain;
+        plain.cell = 0.25;
+        assert_eq!(level.solids, plain.build().unwrap().solids);
+    }
+
+    #[test]
+    fn kit_draws_slopes_and_planks_by_its_pieces() {
+        let level = by_kit(&["=./\\", "#####"]);
+        assert_eq!(colored(&level, "#8a5a33"), 1, "доска");
+        // Два склона: треугольник и трава вдоль него.
+        assert_eq!(
+            level
+                .shapes
+                .iter()
+                .filter(|s| matches!(s, ShapeDesc::Polygon { .. }))
+                .count(),
+            2
+        );
+        assert_eq!(
+            level
+                .shapes
+                .iter()
+                .filter(|s| matches!(s, ShapeDesc::Line { .. }))
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn kit_with_another_cell_size_is_refused() {
+        let mut d = desc(&["##"]);
+        d.kit = Some("наборы-2d/травяной-склон.rkit".into());
+        let err = d.lay_kit(Some(&scenes())).unwrap_err();
+        assert!(err.contains("cell 0.1"), "{err}");
+    }
+
+    #[test]
+    fn autotiles_scene_loads() {
+        let path = scenes().join("autotiles.rscene");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let file = crate::SceneFile::parse_in(&text, Some(&scenes())).unwrap();
+        let tiles = file
+            .nodes
+            .iter()
+            .find_map(|n| n.tiles.as_ref())
+            .expect("тайлы");
+        let level = tiles.build().unwrap();
+        assert!(level.shapes.len() > 100, "{}", level.shapes.len());
+        // Ни одной клетки без правила (красного квадрата).
+        assert_eq!(colored(&level, "#e61410"), 0);
     }
 
     #[test]

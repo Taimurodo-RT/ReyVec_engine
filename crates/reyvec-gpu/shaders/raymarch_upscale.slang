@@ -26,6 +26,10 @@ static const uint UPSCALE_FLAG_GLOW = 256;
 static const float GLOW_STRENGTH = 0.08;
 // Растяжение FSR 1 (EASU, include/fsr1.slang) вместо кривой Катмулла — Рома.
 static const uint UPSCALE_FLAG_FSR1 = 512;
+// С ним ещё резкость RCAS (Гр.2); сила — 0,2 ступени ослабления, как в примере AMD
+// (rcas_strength(0.2) в crates/reyvec-gpu/src/fsr1.rs).
+static const uint UPSCALE_FLAG_RCAS = 1024;
+static const float RCAS_STRENGTH = 0.870550563; // 2^-0.2
 
 float4 finish(float3 c, float2 position)
 {
@@ -50,8 +54,11 @@ float4 fs_main(VertexOut input) : SV_Target
     if ((pc.flags & UPSCALE_FLAG_FSR1) != 0)
     {
         uint2 dst = uint2(full + 0.5);
-        return finish(fsr_easu(small, uint2(input.position.xy), uint2(w, h), dst),
-                      input.position.xy);
+        uint2 ip = uint2(input.position.xy);
+        float3 c = (pc.flags & UPSCALE_FLAG_RCAS) != 0
+                       ? fsr_easu_rcas(small, ip, uint2(w, h), dst, RCAS_STRENGTH)
+                       : fsr_easu(small, ip, uint2(w, h), dst);
+        return finish(c, input.position.xy);
     }
     // Центр пикселя кадра в точках маленькой картинки.
     float2 at = input.position.xy * size / full;

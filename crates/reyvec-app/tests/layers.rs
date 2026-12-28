@@ -138,6 +138,8 @@ const LAYERS: &[(&str, u8, &[&str])] = &[
             "reyvec-dialog",
             "reyvec-sdf",
             "reyvec-space",
+            // Правила подстановки для тайлов 2D (Кб.10): набор `.rkit`, как у блоков 3D.
+            "reyvec-blocks",
             "reyvec-water",
             "reyvec-terrain",
         ],

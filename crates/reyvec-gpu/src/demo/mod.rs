@@ -133,8 +133,13 @@ pub struct SpaceMark {
 /// модели сверху (лопасти вентилятора на станке завода).
 const MARK_LIFT: f32 = 0.45;
 
-/// За сколько кадров проверяются стены у всех значков.
+/// За сколько кадров (не меньше) проверяются стены у всех значков.
 const MARK_TURNS: usize = 4;
+
+/// Сколько значков за кадр проверяют стены, не больше: луч сверяется со всеми формами
+/// сцены, и в Bistro (1296 моделей, 2353 тени-заменителя) четверть значков за кадр стоила
+/// 19 мс процессора на RTX 5080 (замер 2026-12-27).
+const MARK_RAYS: usize = 16;
 
 /// Из чего состоит кадр сцены «3D» до отсева по взгляду (8.7).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -777,7 +782,7 @@ struct ShapeBuffer {
 
 /// Модели из файлов на видеокарте (С.9е, `space::model_mesh_words`): треугольники
 /// неподвижных по форме моделей сцены «3D» грузятся один раз, кадр пишет только места.
-struct ModelBuffer {
+pub(super) struct ModelBuffer {
     id: BufferId,
     /// Для каких частей собран: адреса общих частей моделей ([`ModelPlace::parts`]).
     ///
@@ -791,6 +796,9 @@ struct ModelBuffer {
     cluster_at: u32,
     /// Кусков всего (для панели).
     cluster_count: u32,
+    /// Шары частей моделей с какой по какую (Кл.3): (модель, первая, за последней) →
+    /// шар в осях модели; `None` — у частей нет шаров.
+    spheres: std::collections::HashMap<(usize, usize, usize), Option<(glam::Vec3, f32)>>,
 }
 
 /// Кусочки моделей этого кадра (Кл.1): список рисования, который пишет проход
@@ -853,6 +861,9 @@ pub(crate) struct FrameData {
     /// Кусочки моделей (Кл.1): модели из файлов глазу рисуются списком, который пишет
     /// видеокарта; `None` — как раньше, своими вызовами (`model_draws`).
     space_clusters: Option<ClusterFrame>,
+    /// Эффекты прямо в мире (Эф.3): адрес их слов в буфере сцены; `None` — эффектов нет.
+    /// Программы — в `space3d.fx_draws`.
+    space_fx: Option<vk::DeviceAddress>,
     /// Тени из прошлого кадра (опыт Р3); `None` — опыт выключен.
     space_reuse: Option<crate::shadow_reuse::ReuseFrame>,
     /// Замер фильтра на тензорных ядрах (опыт Р4); `None` — выключен.
@@ -1030,6 +1041,9 @@ pub(crate) struct Space3dPass {
     space_mesh_ms: [vk::Pipeline; 2],
     /// Полигоны с цветом текстур (8.14б2, `mesh3d_color.slang`): без MSAA, 2× и 4×.
     space_mesh_color: [vk::Pipeline; 3],
+    /// Стекло (Мк.3): `glass3d_tint.slang` (смешивание «умножить») и `glass3d.slang`
+    /// («сложить») в освещённый кадр.
+    space_glass: [vk::Pipeline; 2],
     /// Текстуры моделей сцены «3D» (8.14б2): картинка сцены и её номер в общем списке
     /// (None — не загрузилась, материал рисуется своим цветом).
     space_textures: Vec<(
@@ -1080,6 +1094,8 @@ pub(crate) struct Space3dPass {
     model_clusters: bool,
     /// Растяжение уменьшенной «3D» через FSR 1 (EASU) вместо кривой Катмулла — Рома.
     space_fsr1: bool,
+    /// С растяжением FSR 1 — ещё резкость RCAS (Гр.2).
+    space_rcas: bool,
     /// Список рисования кусков по кадрам в полёте и его размер в байтах.
     cluster_lists: Vec<Option<(BufferId, u64)>>,
     /// Куда копируется заголовок списка для панели (по кадрам в полёте).
@@ -1229,8 +1245,15 @@ pub(crate) struct Space3dPass {
     /// Вызовы рисования моделей из файлов этого кадра для глаза: первая вершина, число
     /// вершин, мест, первое место (с битом `space::MODEL_INSTANCE`).
     model_draws: Vec<[u32; 4]>,
+    /// Эффекты прямо в мире (Эф.3): собранные программы файлов эффектов и программа
+    /// каждого эффекта этого кадра (по порядку их слов).
+    world_fx: crate::world_fx::WorldFx,
+    fx_draws: Vec<vk::Pipeline>,
     /// Те же вызовы для квадратов карт теней: сначала лампы, потом солнце.
     model_map_draws: Vec<Vec<[u32; 4]>>,
+    /// Вызовы частей со стеклом (Мк.3) для прохода «стекло 3D»: в `model_draws`,
+    /// кусочках и картах теней их нет.
+    glass_draws: Vec<[u32; 4]>,
     /// Сколько фигур последнего кадра сцены «3D» нарисовано через поле слоя и сколько
     /// выдавленных фигур верхнего уровня в кадре было.
     field_shapes: (usize, usize),
@@ -1570,6 +1593,7 @@ impl Demo {
                 space_mesh: vk::Pipeline::null(),
                 space_mesh_ms: [vk::Pipeline::null(); 2],
                 space_mesh_color: [vk::Pipeline::null(); 3],
+                space_glass: [vk::Pipeline::null(); 2],
                 space_textures: Vec::new(),
                 world_screens: Vec::new(),
                 space_time: None,
@@ -1592,6 +1616,7 @@ impl Demo {
                 space_model_cull: vk::Pipeline::null(),
                 model_clusters: true,
                 space_fsr1: false,
+                space_rcas: true,
                 cluster_lists: vec![None; frames_in_flight],
                 cluster_counts: vec![None; frames_in_flight],
                 cluster_slots: vec![0; frames_in_flight],
@@ -1663,7 +1688,10 @@ impl Demo {
                 space_models_per_frame: false,
                 model_buffer_failed: None,
                 model_draws: Vec::new(),
+                world_fx: Default::default(),
+                fx_draws: Vec::new(),
                 model_map_draws: Vec::new(),
+                glass_draws: Vec::new(),
                 field_shapes: (0, 0),
                 space_field: crate::field::SpaceField::new(
                     frames_in_flight,
@@ -1789,6 +1817,10 @@ impl Demo {
                     demo.space3d.space_mesh_color[slot] =
                         build_mesh_color(ctx, res, shaders, msaa)?;
                 }
+            }
+            for (slot, name) in ["glass3d_tint", "glass3d"].into_iter().enumerate() {
+                demo.space3d.space_glass[slot] =
+                    build(ctx, res, shaders, name, SPACE_COLOR_FORMAT, Msaa::Off, None)?;
             }
             demo.space3d.space_mesh_shadow = build(
                 ctx,
@@ -2675,7 +2707,9 @@ const MESH_DEPTH_FORMAT: vk::Format = vk::Format::D32_SFLOAT;
 const MESH_FORMAT: vk::Format = vk::Format::R32G32_UINT;
 /// Картинка «цвет полигонов 3D» (8.14б2): цвет текстуры точки полигона. sRGB: 8 бит на
 /// канал без полос в тёмном, видеокарта сама переводит в линейный при чтении.
-const MESH_COLOR_FORMAT: vk::Format = vk::Format::R8G8B8A8_SRGB;
+/// Мк.2: упакованные целые (`pack_tint` в `space.slang`): цвет текстуры с шероховатостью и
+/// металлом и цвет картинки свечения — по 4 байта.
+const MESH_COLOR_FORMAT: vk::Format = vk::Format::R32G32_UINT;
 /// Флаг сцены «3D»: у картинки полигонов образцы MSAA (7.18е2); с [`SPACE_FLAG_MESH_X4`]
 /// их четыре, без — два. Какой образец берёт луч края — таблица с бита
 /// [`MESH_SAMPLE_SHIFT`] (как в space.slang).
@@ -2752,6 +2786,8 @@ const UPSCALE_FLAG_GLOW: u32 = 256;
 /// Растяжение FSR 1 (EASU, `include/fsr1.slang`; как UPSCALE_FLAG_FSR1 в
 /// raymarch_upscale.slang).
 const UPSCALE_FLAG_FSR1: u32 = 512;
+/// С FSR 1 ещё резкость RCAS (Гр.2, UPSCALE_FLAG_RCAS в raymarch_upscale.slang).
+const UPSCALE_FLAG_RCAS: u32 = 1024;
 /// Освещение умножает цвет материалов с текстурой на «цвет полигонов 3D» (8.14б2): её
 /// номер — старшие 16 бит `meshes` в константах.
 const SPACE_FLAG_MESH_COLOR: u32 = 128;
@@ -2944,6 +2980,10 @@ fn build(
         "sdf_object" => Blend::Alpha,
         // Частицы: мягкие кружки поверх сцены.
         "particles" => Blend::Alpha,
+        // Стекло (Мк.3): сначала то, что за ним, умножается на пропускание, потом
+        // добавляется своё (альфа шейдера 1 и 0 соответственно).
+        "glass3d_tint" => Blend::Multiply,
+        "glass3d" => Blend::Add,
         _ => Blend::Opaque,
     };
     graphics_pipeline_stencil(
@@ -3174,10 +3214,13 @@ fn fountain_at(player: Option<[f64; 2]>, camera: reyvec_vector::Camera2D) -> [f3
 
 /// Значки над моделями (И.9б): точка над верхом каждой на экране и видна ли она из
 /// камеры. Луч идёт от ближней плоскости камеры через эту точку экрана — так и для
-/// плоской камеры. Стены проверяются у каждого [`MARK_TURNS`]-го значка за кадр (у
-/// своей четверти в кадре `turn`), остальные берут ответ прошлых кадров `before`: на
-/// заводе 96 значков стоят около 1,2 мс процессора, четверть — около 0,3 мс. Значок
-/// прячется за стеной с опозданием до трёх кадров.
+/// плоской камеры. Стены проверяются у каждого `n`-го значка за кадр (у своей доли в
+/// кадре `turn`; `n` — [`MARK_TURNS`] или больше, чтобы проверок было не больше
+/// [`MARK_RAYS`]), остальные берут ответ прошлых кадров `before`: на заводе 96 значков
+/// стоят около 1,2 мс процессора, четверть — около 0,3 мс. Значок прячется за стеной с
+/// опозданием до `n - 1` кадров (на заводе — трёх, в Bistro — около восьмидесяти).
+/// Значок, только что вышедший на экран, ждёт своей проверки в том же пределе: до неё
+/// он виден, если был виден раньше.
 fn space_marks(
     space: &reyvec_space::SpaceScene,
     frame: &reyvec_space::SpaceFrame,
@@ -3186,27 +3229,30 @@ fn space_marks(
     aspect: f32,
     (before, turn): (&[SpaceMark], usize),
 ) -> Vec<SpaceMark> {
-    let sight = frame.sight();
+    // Формы с шарами — только если хоть один луч понадобится.
+    let sight = std::cell::OnceCell::new();
     let on_screen = |p: [f32; 2]| p[0].abs() <= 1.2 && p[1].abs() <= 1.2;
-    space
-        .model_tops(time)
-        .into_iter()
+    let tops = space.model_tops(time);
+    let period = MARK_TURNS.max(tops.len().div_ceil(MARK_RAYS));
+    let mut rays = 0;
+    tops.into_iter()
         .enumerate()
         .map(|(i, m)| {
             let point = m.top + glam::Vec3::Y * MARK_LIFT;
             let at = camera.project(point, aspect).map(|p| [p.x, p.y]);
-            let old = before
-                .get(i)
-                .filter(|b| b.name == m.name && (i + turn) % MARK_TURNS != 0);
+            let mine = before.get(i).filter(|b| b.name == m.name);
+            let old = mine.filter(|_| (i + turn) % period != 0);
             // За краем экрана лучи не нужны: значка там всё равно нет.
             let seen = at.is_some_and(|p| {
                 on_screen(p)
                     && match old {
                         // Прошлый ответ годится, только если тогда стены проверяли.
                         Some(b) if b.at.is_some_and(on_screen) => b.seen,
+                        _ if rays >= MARK_RAYS => mine.is_some_and(|b| b.seen),
                         _ => {
+                            rays += 1;
                             let (origin, _) = camera.ray(p, aspect);
-                            sight.mark_seen(point, origin)
+                            sight.get_or_init(|| frame.sight()).mark_seen(point, origin)
                         }
                     }
             });

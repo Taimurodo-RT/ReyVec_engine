@@ -642,12 +642,41 @@ pub struct SpaceMotion {
     /// Правки сеток блоков из скриптов (Кб.8): рисование повторяет их у себя
     /// ([`SpaceScene::edit_blocks`]).
     pub block_edits: Vec<crate::block_world::BlockEdit>,
+    /// Следы из скриптов с прошлого кадра (Мт.8/9, `scene.hole`, `scene.stain`):
+    /// графика кладёт их на предметы ([`SpaceScene::mark`]).
+    pub marks: Vec<SpaceMark>,
     pub flow: Option<std::sync::Arc<reyvec_terrain::TerrainRays>>,
     /// Модели, которые ведёт мир (Жн.25: герой-модель со скелетом): место и поза.
     pub meshes: Vec<MeshPlace>,
     /// Номера ламп файла, которых сейчас нет в игре (Ур.13б: их часть далеко от героя).
     pub hidden_lamps: Vec<usize>,
 }
+
+/// След на предмете из скрипта (Мт.8/9): дырка или пятно в точке мира `at` на предмете
+/// файла номер `object`, поперечником `size` (м).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpaceMark {
+    pub object: usize,
+    pub at: [f32; 3],
+    pub size: f32,
+    pub kind: MarkKind,
+}
+
+/// Что за след.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MarkKind {
+    /// Дырка от пули: выемка с подпалиной; `cheap` — только тёмный след.
+    Hole { cheap: bool },
+    /// Пятно: кровь, грязь, сажа, вода, подпалина; `amount` — густота 0…1.
+    Stain {
+        kind: reyvec_sdf::solid_material::StainKind,
+        amount: f32,
+    },
+}
+
+/// Сколько настоящих дырок (выемок) на ходу получает один предмет; дальше — дешёвые
+/// следы: каждая выемка — ещё одно вычитание в форме.
+pub const MAX_MARK_HOLES: usize = 24;
 
 /// Модель сцены, которую ведёт мир игры (Жн.25): где стоит (`at`), как повёрнута (`turn`,
 /// градусы, как [`ObjectPlace::turn`]), какая анимация (`clip`, номер в скелете модели;
@@ -752,6 +781,9 @@ pub struct SpaceFile {
     /// Название сцены для игрока (как `title` сцены 2D): сверху экрана у героя 3D.
     #[serde(default)]
     pub title: Option<String>,
+    /// Эффекты прямо в мире (Эф.3): огонь, портал, щит из библиотеки эффектов.
+    #[serde(default)]
+    pub effects: Vec<crate::effects::EffectEntry>,
 }
 
 /// Земля картой высот в файле (10.13): какая земля (`land`), её материалы по высоте и
@@ -1337,6 +1369,15 @@ impl SceneTerrain {
             };
             reyvec_terrain::erode(&mut map, e, sand, entry.water.as_ref().map(|w| w.level))?;
         }
+        // Почвы (Мт.5) показывают слои по глубине под нетронутой поверхностью: она — как
+        // земля была до лепки кистью (эрозия — природа, лепка — раскоп).
+        let soil = layer_materials.iter().any(|&m| {
+            file_materials[m as usize]
+                .solid
+                .as_ref()
+                .is_some_and(|s| s.source == reyvec_sdf::solid_material::SolidSource::Earth)
+        });
+        let untouched = soil.then(|| map.clone());
         for s in &entry.sculpt {
             for edit in s.edits() {
                 map.apply(&edit);
@@ -1357,7 +1398,15 @@ impl SceneTerrain {
                 .map_err(|e| format!("земля, вырез {}: {e}", i + 1))?;
         }
         map.take_dirty();
-        let mut rays = reyvec_terrain::TerrainRays::new(&map, &layer_materials, TERRAIN_WORDS);
+        let mut rays = match &untouched {
+            Some(u) => reyvec_terrain::TerrainRays::with_untouched(
+                &map,
+                u,
+                &layer_materials,
+                TERRAIN_WORDS,
+            ),
+            None => reyvec_terrain::TerrainRays::new(&map, &layer_materials, TERRAIN_WORDS),
+        };
         if let Some(w) = &entry.water {
             let Some(m) = file_materials.iter().position(|e| e.name == w.material) else {
                 return Err(format!(
@@ -1731,6 +1780,11 @@ pub struct MeshEntry {
     /// `UCX_…`), если они там есть. Твёрдой бывает только неподвижная модель без скелета.
     #[serde(default)]
     pub solid: MeshSolid,
+    /// Во сколько раз дальше модель держит подробную версию (С.9у): 2 — упрощённые
+    /// включаются вдвое дальше (важная модель, на неё смотрят), 0.5 — вдвое ближе
+    /// (мелочь вокруг). Работает, если в файле есть дальние версии.
+    #[serde(default = "one")]
+    pub far: f32,
 }
 
 /// Чем модель сталкивается (С.9п).
@@ -1861,7 +1915,14 @@ struct SceneMesh {
 /// `Material3::texture`) его показывает.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorldScreen {
+    /// Экран `ui/<ui>.rui`.
     pub ui: String,
+    /// Имя живого экрана (данные, прокрутка, нажатия): у каждого экрана в мире своё —
+    /// `ui`, `ui#2`…; у общих (`shared`) — `ui`. По нему игра держит экраны, а видеокарта
+    /// кладёт картинку на стекло. Файл по имени — [`screen_file`].
+    pub key: String,
+    /// Один экран на все общие с тем же `ui`.
+    pub shared: bool,
     pub pixels: [u32; 2],
     pub texture: u32,
     /// Номер модели экрана в сцене: где он стоит и как повёрнут (для мыши, И.7б).
@@ -1913,7 +1974,7 @@ fn world_screen(
     textures: &mut Vec<std::sync::Arc<reyvec_sdf::model3d::ModelTexture>>,
     screens: &mut Vec<WorldScreen>,
     materials: &mut Vec<Material3>,
-    (ui, size, pixels, glow): (&str, [f32; 2], [u32; 2], f32),
+    (ui, size, pixels, glow, shared): (&str, [f32; 2], [u32; 2], f32, bool),
     mesh: usize,
     center: Vec3,
 ) -> u32 {
@@ -1936,8 +1997,11 @@ fn world_screen(
         coverage: None,
     }));
     let texture = textures.len() as u32;
+    let key = screen_key(screens, ui, shared);
     screens.push(WorldScreen {
         ui: ui.to_owned(),
+        key,
+        shared,
         pixels,
         texture,
         mesh,
@@ -1949,6 +2013,43 @@ fn world_screen(
         ..plain_material([1.0; 3], glow.max(0.0), 0.0, 0.0)
     });
     materials.len() as u32 - 1
+}
+
+/// Имя живого экрана для нового экрана в мире `ui`. Общие (`shared`) — просто `ui`:
+/// один экран на всех. Свой — `ui` у первого, если общего с тем же `ui` нет, дальше
+/// `ui#2`, `ui#3`… по порядку в файле. Так второй монитор не сбивает первый: тот
+/// остаётся `ui`, пока стоит в файле раньше.
+fn screen_key(screens: &mut [WorldScreen], ui: &str, shared: bool) -> String {
+    if shared {
+        // Общий появился после своего, который занял `ui`: свой уступает имя.
+        let taken: Vec<String> = screens.iter().map(|s| s.key.clone()).collect();
+        if let Some(own) = screens.iter_mut().find(|s| !s.shared && s.key == ui) {
+            own.key = (2..)
+                .map(|n| format!("{ui}#{n}"))
+                .find(|k| !taken.contains(k))
+                .unwrap_or_default();
+        }
+        return ui.to_owned();
+    }
+    let taken = |k: &str| screens.iter().any(|s| s.key == k);
+    if !taken(ui) {
+        return ui.to_owned();
+    }
+    (2..)
+        .map(|n| format!("{ui}#{n}"))
+        .find(|k| !taken(k))
+        .unwrap_or_default()
+}
+
+/// Файл живого экрана по его имени ([`WorldScreen::key`]): `menu#2` → `menu`.
+pub fn screen_file(key: &str) -> &str {
+    key.rsplit_once('#').map_or(key, |(ui, n)| {
+        if n.bytes().all(|b| b.is_ascii_digit()) && !n.is_empty() {
+            ui
+        } else {
+            key
+        }
+    })
 }
 
 /// Материал без сетки, текстуры и твёрдости: цвет (линейный), свечение, блеск,
@@ -2043,6 +2144,13 @@ pub struct SpaceScene {
     solids_first: usize,
     /// Где глаз для подробности куп листвы (Фб.2в); `None` — подробность из файла.
     view: Option<Vec3>,
+    /// Копии материалов, которые сделали следы на ходу ([`Self::mark`]): каждая — одной
+    /// детали, следующий след на ней меняет её на месте.
+    mark_copies: Vec<u32>,
+    /// Сколько выемок на ходу у каждого предмета (по номеру предмета).
+    mark_holes: Vec<usize>,
+    /// Эффекты прямо в мире (Эф.3) с прочитанными файлами.
+    pub effects: Vec<crate::effects::SceneEffect>,
 }
 
 /// Камера и руки для моделей «в руке» (И.7г, [`MeshEntry::held`]).
@@ -2585,6 +2693,7 @@ impl SpaceScene {
                     held: false,
                     play: String::new(),
                     solid: MeshSolid::None,
+                    far: 1.0,
                 });
             }
             if !e.shadows.is_empty() {
@@ -2771,11 +2880,17 @@ impl SpaceScene {
         let mut notes = Vec::new();
         let mut textures = Vec::new();
         let mut texture_keys: Vec<(std::path::PathBuf, usize, bool)> = Vec::new();
+        let mut model_materials: std::collections::HashMap<String, Vec<(String, u32)>> =
+            std::collections::HashMap::new();
         let mut screens: Vec<WorldScreen> = Vec::new();
         let mut brick_keys: Vec<String> = Vec::new();
         let mut shared_keys: Vec<(String, SharedParts)> = Vec::new();
         // Кирпичи моделей — после кирпичей глины: номер ключа + `clay_bricks`.
         let clay_bricks = bricks.len();
+        // Каждый файл модели читается один раз, сколько бы копий ни стояло в сцене, и все
+        // файлы — сразу на нескольких ядрах (вместе с заменителями теней и кирпичом поля).
+        let preloaded = preload_models(&file.meshes, dir);
+        let mut first_use = std::collections::HashSet::new();
         for (i, m) in file.meshes.iter().enumerate() {
             let label = if m.name.is_empty() {
                 format!("модель {}", i + 1)
@@ -2797,15 +2912,7 @@ impl SpaceScene {
             // Ключ кирпича: та же модель того же размера — тот же кирпич.
             let brick_key = match &m.mesh {
                 Mesh3::Model { file: path, scale } => {
-                    let full = reyvec_files::path_of(dir, path);
-                    let note = model_settings(&full).map_err(|e| format!("{label}: {e}"))?;
-                    format!(
-                        "{}|{}|{}|{:?}",
-                        full.display(),
-                        scale.to_bits(),
-                        note.scale.to_bits(),
-                        note.up
-                    )
+                    model_key(dir, path, *scale).map_err(|e| format!("{label}: {e}"))?
                 }
                 mesh => format!("{mesh:?}"),
             };
@@ -2814,15 +2921,17 @@ impl SpaceScene {
             let mut file_lods: Vec<Vec<MeshFrame>> = Vec::new();
             let mut file_hulls: Vec<Vec<Vec3>> = Vec::new();
             let (parts, proxies) = match &m.mesh {
-                Mesh3::Model { file: path, scale } => {
+                Mesh3::Model { file: path, .. } => {
                     let full = reyvec_files::path_of(dir, path);
                     // Настройки импорта (записка `.rset` рядом с файлом): размер из
                     // сцены умножается на размер из записки, `up: z` ставит модель на ноги.
-                    let note = model_settings(&full).map_err(|e| format!("{label}: {e}"))?;
-                    let z_up = note.up == reyvec_files::import::Up::Z;
-                    let model = reyvec_sdf::model3d::load_turned(&full, *scale * note.scale, z_up)
-                        .map_err(|e| format!("{label}: {e}"))?;
-                    notes.extend(model.notes.iter().map(|n| format!("{label}: {n}")));
+                    let pre = match preloaded.get(&brick_key) {
+                        Some(Ok(pre)) => pre.clone(),
+                        Some(Err(e)) => return Err(format!("{label}: {e}")),
+                        None => return Err(format!("{label}: модель не прочитана")),
+                    };
+                    let first_copy = first_use.insert(brick_key.clone());
+                    let model = &*pre.model;
                     if !m.play.is_empty() && model.skeleton.is_none() {
                         return Err(format!(
                             "{label}: в файле нет скелета, анимацию «{}» (play) играть нечем",
@@ -2845,8 +2954,10 @@ impl SpaceScene {
                             parts: model.parts.clone(),
                         });
                     }
-                    // Материал части по имени: у упрощённых версий те же, что у полной.
-                    let mut made: Vec<(String, u32)> = Vec::new();
+                    // Материал части по имени: у упрощённых версий и у всех копий
+                    // одного файла те же самые — сто одинаковых стульев берут одни
+                    // материалы, а не сто наборов.
+                    let made = model_materials.entry(brick_key.clone()).or_default();
                     let mut frame = |part: reyvec_sdf::model3d::ModelPart| -> MeshFrame {
                         // Текстура: одна картинка одного файла — одна на сцену, сколько бы
                         // моделей её ни брали.
@@ -2864,12 +2975,52 @@ impl SpaceScene {
                         };
                         let texture = part.texture.map(&mut scene_texture);
                         let normal_map = part.normal_map.map(&mut scene_texture);
+                        let mr_map = part.mr_map.map(&mut scene_texture);
+                        let emissive_map = part.emissive_map.map(&mut scene_texture);
                         let seen = made.iter().find(|(n, _)| *n == part.material).map(|m| m.1);
-                        let index = match (material, seen) {
-                            (Some(index), _) => index,
-                            (None, Some(index)) => index,
-                            (None, None) => {
-                                materials.push(model_material(&part, texture, normal_map));
+                        // Мт.4а: материал glTF с именем сплошного материала сцены берёт
+                        // его (так у одной модели разные сплошные материалы по
+                        // треугольникам). Простые материалы сцены с тем же именем — нет:
+                        // иначе сменился бы вид старых сцен.
+                        let named = file
+                            .materials
+                            .iter()
+                            .position(|e| {
+                                !part.material.is_empty()
+                                    && e.name == part.material
+                                    && e.solid.is_some()
+                            })
+                            .map(|at| at as u32);
+                        let index = match (material, seen, named) {
+                            (Some(index), _, _) => index,
+                            (None, Some(index), _) => index,
+                            (None, None, Some(index)) => index,
+                            (None, None, None) => {
+                                // Мт.4а: `matter:oak,burn=0.3` — сплошной материал прямо
+                                // из файла (кисть IsoClay).
+                                let solid = match reyvec_sdf::solid_material::entry_from_model_name(
+                                    &part.material,
+                                ) {
+                                    None => None,
+                                    Some(Ok(e)) => e.resolve().ok(),
+                                    Some(Err(e)) => {
+                                        notes.push(format!(
+                                            "{label}: материал «{}»: {e}",
+                                            part.material
+                                        ));
+                                        None
+                                    }
+                                };
+                                materials.push(Material3 {
+                                    solid,
+                                    ..model_material(
+                                        &part,
+                                        texture,
+                                        normal_map,
+                                        mr_map,
+                                        emissive_map,
+                                    )
+                                });
                                 materials.len() as u32 - 1
                             }
                         };
@@ -2897,23 +3048,22 @@ impl SpaceScene {
                             },
                         }
                     };
-                    let parts: Vec<MeshFrame> = model.parts.into_iter().map(&mut frame).collect();
+                    let parts: Vec<MeshFrame> =
+                        model.parts.iter().cloned().map(&mut frame).collect();
                     file_lods = model
                         .lods
-                        .into_iter()
-                        .map(|l| l.into_iter().map(&mut frame).collect())
-                        .collect();
-                    file_hulls = model.hulls;
-                    let all: Vec<[Vec3; 3]> = parts
                         .iter()
-                        .flat_map(|p| p.triangles.iter().copied())
+                        .map(|l| l.iter().cloned().map(&mut frame).collect())
                         .collect();
+                    file_hulls = model.hulls.clone();
                     let (proxies, skipped) = if m.shadow {
-                        reyvec_sdf::model3d::convex_proxies(&all)
+                        let (proxies, skipped) = &*pre.proxies;
+                        (proxies.clone(), *skipped)
                     } else {
                         (Vec::new(), 0)
                     };
-                    if skipped > 0 {
+                    // Одна строка на файл, а не на каждую копию.
+                    if skipped > 0 && first_copy {
                         notes.push(format!(
                             "{label}: {skipped} кусков без тени (невыпуклые, плоские или больше {})",
                             reyvec_sdf::model3d::MAX_PROXIES
@@ -2926,6 +3076,7 @@ impl SpaceScene {
                     size,
                     pixels,
                     glow,
+                    shared,
                 } => {
                     if material.is_some() {
                         return Err(format!(
@@ -2941,7 +3092,7 @@ impl SpaceScene {
                         &mut textures,
                         &mut screens,
                         &mut materials,
-                        (ui, *size, *pixels, *glow),
+                        (ui, *size, *pixels, *glow, *shared),
                         meshes.len(),
                         Vec3::ZERO,
                     );
@@ -2960,6 +3111,7 @@ impl SpaceScene {
                     size,
                     pixels,
                     glow,
+                    shared,
                     ..
                 } => {
                     if !(size[0] > 0.0 && size[1] > 0.0) {
@@ -2982,7 +3134,7 @@ impl SpaceScene {
                             &mut textures,
                             &mut screens,
                             &mut materials,
-                            (ui, *size, *pixels, *glow),
+                            (ui, *size, *pixels, *glow, *shared),
                             meshes.len(),
                             center,
                         )
@@ -3073,21 +3225,33 @@ impl SpaceScene {
                             Mesh3::Monitor { .. } => &parts[..1],
                             _ => &parts[..],
                         };
+                        // Стекло (Мк.3) тени не бросает: свет сквозь него проходит.
                         let all: Vec<[Vec3; 3]> = closed
                             .iter()
+                            .filter(|p| {
+                                materials
+                                    .get(p.material as usize)
+                                    .is_none_or(|m| m.maps.glass.is_none())
+                            })
                             .flat_map(|p| p.triangles.iter().copied())
                             .collect();
-                        let (brick, open) = Brick::bake(&all);
+                        let (brick, open) = match preloaded.get(&brick_key) {
+                            Some(Ok(pre)) if matches!(m.mesh, Mesh3::Model { .. }) => {
+                                (pre.brick.0.clone().map(BrickRef), pre.brick.1)
+                            }
+                            _ => {
+                                let (brick, open) = Brick::bake(&all);
+                                (brick.map(|b| BrickRef(std::sync::Arc::new(b))), open)
+                            }
+                        };
                         if open > 0 {
                             notes.push(format!(
                                 "{label}: {open} незамкнутых кусков без тени (у них нет «внутри»)"
                             ));
                         }
-                        brick.map(|b| {
-                            let b = BrickRef(std::sync::Arc::new(b));
+                        brick.inspect(|b| {
                             brick_keys.push(brick_key.clone());
                             bricks.push(b.clone());
-                            b
                         })
                     }
                 };
@@ -3214,7 +3378,22 @@ impl SpaceScene {
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
-        let scene = Self {
+        // Эффекты прямо в мире (Эф.3): файлы читаются сейчас, правка файла перечитывает
+        // сцену, как правка модели.
+        let mut effects = Vec::with_capacity(file.effects.len());
+        for (i, e) in file.effects.iter().enumerate() {
+            let label = if e.name.is_empty() {
+                format!("эффект {}", i + 1)
+            } else {
+                format!("эффект «{}»", e.name)
+            };
+            let fx = crate::effects::SceneEffect::load(e, dir, &label)?;
+            if !model_files.contains(&fx.file) {
+                model_files.push(fx.file.clone());
+            }
+            effects.push(fx);
+        }
+        let mut scene = Self {
             materials,
             lamps: file.lamps,
             lamp_colors,
@@ -3256,9 +3435,30 @@ impl SpaceScene {
             blocks_first,
             solids_first,
             view: None,
+            mark_copies: Vec::new(),
+            mark_holes: Vec::new(),
+            effects,
         };
         scene.check_hero_model()?;
+        scene.hero_idle();
         Ok(scene)
+    }
+
+    /// Модель героя без `play` стоит в позе `idle`, а не в позе покоя (Т-поза): так
+    /// её видно и в снимке, и там, где логика героя не идёт. Когда идёт — позу ведёт
+    /// мир ([`Self::set_mesh_places`]), это ничего не меняет.
+    fn hero_idle(&mut self) {
+        let Some(h) = &self.hero else { return };
+        let Some(k) = self.mesh_index(&h.model.mesh) else {
+            return;
+        };
+        let idle = h.model.idle.clone();
+        if let Some(pose) = &mut self.meshes[k].pose
+            && pose.clip.is_none()
+            && !idle.is_empty()
+        {
+            pose.clip = pose.skeleton.clip(&idle);
+        }
     }
 
     /// Герой-модель (Жн.25): у модели есть скелет и все названные анимации.
@@ -3364,6 +3564,82 @@ impl SpaceScene {
     /// С какого номера идут твёрдые тела сеток сцены в [`Self::solids`].
     pub fn block_solids_first(&self) -> usize {
         self.solids_first
+    }
+
+    /// След из скрипта (Мт.8/9) на предмет: точка мира — в оси предмета по его месту
+    /// сейчас (`places` — места тел и деталей кадра, иначе место из файла с движением на
+    /// время `time`), дальше как пятна и дырки файла ([`reyvec_sdf::stains`]). Новые копии
+    /// материалов запоминаются, следующий след на той же детали меняет копию на месте:
+    /// стрельба не плодит материалы. Больше [`MAX_MARK_HOLES`] выемок на предмете — след
+    /// дешёвый. Ошибка — понятным текстом (предмета нет, материал не сплошной).
+    pub fn mark(&mut self, m: &SpaceMark, time: f32, places: &[ObjectPlace]) -> Result<(), String> {
+        let Some(o) = self.objects.get(m.object) else {
+            return Err(format!("след: предмета номер {} нет", m.object));
+        };
+        if !(m.size.is_finite() && m.size > 0.0) || m.at.iter().any(|v| !v.is_finite()) {
+            return Err("след: место — числа, размер больше 0".into());
+        }
+        let (at, turn) = match places.iter().find(|p| p.object == m.object) {
+            Some(p) => (Vec3::from(p.at), p.turn),
+            None => (
+                Vec3::from(o.at) + motion_offset(&o.bob, &o.circle, time),
+                [0, 1, 2].map(|i| o.turn[i] + o.spin[i] * time),
+            ),
+        };
+        let local = (rotation(turn).transpose() * (Vec3::from(m.at) - at)).to_array();
+        let material = self.object_materials[m.object];
+        let before = self.materials.len();
+        let copies = &self.mark_copies;
+        let own = |k: u32| copies.contains(&k);
+        if self.mark_holes.len() < self.objects.len() {
+            self.mark_holes.resize(self.objects.len(), 0);
+        }
+        let (shape, _) = match m.kind {
+            MarkKind::Hole { cheap } => {
+                let cheap = cheap || self.mark_holes[m.object] >= MAX_MARK_HOLES;
+                let hole = reyvec_sdf::stains::HoleEntry {
+                    at: local,
+                    size: m.size,
+                    cheap,
+                    seed: (self.materials.len() as u32).wrapping_mul(0x9e37_79b1) ^ 7,
+                };
+                let r = reyvec_sdf::stains::place_holes_with(
+                    &o.shape,
+                    material,
+                    &mut self.materials,
+                    &[hole],
+                    &own,
+                )?;
+                if !cheap {
+                    self.mark_holes[m.object] += 1;
+                }
+                r
+            }
+            MarkKind::Stain { kind, amount } => {
+                let stain = reyvec_sdf::solid_material::StainEntry {
+                    at: local,
+                    size: m.size,
+                    kind,
+                    amount,
+                    seed: (self.materials.len() as u32).wrapping_mul(0x85eb_ca77) ^ 3,
+                };
+                reyvec_sdf::stains::place_stains_with(
+                    &o.shape,
+                    material,
+                    &mut self.materials,
+                    &[stain],
+                    &own,
+                )?
+            }
+        };
+        if self.materials.len() > MAX_MATERIALS {
+            self.materials.truncate(before);
+            return Err(format!("след: материалов больше {MAX_MATERIALS} не бывает"));
+        }
+        self.mark_copies
+            .extend((before..self.materials.len()).map(|k| k as u32));
+        self.objects[m.object].shape = shape;
+        Ok(())
     }
 
     /// Сколько предметов в сцене (без шариков ламп).
@@ -3573,7 +3849,11 @@ impl SpaceScene {
             // Упрощённая версия (С.9п) по видимому размеру модели; без глаза — полная.
             let level = match (&mesh.lods, self.view) {
                 (Some(l), Some(eye)) => {
-                    let k = lod_for(l.radius, eye.distance(at + r * l.center), l.levels.len());
+                    // Своя дальность модели: шар будто больше — версии дальше.
+                    let far = mesh.entry.far.clamp(0.01, 100.0);
+                    let far = if far.is_finite() { far } else { 1.0 };
+                    let distance = eye.distance(at + r * l.center);
+                    let k = lod_for(l.radius * far, distance, l.levels.len());
                     Some(l.levels[k])
                 }
                 (Some(l), None) => Some(l.levels[0]),
@@ -3637,6 +3917,19 @@ impl SpaceScene {
                 _ if m.held => {}
                 Some(brick) if !self.plane_shadows => {
                     proxies.push(brick.clone().placed(at.to_array(), turn));
+                }
+                // Много оболочек (листва, Bistro: до 32 на модель) — одной формой: пока
+                // предметов сцены меньше предела, сборка программ всё равно делит её на
+                // детали, как раньше, а сверх предела модель остаётся одним предметом,
+                // а не выпадает из кадра («растения»: 4834 из 4096, 2026-12-27).
+                _ if mesh.proxies.len() >= reyvec_sdf::shape3d::SPLIT_MIN_PARTS => {
+                    proxies.push(
+                        Shape3::Union {
+                            shapes: mesh.proxies.clone(),
+                            smooth: 0.0,
+                        }
+                        .placed(at.to_array(), turn),
+                    );
                 }
                 _ => proxies.extend(
                     mesh.proxies
@@ -4012,6 +4305,213 @@ fn collect_bricks(shape: &Shape3, out: &mut Vec<BrickRef>) {
 }
 
 /// Настройки импорта файла модели: записка `.rset` рядом с ним, без записки — умолчания.
+/// Модель из файла, прочитанная один раз на сцену: сама модель, её заменители теней
+/// (выпуклые куски и сколько осталось без тени) и кирпич поля для теней.
+#[derive(Clone)]
+struct Preloaded {
+    model: std::sync::Arc<reyvec_sdf::model3d::Model>,
+    proxies: std::sync::Arc<(Vec<Shape3>, usize)>,
+    brick: std::sync::Arc<(Option<std::sync::Arc<Brick>>, usize)>,
+}
+
+/// Ключ модели из файла: путь, размер из сцены, размер и ось «вверх» из записки `.rset`.
+/// Тот же ключ — та же модель, тот же кирпич и те же треугольники на видеокарте.
+fn model_key(dir: Option<&Path>, path: &str, scale: f32) -> Result<String, String> {
+    let full = reyvec_files::path_of(dir, path);
+    let note = model_settings(&full)?;
+    Ok(format!(
+        "{}|{}|{}|{:?}",
+        full.display(),
+        scale.to_bits(),
+        note.scale.to_bits(),
+        note.up
+    ))
+}
+
+/// Читает все разные модели из файлов сцены параллельно (по ядрам процессора): разбор
+/// glTF, картинки с уменьшенными копиями, заменители теней и кирпич поля. Раньше это
+/// делалось по очереди и заново для каждой копии — сцена из 1000 предметов на 200
+/// моделях читалась под минуту. Ошибка файла — строка без имени модели сцены (его
+/// добавляет цикл по моделям).
+fn preload_models(
+    meshes: &[MeshEntry],
+    dir: Option<&Path>,
+) -> std::collections::HashMap<String, Result<Preloaded, String>> {
+    use reyvec_sdf::model3d::{Model, load_turned};
+    use std::sync::Arc;
+    // Задача — один ключ (файл + размер); файл — один на все размеры.
+    let mut jobs: Vec<(String, usize, f32)> = Vec::new();
+    let mut files: Vec<(std::path::PathBuf, bool)> = Vec::new();
+    let mut out = std::collections::HashMap::new();
+    for m in meshes {
+        let Mesh3::Model { file: path, scale } = &m.mesh else {
+            continue;
+        };
+        let key = match model_key(dir, path, *scale) {
+            Ok(key) => key,
+            // Ошибку записки покажет цикл по моделям (он считает ключ заново).
+            Err(_) => continue,
+        };
+        if out.contains_key(&key) || jobs.iter().any(|j| j.0 == key) {
+            continue;
+        }
+        let full = reyvec_files::path_of(dir, path);
+        let note = match model_settings(&full) {
+            Ok(note) => note,
+            Err(e) => {
+                out.insert(key, Err(e));
+                continue;
+            }
+        };
+        let file = (full, note.up == reyvec_files::import::Up::Z);
+        let at = match files.iter().position(|f| *f == file) {
+            Some(at) => at,
+            None => {
+                files.push(file);
+                files.len() - 1
+            }
+        };
+        jobs.push((key, at, *scale * note.scale));
+    }
+    // Большие файлы — первыми, чтобы самая долгая работа не досталась последней.
+    let size = |f: &(std::path::PathBuf, bool)| std::fs::metadata(&f.0).map_or(0, |m| m.len());
+    let mut order: Vec<usize> = (0..jobs.len()).collect();
+    order.sort_by_key(|&j| std::cmp::Reverse(size(&files[jobs[j].1])));
+    let jobs: Vec<(String, usize, f32)> = order.into_iter().map(|j| jobs[j].clone()).collect();
+    // Ход загрузки: файл и каждый его размер — по шагу.
+    LOAD_DONE.store(0, std::sync::atomic::Ordering::Relaxed);
+    LOAD_TOTAL.store(
+        files.len() + jobs.len(),
+        std::sync::atomic::Ordering::Relaxed,
+    );
+    let step = || {
+        LOAD_DONE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    };
+    // Шаг 1: каждый файл читается один раз, в размере 1 (картинки, разбор .glb).
+    let read: Vec<Result<Arc<Model>, String>> = in_parallel(&files, |(full, z_up)| {
+        let model = load_turned(full, 1.0, *z_up).map(Arc::new);
+        step();
+        model
+    });
+    // Шаг 2: для каждого размера — свои треугольники, тени-оболочки и кирпич поля.
+    let done = in_parallel(&jobs, |(_, at, scale)| {
+        let (full, z_up) = &files[*at];
+        let base = read[*at].clone()?;
+        let model = if *scale == 1.0 {
+            base
+        } else if base.skeleton.is_some() {
+            // Скелет хранит размер в костях и клипах: такой файл читается заново.
+            Arc::new(load_turned(full, *scale, *z_up)?)
+        } else {
+            Arc::new(scaled(&base, *scale))
+        };
+        let all: Vec<[Vec3; 3]> = model
+            .parts
+            .iter()
+            .flat_map(|p| p.triangles.iter().copied())
+            .collect();
+        // Оболочки для теней и кирпич поля — две независимые работы: у большой
+        // модели каждая идёт секунды, поэтому параллельно.
+        // Готовые — из кэша на диске (вторая загрузка той же модели).
+        let ((brick, open), proxies) = reyvec_sdf::bake_cache::baked(&all, || {
+            std::thread::scope(|scope| {
+                let proxies = scope.spawn(|| reyvec_sdf::model3d::convex_proxies(&all));
+                let brick = Brick::bake(&all);
+                (brick, proxies.join().expect("поток оболочек"))
+            })
+        });
+        step();
+        Ok(Preloaded {
+            model,
+            proxies: Arc::new(proxies),
+            brick: Arc::new((brick.map(Arc::new), open)),
+        })
+    });
+    out.extend(jobs.into_iter().map(|j| j.0).zip(done));
+    out
+}
+
+/// Сколько моделей из файлов уже готово и сколько всего у сцены, которая сейчас
+/// читается ([`SpaceScene::parse_in`]): окно показывает это, пока идёт загрузка.
+/// Общее на программу — если читаются две сцены сразу, числа у последней начатой.
+pub fn load_progress() -> (usize, usize) {
+    use std::sync::atomic::Ordering;
+    (
+        LOAD_DONE.load(Ordering::Relaxed),
+        LOAD_TOTAL.load(Ordering::Relaxed),
+    )
+}
+
+static LOAD_DONE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static LOAD_TOTAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Модель без скелета в другом размере: все точки умножаются на `s` (нормали и
+/// текстуры те же — размер одинаков по всем осям).
+fn scaled(model: &reyvec_sdf::model3d::Model, s: f32) -> reyvec_sdf::model3d::Model {
+    let part = |p: &reyvec_sdf::model3d::ModelPart| {
+        let mut p = p.clone();
+        for t in &mut p.triangles {
+            *t = t.map(|v| v * s);
+        }
+        p
+    };
+    reyvec_sdf::model3d::Model {
+        parts: model.parts.iter().map(part).collect(),
+        lods: model
+            .lods
+            .iter()
+            .map(|l| l.iter().map(part).collect())
+            .collect(),
+        hulls: model
+            .hulls
+            .iter()
+            .map(|h| h.iter().map(|v| *v * s).collect())
+            .collect(),
+        // Точки для деталей (SOCKET_): место растёт с размером, поворот тот же.
+        sockets: model
+            .sockets
+            .iter()
+            .map(|(name, socket)| {
+                let mut socket = *socket;
+                socket.at = socket.at.map(|x| x * s);
+                (name.clone(), socket)
+            })
+            .collect(),
+        ..model.clone()
+    }
+}
+
+/// `f` для каждого элемента на всех ядрах процессора; ответы — в том же порядке.
+fn in_parallel<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let next = AtomicUsize::new(0);
+    let workers = std::thread::available_parallelism()
+        .map_or(4, |n| n.get())
+        .clamp(1, 32)
+        .min(items.len().max(1));
+    let mut done: Vec<(usize, R)> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut mine = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(item) = items.get(i) else { break };
+                        mine.push((i, f(item)));
+                    }
+                    mine
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|h| h.join().expect("поток чтения моделей"))
+            .collect()
+    });
+    done.sort_by_key(|d| d.0);
+    done.into_iter().map(|d| d.1).collect()
+}
+
 fn model_settings(file: &Path) -> Result<reyvec_files::import::MeshSettings, String> {
     use reyvec_files::import::{ImportSettings, MeshSettings, settings_of};
     Ok(match settings_of(file)? {
@@ -4020,37 +4520,36 @@ fn model_settings(file: &Path) -> Result<reyvec_files::import::MeshSettings, Str
     })
 }
 
-/// Материал части модели из файла (Мк.1): цвет, текстура цвета, вырез, карта нормалей,
-/// блеск и свечение. `texture` и `normal` — номера в `SpaceScene::textures` плюс 1.
+/// Материал части модели из файла (Мк.1, Мк.2): цвет, текстура цвета, вырез, карта
+/// нормалей, картинки шероховатости с металлом и свечения, блеск и свечение. `texture`,
+/// `normal`, `mr`, `emissive` — номера в `SpaceScene::textures` плюс 1.
 fn model_material(
     part: &reyvec_sdf::model3d::ModelPart,
     texture: Option<u32>,
     normal: Option<u32>,
+    mr: Option<u32>,
+    emissive: Option<u32>,
 ) -> Material3 {
-    let [r, g, b] = part.emissive;
-    let [cr, cg, cb] = part.color;
-    let luma = |r: f32, g: f32, b: f32| 0.2126 * r + 0.7152 * g + 0.0722 * b;
-    // Свечение у нас — доля своего цвета (цвет × glow): подбираем долю по яркости
-    // свечения из файла. Оттенок свечения берётся от цвета материала.
-    let glow = if luma(r, g, b) > 0.0 {
-        (luma(r, g, b) / luma(cr, cg, cb).max(0.02)).min(20.0)
-    } else {
-        0.0
-    };
     Material3 {
         color: part.color,
-        glow,
+        // Свечение моделей — своим цветом (maps.emissive), а не долей цвета.
+        glow: 0.0,
         grid: false,
         texture: texture.unwrap_or(0),
-        // Отражает только гладкий металл: у матового и неметалла отражение почти не
-        // видно, а проход отражений стоит времени кадра.
-        shine: part.metal * (1.0 - part.rough) * (1.0 - part.rough),
+        // Блеск — самый большой у точек части: проход отражений считает только там, где
+        // он не ноль, а доля отражения точки берётся по картинке.
+        shine: part.shine,
         rough: part.rough,
         bulb: false,
         solid: None,
         maps: reyvec_sdf::shape3d::MaterialMaps {
             cutout: part.cutout.unwrap_or(0.0),
             normal: normal.unwrap_or(0),
+            mr: mr.unwrap_or(0),
+            emissive_map: emissive.unwrap_or(0),
+            emissive: part.emissive,
+            metal: part.metal,
+            glass: part.glass,
         },
     }
 }
@@ -4264,6 +4763,7 @@ mod tests {
             pixels: [0, 0],
             glow: 1.0,
             stand: true,
+            shared: false,
         }
         .screen_glass()
         .unwrap();
@@ -4288,6 +4788,37 @@ mod tests {
         let off = SpaceScene::parse(&text.replace("Monitor(ui: \"main\")", "Monitor()")).unwrap();
         assert!(off.screens.is_empty());
         assert_eq!(off.frame(0.0).meshes.len(), 2);
+    }
+
+    /// У каждого экрана в мире свой живой экран: два монитора с одним `ui` — `menu` и
+    /// `menu#2` (файл один), общие (`shared`) — один `menu` на всех; свой, стоящий
+    /// раньше общего, уступает ему имя.
+    #[test]
+    fn each_screen_lives_its_own_life_unless_shared() {
+        let scene = |meshes: &str| {
+            let text = format!(
+                r#"(format: "reyvec-space", version: 1, materials: [], lamps: [], objects: [],
+                meshes: [{meshes}])"#
+            );
+            let s = SpaceScene::parse(&text).unwrap();
+            s.screens.iter().map(|w| w.key.clone()).collect::<Vec<_>>()
+        };
+        let own = scene(
+            r#"(mesh: Monitor(ui: "menu")), (mesh: Monitor(ui: "menu")),
+            (mesh: Screen(ui: "menu", size: (1.0, 1.0))), (mesh: Monitor(ui: "hud"))"#,
+        );
+        assert_eq!(own, ["menu", "menu#2", "menu#3", "hud"]);
+        assert!(own.iter().all(|k| screen_file(k) == "menu" || k == "hud"));
+        let shared = scene(
+            r#"(mesh: Monitor(ui: "menu", shared: true)), (mesh: Monitor(ui: "menu", shared: true)),
+            (mesh: Monitor(ui: "menu"))"#,
+        );
+        assert_eq!(shared, ["menu", "menu", "menu#2"]);
+        let late =
+            scene(r#"(mesh: Monitor(ui: "menu")), (mesh: Monitor(ui: "menu", shared: true))"#);
+        assert_eq!(late, ["menu#2", "menu"]);
+        assert_eq!(screen_file("menu/main#12"), "menu/main");
+        assert_eq!(screen_file("a#b"), "a#b");
     }
 
     /// Луч мыши находит точку на экране в мире (И.7б), а сквозь стену — нет.
@@ -4402,15 +4933,55 @@ mod tests {
         assert!((body - face.center).dot(face.normal) < 0.0);
     }
 
+    /// Сцена «почвы» (Мт.5, `scenes/3d/earth.rspace`): земля с почвами хранит
+    /// нетронутые высоты — до лепки траншеи; у земли без почв копии нет.
+    #[test]
+    fn earth_example_keeps_untouched_heights() {
+        let text = include_str!("../../../scenes/3d/earth.rspace");
+        let scene = SpaceScene::parse(text).unwrap();
+        let rays = scene.terrain_rays().unwrap();
+        let map = scene.terrain().unwrap();
+        for x in [-14.0, 0.0, 7.0, 21.0] {
+            let now = rays.height(x, 0.0);
+            let was = rays.untouched_height(x, 0.0);
+            assert!((now + 2.0).abs() < 0.05, "дно траншеи на −2 м: {now}");
+            assert!(
+                was > -0.8 && was - now > 1.2,
+                "до траншеи {was}, теперь {now}"
+            );
+            assert_eq!(map.height(x, 0.0), now);
+        }
+        // Вдали от траншеи — та же земля.
+        assert_eq!(rays.untouched_height(0.0, 20.0), rays.height(0.0, 20.0));
+        let plain = SpaceScene::parse(include_str!("../../../scenes/3d/hills.rspace")).unwrap();
+        let hills = plain.terrain_rays().unwrap();
+        assert_eq!(hills.untouched_height(0.0, 0.0), hills.height(0.0, 0.0));
+    }
+
     /// Сцена «материалы» (0028, `scenes/3d/materials.rspace`): у каждого предмета свой
     /// сплошной материал в осях детали (Мт.2: размер — размер детали); ошибка в имени —
     /// понятный текст.
     #[test]
     fn materials_example_reads_solids() {
         let text = include_str!("../../../scenes/3d/materials.rspace");
-        let scene = SpaceScene::parse(text).unwrap();
+        let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+        let scene = SpaceScene::parse_in(text, Some(dir)).unwrap();
         let solids = scene.materials.iter().filter(|m| m.solid.is_some()).count();
         assert_eq!(solids, scene.materials.len());
+        // Ящик, покрашенный кистью IsoClay (Мт.4а): материалы взяты из файла модели.
+        assert!(
+            scene
+                .materials
+                .iter()
+                .any(|m| m.solid.is_some_and(|s| s.burn == 0.7))
+        );
+        assert!(
+            scene
+                .materials
+                .iter()
+                .any(|m| m.solid.is_some_and(|s| s.wet == 1.0))
+        );
+        assert!(scene.notes.is_empty(), "{:?}", scene.notes);
         let board = scene.materials[1].solid.unwrap();
         assert_eq!(board.on, reyvec_sdf::solid_material::SolidOn::Part);
         assert_eq!(board.center, [0.0; 3]);
@@ -5159,6 +5730,21 @@ mod tests {
         assert!(scene.notes.is_empty(), "{:?}", scene.notes);
     }
 
+    /// Мт.4а: материал модели с именем сплошного материала сцены берёт его, без своего
+    /// `material` у модели.
+    #[test]
+    fn model_material_named_like_a_scene_material_takes_it() {
+        let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+        let text = r##"(format: "reyvec-space", version: 1,
+            materials: [(name: "доски", color: "#9a6a3a", solid: (matter: "pine", wet: 0.5))],
+            meshes: [(name: "ящик", mesh: Model(file: "models/crate.glb"))])"##;
+        let scene = SpaceScene::parse_in(text, Some(dir)).unwrap();
+        // Свой материал модели не появился: все её треугольники — материала сцены 0.
+        assert_eq!(scene.materials.len(), 1, "{:?}", scene.materials);
+        assert_eq!(scene.materials[0].solid.map(|s| s.wet), Some(0.5));
+        assert!(scene.notes.is_empty(), "{:?}", scene.notes);
+    }
+
     /// С.9п: дальние версии из файла (`_LOD1`, `_LOD2`) лежат в тех же частях после
     /// полной, кадр выбирает версию по видимому размеру; формы `UCX_` делают модель
     /// твёрдой, а движущуюся — нет.
@@ -5227,6 +5813,35 @@ mod tests {
             scene.notes.iter().any(|n| n.contains("крутится")),
             "{:?}",
             scene.notes
+        );
+        // Своя дальность: «важный» станок держит подробную версию там, где обычный уже
+        // упрощён, «мелочь» упрощается раньше.
+        let text = r#"(format: "reyvec-space", version: 1,
+            meshes: [
+                (name: "обычный", mesh: Model(file: "models/machine-lod.glb")),
+                (name: "важный", far: 4.0, mesh: Model(file: "models/machine-lod.glb")),
+                (name: "мелочь", far: 0.25, mesh: Model(file: "models/machine-lod.glb")),
+            ],
+        )"#;
+        let mut three = SpaceScene::parse_in(text, Some(dir)).unwrap();
+        three.set_view(Vec3::new(0.0, 1.0, 16.0));
+        let f = three.frame(0.0);
+        let count = |k: usize| -> usize {
+            f.models
+                .iter()
+                .skip(k)
+                .take(1)
+                .flat_map(ModelPlace::world)
+                .map(|m| m.triangles.len())
+                .sum()
+        };
+        assert!(count(0) < 212, "обычный уже упрощён: {}", count(0));
+        assert_eq!(count(1), 212, "важный ещё полный");
+        assert!(
+            count(2) < count(0),
+            "мелочь проще: {} {}",
+            count(2),
+            count(0)
         );
         assert_eq!(lod_for(1.0, 5.0, 3), 0);
         assert_eq!(lod_for(1.0, 15.0, 3), 1);
@@ -5510,6 +6125,37 @@ mod tests {
         assert_eq!(tris(&rest, 0.0), tris(&rest, 0.25));
         let e = scene("Бег").unwrap_err();
         assert!(e.contains("Бег") && e.contains("Idle, Walk, Wave"), "{e}");
+    }
+
+    /// Герой-модель без `play` в кадре без логики играет `idle`, а не стоит в Т-позе.
+    #[test]
+    fn hero_model_stands_in_idle() {
+        let dir = std::path::PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../games/demo/modeli"
+        ));
+        let scene = |idle: &str| {
+            SpaceScene::parse_in(
+                &format!(
+                    r#"(format: "reyvec-space", version: 1,
+                    hero: Some((at: (0.0, 0.0, 0.0), model: (mesh: "страж", idle: "{idle}"))),
+                    meshes: [(name: "страж", mesh: Model(file: "strazh.glb"))])"#
+                ),
+                Some(&dir),
+            )
+            .unwrap()
+        };
+        let tris = |s: &SpaceScene, t: f32| -> Vec<[Vec3; 3]> {
+            s.frame(t)
+                .meshes
+                .iter()
+                .flat_map(|m| m.triangles.clone())
+                .collect()
+        };
+        let rest = scene("");
+        let idle = scene("Wave");
+        assert_ne!(tris(&rest, 0.25), tris(&idle, 0.25));
+        assert_ne!(tris(&idle, 0.0), tris(&idle, 0.25));
     }
 
     /// Настройки импорта модели (записка `.rset`) читает загрузчик сцены.

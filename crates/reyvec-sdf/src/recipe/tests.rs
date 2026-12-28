@@ -503,3 +503,32 @@ fn cliff_field_is_not_steeper_than_distance() {
     }
     assert!(worst < 1.01, "наклон {worst}");
 }
+
+#[test]
+fn cliff_program_measures_like_its_shape_and_meshes() {
+    // Скала — куски-кирпичи, а картинки им грузит видеокарта: без неё обычная программа
+    // пишет кирпич точкой, и физика не строила сетку столкновений скалы у воды.
+    // Программа для процессора считает кирпичи по их числам.
+    let b = cliff("\"вид\": \"стена\", \"ширина\": 12, \"высота\": 5.5");
+    let program = crate::shape3d::compile_cpu(&b.shape).unwrap();
+    for p in [
+        glam::Vec3::new(0.0, 2.0, 0.0),
+        glam::Vec3::new(-5.0, 1.0, 0.5),
+        glam::Vec3::new(5.5, 4.0, -0.5),
+        glam::Vec3::new(3.0, 6.5, 2.0),
+    ] {
+        let want = b.shape.distance(p);
+        let got = program.distance(p).0;
+        assert!(
+            (want - got).abs() < 0.02,
+            "{p}: форма {want}, программа {got}"
+        );
+    }
+    let settings = crate::shape_mesh::MeshSettings {
+        max_cell: 0.05,
+        min_cells: 10,
+        max_samples: 100_000,
+        max_error: 0.01,
+    };
+    assert!(crate::shape_mesh::mesh_program(&program, &settings).is_some());
+}

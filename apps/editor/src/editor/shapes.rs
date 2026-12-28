@@ -197,6 +197,9 @@ pub(crate) struct ShapeView {
     pub cases: Option<String>,
     /// Ручки модели на подставке не как в файле (М.6, «Посмотреть»): в файл не пишется.
     pub preview: BTreeMap<String, f32>,
+    /// Состояние модели на подставке (Сс.1, Пд.6): «открыт», «пустой»; пусто — как
+    /// нарисована.
+    pub state: String,
     /// Замер цены модели (М.7) в своём потоке.
     pub cost: super::cost::CostJob,
     /// Открыта сцена 3D (М.8), а не модель: рисуется сама сцена, без подставки.
@@ -258,6 +261,7 @@ impl ShapeView {
             slice: None,
             cases: None,
             preview: BTreeMap::new(),
+            state: String::new(),
             cost: super::cost::CostJob::default(),
             scene,
             stand: 0.15,
@@ -293,7 +297,7 @@ impl ShapeView {
         super::clay_edit::remember(&self.text, &self.root);
         // Сначала модель в начале координат: узнать, какого она размера.
         let probe = stand_text(
-            &use_model(&self.name, &BTreeMap::new()),
+            &use_model(&self.name, &BTreeMap::new(), ""),
             "",
             [0.0; 3],
             1.0,
@@ -390,11 +394,11 @@ impl ShapeView {
         }
         let values = self.preview_values();
         let (model, materials) = if self.hidden.is_empty() {
-            (use_model(&self.name, &values), String::new())
+            (use_model(&self.name, &values, &self.state), String::new())
         } else {
             match without(&self.text, &self.hidden, &values) {
                 Some(m) => m,
-                None => (use_model(&self.name, &values), String::new()),
+                None => (use_model(&self.name, &values, &self.state), String::new()),
             }
         };
         stand_text(
@@ -415,6 +419,12 @@ impl ShapeView {
             .filter(|(n, v)| params.iter().any(|p| &p.name == *n && p.value != **v))
             .map(|(n, v)| (n.clone(), *v))
             .collect()
+    }
+
+    /// Состояние модели на подставке (Пд.6). Ответ — новая сцена подставки.
+    pub(crate) fn set_state(&mut self, state: String) -> String {
+        self.state = state;
+        self.stand_scene()
     }
 
     /// Поставить ручки на подставке (М.6). Ответ — новая сцена подставки.
@@ -927,12 +937,17 @@ fn without_in_text(text: &str, hidden: &[Vec<usize>]) -> String {
 const STAND_MATERIALS: u32 = 3;
 
 /// Форма модели ссылкой на её файл.
-fn use_model(name: &str, values: &BTreeMap<String, f32>) -> String {
+fn use_model(name: &str, values: &BTreeMap<String, f32>, state: &str) -> String {
+    let state = if state.is_empty() {
+        String::new()
+    } else {
+        format!(", state: {}", super::shape_edit::quoted(state))
+    };
     if values.is_empty() {
-        return format!("Use(model: \"{name}\")");
+        return format!("Use(model: \"{name}\"{state})");
     }
     let values = ron::to_string(values).unwrap_or_default();
-    format!("Use(model: \"{name}\", params: {values})")
+    format!("Use(model: \"{name}\", params: {values}{state})")
 }
 
 /// Модель без деталей `hidden` прямо текстом формы (номера цветов сдвинуты за материалы

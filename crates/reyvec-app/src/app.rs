@@ -149,6 +149,9 @@ pub fn run_with(
     config: AppConfig,
     lab: Option<Box<dyn crate::Lab>>,
 ) -> Result<RunSummary, AppError> {
+    // Готовые кирпичи и тени моделей из файлов — в кэше на диске (вторая загрузка
+    // большой сцены — без пересчёта).
+    reyvec_sdf::bake_cache::use_default();
     if config.tracy {
         // Клиент Tracy живёт до конца процесса: остановить его безопасно нельзя, пока
         // хоть один поток пишет замеры. Он ждёт подключения только с этого компьютера.
@@ -606,8 +609,18 @@ impl App {
         if let Some(first) = &self.config.scene_file {
             self.game.flat.name_level(&level_key(first));
         }
-        // Первые файлы сцен читает игра, графика получает готовое (Д.7в).
-        self.game.start(&mut renderer);
+        // Первые файлы сцен читает игра, графика получает готовое (Д.7в). Окно, где
+        // сидит человек, открывается сразу, а большая сцена «3D» дочитывается в фоне;
+        // сценарий и замер (кадры, секунды) ждут её до первого кадра, как раньше.
+        let measured = self.scenario.is_some()
+            || self.config.hidden
+            || self.config.max_frames.is_some()
+            || self.config.max_seconds.is_some();
+        if measured {
+            self.game.start(&mut renderer);
+        } else {
+            self.game.start_in_background(&mut renderer);
+        }
         self.stats.adapter = renderer.adapter().name.clone();
         self.stats.mode = renderer.present_mode_name();
         tracing::info!(
@@ -890,6 +903,10 @@ impl App {
                 r.settings_mut().space_fsr1 = on;
                 tracing::info!("Растяжение FSR 1 {}", if on { "вкл" } else { "выкл" });
             }
+            PanelAction::SpaceRcas(on) => {
+                r.settings_mut().space_rcas = on;
+                tracing::info!("Резкость RCAS {}", if on { "вкл" } else { "выкл" });
+            }
             PanelAction::ModelOcclusion(on) => {
                 r.settings_mut().model_occlusion = on;
                 tracing::info!("Отсев закрытых моделей {}", if on { "вкл" } else { "выкл" });
@@ -1030,6 +1047,10 @@ impl App {
         }
         // Ровный шаг (Бп.1): кадр — ровно 1/N секунды игры.
         crate::clock::tick();
+        // Первая сцена «3D» дочиталась в фоне — в кадр.
+        if let Some(renderer) = self.renderer.as_mut() {
+            self.game.poll_space(renderer);
+        }
         // Нажатое мышкой на панели в прошлом кадре.
         let actions = self
             .panel
@@ -1704,6 +1725,7 @@ impl App {
                 model_clusters: renderer.model_clusters(),
                 model_occlusion: renderer.model_occlusion(),
                 space_fsr1: renderer.space_fsr1(),
+                space_rcas: renderer.space_rcas(),
                 reflections: renderer.reflections(),
                 glossy: renderer.glossy(),
                 path_ref: renderer.path_ref(),
@@ -2164,7 +2186,14 @@ impl App {
                     (None, Some(err)) => {
                         format!("ОШИБКА В ФАЙЛЕ СЦЕНЫ: {err} | {}", self.config.title)
                     }
-                    (None, None) => self.config.title.clone(),
+                    (None, None) => match self.game.space_loading() {
+                        Some((done, total)) if total > 0 => format!(
+                            "ЗАГРУЗКА СЦЕНЫ 3D: моделей {done} из {total} | {}",
+                            self.config.title
+                        ),
+                        Some(_) => format!("ЗАГРУЗКА СЦЕНЫ 3D… | {}", self.config.title),
+                        None => self.config.title.clone(),
+                    },
                 };
                 let title = self.stats.frame(now, &base);
                 if title.is_some() {

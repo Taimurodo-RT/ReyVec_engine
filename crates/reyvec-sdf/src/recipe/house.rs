@@ -110,6 +110,36 @@ const PARAMS: &[ParamSpec] = &[
         kind: ParamKind::Flag { default: true },
     },
     ParamSpec {
+        name: "подъезды",
+        hint: "Сколько дверей с крыльцом: фасад делится на столько секций, «окна» — у каждой",
+        kind: ParamKind::Number {
+            default: 1.0,
+            min: 1.0,
+            max: 4.0,
+            unit: "",
+        },
+    },
+    ParamSpec {
+        name: "боковые окна",
+        hint: "Окна и на боковых стенах",
+        kind: ParamKind::Flag { default: false },
+    },
+    ParamSpec {
+        name: "пожарная лестница",
+        hint: "Площадки и лестница на правой стене (у домов от двух этажей)",
+        kind: ParamKind::Flag { default: false },
+    },
+    ParamSpec {
+        name: "износ",
+        hint: "0 — новый дом, 1 — старый: стены в пятнах, сколы штукатурки",
+        kind: ParamKind::Number {
+            default: 0.0,
+            min: 0.0,
+            max: 1.0,
+            unit: "",
+        },
+    },
+    ParamSpec {
         name: "стены",
         hint: "Из чего стены",
         kind: ParamKind::Choice {
@@ -129,6 +159,8 @@ const PARAMS: &[ParamSpec] = &[
 const WALLS: u32 = 0;
 const ROOF: u32 = 1;
 const TRIM: u32 = 2;
+const DIRTY: u32 = 3;
+const IRON: u32 = 4;
 
 fn material(name: &str, color: [f32; 3]) -> MaterialEntry {
     MaterialEntry {
@@ -176,6 +208,130 @@ fn openings(width: f32, slots: usize) -> Vec<f32> {
         .collect()
 }
 
+/// Материал куска стены: при износе часть кусков — грязные. Число случайности берётся
+/// всегда, чтобы другие куски не менялись от износа.
+fn dirty(rng: &mut Rng, wear: f32) -> u32 {
+    if rng.chance(0.6 * wear) { DIRTY } else { WALLS }
+}
+
+/// Сколы штукатурки на передней стене этажа: неглубокие выемки у низа и по углам.
+fn chips(
+    rng: &mut Rng,
+    wear: f32,
+    width: f32,
+    base: f32,
+    floor_h: f32,
+    front_z: f32,
+) -> Vec<Shape3> {
+    let mut cuts = Vec::new();
+    for i in 0..4 {
+        // Числа берутся всегда: при другом износе сколы те же, только их больше.
+        let x = rng.range(-0.5, 0.5) * width;
+        let corner = rng.chance(0.4);
+        let w = rng.range(0.25, 0.6);
+        let h = rng.range(0.15, 0.4);
+        if (i as f32) >= (wear * 4.0).round() {
+            continue;
+        }
+        let (x, y) = if corner {
+            let side = if x < 0.0 { -1.0 } else { 1.0 };
+            (side * width / 2.0, base + floor_h * rng.range(0.3, 0.8))
+        } else {
+            (x, base + h / 2.0 + 0.2)
+        };
+        cuts.push(boxed([x, y, front_z], [w, h, 0.12], 0.04));
+    }
+    cuts
+}
+
+/// Боковая стена этажа (`side` −1 — левая, 1 — правая) с окнами и точки окон.
+fn side_wall(
+    side: f32,
+    width: f32,
+    depth: f32,
+    base: f32,
+    floor_h: f32,
+) -> (Shape3, Vec<[f32; 3]>) {
+    let inner = depth - FRONT;
+    let count = ((inner - PIER) / (WINDOW + PIER + 0.4)).floor().max(0.0) as usize;
+    let x = side * (width / 2.0 - FRONT / 2.0);
+    let wall = boxed(
+        [x, base + floor_h / 2.0, -FRONT / 2.0 + 0.05],
+        [FRONT, floor_h, inner + 0.1],
+        0.03,
+    );
+    let mut cuts = Vec::new();
+    let mut socks = Vec::new();
+    for z in openings(inner, count) {
+        let z = z - FRONT / 2.0;
+        let y = base + WINDOW_Y;
+        cuts.push(boxed(
+            [side * width / 2.0, y, z],
+            [0.22, WINDOW, WINDOW],
+            0.03,
+        ));
+        socks.push([side * (width / 2.0 - 0.06), y, z]);
+    }
+    let shape = if cuts.is_empty() {
+        wall
+    } else {
+        Shape3::Subtract {
+            base: Box::new(wall),
+            cut: cuts,
+            smooth: 0.0,
+        }
+    };
+    (shape, socks)
+}
+
+/// Пожарная лестница на правой стене у заднего угла.
+fn fire_escape(width: f32, depth: f32, floors: usize, floor_h: f32) -> Vec<Shape3> {
+    let x = width / 2.0 + 0.45;
+    let z = -depth / 2.0 + 1.0;
+    let mut parts = Vec::new();
+    for floor in 1..floors {
+        let y = floor as f32 * floor_h;
+        // Площадка на кронштейнах и перила с трёх сторон.
+        let mut bits = vec![
+            boxed([x, y, z], [0.8, 0.05, 1.4], 0.01),
+            boxed([x + 0.38, y + 0.5, z], [0.04, 0.04, 1.4], 0.0),
+            boxed([x, y + 0.5, z - 0.68], [0.8, 0.04, 0.04], 0.0),
+            boxed([x, y + 0.5, z + 0.68], [0.8, 0.04, 0.04], 0.0),
+        ];
+        for dz in [-0.68, 0.0, 0.68] {
+            bits.push(boxed([x + 0.38, y + 0.25, z + dz], [0.04, 0.5, 0.04], 0.0));
+        }
+        parts.push(paint(
+            IRON,
+            Shape3::Union {
+                shapes: bits,
+                smooth: 0.0,
+            },
+        ));
+    }
+    // Лестница: две тетивы и перекладины через 30 см, от площадки второго этажа
+    // до верха стен.
+    let lo = floor_h;
+    let hi = floors as f32 * floor_h + 0.6;
+    let lz = z + 0.4;
+    let mut bits = vec![
+        boxed([x, (lo + hi) / 2.0, lz - 0.2], [0.04, hi - lo, 0.04], 0.0),
+        boxed([x, (lo + hi) / 2.0, lz + 0.2], [0.04, hi - lo, 0.04], 0.0),
+    ];
+    let rungs = ((hi - lo) / 0.3).floor() as usize;
+    for i in 1..rungs {
+        bits.push(boxed([x, lo + i as f32 * 0.3, lz], [0.03, 0.03, 0.4], 0.0));
+    }
+    parts.push(paint(
+        IRON,
+        Shape3::Union {
+            shapes: bits,
+            smooth: 0.0,
+        },
+    ));
+    parts
+}
+
 impl Generator for House {
     fn name(&self) -> &'static str {
         NAME
@@ -198,27 +354,46 @@ impl Generator for House {
         let roof = v.choice("крыша");
         let slope = v.number("наклон").to_radians();
         let porch = v.flag("крыльцо");
+        let entrances = v.number("подъезды").round().max(1.0) as usize;
+        let side_windows = v.flag("боковые окна");
+        let ladder = v.flag("пожарная лестница") && floors > 1;
+        let wear = v.number("износ");
 
-        // На первом этаже — дверь и окна, проём занимает слот шириной не меньше проёма
-        // и простенка.
+        // Фасад делится на секции по подъезду. На первом этаже секции — дверь и окна,
+        // проём занимает слот шириной не меньше проёма и простенка.
+        let section = width / entrances as f32;
         let ground = windows + 1;
-        let need = ground as f32 * (DOOR[0] + PIER) + PIER;
+        let need = entrances as f32 * (ground as f32 * (DOOR[0] + PIER) + PIER);
         if need > width {
+            let doors = if entrances == 1 {
+                "дверь".to_string()
+            } else {
+                format!("{entrances} двери")
+            };
             return Err(format!(
-                "на первом этаже дверь и {windows} окон просят {need:.1} м фасада, а ширина \
-                 {width} м: убавьте окна или прибавьте ширину"
+                "на первом этаже {doors} и по {windows} окон у каждой просят {need:.1} м \
+                 фасада, а ширина {width} м: убавьте окна или подъезды или прибавьте ширину"
             ));
         }
 
         let mut rng = Rng::new(seed).split("дом");
+        let mut wear_rng = Rng::new(seed).split("износ");
         let height = floors as f32 * floor_h;
         let front_z = depth / 2.0;
         let mut parts = Vec::new();
         let mut sockets = BTreeMap::new();
         let socket = |at: [f32; 3]| Socket { at, turn: [0.0; 3] };
+        // Имя точки подъезда: у дома с одним подъездом — без номера.
+        let numbered = |name: &str, k: usize| {
+            if entrances == 1 {
+                name.to_string()
+            } else {
+                format!("{name} {}", k + 1)
+            }
+        };
 
-        // Дверь — в среднем слоте; если слотов чётное число, случай решает, левее она
-        // или правее середины.
+        // Дверь — в среднем слоте секции; если слотов чётное число, случай решает,
+        // левее она или правее середины (у всех подъездов одинаково).
         let door_slot = if ground % 2 == 1 {
             ground / 2
         } else if rng.chance(0.5) {
@@ -227,65 +402,76 @@ impl Generator for House {
             ground / 2
         };
 
-        // Корпус за передней стеной и передняя стена по этажам с проёмами.
+        // Корпус. С боковыми окнами боковые стены — отдельные детали по этажам с
+        // вырезами, а корпус уже на их толщину.
+        let body_w = if side_windows {
+            width - 2.0 * FRONT + 0.1
+        } else {
+            width
+        };
         parts.push(paint(
             WALLS,
             boxed(
                 [0.0, height / 2.0, -FRONT / 2.0 + 0.05],
-                [width, height, depth - FRONT + 0.1],
+                [body_w, height, depth - FRONT + 0.1],
                 0.03,
             ),
         ));
-        let mut door_x = 0.0;
+        let mut doors_x = Vec::new();
         for floor in 0..floors {
             let base = floor as f32 * floor_h;
-            let xs = openings(width, if floor == 0 { ground } else { windows });
             let mut cuts = Vec::new();
             let mut number = 0;
-            for (i, &x) in xs.iter().enumerate() {
-                if floor == 0 && i == door_slot {
-                    door_x = x;
-                    cuts.push(boxed(
-                        [x, DOOR[1] / 2.0, front_z],
-                        [DOOR[0], DOOR[1], 0.26],
-                        0.03,
-                    ));
-                    // Перемычка над дверью.
+            for k in 0..entrances {
+                let left = -width / 2.0 + section * k as f32;
+                let xs = openings(section, if floor == 0 { ground } else { windows });
+                for (i, x) in xs.into_iter().enumerate() {
+                    let x = x + left + section / 2.0;
+                    if floor == 0 && i == door_slot {
+                        doors_x.push(x);
+                        cuts.push(boxed(
+                            [x, DOOR[1] / 2.0, front_z],
+                            [DOOR[0], DOOR[1], 0.26],
+                            0.03,
+                        ));
+                        // Перемычка над дверью.
+                        parts.push(paint(
+                            TRIM,
+                            boxed(
+                                [x, DOOR[1] + 0.1, front_z + 0.02],
+                                [DOOR[0] + 0.24, 0.12, 0.08],
+                                0.02,
+                            ),
+                        ));
+                        sockets.insert(numbered("дверь", k), socket([x, 0.0, front_z - 0.08]));
+                        continue;
+                    }
+                    number += 1;
+                    let y = base + WINDOW_Y;
+                    cuts.push(boxed([x, y, front_z], [WINDOW, WINDOW, 0.22], 0.03));
+                    // Подоконник.
                     parts.push(paint(
                         TRIM,
                         boxed(
-                            [x, DOOR[1] + 0.1, front_z + 0.02],
-                            [DOOR[0] + 0.24, 0.12, 0.08],
-                            0.02,
+                            [x, y - WINDOW / 2.0 - 0.03, front_z + 0.03],
+                            [WINDOW + 0.2, 0.06, 0.14],
+                            0.015,
                         ),
                     ));
-                    sockets.insert("дверь".to_string(), socket([x, 0.0, front_z - 0.08]));
-                    continue;
+                    sockets.insert(
+                        format!("окно {}.{number}", floor + 1),
+                        socket([x, y, front_z - 0.06]),
+                    );
                 }
-                number += 1;
-                let y = base + WINDOW_Y;
-                cuts.push(boxed([x, y, front_z], [WINDOW, WINDOW, 0.22], 0.03));
-                // Подоконник.
-                parts.push(paint(
-                    TRIM,
-                    boxed(
-                        [x, y - WINDOW / 2.0 - 0.03, front_z + 0.03],
-                        [WINDOW + 0.2, 0.06, 0.14],
-                        0.015,
-                    ),
-                ));
-                sockets.insert(
-                    format!("окно {}.{number}", floor + 1),
-                    socket([x, y, front_z - 0.06]),
-                );
             }
+            cuts.extend(chips(&mut wear_rng, wear, width, base, floor_h, front_z));
             let wall = boxed(
                 [0.0, base + floor_h / 2.0, front_z - FRONT / 2.0],
                 [width, floor_h, FRONT],
                 0.03,
             );
             parts.push(paint(
-                WALLS,
+                dirty(&mut wear_rng, wear),
                 if cuts.is_empty() {
                     wall
                 } else {
@@ -296,6 +482,33 @@ impl Generator for House {
                     }
                 },
             ));
+            if side_windows {
+                for (side, name) in [(-1.0, "лево"), (1.0, "право")] {
+                    let (wall, socks) = side_wall(side, width, depth, base, floor_h);
+                    parts.push(paint(dirty(&mut wear_rng, wear), wall));
+                    for (n, at) in socks.into_iter().enumerate() {
+                        sockets.insert(
+                            format!("окно {name} {}.{}", floor + 1, n + 1),
+                            Socket {
+                                at,
+                                turn: [0.0, side * 90.0, 0.0],
+                            },
+                        );
+                        parts.push(paint(
+                            TRIM,
+                            boxed(
+                                [
+                                    side * (width / 2.0 + 0.03),
+                                    at[1] - WINDOW / 2.0 - 0.03,
+                                    at[2],
+                                ],
+                                [0.14, 0.06, WINDOW + 0.2],
+                                0.015,
+                            ),
+                        ));
+                    }
+                }
+            }
             // Карниз между этажами.
             if floor > 0 {
                 parts.push(paint(
@@ -304,12 +517,11 @@ impl Generator for House {
                 ));
             }
         }
-        sockets.insert(
-            "фонарь".to_string(),
-            socket([door_x, DOOR[1] + 0.35, front_z]),
-        );
+        for (k, &x) in doors_x.iter().enumerate() {
+            sockets.insert(numbered("фонарь", k), socket([x, DOOR[1] + 0.35, front_z]));
+        }
 
-        // Цоколь, под дверью — разрыв.
+        // Цоколь, под дверями — разрывы.
         parts.push(paint(
             TRIM,
             Shape3::Subtract {
@@ -318,46 +530,56 @@ impl Generator for House {
                     [width + 0.1, 0.2, depth + 0.1],
                     0.02,
                 )),
-                cut: vec![boxed([door_x, 0.1, front_z], [DOOR[0], 0.5, 0.3], 0.0)],
+                cut: doors_x
+                    .iter()
+                    .map(|&x| boxed([x, 0.1, front_z], [DOOR[0], 0.5, 0.3], 0.0))
+                    .collect(),
                 smooth: 0.0,
             },
         ));
 
-        // Крыльцо: две ступени, навес на двух столбах.
+        // Крыльцо у каждой двери: две ступени, навес на двух столбах.
         if porch {
-            let w = DOOR[0] + 0.9;
-            parts.push(paint(
-                TRIM,
-                boxed([door_x, 0.08, front_z + 0.45], [w, 0.16, 0.9], 0.02),
-            ));
-            parts.push(paint(
-                TRIM,
-                boxed([door_x, 0.04, front_z + 1.05], [w, 0.08, 0.3], 0.02),
-            ));
-            let top = DOOR[1] + 0.6;
-            for side in [-1.0, 1.0] {
+            for &door_x in &doors_x {
+                let w = DOOR[0] + 0.9;
                 parts.push(paint(
                     TRIM,
-                    boxed(
-                        [door_x + side * (w / 2.0 - 0.08), top / 2.0, front_z + 0.8],
-                        [0.1, top, 0.1],
-                        0.015,
+                    boxed([door_x, 0.08, front_z + 0.45], [w, 0.16, 0.9], 0.02),
+                ));
+                parts.push(paint(
+                    TRIM,
+                    boxed([door_x, 0.04, front_z + 1.05], [w, 0.08, 0.3], 0.02),
+                ));
+                let top = DOOR[1] + 0.6;
+                for side in [-1.0, 1.0] {
+                    parts.push(paint(
+                        TRIM,
+                        boxed(
+                            [door_x + side * (w / 2.0 - 0.08), top / 2.0, front_z + 0.8],
+                            [0.1, top, 0.1],
+                            0.015,
+                        ),
+                    ));
+                }
+                parts.push(paint(
+                    ROOF,
+                    moved(
+                        [door_x, top + 0.1, front_z + 0.5],
+                        [12.0, 0.0, 0.0],
+                        Shape3::Box {
+                            size: [w + 0.3, 0.08, 1.2],
+                            round: 0.02,
+                        },
                     ),
                 ));
             }
-            parts.push(paint(
-                ROOF,
-                moved(
-                    [door_x, top + 0.1, front_z + 0.5],
-                    [12.0, 0.0, 0.0],
-                    Shape3::Box {
-                        size: [w + 0.3, 0.08, 1.2],
-                        round: 0.02,
-                    },
-                ),
-            ));
         }
 
+        // Пожарная лестница — на правой стене у заднего угла: площадки на каждом этаже
+        // со второго, перила, вертикальная лестница от площадки второго этажа до крыши.
+        if ladder {
+            parts.extend(fire_escape(width, depth, floors, floor_h));
+        }
         // Крыша. Труба — на заднем скате, сбоку (сторону решает случай).
         let chimney_x = width * 0.28 * if rng.chance(0.5) { 1.0 } else { -1.0 };
         let chimney_z = -depth * 0.22;
@@ -502,6 +724,9 @@ impl Generator for House {
                 material("стены", walls),
                 material("кровля", roof_color),
                 material("отделка", [0.42, 0.40, 0.36]),
+                // Износ: стены в пятнах сырости и копоти — темнее и серее.
+                material("стены грязные", walls.map(|c| c * 0.5 + 0.015)),
+                material("железо", [0.05, 0.05, 0.055]),
             ],
             meshes: Vec::new(),
             shadows: Vec::new(),
@@ -585,5 +810,53 @@ mod tests {
         let b = house("\"окна\": 2", 2);
         assert_eq!(a.sockets["дверь"], b.sockets["дверь"]);
         assert_eq!(a.sockets.len(), b.sockets.len());
+    }
+
+    #[test]
+    fn entrances_give_numbered_doors_and_side_windows_face_out() {
+        let b = house(
+            "\"ширина\": 12, \"подъезды\": 2, \"окна\": 2, \"боковые окна\": true",
+            4,
+        );
+        for name in ["дверь 1", "дверь 2", "фонарь 1", "фонарь 2"] {
+            assert!(b.sockets.contains_key(name), "нет «{name}»");
+        }
+        assert!(!b.sockets.contains_key("дверь"));
+        // Двери — посередине своих половин фасада.
+        assert!((b.sockets["дверь 1"].at[0] + 3.0).abs() < 1e-4);
+        assert!((b.sockets["дверь 2"].at[0] - 3.0).abs() < 1e-4);
+        // Окон на этаже: по два у каждой секции.
+        assert!(b.sockets.contains_key("окно 2.4"));
+        assert!(!b.sockets.contains_key("окно 2.5"));
+        let right = b.sockets["окно право 1.1"];
+        assert_eq!(right.turn, [0.0, 90.0, 0.0]);
+        let p = glam::Vec3::from(right.at);
+        assert!(b.shape.distance(p) > 0.0, "окно сбоку в стене");
+        assert!(b.shape.distance(p - glam::Vec3::new(0.3, -0.3, 0.0)) < 0.0);
+        let left = b.sockets["окно лево 1.1"];
+        assert_eq!(left.turn, [0.0, -90.0, 0.0]);
+        assert!(left.at[0] < 0.0);
+    }
+
+    #[test]
+    fn ladder_and_wear_add_iron_dirt_and_chips_without_moving_sockets() {
+        let new = house("\"этажи\": 3, \"окна\": 2", 5);
+        let old = house(
+            "\"этажи\": 3, \"окна\": 2, \"пожарная лестница\": true, \"износ\": 1",
+            5,
+        );
+        assert_eq!(new.sockets, old.sockets);
+        let uses =
+            |b: &Built, m: u32| format!("{:?}", b.shape).contains(&format!("material: {m},"));
+        assert!(!uses(&new, IRON) && !uses(&new, DIRTY));
+        assert!(uses(&old, IRON), "нет лестницы");
+        assert!(uses(&old, DIRTY), "нет грязных стен");
+        // Рядом с правой стеной у заднего угла на высоте второго этажа — железо.
+        let p = glam::Vec3::new(6.0 / 2.0 + 0.45, 2.9, -4.5 / 2.0 + 1.0);
+        assert!(old.shape.distance(p) < 0.05);
+        assert!(new.shape.distance(p) > 0.2);
+        // Одноэтажному дому лестница не нужна.
+        let low = house("\"этажи\": 1, \"пожарная лестница\": true", 5);
+        assert!(!uses(&low, IRON));
     }
 }
