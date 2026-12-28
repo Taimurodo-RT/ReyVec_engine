@@ -109,20 +109,7 @@ impl GameHost {
         self.load_scene(renderer, text, dir, false);
         let (text, dir) = files.space_text();
         if background {
-            let (text, dir) = (text.to_owned(), dir.map(Path::to_path_buf));
-            let (tx, rx) = std::sync::mpsc::channel();
-            let spawned = std::thread::Builder::new()
-                .name("загрузка сцены 3D".into())
-                .spawn(move || {
-                    let t = std::time::Instant::now();
-                    let parsed = SpaceScene::parse_in(&text, dir.as_deref());
-                    tracing::info!("Сцена 3D прочитана за {:.1} с", t.elapsed().as_secs_f32());
-                    let _ = tx.send(parsed);
-                });
-            match spawned {
-                Ok(_) => self.pending_space = Some(rx),
-                Err(e) => tracing::warn!("Поток загрузки сцены 3D не запустился: {e}"),
-            }
+            self.pending_space = read_in_background(text, dir);
         }
         if self.pending_space.is_none()
             && let Some(space) = self.space.load(text, dir)
@@ -270,6 +257,26 @@ impl GameHost {
     ) {
         renderer.set_space_dir(dir);
         self.set_space_file(renderer, text);
+    }
+
+    /// Как [`Self::set_space_file_in`], но сцена читается в фоновом потоке: окно
+    /// рисует дальше (прошлую сцену), а новая появляется, когда готова
+    /// ([`Self::poll_space`], ход — в [`Self::space_loading`]). Так редактор открывает
+    /// большой уровень 3D без замирания. Если поток не запустился, сцена читается сразу.
+    pub fn set_space_file_in_background(
+        &mut self,
+        renderer: &mut WindowRenderer,
+        text: &str,
+        dir: Option<std::path::PathBuf>,
+    ) {
+        renderer.set_space_dir(dir.clone());
+        renderer.note_space_file(text);
+        self.pending_space = read_in_background(text, dir.as_deref());
+        if self.pending_space.is_none()
+            && let Some(space) = self.space.load(text, dir.as_deref())
+        {
+            renderer.set_space(space);
+        }
     }
 
     /// Взрыв в сцене «3D» перед камерой (9.15, Y), с воронкой, если взгляд встретил
@@ -469,4 +476,28 @@ pub fn render_headless_world(
         game.set_world(world);
     }
     reyvec_gpu::render_headless_play(options, scene, play, &mut game)
+}
+
+/// Читает сцену «3D» в своём потоке; ответ — в приёмнике. `None` — поток не запустился.
+fn read_in_background(
+    text: &str,
+    dir: Option<&Path>,
+) -> Option<std::sync::mpsc::Receiver<Result<SpaceScene, String>>> {
+    let (text, dir) = (text.to_owned(), dir.map(Path::to_path_buf));
+    let (tx, rx) = std::sync::mpsc::channel();
+    let spawned = std::thread::Builder::new()
+        .name("загрузка сцены 3D".into())
+        .spawn(move || {
+            let t = std::time::Instant::now();
+            let parsed = SpaceScene::parse_in(&text, dir.as_deref());
+            tracing::info!("Сцена 3D прочитана за {:.1} с", t.elapsed().as_secs_f32());
+            let _ = tx.send(parsed);
+        });
+    match spawned {
+        Ok(_) => Some(rx),
+        Err(e) => {
+            tracing::warn!("Поток загрузки сцены 3D не запустился: {e}");
+            None
+        }
+    }
 }
