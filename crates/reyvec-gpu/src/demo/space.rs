@@ -5,6 +5,10 @@
 
 use super::*;
 
+/// Сколько времени кадра в фоновой загрузке ([`Demo::set_background_uploads`]) уходит
+/// на текстуры моделей.
+const TEXTURE_BUDGET: std::time::Duration = std::time::Duration::from_millis(6);
+
 impl Demo {
     /// Новая сцена «3D» для рисования (7.5): её прочёл и принял мир игры
     /// (`reyvec_scene::Game3d::load`, шаг Д.7в), графика её только рисует.
@@ -212,13 +216,65 @@ impl Demo {
         if self.space3d.model_buffer_failed.as_ref() == Some(&keys) {
             return Vec::new();
         }
+        let model_words = if self.space3d.background_uploads {
+            // Слова тысяч моделей (куски, вершины) — секунды на процессоре: в фоне, а
+            // кадры тем временем идут без моделей из файлов.
+            if self.space3d.model_words_job.as_ref().map(|j| &j.0) != Some(&keys) {
+                let owned: Vec<std::sync::Arc<Vec<reyvec_space::space_file::MeshFrame>>> = {
+                    let mut seen: Vec<usize> = Vec::new();
+                    models
+                        .iter()
+                        .filter(|m| {
+                            let key = std::sync::Arc::as_ptr(&m.parts) as usize;
+                            !seen.contains(&key) && {
+                                seen.push(key);
+                                true
+                            }
+                        })
+                        .map(|m| m.parts.clone())
+                        .collect()
+                };
+                let job = std::thread::Builder::new()
+                    .name("модели 3D на видеокарту".into())
+                    .spawn(move || {
+                        let parts: Vec<&[reyvec_space::space_file::MeshFrame]> =
+                            owned.iter().map(|p| p.as_slice()).collect();
+                        crate::space::model_mesh_words(&parts)
+                    });
+                match job {
+                    Ok(job) => self.space3d.model_words_job = Some((keys, job)),
+                    Err(e) => tracing::warn!("Модели 3D: поток не запустился: {e}"),
+                }
+                return Vec::new();
+            }
+            if !self
+                .space3d
+                .model_words_job
+                .as_ref()
+                .is_some_and(|j| j.1.is_finished())
+            {
+                return Vec::new();
+            }
+            let (_, job) = self.space3d.model_words_job.take().expect("проверено выше");
+            match job.join() {
+                Ok(w) => w,
+                Err(_) => {
+                    tracing::warn!("Модели 3D: поток слов упал, модели из файлов не рисуются");
+                    self.space3d.model_buffer_failed = Some(keys);
+                    return Vec::new();
+                }
+            }
+        } else {
+            self.space3d.model_words_job = None;
+            crate::space::model_mesh_words(&parts)
+        };
         let crate::space::ModelWords {
             words,
             ranges,
             clusters,
             cluster_at,
             cluster_count,
-        } = crate::space::model_mesh_words(&parts);
+        } = model_words;
         if words.is_empty() {
             return Vec::new();
         }
@@ -291,7 +347,8 @@ impl Demo {
         ctx: &GpuContext,
         res: &mut GpuResources,
     ) -> Vec<Option<u32>> {
-        let same = self.space3d.space_textures.len() == self.space3d.space.textures.len()
+        // Уже загруженные — начало списка сцены (в фоне грузится понемногу за кадр).
+        let same = self.space3d.space_textures.len() <= self.space3d.space.textures.len()
             && self
                 .space3d
                 .space_textures
@@ -304,7 +361,18 @@ impl Demo {
                     res.destroy_texture(id);
                 }
             }
-            for (k, t) in self.space3d.space.textures.iter().enumerate() {
+        }
+        let started = std::time::Instant::now();
+        let from = self.space3d.space_textures.len();
+        {
+            for (k, t) in self.space3d.space.textures.iter().enumerate().skip(from) {
+                // Сотни картинок большой сцены — секунды: в фоне не больше
+                // [`TEXTURE_BUDGET`] за кадр, остальные — в следующих кадрах (пока
+                // материал рисуется своим цветом).
+                if self.space3d.background_uploads && k > from && started.elapsed() > TEXTURE_BUDGET
+                {
+                    break;
+                }
                 let name = format!("текстура модели {}", k + 1);
                 let id = match res
                     .create_texture_levels(ctx, t.width, t.height, &t.levels, !t.linear, &name)
@@ -318,11 +386,21 @@ impl Demo {
                 self.space3d.space_textures.push((t.clone(), id));
             }
         }
-        self.space3d
+        let mut slots: Vec<Option<u32>> = self
+            .space3d
             .space_textures
             .iter()
             .map(|(_, id)| id.map(|id| id.0))
-            .collect()
+            .collect();
+        slots.resize(self.space3d.space.textures.len(), None);
+        slots
+    }
+
+    /// Большая сцена грузится на видеокарту в фоне (окно, где сидит человек): модели из
+    /// файлов появляются через несколько кадров, текстуры — понемногу за кадр, зато
+    /// кадры не стоят. Выключено (по умолчанию: снимки, замеры, тесты) — всё сразу.
+    pub fn set_background_uploads(&mut self, on: bool) {
+        self.space3d.background_uploads = on;
     }
 
     /// Загружает картинки кирпичей поля сцены «3D» (8.15), если сцена сменилась, и
@@ -825,6 +903,19 @@ impl Demo {
     /// раньше (сравнение времени «полигонов 3D»).
     pub fn set_model_clusters(&mut self, on: bool) {
         self.space3d.model_clusters = on;
+    }
+
+    /// Кусочки моделей сами (по умолчанию): только когда они окупаются
+    /// ([`clusters_pay`]: много моделей или треугольников в кадре). На 5080 в небольших
+    /// сценах (деревья, дома) кусочки стоили видеокарте на 0,25–0,3 мс больше, их выигрыш —
+    /// процессор больших сцен (Bistro). Выключено — кусочки всегда, если включены.
+    pub fn set_model_clusters_auto(&mut self, on: bool) {
+        self.space3d.model_clusters_auto = on;
+    }
+
+    /// Кусочки моделей сами решают, нужны ли они (панель).
+    pub fn model_clusters_auto(&self) -> bool {
+        self.space3d.model_clusters_auto
     }
 
     /// Число пикселей края в последнем законченном кадре ячейки `slot` (счётчик списка
@@ -1408,6 +1499,16 @@ impl Demo {
         }
     }
 
+    /// Конвейер прохода «детали 3D» (raymarch_parts.slang): есть, когда освещение берёт
+    /// конвейеры со сплошными материалами (оно читает его ответ вместо поиска по сцене).
+    pub(super) fn space_parts_for(&self, solid: bool) -> Option<vk::Pipeline> {
+        self.space3d
+            .space_shade_solid
+            .filter(|_| solid)
+            .map(|set| set[5])
+            .filter(|p| *p != vk::Pipeline::null())
+    }
+
     /// Собирает конвейеры освещения со сплошными материалами (0028), если в кадре
     /// `frame` такой материал есть, а конвейеров ещё нет. Сборка — короткая пауза при
     /// первой сцене с ними; не собрались — кадр рисуется без них, ошибка в журнале.
@@ -1457,6 +1558,8 @@ impl Demo {
         for (normal, name) in [
             (self.space3d.space_edges, "raymarch_edges_solid"),
             (self.space3d.space_reflect, "raymarch_reflect_solid"),
+            // Детали точек пикселей (raymarch_parts.slang) — освещению без поиска по сцене.
+            (self.space3d.space_march_compute, "raymarch_parts"),
         ] {
             if normal == vk::Pipeline::null() {
                 made.push(vk::Pipeline::null());
@@ -1480,7 +1583,8 @@ impl Demo {
                 }
             }
         }
-        self.space3d.space_shade_solid = Some([made[0], made[1], made[2], made[3], made[4]]);
+        self.space3d.space_shade_solid =
+            Some([made[0], made[1], made[2], made[3], made[4], made[5]]);
     }
 
     /// Убирает конвейеры освещения со сплошными материалами: при следующем кадре с ними

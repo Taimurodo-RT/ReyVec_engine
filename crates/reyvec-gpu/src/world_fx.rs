@@ -7,11 +7,12 @@
 //! ([`words`]): матрица камеры и по [`WORDS`] на эффект. Проход «эффекты 3D»
 //! (`demo/space_passes.rs`) рисует их прямоугольниками поверх освещённого кадра.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 use ash::vk;
-use glam::{Mat4, Vec3};
-use reyvec_space::effects::{EffectArg, SceneEffect};
+use glam::{Mat3, Mat4, Vec3};
+use reyvec_space::effects::{EffectArg, EffectQuad, SceneEffect};
 use reyvec_ui::effect::{EffectArgs, EffectSpec, NamedArg};
 
 use crate::GpuError;
@@ -26,6 +27,8 @@ pub const WORDS: usize = 24;
 /// Сколько «пикселей» эффекта на метр: `size` в его функции `effect(uv, size, time)`.
 /// Эффекты полки рассчитаны на блоки в сотни пикселей — портал в 2 м выходит 600.
 pub const PIXELS_PER_METER: f32 = 300.0;
+/// Флаг push-констант: сцена 2D (Эф.3б), глубину не сравнивать (`WORLD_FX_FLAT`).
+pub const FLAT: u32 = 1;
 /// Больше эффектов в кадре не рисуется.
 pub const MAX_EFFECTS: usize = 256;
 
@@ -38,7 +41,7 @@ struct Program {
 /// Программы эффектов по тексту файла и то, что сказано про их настройки.
 #[derive(Default)]
 pub struct WorldFx {
-    programs: HashMap<(String, u64), Program>,
+    programs: HashMap<(String, u64, i32), Program>,
     /// Предупреждения уже записаны в журнал (по одному разу на текст).
     warned: std::collections::HashSet<String>,
 }
@@ -51,35 +54,144 @@ pub struct Prepared {
     pub pipelines: Vec<vk::Pipeline>,
 }
 
-fn key(fx: &SceneEffect) -> (String, u64) {
+/// Эффект кадра, откуда бы он ни пришёл: из сцены «3D» ([`space_items`]) или из
+/// сцены 2D ([`flat_items`]).
+pub struct FxItem<'a> {
+    /// Путь, как в файле сцены: для сообщений и ключа программы.
+    pub path: &'a str,
+    pub source: &'a Arc<str>,
+    pub args: &'a BTreeMap<String, EffectArg>,
+    pub quad: EffectQuad,
+    /// Размер в «пикселях» эффекта: `size` в его функции `effect(uv, size, time)`.
+    pub pixels: [f32; 2],
+    pub glow: f32,
+    /// Мягкий край у стены, м (только в 3D).
+    pub soft: f32,
+    pub fade: f32,
+    pub opacity: f32,
+}
+
+/// Эффекты сцены «3D» при глазе `eye`; `poses` — где предметы, за которыми едут эффекты
+/// (`SpaceScene::effect_poses`), `hidden` — эффекты спрятанных предметов (пусто — все
+/// видны).
+pub fn space_items<'a>(
+    effects: &'a [SceneEffect],
+    (poses, hidden): (&[Pose], &[bool]),
+    eye: Vec3,
+) -> Vec<FxItem<'a>> {
+    effects
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !hidden.get(*i).copied().unwrap_or(false))
+        .map(|(i, fx)| space_item(fx, fx.quad_on(eye, poses.get(i).copied().flatten())))
+        .collect()
+}
+
+fn space_item(fx: &SceneEffect, quad: EffectQuad) -> FxItem<'_> {
+    let e = &fx.entry;
+    FxItem {
+        path: &fx.path,
+        source: &fx.source,
+        args: &e.args,
+        quad,
+        pixels: [e.size[0] * PIXELS_PER_METER, e.size[1] * PIXELS_PER_METER],
+        glow: e.glow,
+        soft: e.soft,
+        fade: e.fade,
+        opacity: 1.0,
+    }
+}
+
+/// Где предмет, за которым едет эффект, и его поворот (нет — эффект стоит сам).
+pub type Pose = Option<(Vec3, Mat3)>;
+
+/// Сколько «пикселей» эффекта на единицу сцены 2D: высота экрана без приближения — две
+/// единицы, у кадра 1080 строк — по 540 на единицу.
+pub const PIXELS_PER_UNIT_2D: f32 = 540.0;
+
+/// Эффекты сцены 2D (Эф.3б) — на плоскости z = 0.
+pub fn flat_items(effects: &[reyvec_frame::FlatEffect]) -> Vec<FxItem<'_>> {
+    let v = |p: [f32; 2]| Vec3::new(p[0], p[1], 0.0);
+    effects
+        .iter()
+        .map(|e| {
+            let f = &*e.file;
+            FxItem {
+                path: &f.path,
+                source: &f.source,
+                args: &f.args,
+                quad: EffectQuad {
+                    center: v(e.center),
+                    right: v(e.right),
+                    up: v(e.up),
+                },
+                pixels: [
+                    f.size[0] * PIXELS_PER_UNIT_2D,
+                    f.size[1] * PIXELS_PER_UNIT_2D,
+                ],
+                glow: f.glow,
+                soft: 0.0,
+                fade: f.fade,
+                opacity: e.opacity,
+            }
+        })
+        .collect()
+}
+
+/// Камера сцены 2D как матрица «сцена → экран»: середина `center`, приближение `zoom`,
+/// ширина к высоте `aspect` (как у спрайтов: высота экрана — две единицы).
+pub fn flat_view(center: [f64; 2], zoom: f64, aspect: f32) -> Mat4 {
+    let z = zoom as f32;
+    let a = aspect.max(1e-6);
+    Mat4::from_cols_array(&[
+        z / a,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        z,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        -z * center[0] as f32 / a,
+        -z * center[1] as f32,
+        0.5,
+        1.0,
+    ])
+}
+
+fn key(fx: &FxItem, format: vk::Format) -> (String, u64, i32) {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     fx.source.hash(&mut h);
-    (fx.path.clone(), h.finish())
+    (fx.path.to_owned(), h.finish(), format.as_raw())
 }
 
 impl WorldFx {
-    /// Эффекты кадра при камере `view_proj` с глазом `eye`. Программы новых файлов
-    /// собираются сейчас (ждёт slangc — только при первом показе и правке файла).
-    /// Эффект без программы (ошибка сборки, нет slangc) пропускается, ошибка — в журнал.
+    /// Эффекты кадра `items` при камере `view_proj` для картинки формата `format`.
+    /// Программы новых файлов собираются сейчас (ждёт slangc — только при первом показе
+    /// и правке файла). Эффект без программы (ошибка сборки, нет slangc) пропускается,
+    /// ошибка — в журнал.
     pub fn prepare(
         &mut self,
         ctx: &GpuContext,
         res: &GpuResources,
-        effects: &[SceneEffect],
+        items: &[FxItem],
         view_proj: Mat4,
-        eye: Vec3,
         format: vk::Format,
     ) -> Prepared {
         let mut out = Prepared::default();
-        if effects.is_empty() {
+        if items.is_empty() {
             return out;
         }
         out.words
             .extend(view_proj.to_cols_array().map(f32::to_bits));
         debug_assert_eq!(out.words.len(), HEADER);
-        for fx in effects.iter().take(MAX_EFFECTS) {
-            let k = key(fx);
+        for fx in items.iter().take(MAX_EFFECTS) {
+            let k = key(fx, format);
             if !self.programs.contains_key(&k) {
                 let program = self.build(ctx, res, fx, format);
                 self.programs.insert(k.clone(), program);
@@ -88,11 +200,11 @@ impl WorldFx {
             let Some(pipeline) = program.pipeline else {
                 continue;
             };
-            let (numbers, tint, notes) = resolve(&program.spec, fx);
+            let (numbers, tint, notes) = resolve(&program.spec, fx.args);
             if !notes.is_empty() && self.warned.insert(format!("{}|{}", fx.path, k.1)) {
                 tracing::warn!("эффект {} в сцене: {}", fx.path, notes.join("; "));
             }
-            out.words.extend(effect_words(fx, eye, numbers, tint));
+            out.words.extend(effect_words(fx, numbers, tint));
             out.pipelines.push(pipeline);
         }
         if out.pipelines.is_empty() {
@@ -105,10 +217,10 @@ impl WorldFx {
         &mut self,
         ctx: &GpuContext,
         res: &GpuResources,
-        fx: &SceneEffect,
+        fx: &FxItem,
         format: vk::Format,
     ) -> Program {
-        let spec = match EffectSpec::parse(&fx.source) {
+        let spec = match EffectSpec::parse(fx.source) {
             Ok(s) => s,
             Err(e) => {
                 tracing::warn!("эффект {}: шапка: {e}", fx.path);
@@ -116,7 +228,7 @@ impl WorldFx {
             }
         };
         let prelude = reyvec_ui::effect::prelude(&spec);
-        let pipeline = match crate::game_ui_fx::compile_world(&fx.path, &prelude, &fx.source) {
+        let pipeline = match crate::game_ui_fx::compile_world(fx.path, &prelude, fx.source) {
             Ok((vs, fs)) => match pipeline(ctx, res, &vs, &fs, format) {
                 Ok(p) => Some(p),
                 Err(e) => {
@@ -144,8 +256,11 @@ impl WorldFx {
 }
 
 /// Настройки эффекта: по умолчанию из шапки, поверх — записанные в сцене.
-fn resolve(spec: &EffectSpec, fx: &SceneEffect) -> ([f32; 6], [f32; 3], Vec<String>) {
-    let (args, mut bad) = EffectArgs::named(fx.entry.args.iter().map(|(name, v)| {
+fn resolve(
+    spec: &EffectSpec,
+    args: &BTreeMap<String, EffectArg>,
+) -> ([f32; 6], [f32; 3], Vec<String>) {
+    let (args, mut bad) = EffectArgs::named(args.iter().map(|(name, v)| {
         let v = match v {
             EffectArg::Number(n) => NamedArg::Number(*n),
             EffectArg::Text(t) => NamedArg::Text(t),
@@ -159,49 +274,35 @@ fn resolve(spec: &EffectSpec, fx: &SceneEffect) -> ([f32; 6], [f32; 3], Vec<Stri
 
 /// Слова одного эффекта, как их читает `world_fx.slang`: середина и яркость, половина
 /// ширины и мягкий край, половина высоты и угасание краёв, шесть настроек, «пиксели»,
-/// цвет.
-fn effect_words(fx: &SceneEffect, eye: Vec3, numbers: [f32; 6], tint: [f32; 3]) -> [u32; WORDS] {
-    let q = fx.quad(eye);
-    let e = &fx.entry;
-    let glow = if e.glow.is_finite() {
-        e.glow.max(0.0)
-    } else {
-        1.0
-    };
-    let soft = if e.soft.is_finite() {
-        e.soft.max(0.0)
-    } else {
-        0.0
-    };
+/// цвет и прозрачность.
+fn effect_words(e: &FxItem, numbers: [f32; 6], tint: [f32; 3]) -> [u32; WORDS] {
+    let finite = |v: f32, or: f32| if v.is_finite() { v } else { or };
+    let q = e.quad;
     let v = [
         q.center.x,
         q.center.y,
         q.center.z,
-        glow,
+        finite(e.glow, 1.0).max(0.0),
         q.right.x,
         q.right.y,
         q.right.z,
-        soft,
+        finite(e.soft, 0.0).max(0.0),
         q.up.x,
         q.up.y,
         q.up.z,
-        if e.fade.is_finite() {
-            e.fade.clamp(0.0, 0.5)
-        } else {
-            0.0
-        },
+        finite(e.fade, 0.0).clamp(0.0, 0.5),
         numbers[0],
         numbers[1],
         numbers[2],
         numbers[3],
         numbers[4],
         numbers[5],
-        e.size[0] * PIXELS_PER_METER,
-        e.size[1] * PIXELS_PER_METER,
+        e.pixels[0],
+        e.pixels[1],
         tint[0],
         tint[1],
         tint[2],
-        0.0,
+        finite(e.opacity, 1.0).clamp(0.0, 1.0),
     ];
     v.map(f32::to_bits)
 }
@@ -242,6 +343,7 @@ float4 effect(float2 uv, float2 size, float time) { return 1; }
         SceneEffect {
             entry: EffectEntry {
                 name: String::new(),
+                on: String::new(),
                 fx: "fx/a.slang".into(),
                 at: [0.0, 1.0, 0.0],
                 size: [2.0, 1.0],
@@ -258,6 +360,7 @@ float4 effect(float2 uv, float2 size, float time) { return 1; }
             path: "fx/a.slang".into(),
             file: Default::default(),
             source: FILE.into(),
+            object: None,
         }
     }
 
@@ -272,11 +375,11 @@ float4 effect(float2 uv, float2 size, float time) { return 1; }
             ("tint", EffectArg::Text("#FFFFFF".into())),
             ("nope", EffectArg::Number(1.0)),
         ]);
-        let (numbers, tint, notes) = resolve(&spec, &f);
+        let (numbers, tint, notes) = resolve(&spec, &f.entry.args);
         assert_eq!(numbers[..2], [2.5, 0.0]);
         assert!(tint.iter().all(|&c| (c - 1.0).abs() < 1e-4), "{tint:?}");
         assert_eq!(notes, ["нет настройки «nope»"]);
-        let (numbers, tint, notes) = resolve(&spec, &fx(&[]));
+        let (numbers, tint, notes) = resolve(&spec, &fx(&[]).entry.args);
         assert_eq!(numbers[..2], [1.0, 1.0]);
         assert!(tint[0] > 0.99 && tint[1] < 0.01, "{tint:?}");
         assert!(notes.is_empty());
@@ -286,9 +389,9 @@ float4 effect(float2 uv, float2 size, float time) { return 1; }
     /// настройки, «пиксели», цвет.
     #[test]
     fn words_follow_the_shader_layout() {
+        let f = fx(&[]);
         let w = effect_words(
-            &fx(&[]),
-            Vec3::new(0.0, 1.0, 5.0),
+            &space_item(&f, f.quad(Vec3::new(0.0, 1.0, 5.0))),
             [1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
             [0.5; 3],
         );
@@ -301,7 +404,48 @@ float4 effect(float2 uv, float2 size, float time) { return 1; }
             [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
         );
         assert_eq!([f(18), f(19)], [600.0, 300.0]);
-        assert_eq!([f(20), f(21), f(22)], [0.5; 3]);
+        assert_eq!([f(20), f(21), f(22), f(23)], [0.5, 0.5, 0.5, 1.0]);
+    }
+
+    /// Камера 2D: середина кадра — в середине экрана, единица вверх при приближении 1 —
+    /// верхний край, вправо — на `aspect` единиц.
+    #[test]
+    fn flat_view_matches_sprites() {
+        let m = flat_view([1.0, 2.0], 2.0, 1.5);
+        let p = |x: f32, y: f32| {
+            let c = m * glam::Vec4::new(x, y, 0.0, 1.0);
+            [c.x / c.w, c.y / c.w]
+        };
+        assert_eq!(p(1.0, 2.0), [0.0, 0.0]);
+        assert_eq!(p(1.0, 2.5), [0.0, 1.0]);
+        let r = p(1.75, 2.0);
+        assert!((r[0] - 1.0).abs() < 1e-6, "{r:?}");
+    }
+
+    /// Эффект сцены 2D: середина и стороны — на плоскости, «пиксели» по единицам сцены.
+    #[test]
+    fn flat_effect_becomes_an_item() {
+        let file = std::sync::Arc::new(reyvec_frame::FlatEffectFile {
+            path: "engine:/fx/ogon.slang".into(),
+            source: FILE.into(),
+            args: BTreeMap::new(),
+            glow: 2.0,
+            fade: 0.2,
+            size: [0.5, 1.0],
+        });
+        let e = reyvec_frame::FlatEffect {
+            file,
+            center: [1.0, 2.0],
+            right: [0.25, 0.0],
+            up: [0.0, 0.5],
+            opacity: 0.5,
+        };
+        let items = flat_items(std::slice::from_ref(&e));
+        let i = &items[0];
+        assert_eq!(i.quad.center, Vec3::new(1.0, 2.0, 0.0));
+        assert_eq!(i.quad.up, Vec3::new(0.0, 0.5, 0.0));
+        assert_eq!(i.pixels, [270.0, 540.0]);
+        assert_eq!((i.soft, i.opacity), (0.0, 0.5));
     }
 
     /// Раскладка слов в шейдере та же, что здесь.
@@ -310,5 +454,6 @@ float4 effect(float2 uv, float2 size, float time) { return 1; }
         let common = include_str!("../shaders/include/world_fx_common.slang");
         assert!(common.contains(&format!("WORLD_FX_HEADER = {HEADER};")));
         assert!(common.contains(&format!("WORLD_FX_WORDS = {WORDS};")));
+        assert!(common.contains(&format!("WORLD_FX_FLAT = {FLAT};")));
     }
 }

@@ -766,6 +766,22 @@ impl EditorUi {
         }
         if part.kind == "Use" {
             use_card(ui, text, part, shape.root, &mut send, &mut end);
+            // Переходы по E у предмета уровня с «Местом» (Сс.4, Пд.13).
+            if object
+                && let Some(o) = part.moved
+                && let Some(model) = shape_edit::read_string(text, part.open, "model")
+            {
+                let file = reyvec_sdf::shape_model::model_path(shape.root, &model)
+                    .ok()
+                    .and_then(|p| std::fs::read_to_string(p).ok());
+                super::super::model_states::states_cycle_card(
+                    ui,
+                    text,
+                    o,
+                    file.as_deref(),
+                    &mut send,
+                );
+            }
         }
         // Свои числа части.
         let own = shape_edit::params(&part.kind);
@@ -2712,6 +2728,8 @@ pub(in crate::editor::ui) fn use_card(
         }
         // Состояние модели (Сс.1, Пд.6): «открыт», «пустой»…
         super::super::model_states::use_state_row(ui, text, part, file.as_deref(), send);
+        // Износ и обгорелость (Сс.2, Пд.12).
+        super::super::model_states::use_wear_rows(ui, text, part, send, end);
         for p in &params {
             ui.horizontal(|ui| {
                 prop(ui, &p.name);

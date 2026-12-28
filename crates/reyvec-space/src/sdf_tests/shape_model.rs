@@ -243,6 +243,9 @@ fn unresolved_use_does_not_compile() {
         model: "станок".into(),
         params: BTreeMap::new(),
         state: String::new(),
+        wear: 0.0,
+        wear_seed: 0,
+        burnt: 0.0,
     })
     .unwrap_err();
     assert!(e.to_string().contains("станок"), "{e}");

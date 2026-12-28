@@ -2264,6 +2264,42 @@ fn gardener_grows_the_warehouse_lawn() {
     assert_eq!(count(&r, "блоки: нет правила"), 0);
 }
 
+/// Сс.4: шкаф с `states` в «Лесной башне» — каждое E у шкафа показывает его в
+/// следующем состоянии, после последнего снова закрытый.
+#[test]
+fn a_spot_with_states_cycles_the_cabinet() {
+    let dir =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../games/demo/scenes/vitrina");
+    let text = std::fs::read_to_string(dir.join("bashnya-1.rspace")).unwrap();
+    let s = SpaceScene::parse_in(&text, Some(&dir)).unwrap();
+    let mut p = SpacePhysics::build(&s).unwrap();
+    let find = |n: &str| s.objects().iter().position(|o| o.name == n).unwrap();
+    let order = [
+        find("шкаф"),
+        find("шкаф · открыт"),
+        find("шкаф · пустой"),
+        find("шкаф · заполненный"),
+    ];
+    let shown = |p: &SpacePhysics| {
+        order
+            .iter()
+            .filter(|&&o| !p.is_hidden(o))
+            .copied()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(shown(&p), vec![order[0]], "сначала только закрытый");
+    p.start_walk([-1.6, EYE_HEIGHT, 5.9]);
+    p.advance(1.0 / 60.0);
+    for k in 1..=4 {
+        assert_eq!(p.near_spot().as_deref(), Some("открыть шкаф"), "шаг {k}");
+        assert!(p.use_spot().is_some());
+        for _ in 0..3 {
+            p.advance(1.0 / 60.0);
+        }
+        assert_eq!(shown(&p), vec![order[k % 4]], "шаг {k}");
+    }
+}
+
 /// Мт.8/9 на ходу: скрипт стреляет лучом и ставит дырку и пятно в точку попадания;
 /// рисование кладёт их на предмет (в его оси, предмет повёрнут): в точке попадания
 /// выемка, пятно и дырка на одной детали — одна новая копия материала.

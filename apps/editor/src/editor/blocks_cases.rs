@@ -7,7 +7,8 @@
 //! кнопкой делается правило.
 //!
 //! «Почему тут это?»: клетка уровня, её соседи словами образца и правила, которые
-//! поставили в неё детали.
+//! поставили в неё детали. Правила по углам (Кб.7в) ставят детали в углы клеток: клетке
+//! засчитываются угловые детали всех четырёх её углов.
 
 use reyvec_blocks::{BlocksEntry, Grid, Layout, Rules};
 
@@ -109,17 +110,32 @@ pub(crate) fn cases(rules: &Rules, label: u16) -> Result<Vec<Case>, String> {
         .map(|(sides, cell)| Case {
             sides,
             cell,
-            rules: rules_at(&layout, cell),
+            rules: rules_at(rules, &layout, cell),
         })
         .collect())
 }
 
-/// Правила, поставившие детали в клетку (без повторов, по порядку набора).
-fn rules_at(layout: &Layout, cell: [i32; 3]) -> Vec<usize> {
+/// Четыре угла клетки (номера углов, как у [`reyvec_blocks::Placed::cell`] правил по
+/// углам).
+fn corners_of(cell: [i32; 3]) -> [[i32; 3]; 4] {
+    [[0, 0], [1, 0], [0, 1], [1, 1]].map(|[dx, dz]| [cell[0] + dx, cell[1], cell[2] + dz])
+}
+
+/// Деталь поставлена ради клетки `cell`: правилом клетки — в неё, правилом по углам —
+/// в один из её углов.
+fn for_cell(rules: &Rules, p: &reyvec_blocks::Placed, cell: [i32; 3]) -> bool {
+    match p.rule {
+        Some(r) if rules.corner_rule(r) => corners_of(cell).contains(&p.cell),
+        _ => p.cell == cell,
+    }
+}
+
+/// Правила, поставившие детали в клетку или в её углы (без повторов, по порядку набора).
+fn rules_at(rules: &Rules, layout: &Layout, cell: [i32; 3]) -> Vec<usize> {
     let mut out: Vec<usize> = layout
         .placed
         .iter()
-        .filter(|p| p.cell == cell)
+        .filter(|p| for_cell(rules, p, cell))
         .filter_map(|p| p.rule)
         .collect();
     out.sort_unstable();
@@ -139,6 +155,8 @@ pub(crate) struct Why {
     pub above: Pattern,
     /// Правила, поставившие детали, и имена деталей каждого.
     pub placed: Vec<(usize, Vec<String>)>,
+    /// Правила по углам (Кб.7в), поставившие детали в углы клетки, и имена деталей.
+    pub corners: Vec<(usize, Vec<String>)>,
     /// Клетка закреплена вручную (`pinned`).
     pub pinned: bool,
     /// Закреплённая деталь и поворот (пустое имя — ничего).
@@ -148,7 +166,7 @@ pub(crate) struct Why {
 impl Why {
     /// Ни одно правило не подошло (и клетка не закреплена).
     pub fn missing(&self) -> bool {
-        self.label.is_some() && self.placed.is_empty() && !self.pinned
+        self.label.is_some() && self.placed.is_empty() && self.corners.is_empty() && !self.pinned
     }
 }
 
@@ -177,15 +195,22 @@ pub(crate) fn why(kit: &SceneKit, entry: &BlocksEntry, cell: [i32; 3]) -> Result
     let mut near = layer(0);
     near[1][1] = "@".into();
     let mut placed: Vec<(usize, Vec<String>)> = Vec::new();
-    for p in layout.placed.iter().filter(|p| p.cell == cell) {
+    let mut corners: Vec<(usize, Vec<String>)> = Vec::new();
+    for p in layout.placed.iter().filter(|p| for_cell(&rules, p, cell)) {
         let Some(r) = p.rule else { continue };
         let name = rules.pieces().get(p.piece).cloned().unwrap_or_default();
-        match placed.iter_mut().find(|(i, _)| *i == r) {
+        let list = if rules.corner_rule(r) {
+            &mut corners
+        } else {
+            &mut placed
+        };
+        match list.iter_mut().find(|(i, _)| *i == r) {
             Some((_, v)) => v.push(name),
-            None => placed.push((r, vec![name])),
+            None => list.push((r, vec![name])),
         }
     }
     placed.sort_by_key(|(r, _)| *r);
+    corners.sort_by_key(|(r, _)| *r);
     Ok(Why {
         cell,
         label: grid
@@ -195,6 +220,7 @@ pub(crate) fn why(kit: &SceneKit, entry: &BlocksEntry, cell: [i32; 3]) -> Result
         near,
         above: layer(1),
         placed,
+        corners,
         pinned: entry.pinned.iter().any(|p| p.cell == cell),
         pin: entry
             .pinned
@@ -393,5 +419,40 @@ mod tests {
         assert!(!w.placed.is_empty() && !w.missing());
         let empty = why(&kit, &entry, [-5, 0, -5]).unwrap();
         assert!(empty.label.is_none() && !empty.missing());
+    }
+
+    /// Кб.7в: газон склада собран правилами по углам — у клетки газона нет правил
+    /// клетки, но она не «без правила»: в её углах детали газона и бордюра.
+    #[test]
+    fn why_and_cases_know_corner_rules() {
+        let kit = warehouse();
+        let rules = kit.rules().unwrap();
+        let text = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/3d/blocks.rspace"),
+        )
+        .unwrap();
+        let entry = super::super::blocks_edit::entries(&text).remove(0);
+        let grid = rules.grid(&entry).unwrap();
+        let lawn = rules.label_index("газон").unwrap();
+        let cell = grid
+            .cells()
+            .into_iter()
+            .find(|(_, l)| *l == lawn)
+            .map(|(c, _)| c)
+            .expect("клетка газона");
+        let w = why(&kit, &entry, cell).unwrap();
+        assert_eq!(w.label.as_deref(), Some("газон"));
+        assert!(w.placed.is_empty(), "{:?}", w.placed);
+        assert!(!w.corners.is_empty() && !w.missing(), "{w:?}");
+        let pieces: Vec<&String> = w.corners.iter().flat_map(|(_, p)| p).collect();
+        assert!(pieces.iter().any(|p| p.starts_with("газон-")), "{pieces:?}");
+        assert!(w.corners.iter().all(|(r, _)| rules.corner_rule(*r)));
+        // Стенд: все шестнадцать случаев газона закрыты правилами по углам.
+        let c = cases(&rules, lawn).unwrap();
+        assert!(c.iter().all(|c| !c.missing()), "{c:?}");
+        assert!(
+            c.iter()
+                .all(|c| c.rules.iter().all(|r| rules.corner_rule(*r)))
+        );
     }
 }

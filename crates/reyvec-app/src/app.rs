@@ -610,12 +610,14 @@ impl App {
             self.game.flat.name_level(&level_key(first));
         }
         // Первые файлы сцен читает игра, графика получает готовое (Д.7в). Окно, где
-        // сидит человек, открывается сразу, а большая сцена «3D» дочитывается в фоне;
-        // сценарий и замер (кадры, секунды) ждут её до первого кадра, как раньше.
+        // сидит человек, открывается сразу, а большая сцена «3D» дочитывается в фоне и
+        // уходит на видеокарту понемногу, не останавливая кадры; сценарий и замер (кадры,
+        // секунды) получают всё до первого кадра, как раньше.
         let measured = self.scenario.is_some()
             || self.config.hidden
             || self.config.max_frames.is_some()
             || self.config.max_seconds.is_some();
+        renderer.set_background_uploads(!measured);
         if measured {
             self.game.start(&mut renderer);
         } else {
@@ -898,6 +900,17 @@ impl App {
             PanelAction::ModelClusters(on) => {
                 r.settings_mut().model_clusters = on;
                 tracing::info!("Кусочки моделей {}", if on { "вкл" } else { "выкл" });
+            }
+            PanelAction::ModelClustersAuto(on) => {
+                r.settings_mut().model_clusters_auto = on;
+                tracing::info!(
+                    "Кусочки моделей {}",
+                    if on {
+                        "только в больших сценах"
+                    } else {
+                        "всегда"
+                    }
+                );
             }
             PanelAction::SpaceFsr1(on) => {
                 r.settings_mut().space_fsr1 = on;
@@ -1723,6 +1736,7 @@ impl App {
                 brick_lists: reyvec_sdf::brick_lists::brick_lists(),
                 object_boxes: renderer.space_object_boxes(),
                 model_clusters: renderer.model_clusters(),
+                model_clusters_auto: renderer.model_clusters_auto(),
                 model_occlusion: renderer.model_occlusion(),
                 space_fsr1: renderer.space_fsr1(),
                 space_rcas: renderer.space_rcas(),
@@ -4620,20 +4634,29 @@ fn hero_mana(game: &crate::GameHost) -> Option<(f64, f64)> {
     (max > 0.0).then(|| (m.number(reyvec_scene::skills::MANA), max))
 }
 
-/// Открытый документ (Сц.6): заголовок, текст и вид из памяти игры.
-fn open_document(game: &crate::GameHost) -> Option<(String, String, String)> {
-    use reyvec_scene::documents::{KIND, TEXT, TITLE};
+/// Открытый документ (Сц.6): заголовок, текст, вид, ссылки и путь назад (Ин.1) из
+/// памяти игры.
+fn open_document(game: &crate::GameHost) -> Option<crate::rui_demo::OpenDocument> {
+    use reyvec_scene::documents::{BACK, KIND, LINKS, TEXT, TITLE};
     let logic = game.logic()?;
     let m = reyvec_script::lock_progress(logic.progress());
     let text = |k: &str| match m.get(reyvec_script::Layer::Game, k) {
         Some(reyvec_script::Value::Text(t)) => Some(t.clone()),
         _ => None,
     };
-    Some((
-        text(TITLE)?,
-        text(TEXT).unwrap_or_default(),
-        text(KIND).unwrap_or_default(),
-    ))
+    let links = text(LINKS)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.split_once('\t'))
+        .map(|(id, title)| (id.to_owned(), title.to_owned()))
+        .collect();
+    Some(crate::rui_demo::OpenDocument {
+        title: text(TITLE)?,
+        text: text(TEXT).unwrap_or_default(),
+        kind: text(KIND).unwrap_or_default(),
+        links,
+        back: text(BACK).is_some_and(|b| !b.trim().is_empty()),
+    })
 }
 
 /// Найденные умения героя (Жн.3): `ability.<имя>` — да в памяти игры.

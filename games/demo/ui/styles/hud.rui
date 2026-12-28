@@ -93,6 +93,20 @@ style doc_text {
     .color(#2A2620)
 }
 
+// Ссылка страницы сайта (Ин.1) и «Назад».
+style doc_link {
+    .text_size(19)
+    .color(#1F4E8C)
+    .background(#FFFFFF80)
+    .padding(6, 10)
+    .radius(3)
+}
+
+style doc_back {
+    .text_size(16)
+    .color(#1F4E8C)
+}
+
 // Хозяин уровня (Дм.8): имя и большая полоска сверху.
 style boss_name {
     .text_size(20)
