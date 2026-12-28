@@ -250,6 +250,11 @@ pub(crate) fn sliders(
                     Card::label(ui, &p.label);
                     let mut x = value;
                     let r = ui.add(egui::Slider::new(&mut x, *min..=*max));
+                    // Имя ползунка для чтения с экрана и сценариев: подпись слева — отдельная
+                    // надпись, сам ползунок без неё безымянный.
+                    r.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::Role::Slider, true, p.label.as_str())
+                    });
                     if r.changed() {
                         let x = (x * 1000.0).round() / 1000.0;
                         out = Some((call.with(&p.name, num(x)).text(), !r.dragged()));

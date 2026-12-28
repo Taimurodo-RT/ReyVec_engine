@@ -205,6 +205,8 @@ struct Awake {
     touched: bool,
     /// Первые кадры: окно раскладывается, камера встаёт.
     starting: bool,
+    /// Уровень 3D читается в фоне: плашка с ходом загрузки и приём уровня.
+    loading: bool,
 }
 
 impl Awake {
@@ -216,8 +218,9 @@ impl Awake {
             egui_soon,
             touched,
             starting,
+            loading,
         } = self;
-        playing || scenario || live_screen || egui_soon || touched || starting
+        playing || scenario || live_screen || egui_soon || touched || starting || loading
     }
 }
 /// Сколько висит надпись о переходе на другой уровень в «Симуляции».
@@ -405,6 +408,7 @@ pub fn run_editor(config: EditorConfig) -> Result<EditorExit, AppError> {
         broke: false,
         snapshot_requested: false,
         scenario,
+        level_loading: None,
         scenes,
         restore,
         autosave_at: Instant::now(),
@@ -553,6 +557,8 @@ struct Editor {
     snapshot_requested: bool,
     /// Сценарий, который редактор выполняет сам (`--scenario`).
     scenario: Option<scenario::Runner>,
+    /// Уровень 3D читается в фоне ([`shapes::ShapeView::start_scene_load`]).
+    level_loading: Option<LevelLoad>,
     /// Проверочная ошибка (`REYVEC_EDITOR_BREAK`) уже была.
     broke: bool,
     /// Уровни проекта (меню «Файл → Открыть уровень»).
@@ -759,12 +765,38 @@ impl Editor {
         };
         // Вернулись с другой вкладки — из текста в памяти (у уровня там несохранённые
         // правки), впервые — из файла.
+        // Уровень 3D с сотнями моделей читается секунды: в своём потоке, окно рисует
+        // дальше с плашкой «Загружаю уровень». Снимки и прогоны по числу кадров ждут
+        // уровень сразу.
+        let background =
+            shape.scene && self.config.snapshot.is_none() && self.config.max_frames.is_none();
+        self.level_loading = None;
+        if background {
+            if let Some(rx) = shape.start_scene_load(shape.text.is_empty()) {
+                self.level_loading = Some(LevelLoad {
+                    rx,
+                    path: shape.path.clone(),
+                    since: Instant::now(),
+                    frames: 0,
+                });
+            }
+            r.set_scene(DemoScene::Space);
+            r.set_space_camera(shape.camera());
+            if self.scene_post_aa.is_none() {
+                self.scene_post_aa = Some(r.post_aa());
+                r.set_post_aa(true);
+            }
+            self.shape = Some(shape);
+            return true;
+        }
         let scene = if shape.text.is_empty() {
             shape.load()
         } else {
             shape.rebuild()
         };
         match scene {
+            // Уровень 3D с сотнями моделей читается секунды: в фоне, окно рисует дальше
+            // с плашкой «Загружаю уровень». Снимки без окна ждут уровень сразу.
             Some(text) => r.set_space_file_in(&text, Some(shape.root.clone())),
             None => tracing::warn!(
                 "Модель {} не прочиталась: {}",
@@ -781,6 +813,49 @@ impl Editor {
         }
         self.shape = Some(shape);
         true
+    }
+
+    /// Уровень 3D из потока прочитан: модели — для выбора мышью, камера — по размеру,
+    /// разобранная сцена — движку.
+    fn poll_level_load(&mut self) {
+        let Some(l) = &self.level_loading else {
+            return;
+        };
+        let load = match l.rx.try_recv() {
+            Ok(load) => load,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                tracing::warn!("Поток чтения уровня 3D упал");
+                self.level_loading = None;
+                return;
+            }
+        };
+        let Some(l) = self.level_loading.take() else {
+            return;
+        };
+        let (Some(shape), Some(r)) = (
+            self.shape.as_mut().filter(|s| s.path == l.path),
+            self.engine.as_mut(),
+        ) else {
+            return;
+        };
+        match shape.finish_scene_load(load) {
+            Some((text, parsed)) => {
+                r.set_space_parsed(&text, Some(shape.root.clone()), parsed);
+                r.set_space_camera(shape.camera());
+                tracing::info!(
+                    "Уровень 3D загружен за {:.1} с, окно нарисовало за это время {} кадров",
+                    l.since.elapsed().as_secs_f32(),
+                    l.frames
+                );
+            }
+            None => match shape.error.as_deref() {
+                Some(e) => tracing::warn!("Уровень {} не прочитался: {e}", shape.name),
+                None => {
+                    tracing::info!("Уровень 3D поменяли, пока он читался: прочитанное не нужно")
+                }
+            },
+        }
     }
 
     /// Снова сцена 2D (модели или уровня 3D на этой стороне нет).
@@ -1291,13 +1366,16 @@ impl Editor {
                 .and_then(|p| p.parent().map(ToOwned::to_owned)),
             ..Default::default()
         };
-        let renderer = EditorEngine::open(
+        let mut renderer = EditorEngine::open(
             window.clone(),
             [size.width, size.height],
             self.config.gpu.clone(),
             self.config.vsync,
             files,
         )?;
+        renderer.set_background_uploads(
+            self.config.snapshot.is_none() && self.config.max_frames.is_none(),
+        );
         self.adapter = renderer.adapter_name();
         tracing::info!(
             "Редактор открыт: {}×{}, {}, {}",
@@ -2147,6 +2225,7 @@ impl Editor {
         if self.engine_stale {
             self.send_scene(false);
         }
+        self.poll_level_load();
         self.update_shape();
         if let Some(rx) = &self.bots
             && let Ok(report) = rx.try_recv()
@@ -2426,7 +2505,13 @@ impl Editor {
                 .extend(menu::text_events(&cmds, || clip.clone()));
         }
         let mut orders = scenario::Orders::default();
-        if let Some(s) = self.scenario.as_mut() {
+        // Пока уровень 3D читается в фоне, сценарий ждёт: его следующий шаг — уже про
+        // открытый уровень.
+        if let Some(s) = self
+            .scenario
+            .as_mut()
+            .filter(|_| self.level_loading.is_none())
+        {
             orders = s.drive(clock::since(self.game_start).as_secs_f64());
             if s.finished().is_some() {
                 return self.close(event_loop);
@@ -2450,6 +2535,11 @@ impl Editor {
         }
         let break_tab = break_at.as_deref() == Some("tab");
         self.broke |= break_tab;
+        let loading = self
+            .level_loading
+            .as_ref()
+            .map(|_| reyvec_space::space_file::load_progress());
+        let plate_rect = self.ui.viewport();
         let editor_ui = &mut self.ui;
         let mut out = self.egui_ctx.run_ui(input, |ui| {
             // Ошибка внутри вкладки не роняет редактор: вкладка встаёт с плашкой.
@@ -2462,6 +2552,9 @@ impl Editor {
                 editor_ui.tab_failed(e);
             }
             editor_ui.notices(ui);
+            if let Some(done) = loading {
+                loading_plate(ui.ctx(), plate_rect, done);
+            }
         });
         for ev in &out.platform_output.events {
             if let egui::output::OutputEvent::Clicked(w) = ev
@@ -2605,6 +2698,9 @@ impl Editor {
             Ok(FrameStatus::Presented) => {
                 self.frames += 1;
                 self.stats_frames += 1;
+                if let Some(l) = self.level_loading.as_mut() {
+                    l.frames += 1;
+                }
                 if let Some(t) = renderer.gpu_timings() {
                     self.gpu_ms = Some(t.total_ms);
                     self.gpu_avg.add(t);
@@ -2676,6 +2772,7 @@ impl Editor {
             egui_soon,
             touched: self.last_input.elapsed() < AWAKE_AFTER_INPUT,
             starting: !self.centered || self.start.elapsed() < Duration::from_secs(3),
+            loading: self.level_loading.is_some(),
         }
         .keeps_drawing();
         if !self.minimized && self.awake {
@@ -3315,6 +3412,36 @@ fn open_in_system(path: &std::path::Path, reveal: bool) {
     }
 }
 
+/// Уровень 3D, который читается в своём потоке.
+struct LevelLoad {
+    rx: std::sync::mpsc::Receiver<shapes::SceneLoad>,
+    /// Файл уровня: пока читали, могли открыть другой.
+    path: PathBuf,
+    since: Instant,
+    /// Кадров нарисовано за это время (в журнал).
+    frames: u32,
+}
+
+/// Плашка «Загружаю уровень» посреди окна сцены, пока уровень 3D читается в фоне.
+/// `done`: сколько моделей готово и сколько всего (всего 0 — ещё не считали).
+fn loading_plate(ctx: &egui::Context, viewport: Option<egui::Rect>, done: (usize, usize)) {
+    let center = viewport.unwrap_or_else(|| ctx.content_rect()).center();
+    let text = match done {
+        (_, 0) => "Загружаю уровень…".to_owned(),
+        (n, total) => format!("Загружаю уровень… моделей {n} из {total}"),
+    };
+    egui::Area::new(egui::Id::unique("level-loading"))
+        .order(egui::Order::Foreground)
+        .interactable(false)
+        .pivot(egui::Align2::CENTER_CENTER)
+        .fixed_pos(center)
+        .show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.label(egui::RichText::new(text).size(16.0));
+            });
+        });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3346,6 +3473,10 @@ mod tests {
             },
             Awake {
                 starting: true,
+                ..Awake::default()
+            },
+            Awake {
+                loading: true,
                 ..Awake::default()
             },
         ] {

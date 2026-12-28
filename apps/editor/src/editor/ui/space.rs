@@ -583,7 +583,26 @@ impl EditorUi {
             } else {
                 TEXT_DIM.gamma_multiply(0.6)
             };
-            for (a, b) in box_edges(e.at, [e.size[0], e.size[1], 0.0]) {
+            // Рамка — как прямоугольник эффекта в кадре: «как поставлен» — по повороту,
+            // остальные — лицом к окну.
+            let c = Vec3::from(e.at);
+            let (right, up) = match e.face {
+                reyvec_space::effects::EffectFace::Fixed => {
+                    let m = reyvec_sdf::shape3d::rotation(e.turn);
+                    (m * Vec3::X, m * Vec3::Y)
+                }
+                _ => {
+                    let to_eye = shape.camera.eye - Vec3::from(shape.shift) - c;
+                    let look = Vec3::new(to_eye.x, 0.0, to_eye.z)
+                        .try_normalize()
+                        .unwrap_or(Vec3::Z);
+                    (Vec3::Y.cross(look), Vec3::Y)
+                }
+            };
+            let (r, u) = (right * e.size[0] * 0.5, up * e.size[1] * 0.5);
+            let corners = [c - r - u, c + r - u, c + r + u, c - r + u];
+            for k in 0..4 {
+                let (a, b) = (corners[k], corners[(k + 1) % 4]);
                 if let (Some(pa), Some(pb)) = (to_screen(a), to_screen(b)) {
                     painter.line_segment(
                         [pa, pb],
@@ -964,7 +983,7 @@ impl EditorUi {
     }
 
     /// Камера окна редактора в координатах сцены: глаз и точка в 5 м впереди.
-    fn view_in_scene(shape: &ShapeInfo) -> ([f64; 3], [f64; 3]) {
+    pub(super) fn view_in_scene(shape: &ShapeInfo) -> ([f64; 3], [f64; 3]) {
         let shift = Vec3::from(shape.shift);
         let eye = shape.camera.eye - shift;
         let look = eye + shape.camera.forward() * 5.0;

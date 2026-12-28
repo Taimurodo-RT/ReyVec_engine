@@ -413,8 +413,19 @@ impl Source {
         {
             return self.replace_meshes(&soup, &triangles, Some(&from), voxel);
         }
-        let corners = soup.corners.clone();
-        let (grow, cuts) = (r.grow, r.cuts.clone());
+        // Сдвиг на долю клетки: у плоских граней точно на плоскостях сетки объёма (ящик
+        // ровно на 24 или 48 клеток) объём выходит дырявым — грани пропадают целиком.
+        let nudge = Vec3::new(0.31, 0.27, 0.23) * voxel;
+        let corners: Vec<[Vec3; 3]> = soup.corners.iter().map(|t| t.map(|p| p + nudge)).collect();
+        let grow = r.grow;
+        let cuts: Vec<Cut> = r
+            .cuts
+            .iter()
+            .map(|c| Cut {
+                center: c.center + nudge,
+                ..*c
+            })
+            .collect();
         // Сторонняя библиотека в редких случаях падает: тогда это ошибка правки, а не окна.
         let out = std::panic::catch_unwind(move || {
             let v = |p: &Vec3| Vector3::new(p.x, p.y, p.z);
@@ -441,11 +452,22 @@ impl Source {
         })
         .map_err(|_| "объём модели не построился".to_string())?
         .ok_or("модель не превращается в объём")?;
-        let raw: Vec<Vec3> = out.iter().map(|p| Vec3::new(p.x, p.y, p.z)).collect();
+        let raw: Vec<Vec3> = out
+            .iter()
+            .map(|p| Vec3::new(p.x, p.y, p.z) - nudge)
+            .collect();
         // «Выровнять сетку» просили ради частых ровных треугольников (их потом гнут и
         // тянут): тогда ровные места не упрощаются.
         let error = if r.remesh { 0.0 } else { 0.1 / detail as f32 };
         let triangles = tidy(&raw, error)?;
+        // Замкнутая модель должна остаться замкнутой: дырявая сетка теряет тень и «внутри».
+        // Лучше честно отказать, чем записать такую.
+        if open_edges(&triangles) > 0 && open_edges(&soup.corners) == 0 {
+            return Err(format!(
+                "новая сетка вышла с дырами при подробности {detail}: модель не тронута, \
+                 попробуйте другую подробность"
+            ));
+        }
         self.replace_meshes(&soup, &triangles, None, voxel)
     }
 
@@ -603,4 +625,22 @@ impl Source {
         }
         push(&mut self.root, "accessors", accessor)
     }
+}
+
+/// Сколько рёбер (по местам вершин) не закрыто парой треугольников.
+pub(super) fn open_edges(tris: &[[Vec3; 3]]) -> usize {
+    let mut edges: HashMap<([u32; 3], [u32; 3]), i32> = HashMap::new();
+    let key = |v: Vec3| v.to_array().map(|x| (x + 0.0).to_bits());
+    for t in tris {
+        for e in 0..3 {
+            let (a, b) = (key(t[e]), key(t[(e + 1) % 3]));
+            if a == b {
+                continue;
+            }
+            *edges
+                .entry(if a < b { (a, b) } else { (b, a) })
+                .or_default() += 1;
+        }
+    }
+    edges.values().filter(|n| **n % 2 != 0).count()
 }

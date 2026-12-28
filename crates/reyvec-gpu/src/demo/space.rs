@@ -564,6 +564,14 @@ impl Demo {
         }
     }
 
+    /// Значки только над моделями, чьё имя начинается с `prefix` (пусто — над всеми):
+    /// остальным ни точек, ни лучей стен. В Bistro (1296 моделей, ни одного станка)
+    /// значки всех моделей стоили 4 мс процессора на 5080.
+    pub fn set_space_marks_prefix(&mut self, prefix: &'static str) {
+        self.space3d.space_marks_prefix = prefix;
+        self.space3d.space_marks.clear();
+    }
+
     /// Значки над моделями сцены «3D» в последнем кадре (И.9б), по одному на модель в
     /// порядке файла. Пусто — не просили или кадр был не сценой «3D».
     pub fn space_marks(&self) -> &[SpaceMark] {

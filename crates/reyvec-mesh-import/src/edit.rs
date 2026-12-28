@@ -1192,6 +1192,34 @@ mod tests {
         load(&Source::parse(glb).unwrap().apply(&e).unwrap())
     }
 
+    /// Плоские грани ровно на клетках объёма (ящик 0,7 м на 24 или 48 клеток) раньше
+    /// пропадали целиком: сетка выходила дырявой, без тени. Теперь замкнута при любой
+    /// подробности.
+    #[test]
+    fn remesh_of_a_box_stays_closed_at_any_detail() {
+        let glb = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../scenes/3d/models/crate.glb"
+        ))
+        .unwrap();
+        for detail in [16, 24, 32, 48, 64] {
+            let r = Reshape {
+                remesh: true,
+                detail,
+                ..Default::default()
+            };
+            let m = reshaped(&glb, r);
+            let all: Vec<[Vec3; 3]> = m
+                .parts
+                .iter()
+                .flat_map(|p| p.triangles.iter().copied())
+                .collect();
+            assert_eq!(volume::open_edges(&all), 0, "подробность {detail}");
+            let (lo, hi) = edge(&m);
+            assert!((hi - lo - Vec3::splat(0.7)).abs().max_element() < 0.7 / detail as f32 * 1.5);
+        }
+    }
+
     #[test]
     fn remesh_keeps_size_and_material() {
         let glb = two_cubes();

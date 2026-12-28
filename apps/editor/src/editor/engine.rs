@@ -61,6 +61,12 @@ impl EditorEngine {
         })
     }
 
+    /// Модели и текстуры нового уровня 3D уходят на видеокарту по частям, без замирания
+    /// кадра (для окна, где сидит человек; снимки ждут всё сразу).
+    pub(crate) fn set_background_uploads(&mut self, on: bool) {
+        self.renderer.set_background_uploads(on)
+    }
+
     pub(crate) fn adapter_name(&self) -> String {
         self.renderer.adapter().name.clone()
     }
@@ -296,6 +302,18 @@ impl EditorEngine {
 
     pub(crate) fn set_space_file_in(&mut self, text: &str, dir: Option<std::path::PathBuf>) {
         self.game.set_space_file_in(&mut self.renderer, text, dir)
+    }
+
+    /// Уровень 3D, который редактор уже разобрал в своём потоке (тот же `text`): движок
+    /// берёт готовое, не разбирая второй раз.
+    pub(crate) fn set_space_parsed(
+        &mut self,
+        text: &str,
+        dir: Option<std::path::PathBuf>,
+        parsed: Result<reyvec_space::SpaceScene, String>,
+    ) {
+        self.game
+            .set_space_parsed(&mut self.renderer, text, dir, parsed)
     }
 
     /// Правка земли уровня 3D сразу на экране (Ур.10: мазок кисти, пока его тянут).
