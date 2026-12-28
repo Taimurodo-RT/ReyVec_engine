@@ -353,6 +353,95 @@ impl ShapeView {
             }
         };
         remember_models(&self.text, &self.root);
+        self.place_scene(&scene)
+    }
+
+    /// Как [`Self::load`] (`from_file`) или [`Self::rebuild`] у уровня 3D, но долгое —
+    /// разбор сцены с моделями и раскрытие моделей для выбора мышью — в своём потоке:
+    /// окно рисует дальше. Ответ забирает [`Self::finish_scene_load`]. `None` — файл не
+    /// прочитался или это не уровень 3D ([`ShapeView::error`]).
+    pub(crate) fn start_scene_load(
+        &mut self,
+        from_file: bool,
+    ) -> Option<std::sync::mpsc::Receiver<SceneLoad>> {
+        if !self.scene {
+            return None;
+        }
+        if from_file {
+            self.stamp();
+            match reyvec_sdf::model_live::read_model_text(&self.path) {
+                Ok(t) => {
+                    self.saved.clone_from(&t);
+                    self.text = t;
+                }
+                Err(e) => {
+                    self.error = Some(format!("не прочитать файл: {e}"));
+                    return None;
+                }
+            }
+        }
+        self.checked = Instant::now();
+        let (text, stand, root) = (self.text.clone(), self.stand_scene(), self.root.clone());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let spawned = std::thread::Builder::new()
+            .name("чтение уровня 3D".into())
+            .spawn(move || {
+                let scene = SpaceScene::parse_in(&text, Some(&root));
+                // Движку — сцена без спрятанного; чаще всего это тот же текст.
+                let shown = if stand == text || scene.is_err() {
+                    None
+                } else {
+                    Some(SpaceScene::parse_in(&stand, Some(&root)))
+                };
+                let models = resolve_models(&text, &root);
+                let _ = tx.send(SceneLoad {
+                    text,
+                    stand,
+                    scene,
+                    shown,
+                    models,
+                });
+            });
+        match spawned {
+            Ok(_) => Some(rx),
+            Err(e) => {
+                self.error = Some(format!("поток чтения уровня не запустился: {e}"));
+                None
+            }
+        }
+    }
+
+    /// Уровень из [`Self::start_scene_load`] прочитан: запомнить модели, поставить камеру.
+    /// Ответ — текст сцены для движка и она же разобранная. `None` — пока читали, текст
+    /// уровня поменялся (прочитанное устарело) или в нём ошибка.
+    pub(crate) fn finish_scene_load(
+        &mut self,
+        load: SceneLoad,
+    ) -> Option<(String, Result<SpaceScene, String>)> {
+        if load.text != self.text {
+            return None;
+        }
+        let scene = match load.scene {
+            Ok(s) => s,
+            Err(e) => {
+                self.error = Some(e);
+                return None;
+            }
+        };
+        MODELS.with_borrow_mut(|m| m.extend(load.models));
+        WHOLE.with_borrow_mut(|w| *w = None);
+        self.place_scene(&scene)?;
+        // Спрятанное могли поменять, пока читали: тогда движку — свежий текст.
+        let stand = self.stand_scene();
+        if stand != load.stand {
+            let parsed = SpaceScene::parse_in(&stand, Some(&self.root));
+            return Some((stand, parsed));
+        }
+        Some((stand, load.shown.unwrap_or(Ok(scene))))
+    }
+
+    /// Рамка и камера уровня 3D по разобранной сцене.
+    fn place_scene(&mut self, scene: &SpaceScene) -> Option<String> {
         self.terrain = scene.terrain().cloned();
         // Коробка всех конечных предметов (пол-плоскость не в счёт).
         let frame = scene.frame(0.0);
@@ -803,32 +892,63 @@ pub(crate) fn read_space(text: &str) -> Option<SpaceFile> {
         .ok()
 }
 
+/// Уровень 3D, прочитанный в потоке ([`ShapeView::start_scene_load`]).
+pub(crate) struct SceneLoad {
+    /// Текст уровня, который читали.
+    text: String,
+    /// Текст для движка (без спрятанного) в ту минуту.
+    stand: String,
+    /// Сам уровень.
+    scene: Result<SpaceScene, String>,
+    /// Сцена для движка, если её текст не тот же, что у уровня.
+    shown: Option<Result<SpaceScene, String>>,
+    /// Раскрытые модели уровня (ключ — запись `Use` в RON).
+    models: HashMap<String, Shape3>,
+}
+
 /// Раскрыть и запомнить модели, на которые ссылается сцена `text` из папки `dir`.
 fn remember_models(text: &str, dir: &Path) {
+    let known: std::collections::HashSet<String> =
+        MODELS.with_borrow(|m| m.keys().cloned().collect());
+    let found = resolve_models_except(text, dir, &known);
+    MODELS.with_borrow_mut(|m| m.extend(found));
+    WHOLE.with_borrow_mut(|w| *w = None);
+}
+
+/// Раскрыть модели сцены `text` из папки `dir`: годится для любого потока.
+fn resolve_models(text: &str, dir: &Path) -> HashMap<String, Shape3> {
+    resolve_models_except(text, dir, &Default::default())
+}
+
+/// Как [`resolve_models`], кроме моделей с ключами из `known`.
+fn resolve_models_except(
+    text: &str,
+    dir: &Path,
+    known: &std::collections::HashSet<String>,
+) -> HashMap<String, Shape3> {
     let Some(file) = read_space(text) else {
-        return;
+        return HashMap::new();
     };
     let mut uses = Vec::new();
     for o in &file.objects {
         collect_uses(&o.shape, &mut uses);
     }
     let mut materials = Vec::new();
-    MODELS.with_borrow_mut(|m| {
-        for u in uses {
-            let Ok(key) = ron::to_string(&u) else {
-                continue;
-            };
-            if m.contains_key(&key) {
-                continue;
-            }
-            let mut shape = u.clone();
-            let mut r = Resolver::new(Some(dir), &mut materials);
-            if r.resolve(&mut shape).is_ok() {
-                m.insert(key, shape);
-            }
+    let mut found = HashMap::new();
+    for u in uses {
+        let Ok(key) = ron::to_string(&u) else {
+            continue;
+        };
+        if known.contains(&key) || found.contains_key(&key) {
+            continue;
         }
-    });
-    WHOLE.with_borrow_mut(|w| *w = None);
+        let mut shape = u.clone();
+        let mut r = Resolver::new(Some(dir), &mut materials);
+        if r.resolve(&mut shape).is_ok() {
+            found.insert(key, shape);
+        }
+    }
+    found
 }
 
 fn collect_uses(shape: &Shape3, out: &mut Vec<Shape3>) {
@@ -1413,6 +1533,27 @@ mod tests {
         assert!(is_ortho(&view.camera_now()));
         view.set_free(true);
         assert!(!view.ortho);
+    }
+
+    /// Уровень, прочитанный в потоке, встаёт так же, как прочитанный сразу: та же
+    /// камера, тот же текст для движка; устаревшее прочтение отбрасывается.
+    #[test]
+    fn level_read_in_a_thread_matches_a_direct_read() {
+        let path = scenes().join("forge.rspace");
+        let mut direct = ShapeView::open(path.clone()).unwrap();
+        let text = direct.load().expect("сцена читается");
+        let mut view = ShapeView::open(path).unwrap();
+        let rx = view.start_scene_load(true).expect("поток");
+        let load = rx.recv().unwrap();
+        let (shown, parsed) = view.finish_scene_load(load).expect("уровень");
+        assert_eq!(shown, text);
+        assert!(parsed.is_ok());
+        assert_eq!(view.camera_now().eye, direct.camera_now().eye);
+        assert_eq!(view.radius, direct.radius);
+        // Пока читали, текст поменяли — прочитанное не нужно.
+        let rx = view.start_scene_load(false).unwrap();
+        view.text.push(' ');
+        assert!(view.finish_scene_load(rx.recv().unwrap()).is_none());
     }
 
     #[test]

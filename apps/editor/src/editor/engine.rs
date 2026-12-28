@@ -61,6 +61,12 @@ impl EditorEngine {
         })
     }
 
+    /// Модели и текстуры нового уровня 3D уходят на видеокарту по частям, без замирания
+    /// кадра (для окна, где сидит человек; снимки ждут всё сразу).
+    pub(crate) fn set_background_uploads(&mut self, on: bool) {
+        self.renderer.set_background_uploads(on)
+    }
+
     pub(crate) fn adapter_name(&self) -> String {
         self.renderer.adapter().name.clone()
     }
@@ -128,8 +134,6 @@ impl EditorEngine {
         time: f32,
         ui: Option<UiFrame>,
     ) -> Result<FrameStatus, GpuError> {
-        // Уровень 3D, который читается в фоне, готов — в кадр.
-        self.game.poll_space(&mut self.renderer);
         let world = self.game.feed(&mut self.renderer, time);
         self.renderer.render(size, time, world, ui)
     }
@@ -300,21 +304,16 @@ impl EditorEngine {
         self.game.set_space_file_in(&mut self.renderer, text, dir)
     }
 
-    /// Как [`Self::set_space_file_in`], но уровень читается в фоне: окно рисует дальше,
-    /// а уровень появляется, когда готов (ход — в [`Self::space_loading`]).
-    pub(crate) fn set_space_file_in_background(
+    /// Уровень 3D, который редактор уже разобрал в своём потоке (тот же `text`): движок
+    /// берёт готовое, не разбирая второй раз.
+    pub(crate) fn set_space_parsed(
         &mut self,
         text: &str,
         dir: Option<std::path::PathBuf>,
+        parsed: Result<reyvec_space::SpaceScene, String>,
     ) {
         self.game
-            .set_space_file_in_background(&mut self.renderer, text, dir)
-    }
-
-    /// Пока уровень 3D читается в фоне: сколько моделей готово и сколько всего
-    /// (всего 0 — моделей ещё не считали). `None` — ничего не читается.
-    pub(crate) fn space_loading(&self) -> Option<(usize, usize)> {
-        self.game.space_loading()
+            .set_space_parsed(&mut self.renderer, text, dir, parsed)
     }
 
     /// Правка земли уровня 3D сразу на экране (Ур.10: мазок кисти, пока его тянут).

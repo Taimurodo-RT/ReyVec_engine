@@ -259,22 +259,20 @@ impl GameHost {
         self.set_space_file(renderer, text);
     }
 
-    /// Как [`Self::set_space_file_in`], но сцена читается в фоновом потоке: окно
-    /// рисует дальше (прошлую сцену), а новая появляется, когда готова
-    /// ([`Self::poll_space`], ход — в [`Self::space_loading`]). Так редактор открывает
-    /// большой уровень 3D без замирания. Если поток не запустился, сцена читается сразу.
-    pub fn set_space_file_in_background(
+    /// Сцена «3D» из папки `dir`, которую уже разобрали (`SpaceScene::parse_in` того же
+    /// `text`) в другом потоке: так редактор читает большой уровень в фоне, не замирая,
+    /// и не разбирает его второй раз. Ошибка — как у [`Self::set_space_file`].
+    pub fn set_space_parsed(
         &mut self,
         renderer: &mut WindowRenderer,
         text: &str,
         dir: Option<std::path::PathBuf>,
+        parsed: Result<SpaceScene, String>,
     ) {
-        renderer.set_space_dir(dir.clone());
+        self.pending_space = None;
+        renderer.set_space_dir(dir);
         renderer.note_space_file(text);
-        self.pending_space = read_in_background(text, dir.as_deref());
-        if self.pending_space.is_none()
-            && let Some(space) = self.space.load(text, dir.as_deref())
-        {
+        if let Some(space) = self.space.loaded(parsed) {
             renderer.set_space(space);
         }
     }
