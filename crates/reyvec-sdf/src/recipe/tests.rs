@@ -503,3 +503,50 @@ fn cliff_field_is_not_steeper_than_distance() {
     }
     assert!(worst < 1.01, "наклон {worst}");
 }
+
+#[test]
+fn cliff_with_brick_bounds_measures_like_without() {
+    // Границы частей у кирпичей скалы (замер 5080: шаг луча читал все куски): программа
+    // с границами считает то же, что без них, — зеркало на процессоре при пропуске части
+    // проходит мимо её кирпичей и берёт следующие по порядку правильно.
+    use crate::shape3d::{Shape3, compile_with};
+    let text = r#"(format: "reyvec-recipe", version: 1, generator: "скала",
+        generator_version: 1, seed: 2,
+        params: {"вид": "уступы", "порода": "известняк", "ширина": 7.0, "высота": 4.5,
+                 "глубина": 5.0, "слой": 0.35, "трещины": 7.0, "клетка": 0.07})"#;
+    let built = super::RecipeFile::parse(text)
+        .unwrap()
+        .build_with(&Default::default())
+        .unwrap();
+    fn mark(s: &Shape3, slot: &mut u32) {
+        match s {
+            Shape3::Brick { brick } => {
+                brick.0.set_texture(*slot);
+                *slot += 1;
+            }
+            Shape3::Union { shapes, .. } => shapes.iter().for_each(|s| mark(s, slot)),
+            Shape3::Paint { shape, .. } => mark(shape, slot),
+            _ => {}
+        }
+    }
+    mark(&built.shape, &mut 1);
+    let bounds = compile_with(&built.shape, true).unwrap();
+    let whole = compile_with(&built.shape, false).unwrap();
+    assert!(bounds.words.len() > whole.words.len(), "границ нет");
+    let mut skipped = 0;
+    for i in 0..400 {
+        let t = i as f32;
+        let p = glam::Vec3::new(
+            (t * 0.37).sin() * 5.0,
+            2.5 + (t * 0.53).cos() * 3.0,
+            (t * 0.71).sin() * 4.0,
+        );
+        let (a, n) = bounds.distance_counted(p);
+        let (b, m) = whole.distance_counted(p);
+        skipped += m - n;
+        // Где часть пропущена, на стеке её шар (не меньше итога): итог тот же.
+        assert!((a.0 - b.0).abs() < 1e-5, "{p}: {} и {}", a.0, b.0);
+        assert_eq!(bounds.part_at(p).is_some(), whole.part_at(p).is_some(), "{p}");
+    }
+    assert!(skipped > 0, "ни одна часть не пропущена");
+}

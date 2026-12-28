@@ -1651,11 +1651,13 @@ fn part(
 }
 
 /// Слова границы части `shape` (М.1), если она нужна: часть из нескольких примитивов
-/// (одиночный простой примитив считается не дольше самой проверки), конечная, без полей
-/// слоя и кирпичей (их зеркало на процессоре читает поля по порядку). Длина пропуска
-/// дописывается после части.
+/// (одиночный простой примитив считается не дольше самой проверки), конечная. Кирпич поля
+/// и поле слоя дороже проверки (чтения картинки), поэтому граница ставится и у одного
+/// кирпича: скала из генератора — десятки кирпичей, и луч вдали от куска его не читает.
+/// Зеркало на процессоре читает поля по порядку и при пропуске проходит мимо полей части
+/// ([`skip_textures`]). Длина пропуска дописывается после части.
 fn part_bound(shape: &Shape3, at: Placement, slot: Slot) -> Option<[u32; SKIP_WORDS]> {
-    if single_primitive(shape) || holds_textures(shape) || slot.count > 0xff {
+    if single_primitive(shape) || slot.count > 0xff {
         return None;
     }
     let (c, r) = shape.bounds()?;
@@ -1674,6 +1676,35 @@ fn part_bound(shape: &Shape3, at: Placement, slot: Slot) -> Option<[u32; SKIP_WO
         radius.to_bits(),
         slot.smooth.to_bits(),
     ])
+}
+
+/// Пропущенная граница части (М.1): зеркало на процессоре берёт поля и кирпичи по порядку,
+/// поэтому проходит мимо тех, что лежат в пропущенных словах `w[from..from + len]`.
+fn skip_textures<'a>(
+    w: &[u32],
+    from: usize,
+    len: usize,
+    fields: &mut impl Iterator<Item = &'a FieldRef>,
+    bricks: &mut impl Iterator<Item = &'a BrickRef>,
+) {
+    let mut i = from;
+    while i < from + len {
+        let code = w[i] & 0xff;
+        if code == op::PRIM {
+            let kind = (w[i] >> 8) & 0xff;
+            let data = (w[i] >> 16) as usize;
+            if kind == prim::FIELD && data >= FIELD_PRIM_WORDS {
+                fields.next();
+            } else if kind == prim::BRICK && data >= BRICK_PRIM_WORDS {
+                bricks.next();
+            }
+            i += PRIM_WORDS + data;
+        } else if code == op::SKIP {
+            i += SKIP_WORDS;
+        } else {
+            i += OP_WORDS;
+        }
+    }
 }
 
 /// Форма — один простой примитив (со сдвигами и материалом вокруг).
@@ -1824,6 +1855,7 @@ impl Program {
                     let outside = (p - center).length() - f(i + 4);
                     if outside >= near + f(i + 5) {
                         stack.push((outside, 0));
+                        skip_textures(w, i + SKIP_WORDS, len, &mut fields, &mut bricks);
                         i += SKIP_WORDS + len;
                         continue;
                     }
@@ -1879,6 +1911,7 @@ impl Program {
                     let outside = (p - center).length() - f(i + 4);
                     if outside >= near + f(i + 5) {
                         stack.push((outside, none, false));
+                        skip_textures(w, i + SKIP_WORDS, len, &mut fields, &mut bricks);
                         i += SKIP_WORDS + len;
                         continue;
                     }
