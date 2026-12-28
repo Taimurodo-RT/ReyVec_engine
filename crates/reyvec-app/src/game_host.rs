@@ -27,6 +27,9 @@ fn example() -> (&'static str, &'static Path) {
 pub struct GameHost {
     /// Мир уровня.
     pub world: Game,
+    /// Первая сцена «3D», которая читается в фоне ([`Self::start_in_background`]):
+    /// окно уже рисует, ответ принимается в [`Self::poll_space`].
+    pending_space: Option<std::sync::mpsc::Receiver<Result<SpaceScene, String>>>,
 }
 
 impl std::ops::Deref for GameHost {
@@ -44,7 +47,10 @@ impl std::ops::DerefMut for GameHost {
 
 impl GameHost {
     pub fn new() -> Self {
-        Self { world: Game::new() }
+        Self {
+            world: Game::new(),
+            pending_space: None,
+        }
     }
 
     /// Мир к кадру в момент `time`: то, что графика просит
@@ -86,11 +92,41 @@ impl GameHost {
     /// Первые файлы сцен из настроек окна (или примеры) и потоки: зовётся сразу после
     /// [`WindowRenderer::new`]. Файлы читает игра, графика получает готовое (Д.7в).
     pub fn start(&mut self, renderer: &mut WindowRenderer) {
+        self.start_with(renderer, false);
+    }
+
+    /// Как [`Self::start`], но сцена «3D» читается в фоновом потоке: окно открывается
+    /// и рисует сразу (с ходом загрузки в заголовке, [`Self::space_loading`]), а сцена
+    /// появляется, когда готова ([`Self::poll_space`]). Для окна, где сидит человек;
+    /// сценарии и замеры читают сцену до первого кадра, как раньше.
+    pub fn start_in_background(&mut self, renderer: &mut WindowRenderer) {
+        self.start_with(renderer, true);
+    }
+
+    fn start_with(&mut self, renderer: &mut WindowRenderer, background: bool) {
         let files = renderer.files().clone();
         let (text, dir) = files.scene_text(example());
         self.load_scene(renderer, text, dir, false);
         let (text, dir) = files.space_text();
-        if let Some(space) = self.space.load(text, dir) {
+        if background {
+            let (text, dir) = (text.to_owned(), dir.map(Path::to_path_buf));
+            let (tx, rx) = std::sync::mpsc::channel();
+            let spawned = std::thread::Builder::new()
+                .name("загрузка сцены 3D".into())
+                .spawn(move || {
+                    let t = std::time::Instant::now();
+                    let parsed = SpaceScene::parse_in(&text, dir.as_deref());
+                    tracing::info!("Сцена 3D прочитана за {:.1} с", t.elapsed().as_secs_f32());
+                    let _ = tx.send(parsed);
+                });
+            match spawned {
+                Ok(_) => self.pending_space = Some(rx),
+                Err(e) => tracing::warn!("Поток загрузки сцены 3D не запустился: {e}"),
+            }
+        }
+        if self.pending_space.is_none()
+            && let Some(space) = self.space.load(text, dir)
+        {
             renderer.set_space(space);
         }
         // Мир с объёмом и листом (С.4): лист рисуется в кадре объёма.
@@ -188,11 +224,40 @@ impl GameHost {
     /// Новый текст файла сцены «3D» (после сохранения файла). Ошибка — в
     /// [`Self::space_error`], рисуется прошлая сцена.
     pub fn set_space_file(&mut self, renderer: &mut WindowRenderer, text: &str) {
+        // Новый текст важнее первой сцены, которая ещё читается в фоне.
+        self.pending_space = None;
         renderer.note_space_file(text);
         let dir = renderer.files().space_dir.clone();
         if let Some(space) = self.space.load(text, dir.as_deref()) {
             renderer.set_space(space);
         }
+    }
+
+    /// Сцена «3D» из фонового потока готова — принять её (физика, логика) и отдать
+    /// графике. Зовётся каждый кадр, пока [`Self::space_loading`] что-то показывает.
+    pub fn poll_space(&mut self, renderer: &mut WindowRenderer) {
+        let Some(rx) = &self.pending_space else {
+            return;
+        };
+        let parsed = match rx.try_recv() {
+            Ok(parsed) => parsed,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                Err("поток загрузки сцены 3D упал".to_owned())
+            }
+        };
+        self.pending_space = None;
+        if let Some(space) = self.space.loaded(parsed) {
+            renderer.set_space(space);
+        }
+    }
+
+    /// Пока сцена «3D» читается в фоне — сколько моделей готово и сколько всего
+    /// (всего 0 — моделей ещё не считали).
+    pub fn space_loading(&self) -> Option<(usize, usize)> {
+        self.pending_space
+            .as_ref()
+            .map(|_| reyvec_space::space_file::load_progress())
     }
 
     /// Текст сцены «3D» из папки `dir` (там ищутся `models/` и файлы моделей): так

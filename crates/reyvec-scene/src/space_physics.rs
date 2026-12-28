@@ -170,6 +170,8 @@ pub struct SpacePhysics {
     blocks: reyvec_space::block_world::BlockWorld,
     block_bodies: Vec<BodyId3>,
     block_edits: Vec<reyvec_space::block_world::BlockEdit>,
+    /// Следы из скриптов (Мт.8/9), ещё не отданные рисованию.
+    marks: Vec<reyvec_space::SpaceMark>,
     /// Текущая вода над землёй (10.20) и её последняя карта для лучей.
     flow: Option<crate::space_flow::Flow>,
     flow_surface: Option<std::sync::Arc<reyvec_terrain::TerrainRays>>,
@@ -635,6 +637,7 @@ impl SpacePhysics {
             blocks: scene.block_world().clone(),
             block_bodies: Vec::new(),
             block_edits: Vec::new(),
+            marks: Vec::new(),
             flow: None,
             flow_surface: None,
             flow_steps: 0,
@@ -1070,6 +1073,12 @@ impl SpacePhysics {
     /// Правки сеток блоков с прошлого раза — рисованию (Кб.8).
     pub fn take_block_edits(&mut self) -> Vec<reyvec_space::block_world::BlockEdit> {
         std::mem::take(&mut self.block_edits)
+    }
+
+    /// Следы на предметах (Мт.8/9) из скриптов с прошлого вопроса: форма у физики та же
+    /// (дырка мелкая), рисование кладёт их на свои предметы.
+    pub fn take_marks(&mut self) -> Vec<reyvec_space::SpaceMark> {
+        std::mem::take(&mut self.marks)
     }
 
     /// Высота земли над (x, z) по своей копии карты (`None` — земли нет).

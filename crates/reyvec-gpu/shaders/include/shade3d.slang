@@ -144,13 +144,13 @@ float4 upsampled_shadows(int2 px, float t, float3 n)
 // Блеск материала номер `material` (Л1): слово 6 записи материала, 0 — не отражает.
 float material_shine(uint material)
 {
-    return asfloat(pc.scene[pc.scene[2] + material * 8 + 6]);
+    return asfloat(pc.scene[pc.scene[2] + material * MATERIAL_WORDS + 6]);
 }
 
 // Шероховатость блеска (Л2): слово 7 записи материала, 0 — отражение резкое.
 float material_rough(uint material)
 {
-    return asfloat(pc.scene[pc.scene[2] + material * 8 + 7]);
+    return asfloat(pc.scene[pc.scene[2] + material * MATERIAL_WORDS + 7]);
 }
 
 // Доля отражения (Л1): блеск, если смотреть прямо, и больше вскользь (приближение
@@ -179,19 +179,47 @@ struct SurfaceMaterial
     // Цвет и сила блика: 1 у обычных; у сплошных слабее на шершавом, у голого металла —
     // цвета металла.
     float3 spec;
+    // Доля отражения при взгляде прямо (Л1): блеск материала, у модели с картинкой
+    // шероховатости и металла (Мк.2) — по точке.
+    float shine;
+    // Свечение своим цветом (Мк.2, модели из файлов): цвет свечения × картинка свечения.
+    float3 emit;
 };
 
 SurfaceMaterial surface_material(float3 p, float3 dir, float mat, float3 n, float3 ax, float3 ay,
                                  int2 px, int sub, bool primary)
 {
     uint material = min(uint(mat + 0.5), max(pc.scene[3], 1) - 1);
-    uint m = pc.scene[2] + material * 8;
+    uint m = pc.scene[2] + material * MATERIAL_WORDS;
     float3 albedo = float3(asfloat(pc.scene[m]), asfloat(pc.scene[m + 1]), asfloat(pc.scene[m + 2]));
     bool grid_on = (pc.scene[m + 3] & MATERIAL_GRID) != 0;
-    if (primary && (pc.scene[m + 3] & MATERIAL_TEXTURED) != 0)
-        albedo *= mesh_tint(px, sub, mat);
+    uint mr_slot = pc.scene[m + 8];
+    uint emit_slot = pc.scene[m + 9];
+    bool textured = (pc.scene[m + 3] & MATERIAL_TEXTURED) != 0;
+    uint2 tint = MESH_TINT_NONE;
+    if (primary && (textured || mr_slot != 0 || emit_slot != 0))
+        tint = mesh_tint(px, sub, mat);
+    if (primary && textured)
+        albedo *= unpack_rgb8(tint.x);
     float3 normal = n;
     float3 spec = float3(1.0);
+    float shine = asfloat(pc.scene[m + 6]);
+    // Мк.2: шероховатость и металл модели — числа материала, с картинкой — по точке.
+    float rough = asfloat(pc.scene[m + 7]);
+    float metal = asfloat(pc.scene[m + 13]);
+    if (primary && mr_slot != 0)
+    {
+        float2 mr = unpack_mr(tint.x);
+        rough *= mr.x;
+        metal *= mr.y;
+        float smooth = 1.0 - rough;
+        shine = metal * smooth * smooth;
+    }
+    if (mr_slot != 0 || metal > 0.0)
+        spec = lerp(float3(saturate(1.15 - rough)), albedo * 3.0, metal);
+    float3 emit = float3(asfloat(pc.scene[m + 10]), asfloat(pc.scene[m + 11]), asfloat(pc.scene[m + 12]));
+    if (emit_slot != 0)
+        emit *= primary ? unpack_rgb8(tint.y) : float3(0.0, 0.0, 0.0);
 #ifdef REYVEC_SOLID
     if ((pc.scene[m + 3] & MATERIAL_SOLID) != 0)
     {
@@ -237,6 +265,8 @@ SurfaceMaterial surface_material(float3 p, float3 dir, float mat, float3 n, floa
     out_.at = m;
     out_.normal = normal;
     out_.spec = spec;
+    out_.shine = shine;
+    out_.emit = emit;
     return out_;
 }
 
@@ -283,7 +313,7 @@ float3 water_color(float3 p, float3 dir, float3 n, float3 deep, float sun, uint 
         float3 q = from + under * tb;
         float3 nq = terrain_normal_at(q);
         uint mq = terrain_material(q, nq);
-        uint m = pc.scene[2] + min(mq, max(pc.scene[3], 1) - 1) * 8;
+        uint m = pc.scene[2] + min(mq, max(pc.scene[3], 1) - 1) * MATERIAL_WORDS;
         float3 ground = float3(asfloat(pc.scene[m]), asfloat(pc.scene[m + 1]), asfloat(pc.scene[m + 2]));
         float3 lit = ground * (float3(1.0, 0.95, 0.85) * saturate(dot(nq, SUN)) * sun + float3(0.25, 0.30, 0.40));
         float3 keep = exp(-WATER_ABSORB * depth);
@@ -321,7 +351,7 @@ float3 shade_surface(float3 p, float3 dir, float t, float mat, float3 n, float4 
     // серый материал без блика, отражений и воды.
     uint view = scene_view();
     if (view == SCENE_VIEW_UNLIT)
-        return lerp(albedo * (1.0 + glow), sky(dir), haze_at(t));
+        return lerp(albedo * (1.0 + glow) + sm.emit, sky(dir), haze_at(t));
     if (view == SCENE_VIEW_NORMALS)
         return n * 0.5 + 0.5;
     if (view == SCENE_VIEW_LIGHT)
@@ -366,7 +396,7 @@ float3 shade_surface(float3 p, float3 dir, float t, float mat, float3 n, float4 
     uint slot = reflect_slot();
     if (primary && slot != 0)
     {
-        float shine = asfloat(pc.scene[m + 6]);
+        float shine = sm.shine;
         if (shine > 0.0)
         {
             float4 mirror = textures[slot - 1].Load(int3(px, 0));
@@ -376,6 +406,8 @@ float3 shade_surface(float3 p, float3 dir, float t, float mat, float3 n, float4 
     }
     // Свечение: своя яркость, тень и свет на неё не влияют. Ярче 1 — ореол при выводе.
     color += albedo * glow;
+    if (view != SCENE_VIEW_LIGHT)
+        color += sm.emit;
     // Даль уходит в дымку неба (сетка не рябит у горизонта).
     return lerp(color, sky(dir), haze_at(t));
 }

@@ -396,6 +396,7 @@ impl Demo {
         let mut space_counters = None;
         let mut space_ray = None;
         let mut space_sun = None;
+        let mut space_fx = None;
         let mut space_reuse = None;
         let mut space_clusters = None;
         let space_bench = if scene == DemoScene::Space {
@@ -498,6 +499,12 @@ impl Demo {
                         for edit in &game.block_edits {
                             if let Err(e) = self.space3d.space.edit_blocks(edit) {
                                 tracing::warn!("Блоки не перестроились: {e}");
+                            }
+                        }
+                        // Следы из скриптов (Мт.8/9): дырки и пятна на предметах.
+                        for m in &game.marks {
+                            if let Err(e) = self.space3d.space.mark(m, time, &game.places) {
+                                tracing::warn!("Скрипт 3D: {e}");
                             }
                         }
                         // Модели, которые ведёт мир (Жн.25: герой-модель).
@@ -659,6 +666,9 @@ impl Demo {
             // Материалы с вырезом по прозрачности (Мк.1): их части кусочки не отсеивают
             // «спиной к камере».
             let cut_materials: Vec<bool> = materials.iter().map(|m| m.maps.cutout > 0.0).collect();
+            // Стекло (Мк.3) рисует свой проход после освещения.
+            let glass_materials: Vec<bool> =
+                materials.iter().map(|m| m.maps.glass.is_some()).collect();
             // Большой мир (в прошлом кадре у сетки отсева была мелкая сетка, 8.10б) по
             // взгляду не отсеивается: сетке всё равно, сколько предметов за кадром, а
             // готовое с прошлого кадра (программы форм, списки клеток) годится, только
@@ -854,14 +864,44 @@ impl Demo {
             self.space3d.cluster_seen = self.take_cluster_counts(res, slot);
             self.space3d.model_draws.clear();
             self.space3d.model_map_draws.clear();
+            self.space3d.glass_draws.clear();
             if !level {
                 let index = self.sync_model_buffer(ctx, res, &frame.models);
+                // Кусочки моделей (Кл.1): какие куски рисовать, решает видеокарта. Процессор
+                // проверяет по взгляду только шар всей модели (Кл.3): перебор каждой части
+                // каждой модели стоил в Bistro больше всего остального кадра.
+                // Стекло (Мк.3) кусочками не рисуется: в кадре с ним — вызовы по частям,
+                // где части со стеклом уходят своему проходу.
+                let any_glass = frame.models.iter().any(|m| {
+                    m.parts
+                        .iter()
+                        .any(|p| glass_materials.get(p.material as usize) == Some(&true))
+                });
+                let fast = match self.space3d.model_buffer.as_mut() {
+                    Some(buffer)
+                        if self.space3d.model_clusters
+                            && self.space3d.space_model_cull != vk::Pipeline::null()
+                            && !index.is_empty()
+                            && !any_glass =>
+                    {
+                        Some(model_jobs(
+                            buffer,
+                            &frame.models,
+                            &index,
+                            view_proj,
+                            space_camera.eye,
+                            &cut_materials,
+                        ))
+                    }
+                    _ => None,
+                };
                 if let Some(buffer) = self.space3d.model_buffer.as_ref()
                     && !index.is_empty()
                 {
-                    let mut words = Vec::new();
-                    // Ответ — вызовы и у каждого вызова номера моделей кадра его мест.
-                    let mut lists = |view: glam::Mat4| {
+                    // Вызовы по частям: у каждого вызова места моделей кадра, чья часть видна.
+                    // Так рисуются модели без кусочков и карты теней. Части со стеклом
+                    // (Мк.3) — отдельным списком, только глазу (`for_eye`).
+                    let lists = |words: &mut Vec<u32>, view: glam::Mat4, for_eye: bool| {
                         let frustum = reyvec_space::view3d::Frustum::new(view);
                         // Места по частям: (модель буфера, часть) → номера моделей кадра.
                         let mut by_part: Vec<Vec<Vec<usize>>> = buffer
@@ -877,7 +917,7 @@ impl Demo {
                             }
                         }
                         let mut draws = Vec::new();
-                        let mut owners = Vec::new();
+                        let mut glass = Vec::new();
                         for (b, parts) in by_part.into_iter().enumerate() {
                             for (k, list) in parts.into_iter().enumerate() {
                                 let (first, count) = buffer.ranges[b][k];
@@ -885,6 +925,27 @@ impl Demo {
                                     continue;
                                 }
                                 let at = (words.len() / crate::space::SHAPE_INSTANCE_WORDS) as u32;
+                                // Часть со стеклом — только проходу «стекло 3D» (глазу).
+                                let is_glass =
+                                    frame.models[list[0]].parts.get(k).is_some_and(|p| {
+                                        glass_materials.get(p.material as usize) == Some(&true)
+                                    });
+                                if is_glass {
+                                    if !for_eye {
+                                        continue;
+                                    }
+                                    glass.push([
+                                        first,
+                                        count,
+                                        list.len() as u32,
+                                        crate::space::MODEL_INSTANCE | (1 + at),
+                                    ]);
+                                    for &n in &list {
+                                        words
+                                            .extend(crate::space::model_instance(&frame.models[n]));
+                                    }
+                                    continue;
+                                }
                                 draws.push([
                                     first,
                                     count,
@@ -894,48 +955,20 @@ impl Demo {
                                 for &n in &list {
                                     words.extend(crate::space::model_instance(&frame.models[n]));
                                 }
-                                owners.push((b, k, list));
                             }
                         }
-                        (draws, owners)
+                        (draws, glass)
                     };
-                    let (draws, owners) = lists(view_proj);
-                    // Кусочки моделей (Кл.1): на каждое место каждой видимой части —
-                    // задание; какие её куски рисовать, решит видеокарта.
-                    let mut jobs: Vec<u32> = Vec::new();
-                    let mut slots = 0u32;
-                    if self.space3d.model_clusters
-                        && self.space3d.space_model_cull != vk::Pipeline::null()
-                    {
-                        for (draw, (b, k, list)) in draws.iter().zip(&owners) {
-                            let (first_cluster, clusters) = buffer.clusters[*b][*k];
-                            let first_place = draw[3] & !crate::space::MODEL_INSTANCE;
-                            for (j, &n) in list.iter().enumerate() {
-                                let m = &frame.models[n];
-                                // Спиной не отбрасывать, если глаз может быть внутри
-                                // модели, поворот с зеркалом или у части вырез.
-                                let inside = m
-                                    .part_sphere(*k)
-                                    .is_none_or(|(c, r)| c.distance(space_camera.eye) <= r);
-                                // Часть с вырезом (листья, Мк.1): сквозь дыры видна изнанка.
-                                let cut = m.parts.get(*k).is_some_and(|p| {
-                                    cut_materials.get(p.material as usize) == Some(&true)
-                                });
-                                let flag = if inside || cut || m.rot.determinant() <= 0.0 {
-                                    crate::clusters::NO_CONE
-                                } else {
-                                    0
-                                };
-                                jobs.extend([
-                                    (first_place + j as u32) | flag,
-                                    first_cluster,
-                                    clusters,
-                                    slots,
-                                ]);
-                                slots += clusters;
-                            }
+                    let mut words = Vec::new();
+                    let (draws, glass) = match &fast {
+                        // Свои вызовы при кусочках — только запасные (список кусочков не
+                        // вышел): по месту на модель, вызов на каждую её часть.
+                        Some(f) => {
+                            words.extend_from_slice(&f.places);
+                            (f.fallback(buffer), Vec::new())
                         }
-                    }
+                        None => lists(&mut words, view_proj, true),
+                    };
                     // Квадраты карт теней — как у сеток из форм: лампы, потом солнце.
                     let lamp_views: &[glam::Mat4] = if self.space3d.lamp_draws.is_empty() {
                         &[]
@@ -950,7 +983,7 @@ impl Demo {
                     let map_draws: Vec<Vec<[u32; 4]>> = lamp_views
                         .iter()
                         .chain(sun_views)
-                        .map(|&m| lists(m).0)
+                        .map(|&m| lists(&mut words, m, false).0)
                         .collect();
                     let id = buffer.id;
                     let cluster_at = buffer.cluster_at;
@@ -961,15 +994,16 @@ impl Demo {
                     ) {
                         self.space3d.model_draws = draws;
                         self.space3d.model_map_draws = map_draws;
-                        if slots > 0
+                        self.space3d.glass_draws = glass;
+                        if let Some(f) = fast.filter(|f| f.slots > 0)
                             && crate::space::set_model_clusters(
                                 &mut packed.words,
-                                &jobs,
-                                slots,
+                                &f.jobs,
+                                f.slots,
                                 cluster_at,
                             )
                         {
-                            space_clusters = self.cluster_list(ctx, res, slot, slots, ray_extent);
+                            space_clusters = self.cluster_list(ctx, res, slot, f.slots, ray_extent);
                         }
                     }
                 }
@@ -983,7 +1017,7 @@ impl Demo {
                         .space3d
                         .world_screens
                         .iter()
-                        .find(|(n, _)| *n == screen.ui)
+                        .find(|(n, _)| *n == screen.key)
                         && let Some(at) = slots.get_mut(screen.texture as usize - 1)
                     {
                         *at = Some(*slot);
@@ -1099,6 +1133,26 @@ impl Demo {
                     &mut packed.words,
                 );
             }
+            // Эффекты прямо в мире (Эф.3): слова — в конец слов сцены, если влезают.
+            self.space3d.fx_draws.clear();
+            if !level && world_sheet.is_none() && !self.space3d.space.effects.is_empty() {
+                let _zone = crate::cpu_zone!("эффекты в мире");
+                let fx = self.space3d.world_fx.prepare(
+                    ctx,
+                    res,
+                    &self.space3d.space.effects,
+                    view_proj,
+                    space_camera.eye,
+                    SPACE_COLOR_FORMAT,
+                );
+                let start = packed.words.len().next_multiple_of(2);
+                if !fx.pipelines.is_empty() && start + fx.words.len() <= crate::space::MAX_WORDS {
+                    packed.words.resize(start, 0);
+                    packed.words.extend(&fx.words);
+                    space_fx = Some(res.buffer_address(space_buffer) + (start * 4) as u64);
+                    self.space3d.fx_draws = fx.pipelines;
+                }
+            }
             res.write_words(space_buffer, 0, &packed.words);
             // Запекание поля уровня прямо в кадре (снимки, тесты) — не сборка кадра.
             let build_ms = (built - started).saturating_sub(baked_inline).as_secs_f64() * 1000.0;
@@ -1173,6 +1227,7 @@ impl Demo {
             space_ray,
             space_sun,
             space_clusters,
+            space_fx,
             space_reuse,
             space_bench,
             space_field,
@@ -1206,4 +1261,105 @@ impl Demo {
     pub(crate) fn has_uploads(&self) -> bool {
         !self.uploads.is_empty()
     }
+}
+
+/// Задания кусочков моделей кадра (Кл.3): место на каждую модель в кадре и одно задание
+/// на все её куски.
+pub(super) struct ModelJobs {
+    /// Места моделей, видимых глазу, по [`crate::space::SHAPE_INSTANCE_WORDS`] слов.
+    pub places: Vec<u32>,
+    /// Задания по [`crate::clusters::JOB_WORDS`] слов.
+    pub jobs: Vec<u32>,
+    /// Окон в списке рисования.
+    pub slots: u32,
+    /// У каждого места: модель буфера и её части (с какой по какую).
+    owners: Vec<(usize, usize, usize)>,
+}
+
+impl ModelJobs {
+    /// Запасные вызовы (список кусочков не вышел): каждая часть каждой видимой модели
+    /// своим вызовом с одним местом.
+    pub fn fallback(&self, buffer: &ModelBuffer) -> Vec<[u32; 4]> {
+        let mut draws = Vec::new();
+        for (place, &(b, a, e)) in self.owners.iter().enumerate() {
+            for &(first, count) in &buffer.ranges[b][a..e] {
+                if count > 0 {
+                    draws.push([
+                        first,
+                        count,
+                        1,
+                        crate::space::MODEL_INSTANCE | (1 + place as u32),
+                    ]);
+                }
+            }
+        }
+        draws
+    }
+}
+
+/// Задания кусочков моделей кадра: модели `models` (номера в буфере — `index`), видимые
+/// матрице `view_proj` целиком шаром своих частей. Отсев по частям и кускам — на
+/// видеокарте (`model_cull.slang`): в кадре те же куски, что при переборе частей здесь.
+pub(super) fn model_jobs(
+    buffer: &mut ModelBuffer,
+    models: &[reyvec_space::space_file::ModelPlace],
+    index: &[usize],
+    view_proj: glam::Mat4,
+    eye: glam::Vec3,
+    cut_materials: &[bool],
+) -> ModelJobs {
+    let frustum = reyvec_space::view3d::Frustum::new(view_proj);
+    // Есть ли у частей модели с какой по какую материал с вырезом (Мк.1): сквозь дыры
+    // видна изнанка, конусом такую модель не отбрасывать. Раз на кадр на набор частей.
+    let mut cut: std::collections::HashMap<(usize, usize, usize), bool> = Default::default();
+    let mut out = ModelJobs {
+        places: Vec::new(),
+        jobs: Vec::new(),
+        slots: 0,
+        owners: Vec::new(),
+    };
+    for (m, &b) in models.iter().zip(index) {
+        let parts = buffer.ranges[b].len();
+        let (a, e) = m
+            .only
+            .map_or((0, parts), |(a, e)| (a.min(parts), e.min(parts)));
+        if a >= e {
+            continue;
+        }
+        let Some((c, r)) = *buffer.spheres.entry((b, a, e)).or_insert_with(|| {
+            crate::clusters::union_sphere(m.bounds.get(a..e.min(m.bounds.len())).unwrap_or(&[]))
+        }) else {
+            continue;
+        };
+        let c = m.at + m.rot * c;
+        if !frustum.sphere(c, r) {
+            continue;
+        }
+        let first = buffer.clusters[b][a].0;
+        let count: u32 = buffer.clusters[b][a..e].iter().map(|p| p.1).sum();
+        if count == 0 {
+            continue;
+        }
+        let place = (out.places.len() / crate::space::SHAPE_INSTANCE_WORDS) as u32;
+        out.places.extend(crate::space::model_instance(m));
+        out.owners.push((b, a, e));
+        // Спиной не отбрасывать, если глаз может быть внутри модели, поворот с зеркалом
+        // или у части вырез.
+        let has_cut = *cut.entry((b, a, e)).or_insert_with(|| {
+            m.parts
+                .get(a..e)
+                .unwrap_or(&[])
+                .iter()
+                .any(|p| cut_materials.get(p.material as usize) == Some(&true))
+        });
+        let flag = if has_cut || c.distance(eye) <= r || m.rot.determinant() <= 0.0 {
+            crate::clusters::NO_CONE
+        } else {
+            0
+        };
+        out.jobs
+            .extend([(1 + place) | flag, first, count, out.slots]);
+        out.slots += count;
+    }
+    out
 }

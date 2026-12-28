@@ -19,6 +19,7 @@ pub fn is_space_file(path: &std::path::Path) -> bool {
 pub mod block_solids;
 pub mod block_world;
 pub mod brush;
+pub mod effects;
 pub mod space_file;
 pub mod view3d;
 
@@ -26,9 +27,10 @@ pub mod view3d;
 pub use reyvec_terrain::{Brush, HeightMap, TerrainEdit};
 pub use space_file::{
     Belt3Entry, BodyEntry, Button3Entry, Camera3Entry, CameraBox, Door3Entry, Hand, Hero3Entry,
-    HeroModel3, Hinge3Entry, Limb3Entry, MeshPlace, ModelTop, Motor3Entry, Npc3Act, Npc3Entry,
-    ObjectEntry, ObjectPlace, ScreenFace, ScreenHit, Sight, SoundZone3, SoundZoneEntry, SpaceFrame,
-    SpaceMotion, SpaceScene, Spawn3Entry, SpawnPool, Spot3Entry, StreamPart, Wire3Entry,
+    HeroModel3, Hinge3Entry, Limb3Entry, MAX_MARK_HOLES, MarkKind, MeshPlace, ModelTop,
+    Motor3Entry, Npc3Act, Npc3Entry, ObjectEntry, ObjectPlace, ScreenFace, ScreenHit, Sight,
+    SoundZone3, SoundZoneEntry, SpaceFrame, SpaceMark, SpaceMotion, SpaceScene, Spawn3Entry,
+    SpawnPool, Spot3Entry, StreamPart, Wire3Entry, screen_file,
 };
 
 #[cfg(test)]

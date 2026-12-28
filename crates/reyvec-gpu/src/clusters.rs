@@ -261,6 +261,25 @@ pub(crate) fn visible(
     true
 }
 
+/// Шар, в котором лежат все шары `spheres` (части модели, Кл.3): середина — середина их
+/// общей коробки. `None` — шаров нет.
+pub(crate) fn union_sphere(spheres: &[(Vec3, f32)]) -> Option<(Vec3, f32)> {
+    let (lo, hi) = spheres.iter().fold(
+        (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
+        |(lo, hi), &(c, r)| (lo.min(c - r), hi.max(c + r)),
+    );
+    if spheres.is_empty() {
+        return None;
+    }
+    let center = (lo + hi) * 0.5;
+    let radius = spheres
+        .iter()
+        .map(|&(c, r)| c.distance(center) + r)
+        .fold(0.0, f32::max);
+    // Запас на округление: шар части не должен вылезать даже на волос.
+    Some((center, radius * (1.0 + 1e-5) + 1e-6))
+}
+
 /// Слова куска для буфера моделей: `first_vertex` — его первая вершина в буфере.
 pub(crate) fn cluster_words(c: &Cluster, first_vertex: u32) -> [u32; CLUSTER_WORDS] {
     let mut w = [0u32; CLUSTER_WORDS];
@@ -442,6 +461,31 @@ fn job_of(jobs: &[u32], slot: u32) -> Option<(u32, u32, bool)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Шар модели (Кл.3) накрывает шары всех частей: отсев шаром модели на процессоре
+    /// не теряет ни одной части, которую нашёл бы перебор частей.
+    #[test]
+    fn union_sphere_holds_every_part() {
+        assert_eq!(union_sphere(&[]), None);
+        let mut seed = 11u32;
+        let mut rnd = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            (seed % 10_000) as f32 / 1000.0 - 5.0
+        };
+        for n in 1..40 {
+            let parts: Vec<(Vec3, f32)> = (0..n)
+                .map(|_| (Vec3::new(rnd(), rnd(), rnd()), rnd().abs() * 0.3))
+                .collect();
+            let (c, r) = union_sphere(&parts).unwrap();
+            for &(pc, pr) in &parts {
+                assert!(pc.distance(c) + pr <= r, "часть {pc} {pr} вне шара {c} {r}");
+            }
+        }
+        let one = union_sphere(&[(Vec3::new(1.0, 2.0, 3.0), 0.5)]).unwrap();
+        assert!(one.0.distance(Vec3::new(1.0, 2.0, 3.0)) < 1e-6 && (one.1 - 0.5).abs() < 1e-4);
+    }
 
     /// Шар из треугольников (замкнутый, обход против часовой снаружи).
     fn ball(rings: usize, segments: usize, r: f32) -> Vec<[Vec3; 3]> {

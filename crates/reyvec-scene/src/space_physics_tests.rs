@@ -2299,3 +2299,110 @@ fn a_spot_with_states_cycles_the_cabinet() {
         assert_eq!(shown(&p), vec![order[k % 4]], "шаг {k}");
     }
 }
+
+/// Мт.8/9 на ходу: скрипт стреляет лучом и ставит дырку и пятно в точку попадания;
+/// рисование кладёт их на предмет (в его оси, предмет повёрнут): в точке попадания
+/// выемка, пятно и дырка на одной детали — одна новая копия материала.
+#[test]
+fn script_shot_leaves_a_hole_and_blood() {
+    let dir = std::env::temp_dir().join(format!("reyvec-shot3-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("shot.luau"),
+        "local done = false\nfunction update(me, hero, dt)\n  if done then return end\n  local h = scene.ray(0.2, 1.0, -3, 0, 0, 1, 10)\n  if h then\n    done = true\n    scene.hole(h, h.x, h.y, h.z, 0.04)\n    scene.stain(h, h.x, h.y + 0.05, h.z, 0.1, \"blood\")\n  end\nend\n",
+    )
+    .unwrap();
+    let text = r#"(format: "reyvec-space", version: 1,
+        materials: [(name: "м", color: (0.5, 0.5, 0.5)),
+                    (name: "сосна", color: (0.6, 0.4, 0.2), solid: (matter: "pine"))],
+        objects: [
+            (name: "стрелок", material: "м", at: (0.0, 3.0, -3.0),
+             shape: Sphere(radius: 0.1), script: "shot.luau"),
+            (name: "доска", material: "сосна", at: (0.0, 1.0, 0.0), turn: (0.0, 90.0, 0.0),
+             shape: Box(size: (0.1, 1.0, 1.2))),
+            (name: "мяч", material: "м", at: (30.0, 3.0, 0.0), shape: Sphere(radius: 0.3),
+             body: ()),
+        ])"#;
+    let mut s = SpaceScene::parse_in(text, Some(&dir)).unwrap();
+    let mut p = SpacePhysics::build(&s).unwrap();
+    run(&mut p, 0.1);
+    assert!(p.script_errors().is_empty(), "{:?}", p.script_errors());
+    let marks = p.take_marks();
+    assert_eq!(marks.len(), 2, "{marks:?}");
+    assert_eq!(marks[0].object, 1);
+    // Доска повёрнута на 90° вокруг y: толщина 0,1 м — вдоль z, лицо на z = −0,05.
+    assert!((marks[0].at[2] + 0.05).abs() < 0.01, "{:?}", marks[0].at);
+    let materials = s.materials.len();
+    let inside = glam::Vec3::new(0.2, 1.0, -0.04);
+    let program = |s: &SpaceScene| reyvec_sdf::shape3d::compile(&s.frame(0.0).shapes[1]).unwrap();
+    assert!(
+        program(&s).distance(inside).0 < 0.0,
+        "до выстрела — внутри доски"
+    );
+    for m in &marks {
+        s.mark(m, 0.0, &[]).unwrap();
+    }
+    assert!(program(&s).distance(inside).0 > 0.0, "в выемке — пусто");
+    assert_eq!(s.materials.len(), materials + 1, "одна копия на деталь");
+    let solid = s.materials[materials].solid.unwrap();
+    assert_eq!(solid.stain_count, 2, "подпалина дырки и кровь");
+    assert_eq!(solid.cut, reyvec_sdf::solid_material::SolidFace::Broken);
+    // Много выстрелов: копия та же, старые пятна уходят, выемок не больше предела.
+    for k in 0..40 {
+        let mut m = marks[0];
+        m.at[0] = 0.2 + 0.01 * k as f32;
+        s.mark(&m, 0.0, &[]).unwrap();
+    }
+    assert_eq!(s.materials.len(), materials + 1);
+    assert_eq!(s.materials[materials].solid.unwrap().stain_count, 8);
+    let mut bad = marks[0];
+    bad.object = 99;
+    assert!(s.mark(&bad, 0.0, &[]).unwrap_err().contains("99"));
+}
+
+/// Сцена «тир» (`scenes/3d/tir.rspace`): ствол за 4 с делает 36 выстрелов, следы
+/// ложатся на мишени без ошибок.
+#[test]
+fn tir_scene_shoots_marks() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/3d/tir.rspace");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let mut s = SpaceScene::parse_in(&text, path.parent()).unwrap();
+    let mut p = SpacePhysics::build(&s).unwrap();
+    run(&mut p, 4.0);
+    assert!(p.script_errors().is_empty(), "{:?}", p.script_errors());
+    let marks = p.take_marks();
+    let holes = marks
+        .iter()
+        .filter(|m| matches!(m.kind, reyvec_space::MarkKind::Hole { .. }))
+        .count();
+    // Первый выстрел бывает раньше, чем мир столкновений собран: мимо.
+    assert!(holes >= 34, "{holes}: {marks:?}");
+    assert!(marks.len() - holes >= 7, "{marks:?}");
+    let targets: std::collections::BTreeSet<usize> = marks.iter().map(|m| m.object).collect();
+    assert_eq!(targets.into_iter().collect::<Vec<_>>(), [1, 2, 3]);
+    let before = s.materials.len();
+    for m in &marks {
+        s.mark(m, 4.0, &[]).unwrap();
+    }
+    assert!(s.materials.len() > before && s.materials.len() <= before + 3);
+}
+
+/// Сцена «Фабрика»: скала из генератора (кирпичи без картинки на видеокарте) получает
+/// сетку столкновений, ящик ложится на неё, а не проваливается и не роняет загрузку.
+#[test]
+fn crate_lands_on_a_generated_cliff() {
+    let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
+    let text = r#"(format: "reyvec-space", version: 1,
+        materials: [(name: "м", color: (0.5, 0.5, 0.5))],
+        objects: [
+            (name: "пол", material: "м", shape: Plane(normal: (0.0, 1.0, 0.0), offset: 0.0)),
+            (name: "скала", material: "м", shape: Use(model: "фабрика/столб-гранит")),
+            (name: "ящик", material: "м", at: (0.0, 12.0, 0.0), shape: Box(size: (0.3, 0.3, 0.3)), body: ()),
+        ])"#;
+    let s = SpaceScene::parse_in(text, Some(dir)).unwrap();
+    let mut p = SpacePhysics::new(&s).unwrap().unwrap();
+    assert_eq!(p.stats().meshes, 1, "у скалы сетка столкновений");
+    run(&mut p, 3.0);
+    let at = p.places()[0].at;
+    assert!(at[1] > 1.0, "ящик провалился сквозь скалу: {at:?}");
+}

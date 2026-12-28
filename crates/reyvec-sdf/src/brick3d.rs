@@ -127,21 +127,45 @@ impl Brick {
             let b = (((hi + band - c) / cell - 0.5).ceil().max(0.0) as usize).min(n - 1);
             a..=b
         };
-        for piece in &closed {
-            for t in piece {
-                let tlo = t[0].min(t[1]).min(t[2]);
-                let thi = t[0].max(t[1]).max(t[2]);
-                for k in range(tlo.z, thi.z, corner.z, nz) {
-                    for j in range(tlo.y, thi.y, corner.y, ny) {
-                        for i in range(tlo.x, thi.x, corner.x, nx) {
-                            let d = point_triangle_distance(point(i, j, k), t);
-                            let slot = &mut dist[at(i, j, k)];
-                            *slot = slot.min(d);
+        // Слои по Z — на все ядра: у каждого потока свои слои сетки, треугольники
+        // общие. Минимум не зависит от порядка, так что ответ тот же, что в один поток.
+        let threads = std::thread::available_parallelism()
+            .map_or(1, |n| n.get())
+            .clamp(1, 32);
+        let triangles_total: usize = closed.iter().map(Vec::len).sum();
+        let threads = if triangles_total < 4096 {
+            1
+        } else {
+            threads.min(nz)
+        };
+        let slab = nz.div_ceil(threads);
+        std::thread::scope(|scope| {
+            for (s, chunk) in dist.chunks_mut(nx * ny * slab).enumerate() {
+                let (k0, k1) = (s * slab, (s * slab + slab).min(nz));
+                let closed = &closed;
+                let range = &range;
+                let point = &point;
+                scope.spawn(move || {
+                    for piece in closed {
+                        for t in piece {
+                            let tlo = t[0].min(t[1]).min(t[2]);
+                            let thi = t[0].max(t[1]).max(t[2]);
+                            let ks = range(tlo.z, thi.z, corner.z, nz);
+                            let (a, b) = ((*ks.start()).max(k0), (*ks.end() + 1).min(k1));
+                            for k in a..b {
+                                for j in range(tlo.y, thi.y, corner.y, ny) {
+                                    for i in range(tlo.x, thi.x, corner.x, nx) {
+                                        let d = point_triangle_distance(point(i, j, k), t);
+                                        let slot = &mut chunk[i + nx * (j + ny * (k - k0))];
+                                        *slot = slot.min(d);
+                                    }
+                                }
+                            }
                         }
                     }
-                }
+                });
             }
-        }
+        });
         // Знак: чётность пересечений столбика (луч вдоль +Z из −∞) с каждым куском.
         let mut inside = vec![false; nx * ny * nz];
         // Сдвиг столбика на долю клетки — чтобы он не шёл ровно по ребру или вершине.
@@ -195,6 +219,47 @@ impl Brick {
             }),
             open.len(),
         )
+    }
+
+    /// Кирпич в байты файла кэша ([`crate::bake_cache`]).
+    pub(crate) fn write_raw(&self, out: &mut Vec<u8>) {
+        for x in self.corner.to_array() {
+            out.extend_from_slice(&x.to_le_bytes());
+        }
+        out.extend_from_slice(&self.cell.to_le_bytes());
+        for s in self.size {
+            out.extend_from_slice(&s.to_le_bytes());
+        }
+        out.extend_from_slice(&self.inset_cells.to_le_bytes());
+        out.extend_from_slice(&(self.values.len() as u64).to_le_bytes());
+        for v in &self.values {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+
+    /// Кирпич из байтов файла кэша; `None` — файл испорчен.
+    pub(crate) fn read_raw(r: &mut crate::bake_cache::Reader) -> Option<Self> {
+        let corner = Vec3::new(r.f32()?, r.f32()?, r.f32()?);
+        let cell = r.f32()?;
+        let size = [r.u32()?, r.u32()?, r.u32()?];
+        let inset_cells = r.f32()?;
+        let n = r.u64()? as usize;
+        if size.iter().map(|&s| s as usize).product::<usize>() != n {
+            return None;
+        }
+        let values = r
+            .take(n.checked_mul(2)?)?
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        Some(Brick {
+            corner,
+            cell,
+            size,
+            values,
+            inset_cells,
+            texture: AtomicU32::new(NO_TEXTURE),
+        })
     }
 
     /// Точек по сторонам сетки.
