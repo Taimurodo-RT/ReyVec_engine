@@ -1239,7 +1239,8 @@ impl Demo {
         });
         // Сглаживание краёв форм (7.6о): поиск пикселей краёв, потом по четыре луча
         // внутри каждого. «Сцена» берёт готовый цвет краёв из картинки краёв.
-        let edges = frame.space_edges.map(|(list, list_buffer, count_buffer)| {
+        let edges = frame.space_edges.map(|edge_list| {
+            let (list, list_buffer, count_buffer, rays) = edge_list;
             let pairs = if ext == frame.extent {
                 0
             } else {
@@ -1256,6 +1257,17 @@ impl Demo {
                     0
                 };
             let far = self.space3d.edge_far;
+            // Лучи краёв со сплошными материалами (Мт.5): доп. лучи шагает простой
+            // вариант первым запуском, вариант с материалами только красит
+            // (EDGE_RAYS_WORD в include/edges.slang). Со счётчиками — одним запуском.
+            let rays_room = if frame.space_solid
+                && frame.space_counters.is_none()
+                && self.space3d.space_shade_solid.is_some()
+            {
+                rays
+            } else {
+                0
+            };
             // Поиск краёв читает и образцы полигонов (7.18е2): пиксель, где они
             // расходятся, — край, даже если буфер геометрии у соседей одинаков.
             // Тени — для счётчиков краёв (8.11а): вариант со счётчиками освещает пиксель
@@ -1291,6 +1303,7 @@ impl Demo {
                 header[1] = 1;
                 header[2] = 1;
                 header[6] = probe;
+                header[EDGE_RAYS_WORD] = rays_room;
                 // Размеры запуска «края 3D: тени» (8.22): групп ненадёжных, 1, 1.
                 header[11] = 1;
                 header[12] = 1;
@@ -1509,11 +1522,30 @@ impl Demo {
                 // список краёв записан (барьер в прошлом проходе) и жив весь кадр.
                 unsafe {
                     bindless.bind_compute(d, cmd);
+                    d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
+                    if rays_room != 0 {
+                        // Первый запуск: простой вариант шагает доп. лучи в место лучей;
+                        // второй читает их ответ.
+                        d.cmd_bind_pipeline(
+                            cmd,
+                            vk::PipelineBindPoint::COMPUTE,
+                            self.space3d.space_edges,
+                        );
+                        d.cmd_dispatch_indirect(cmd, list_buffer, 0);
+                        let marched = [vk::MemoryBarrier2::default()
+                            .src_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER)
+                            .src_access_mask(vk::AccessFlags2::SHADER_STORAGE_WRITE)
+                            .dst_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER)
+                            .dst_access_mask(vk::AccessFlags2::SHADER_STORAGE_READ)];
+                        d.cmd_pipeline_barrier2(
+                            cmd,
+                            &vk::DependencyInfo::default().memory_barriers(&marched),
+                        );
+                    }
                     let pipeline = frame
                         .space_counters
                         .map_or(self.space_shade_for(frame.space_solid, 3), |c| c.0.edges);
                     d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, pipeline);
-                    d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
                     d.cmd_dispatch_indirect(cmd, list_buffer, 0);
                 }
             });

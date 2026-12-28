@@ -237,12 +237,29 @@ void cs_main(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
     }
     float3 n0 = oct_decode(g0.zw);
 
+    // Лучи краёв двумя запусками (EDGE_RAYS_WORD): этот поток — в месте лучей?
+    uint rays_room = pc.edges[EDGE_RAYS_WORD];
+    bool split = id.x < rays_room;
+    uint ray_at = edge_rays_at(w * h) + id.x * 4;
+#ifndef REYVEC_SOLID
+    // Простой вариант первым запуском только шагает лучи. Потоки сверх места шагают
+    // свои лучи сами во втором запуске.
+    if (rays_room != 0 && (!split || !valid))
+        return;
+#endif
+
     // Точные доли света точки самого пикселя (солнце, углы, две лампы) у ненадёжных
     // пикселей уже посчитал проход «края 3D: тени» (8.22, 8.25) и оставил в долях света
     // списка (include/edges.slang, edge_parts_at). Надёжным хватает теней из половинного
     // размера.
     float4 exact = float4(1.0, 1.0, 1.0, 1.0);
-    if (unreliable)
+    // Первому из двух запусков доли света не нужны.
+    bool lit = true;
+#ifndef REYVEC_SOLID
+    lit = rays_room == 0;
+#endif
+    if (!lit) {}
+    else if (unreliable)
     {
         if (valid && probe != EDGE_PROBE_NO_EXACT_SHADOWS)
         {
@@ -265,6 +282,15 @@ void cs_main(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
         // Полигоны (7.18е2): свой образец MSAA у каждого луча — край призмы ровный.
         float4 g = g0;
         bool marched = probe != EDGE_PROBE_NO_SUB_RAYS;
+#ifdef REYVEC_SOLID
+        // Луч уже прошагал первый запуск: ответ в месте лучей.
+        if (split)
+        {
+            g = float4(asfloat(pc.edges[ray_at]), asfloat(pc.edges[ray_at + 1]),
+                asfloat(pc.edges[ray_at + 2]), asfloat(pc.edges[ray_at + 3]));
+            marched = false;
+        }
+#endif
         if (marched && creases)
         {
             Crease c = find_crease(px, g0, w, h);
@@ -280,6 +306,16 @@ void cs_main(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
         }
         if (marched)
             g = march_pixel(px, screen, int(sub), center, near_start(px, w, h));
+#ifndef REYVEC_SOLID
+        if (rays_room != 0)
+        {
+            pc.edges[ray_at] = asuint(g.x);
+            pc.edges[ray_at + 1] = asuint(g.y);
+            pc.edges[ray_at + 2] = asuint(g.z);
+            pc.edges[ray_at + 3] = asuint(g.w);
+            return;
+        }
+#endif
         if (g.x < 0.0)
             color = sky(screen_ray(screen).dir);
         else
