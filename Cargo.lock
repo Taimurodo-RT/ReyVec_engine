@@ -5073,6 +5073,7 @@ dependencies = [
  "glam 0.30.10",
  "notify",
  "png",
+ "reyvec-blocks",
  "reyvec-data",
  "reyvec-dialog",
  "reyvec-files",

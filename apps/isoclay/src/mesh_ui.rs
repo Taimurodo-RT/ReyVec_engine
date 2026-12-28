@@ -94,7 +94,9 @@ impl Ui {
         egui::CentralPanel::no_frame().show(ui, |ui| {
             let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
             self.viewport = Some(rect);
-            if !pull_drag(m, &resp, &orbit.camera(), rect) {
+            if !crate::brush::drag(m, &resp, &orbit.camera(), rect)
+                && !pull_drag(m, &resp, &orbit.camera(), rect)
+            {
                 move_camera(&resp, orbit);
             }
             if resp.hovered() {
@@ -119,6 +121,8 @@ impl Ui {
                 let hover = resp.hover_pos();
                 ui.painter_at(rect)
                     .extend(pull_marks(m, &orbit.camera(), rect, hover));
+                ui.painter_at(rect)
+                    .extend(crate::brush::marks(m, &orbit.camera(), rect, hover));
             }
         });
         self.open_window(ui.ctx(), &mut out);

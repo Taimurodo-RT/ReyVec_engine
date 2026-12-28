@@ -480,6 +480,8 @@ fn render(
             #[cfg(test)]
             demo.set_space_fsr1(tests::SPACE_FSR1.get());
             #[cfg(test)]
+            demo.set_space_rcas(tests::SPACE_RCAS.get());
+            #[cfg(test)]
             demo.set_level_view(tests::LEVEL_VIEW.get());
             demo.set_level_render(crate::LevelRender::Sdf);
             #[cfg(test)]
@@ -1187,6 +1189,8 @@ pub(crate) mod tests {
         pub(super) static MODEL_OCCLUSION: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
         /// Растяжение FSR 1 уменьшенной «3D»; по умолчанию, как в песочнице, выключено.
         pub(super) static SPACE_FSR1: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// Резкость RCAS при FSR 1; по умолчанию, как в песочнице, включена.
+        pub(super) static SPACE_RCAS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
         /// Тени через RT-ядра (опыт Р1); по умолчанию, как в песочнице, выключены.
         pub(super) static SPACE_RT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         /// Кэш солнца (опыт Р2); по умолчанию выключен. В тестах карта меньше и печётся
@@ -3070,6 +3074,9 @@ pub(crate) mod tests {
         SPACE_SCALE.set(crate::SpaceScale::Half);
         let old = render_headless(&options, &scene).expect("кадр");
         SPACE_FSR1.set(true);
+        SPACE_RCAS.set(false);
+        let soft = render_headless(&options, &scene).expect("кадр");
+        SPACE_RCAS.set(true);
         let fsr = render_headless(&options, &scene).expect("кадр");
         SPACE_FSR1.set(false);
         SPACE_SCALE.set(crate::SpaceScale::Full);
@@ -3086,7 +3093,14 @@ pub(crate) mod tests {
             mean(&full.image.rgba, &fsr.image.rgba),
         );
         let between = mean(&old.image.rgba, &fsr.image.rgba);
-        eprintln!("от полного: прежний {to_old:.2}, FSR 1 {to_fsr:.2}; между ними {between:.2}");
+        let to_soft = mean(&full.image.rgba, &soft.image.rgba);
+        let rcas = mean(&soft.image.rgba, &fsr.image.rgba);
+        eprintln!(
+            "от полного: прежний {to_old:.2}, FSR 1 {to_fsr:.2} (без RCAS {to_soft:.2}); \
+             между ними {between:.2}, RCAS меняет {rcas:.2}"
+        );
+        assert!(rcas > 0.0, "RCAS не включился");
+        assert!(to_soft < to_old * 1.3 + 0.5, "EASU дальше от полного кадра");
         assert!(between > 0.0, "FSR 1 не включился");
         assert!(to_fsr < to_old * 1.3 + 0.5, "FSR 1 дальше от полного кадра");
         assert_eq!(validation_error_count(), errors, "ошибки валидации");
@@ -3238,7 +3252,8 @@ pub(crate) mod tests {
     }
 
     /// Мк.1: у куста из скрещённых листов сквозь дыры видно то, что за ним, у стенки —
-    /// рельеф по карте нормалей. Сцена рисуется с моделью как есть, без выреза и без карты
+    /// рельеф по карте нормалей. Мк.2: у стали блеск по картинке шероховатости и металла, у
+    /// табло свечение по картинке. Сцена рисуется с моделью как есть, без выреза и без карты
     /// нормалей (те же файлы, у которых в тексте glTF вырез или карта затёрты пробелами):
     /// кадры должны заметно отличаться, а ошибок валидации — не быть. В режиме
     /// «треугольники» листья ещё и бросают тень по карте теней с вырезом.
@@ -3303,6 +3318,8 @@ pub(crate) mod tests {
         };
         let no_cut = without("\"alphaMode\": \"MASK\", \"alphaCutoff\": 0.5, ");
         let no_relief = without("\"normalTexture\": {\"index\": 2}, ");
+        let no_mr = without(", \"metallicRoughnessTexture\": {\"index\": 3}");
+        let no_emit_map = without("\"emissiveTexture\": {\"index\": 4}, ");
         for triangles in [false, true] {
             TRIANGLES.set(triangles);
             let full = shot(scenes.into());
@@ -3316,6 +3333,90 @@ pub(crate) mod tests {
             eprintln!("«треугольники» {triangles}: дыры в листьях {holes}, рельеф {relief}");
             assert!(holes > 1500, "«треугольники» {triangles}: дыры {holes}");
             assert!(relief > 300, "«треугольники» {triangles}: рельеф {relief}");
+            if triangles {
+                continue;
+            }
+            // Мк.2: без картинки шероховатости сталь вся матовая (числа 1 и 1), без картинки
+            // свечения табло светится целиком.
+            let (matte, glowing) = (shot(no_mr.clone()), shot(no_emit_map.clone()));
+            dump("matte", &matte);
+            dump("glowing", &glowing);
+            let (mr, emit) = (differ(&full, &matte), differ(&full, &glowing));
+            eprintln!("шероховатость по картинке {mr}, свечение по картинке {emit}");
+            assert!(mr > 200, "шероховатость по картинке: {mr}");
+            assert!(emit > 300, "свечение по картинке: {emit}");
+        }
+        assert_eq!(validation_error_count(), errors, "ошибки валидации");
+    }
+
+    /// Стекло (Мк.3): сцена листьев со стеклом и без него. Сквозь зелёное стекло кадр
+    /// зеленеет, сквозь красную плёнку — краснеет; ошибок валидации нет.
+    #[test]
+    #[ignore = "нужен драйвер Vulkan"]
+    fn gpu_model_glass() {
+        let options = GpuOptions {
+            validation: true,
+            gpu: None,
+        };
+        let errors = validation_error_count();
+        let scenes = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d");
+        let with = include_str!("../../../scenes/3d/foliage.rspace");
+        let glass_line = "        (name: \"стекло\", at: (0.0, 0.0, 0.0), mesh: Model(file: \"models/glass.glb\")),\n";
+        assert!(with.contains(glass_line), "в foliage.rspace нет стекла");
+        let without = with.replace(glass_line, "");
+        let shot = |file: &str| {
+            let scene = HeadlessScene {
+                width: 320,
+                height: 240,
+                time: 0.0,
+                shader_error: false,
+                scene: DemoScene::Space,
+                msaa: Msaa::X4,
+                perceptual_edges: false,
+                fill: crate::FillMode::default(),
+                zoom: false,
+                files: crate::UserFiles {
+                    space: Some(file.into()),
+                    space_dir: Some(scenes.into()),
+                    ..Default::default()
+                },
+            };
+            render_headless(&options, &scene).expect("кадр").image
+        };
+        for triangles in [false, true] {
+            TRIANGLES.set(triangles);
+            let (glass, clear) = (shot(with), shot(&without));
+            TRIANGLES.set(false);
+            if let Ok(dir) = std::env::var("REYVEC_DUMP_DIR") {
+                std::fs::write(format!("{dir}/glass-{triangles}.rgba"), &glass.rgba)
+                    .expect("снимок");
+                std::fs::write(format!("{dir}/clear-{triangles}.rgba"), &clear.rgba)
+                    .expect("снимок");
+            }
+            // Доля зелёного и красного в точке: (r, g) / (r + g + b).
+            let share = |p: &[u8]| {
+                let sum = f32::from(p[0]) + f32::from(p[1]) + f32::from(p[2]) + 1.0;
+                (f32::from(p[0]) / sum, f32::from(p[1]) / sum)
+            };
+            let (mut greener, mut redder) = (0, 0);
+            for (a, b) in glass.rgba.chunks_exact(4).zip(clear.rgba.chunks_exact(4)) {
+                let ((ra, ga), (rb, gb)) = (share(a), share(b));
+                if ga > gb + 0.05 && ra < rb {
+                    greener += 1;
+                }
+                if ra > rb + 0.05 && ga < gb {
+                    redder += 1;
+                }
+            }
+            eprintln!("«треугольники» {triangles}: зеленее {greener}, краснее {redder}");
+            assert!(
+                greener > 1000,
+                "«треугольники» {triangles}: зелёное стекло {greener}"
+            );
+            assert!(
+                redder > 500,
+                "«треугольники» {triangles}: красная плёнка {redder}"
+            );
         }
         assert_eq!(validation_error_count(), errors, "ошибки валидации");
     }
@@ -3895,11 +3996,20 @@ pub(crate) mod tests {
             "camera: Some((eye: (-0.9, 0.9, 2.1), look_at: (-0.9, 0.1, 0.8)))",
             1,
         );
+        // Без ящика-модели (Мт.4а): с моделью в сцене номера предметов в двух режимах
+        // разные, а случайное число детали смешано с номером предмета — рисунок у всех
+        // досок другой, хотя оси и вид те же (на lavapipe 12 700 сильных пикселей). Тест
+        // сравнивает оси кусков, а не случайные числа.
+        let cut = space
+            .find("    meshes: [")
+            .expect("блок meshes в materials.rspace");
+        let space = format!("{})\n", &space[..cut]);
         let scene = HeadlessScene {
             msaa: Msaa::X4,
             time: 0.0,
             files: crate::UserFiles {
                 space: Some(space.into()),
+                space_dir: Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d").into()),
                 ..Default::default()
             },
             ..hollow_side()

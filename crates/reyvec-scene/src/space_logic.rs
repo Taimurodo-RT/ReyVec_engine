@@ -85,6 +85,8 @@ struct Shared {
     /// Правки земли из скриптов (10.17), ещё не взятые рисованием.
     terrain_edits: Mutex<Vec<reyvec_terrain::TerrainEdit>>,
     block_edits: Mutex<Vec<reyvec_space::block_world::BlockEdit>>,
+    /// Следы на предметах из скриптов (Мт.8/9), ещё не взятые рисованием.
+    marks: Mutex<Vec<reyvec_space::SpaceMark>>,
     /// Отладочный показ (9.19): откуда смотреть и как далеко; `None` — выключен.
     debug_from: Mutex<Option<([f32; 3], f32)>>,
     debug: Mutex<Option<SpaceDebug>>,
@@ -122,6 +124,7 @@ impl SpaceLogic {
             cues: Mutex::new(Vec::new()),
             terrain_edits: Mutex::new(Vec::new()),
             block_edits: Mutex::new(Vec::new()),
+            marks: Mutex::new(Vec::new()),
             debug_from: Mutex::new(None),
             debug: Mutex::new(None),
             boom_ask: Mutex::new(None),
@@ -305,6 +308,11 @@ impl SpaceLogic {
     /// Правки сеток блоков из скриптов (Кб.8) с прошлого вызова: рисование повторяет их.
     pub fn take_block_edits(&self) -> Vec<reyvec_space::block_world::BlockEdit> {
         std::mem::take(&mut *lock(&self.shared.block_edits))
+    }
+
+    /// Следы на предметах из скриптов (Мт.8/9) с прошлого вызова.
+    pub fn take_marks(&self) -> Vec<reyvec_space::SpaceMark> {
+        std::mem::take(&mut *lock(&self.shared.marks))
     }
 
     /// E: нажать кнопку, на которую смотрят глаза. Имя нажатой кнопки.
@@ -616,6 +624,10 @@ fn run(mut physics: SpacePhysics, commands: &Receiver<Command>, shared: &Shared)
         let edits = physics.take_block_edits();
         if !edits.is_empty() {
             lock(&shared.block_edits).extend(edits);
+        }
+        let marks = physics.take_marks();
+        if !marks.is_empty() {
+            lock(&shared.marks).extend(marks);
         }
         let from = *lock(&shared.debug_from);
         if let Some((eye, radius)) = from

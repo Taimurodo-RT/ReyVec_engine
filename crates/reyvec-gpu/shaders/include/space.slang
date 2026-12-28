@@ -118,11 +118,75 @@ static const uint SPACE_FLAG_MESH_COLOR = 128;
 static const uint MATERIAL_TEXTURED = 2;
 // Сплошной материал из формул (0028, shape3d::MATERIAL_SOLID): слово 5 — адрес его записи.
 static const uint MATERIAL_SOLID = 8;
+// Стекло (Мк.3, как MATERIAL_GLASS в shape3d.rs): слова 14–15 записи — покрытие и
+// пропускание с долей отражения в лоб (по 16 бит). С MATERIAL_GLASS_TEXTURE покрытие
+// умножается на прозрачность текстуры цвета.
+static const uint MATERIAL_GLASS = 16;
+static const uint MATERIAL_GLASS_TEXTURE = 32;
+
+// Как glass_fresnel, glass_through, glass_own в crates/reyvec-sdf/src/surface_maps.rs.
+float glass_fresnel(float f0, float cos_view)
+{
+    float k = 1.0 - saturate(cos_view);
+    float k2 = k * k;
+    return f0 + (1.0 - f0) * (k2 * k2 * k);
+}
+
+float3 glass_through(float3 color, float alpha, float transmission, float fresnel)
+{
+    return float3(1.0 - alpha, 1.0 - alpha, 1.0 - alpha) + color * (alpha * (1.0 - fresnel) * transmission);
+}
+
+float3 glass_own(float3 env, float3 diffuse, float alpha, float transmission, float fresnel)
+{
+    return (env * fresnel + diffuse * ((1.0 - fresnel) * (1.0 - transmission))) * alpha;
+}
 // Порог выреза по прозрачности (Мк.1, shape3d::MATERIAL_CUTOUT_SHIFT): биты 8–15 слова
 // флагов, порог × 255; 0 — без выреза. Номер карты нормалей — биты 16–31
 // (MATERIAL_NORMAL_SHIFT), 0 — без неё.
 static const uint MATERIAL_CUTOUT_SHIFT = 8;
+// Слов на материал (как shape3d::MATERIAL_WORDS): 8 основных, потом карты моделей (Мк.2):
+// слово 8 — картинка шероховатости и металла, 9 — картинка свечения, 10–12 — цвет
+// свечения, 13 — металличность.
+static const uint MATERIAL_WORDS = 16;
 static const uint MATERIAL_NORMAL_SHIFT = 16;
+
+// Цвет полигонов упакован (Мк.2, как surface_maps::pack_tint): цвет sRGB по 8 бит и
+// байт «шероховатость 5 бит, металл 3 бита».
+uint srgb8(float c)
+{
+    c = saturate(c);
+    float s = c <= 0.0031308 ? c * 12.92 : 1.055 * pow(c, 1.0 / 2.4) - 0.055;
+    return uint(s * 255.0 + 0.5);
+}
+
+float unsrgb8(uint b)
+{
+    float s = float(b & 0xffu) / 255.0;
+    return s <= 0.04045 ? s / 12.92 : pow((s + 0.055) / 1.055, 2.4);
+}
+
+uint pack_rgb8(float3 c)
+{
+    return srgb8(c.r) | (srgb8(c.g) << 8) | (srgb8(c.b) << 16);
+}
+
+float3 unpack_rgb8(uint w)
+{
+    return float3(unsrgb8(w), unsrgb8(w >> 8), unsrgb8(w >> 16));
+}
+
+uint pack_tint(float3 tint, float rough, float metal)
+{
+    uint mr = (uint(saturate(rough) * 31.0 + 0.5) << 3) | uint(saturate(metal) * 7.0 + 0.5);
+    return pack_rgb8(tint) | (mr << 24);
+}
+
+// Шероховатость и металл из упакованного цвета (x).
+float2 unpack_mr(uint w)
+{
+    return float2(float((w >> 27) & 31u) / 31.0, float((w >> 24) & 7u) / 7.0);
+}
 
 // Видна ли точка с прозрачностью текстуры `alpha` при пороге `cut_byte` (как cutout_keeps
 // в crates/reyvec-sdf/src/surface_maps.rs).

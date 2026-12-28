@@ -917,6 +917,10 @@ impl EditorUi {
         if end {
             self.actions.push(Action::EndEdit);
         }
+        // Пятна и дырки от пуль (Пд.3): у предмета уровня 3D.
+        if object && let Some(&o) = path.first() {
+            self.stains_card(ui, shape, o);
+        }
         // Новая деталь. В предмет сцены 3D — только внутрь его объединения: сам предмет
         // не форма, его не вырезать и не пересечь.
         let mut new = None;
@@ -994,6 +998,7 @@ impl EditorUi {
                 self.clay_card(ui, text, part, &path);
             }
             self.params_card(ui, shape);
+            self.states_card(ui, shape);
             self.cost_card(ui, shape);
         }
     }
@@ -1808,7 +1813,8 @@ impl EditorUi {
             || (shape.scene
                 && !playing
                 && self.world.gizmo_drag.is_none()
-                && self.lamp_pointer(ui, &response, shape, &dots));
+                && (self.stain_pointer(ui, &response, shape)
+                    || self.lamp_pointer(ui, &response, shape, &dots)));
         let clay_busy = !lamp_busy && !playing && self.clay_pointer(ui, &response, shape);
         let ground_busy = !lamp_busy && !playing && self.terrain_pointer(ui, &response, shape);
         let plant_busy = !lamp_busy && !playing && self.foliage_pointer(ui, &response, shape);
@@ -2541,6 +2547,32 @@ pub(in crate::editor::ui) fn quality_menu(
             {
                 actions.push(Action::PostAa(aa));
             }
+            // Пд.7: то же, что в панели песочницы (Гр.1, Кл.2).
+            let mut fsr = shape.fsr1;
+            if ui
+                .add_enabled(
+                    shape.scale != reyvec_gpu::SpaceScale::Full,
+                    egui::Checkbox::new(&mut fsr, "Растяжение FSR 1"),
+                )
+                .on_hover_text(
+                    "Уменьшенная картинка 3D растягивается способом AMD FSR 1: края резче и \
+                     без лесенки. Работает, когда разрешение 3D меньше 100 %",
+                )
+                .changed()
+            {
+                actions.push(Action::SpaceFsr1(fsr));
+            }
+            let mut occ = shape.occlusion;
+            if ui
+                .checkbox(&mut occ, "Отсев закрытых моделей")
+                .on_hover_text(
+                    "Кусочки моделей, закрытые другими моделями, не рисуются: вид тот же, \
+                     кадр дешевле. Выключите, чтобы сравнить время",
+                )
+                .changed()
+            {
+                actions.push(Action::ModelOcclusion(occ));
+            }
         },
     )
     .response
@@ -2678,6 +2710,8 @@ pub(in crate::editor::ui) fn use_card(
                     .size(FONT_SMALL),
             );
         }
+        // Состояние модели (Сс.1, Пд.6): «открыт», «пустой»…
+        super::super::model_states::use_state_row(ui, text, part, file.as_deref(), send);
         for p in &params {
             ui.horizontal(|ui| {
                 prop(ui, &p.name);

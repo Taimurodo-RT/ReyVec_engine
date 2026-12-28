@@ -47,7 +47,7 @@ pub struct ModelPart {
     /// Вырез по прозрачности (Мк.1): точки, где прозрачность текстуры цвета ниже этого
     /// порога, не рисуются и не бросают тень (листья, трава, решётки). Порог уже поделён
     /// на прозрачность `baseColorFactor`. Ставится у `alphaMode` MASK (порог
-    /// `alphaCutoff`) и BLEND (порог 0,5: настоящей полупрозрачности у моделей пока нет),
+    /// `alphaCutoff`) и BLEND, если текстура похожа на вырез ([`looks_cut`], порог 0,5),
     /// только если у материала есть текстура цвета. `None` — часть сплошная.
     pub cutout: Option<f32>,
     /// Карта нормалей (Мк.1, `normalTexture`): номер в [`Model::textures`]. Мелкий рельеф
@@ -58,9 +58,71 @@ pub struct ModelPart {
     /// Металличность (`metallicFactor`, 0 — не металл, 1 — металл).
     pub metal: f32,
     /// Свечение (`emissiveFactor`, умноженное на `KHR_materials_emissive_strength`),
-    /// линейный цвет. Нули — не светится. Свечение по картинке (`emissiveTexture`) пока
-    /// не читается: у такого материала здесь нули, а в [`Model::notes`] — запись.
+    /// линейный цвет. Нули — не светится. С картинкой свечения — множитель её цвета.
     pub emissive: [f32; 3],
+    /// Картинка шероховатости и металла (Мк.2, `metallicRoughnessTexture`, данные: зелёный
+    /// — шероховатость, синий — металл): номер в [`Model::textures`]. Числа `rough` и
+    /// `metal` умножаются на неё.
+    pub mr_map: Option<usize>,
+    /// Картинка свечения (Мк.2, `emissiveTexture`, цвет): номер в [`Model::textures`].
+    pub emissive_map: Option<usize>,
+    /// Наибольший блеск точки части (Мк.2): металл × (1 − шероховатость)², с картинкой
+    /// шероховатости и металла — самый блестящий её пиксель. Ноль — части не нужны
+    /// отражения.
+    pub shine: f32,
+    /// Стекло и полупрозрачность (Мк.3): часть рисуется не в кадр с глубиной, а отдельным
+    /// проходом после освещения поверх того, что за ней. `None` — часть непрозрачная.
+    pub glass: Option<Glass>,
+}
+
+/// Полупрозрачная часть модели (Мк.3).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Glass {
+    /// Покрытие (`alphaMode` BLEND): доля поверхности, которая вообще есть, — прозрачность
+    /// `baseColorFactor`; с `by_texture` ещё умножается на прозрачность текстуры цвета.
+    /// Без BLEND — 1.
+    pub alpha: f32,
+    /// Покрытие умножается на прозрачность текстуры цвета (BLEND с текстурой).
+    pub by_texture: bool,
+    /// Пропускание (`KHR_materials_transmission`): доля света, проходящая сквозь саму
+    /// поверхность, окрашенная её цветом (стекло, бокалы). 0 — без пропускания.
+    pub transmission: f32,
+    /// Доля отражения при взгляде в лоб: ((ior − 1) / (ior + 1))², у стекла (ior 1,5)
+    /// 0,04. К краю отражение растёт до 1 (Френель).
+    pub f0: f32,
+}
+
+/// Доля отражения при взгляде в лоб у вещества с показателем преломления `ior` (Мк.3).
+pub fn fresnel_f0(ior: f32) -> f32 {
+    let ior = if ior.is_finite() && ior >= 1.0 {
+        ior
+    } else {
+        1.5
+    };
+    let r = (ior - 1.0) / (ior + 1.0);
+    r * r
+}
+
+/// Похожа ли прозрачность текстуры на вырез (Мк.3): у листьев и решёток точки почти все
+/// либо прозрачные, либо сплошные, а у стекла и дыма полупрозрачных много. BLEND с такой
+/// текстурой рисуется вырезом (у карточек листвы порядок наложения иначе путался бы).
+pub fn looks_cut(t: &ModelTexture) -> bool {
+    let (mut clear, mut half, mut all) = (0usize, 0usize, 0usize);
+    for p in t.levels[0].chunks_exact(4) {
+        all += 1;
+        match p[3] {
+            0..=12 => clear += 1,
+            13..=242 => half += 1,
+            _ => {}
+        }
+    }
+    all > 0 && clear * 10 >= all && half * 4 <= all
+}
+
+/// Вся ли текстура сплошная (Мк.3): BLEND у такой (и без прозрачности числом) ничего не
+/// просвечивает, часть рисуется непрозрачной — экспортёры ставят BLEND и зря.
+fn opaque_texture(t: &ModelTexture) -> bool {
+    t.levels[0].chunks_exact(4).all(|p| p[3] > 242)
 }
 
 /// Модель из файла: части по материалам.
@@ -631,7 +693,10 @@ pub fn from_bytes_turned(
             let part = &mut parts[at].1;
             // Точки текстуры — из того набора, на который ссылается текстура цвета (или
             // карта нормалей, если текстуры цвета нет).
-            let maps = part.texture.is_some() || part.normal_map.is_some();
+            let maps = part.texture.is_some()
+                || part.normal_map.is_some()
+                || part.mr_map.is_some()
+                || part.emissive_map.is_some();
             let uvs: Option<Vec<Vec2>> = maps.then(|| uv_set(&material)).and_then(|set| {
                 reader
                     .read_tex_coords(set)
@@ -854,12 +919,16 @@ fn material_name(material: &gltf::Material) -> String {
     )
 }
 
-/// Номер набора точек текстуры материала: у текстуры цвета, иначе у карты нормалей.
+/// Номер набора точек текстуры материала: у текстуры цвета, иначе у карты нормалей, у
+/// картинки шероховатости и металла, у картинки свечения (набор у части один).
 fn uv_set(material: &gltf::Material) -> u32 {
-    match material.pbr_metallic_roughness().base_color_texture() {
-        Some(info) => info.tex_coord(),
-        None => material.normal_texture().map_or(0, |n| n.tex_coord()),
-    }
+    let pbr = material.pbr_metallic_roughness();
+    pbr.base_color_texture()
+        .map(|i| i.tex_coord())
+        .or_else(|| material.normal_texture().map(|n| n.tex_coord()))
+        .or_else(|| pbr.metallic_roughness_texture().map(|i| i.tex_coord()))
+        .or_else(|| material.emissive_texture().map(|i| i.tex_coord()))
+        .unwrap_or(0)
 }
 
 /// Номер картинки `image` в списке текстур модели: одна картинка читается один раз
@@ -904,16 +973,35 @@ fn read_material(
         )?),
         None => None,
     };
+    // BLEND: с текстурой, похожей на вырез (листья), — вырезом по половине прозрачности,
+    // иначе полупрозрачностью (Мк.3).
+    let blend = material.alpha_mode() == gltf::material::AlphaMode::Blend;
+    let blend_cut = blend && texture.is_some_and(|t| looks_cut(&textures[t]));
     let threshold = match material.alpha_mode() {
         gltf::material::AlphaMode::Opaque => None,
         gltf::material::AlphaMode::Mask => Some(material.alpha_cutoff().unwrap_or(0.5)),
-        gltf::material::AlphaMode::Blend => {
-            notes.push(format!(
-                "материал «{name}»: полупрозрачность (BLEND) рисуется вырезом по половине прозрачности"
-            ));
-            Some(0.5)
-        }
+        gltf::material::AlphaMode::Blend => blend_cut.then_some(0.5),
     };
+    let transmission = material
+        .transmission()
+        .map_or(0.0, |t| t.transmission_factor().clamp(0.0, 1.0));
+    if material
+        .transmission()
+        .is_some_and(|t| t.transmission_texture().is_some())
+    {
+        notes.push(format!(
+            "материал «{name}»: картинка пропускания не читается, пропускание — числом"
+        ));
+    }
+    let see_through = blend
+        && !blend_cut
+        && !(c[3] >= 0.99 && texture.is_none_or(|t| opaque_texture(&textures[t])));
+    let glass = (see_through || transmission > 0.0).then(|| Glass {
+        alpha: if see_through { c[3] } else { 1.0 },
+        by_texture: see_through && texture.is_some(),
+        transmission,
+        f0: fresnel_f0(material.ior().unwrap_or(1.5)),
+    });
     let cutout = match (threshold, texture) {
         (Some(cut), Some(t)) => {
             let cut = cutout_threshold(cut, c[3]);
@@ -942,24 +1030,37 @@ fn read_material(
         )?),
         None => None,
     };
-    if pbr.metallic_roughness_texture().is_some() {
-        notes.push(format!(
-            "материал «{name}»: картинка шероховатости и металла пока не читается, взяты числа материала"
-        ));
-    }
+    let rough = pbr.roughness_factor().clamp(0.0, 1.0);
+    let metal = pbr.metallic_factor().clamp(0.0, 1.0);
+    let mr_map = match pbr.metallic_roughness_texture() {
+        Some(info) => Some(texture_index(
+            &info.texture().source(),
+            true,
+            textures,
+            buffers,
+            dir,
+        )?),
+        None => None,
+    };
+    let shine = match mr_map {
+        Some(t) => most_shine(&textures[t], rough, metal),
+        None => shine_of(rough, metal),
+    };
     let mut emissive = material.emissive_factor();
     // Сила свечения (KHR_materials_emissive_strength): свечение ярче 1.
     if let Some(k) = material.emissive_strength() {
         emissive = emissive.map(|e| e * k);
     }
-    if material.emissive_texture().is_some() {
-        if emissive.iter().any(|e| *e > 0.0) {
-            notes.push(format!(
-                "материал «{name}»: свечение по картинке пока не читается, часть не светится"
-            ));
-        }
-        emissive = [0.0; 3];
-    }
+    let emissive_map = match material.emissive_texture() {
+        Some(info) if emissive.iter().any(|e| *e > 0.0) => Some(texture_index(
+            &info.texture().source(),
+            false,
+            textures,
+            buffers,
+            dir,
+        )?),
+        _ => None,
+    };
     Ok(ModelPart {
         material: name,
         color: [c[0], c[1], c[2]],
@@ -970,10 +1071,35 @@ fn read_material(
         uvs: Vec::new(),
         cutout,
         normal_map,
-        rough: pbr.roughness_factor().clamp(0.0, 1.0),
-        metal: pbr.metallic_factor().clamp(0.0, 1.0),
+        rough,
+        metal,
         emissive,
+        mr_map,
+        emissive_map,
+        shine,
+        glass,
     })
+}
+
+/// Блеск точки (Мк.2): доля отражения гладкого металла, металл × (1 − шероховатость)².
+/// Матовое и неметалл почти не отражают, а проход отражений стоит времени кадра.
+pub fn shine_of(rough: f32, metal: f32) -> f32 {
+    let smooth = 1.0 - rough.clamp(0.0, 1.0);
+    metal.clamp(0.0, 1.0) * smooth * smooth
+}
+
+/// Самый большой блеск точки картинки шероховатости и металла `t` (зелёный — шероховатость,
+/// синий — металл) с множителями `rough` и `metal` материала.
+fn most_shine(t: &ModelTexture, rough: f32, metal: f32) -> f32 {
+    t.levels[0]
+        .chunks_exact(4)
+        .map(|p| {
+            shine_of(
+                rough * f32::from(p[1]) / 255.0,
+                metal * f32::from(p[2]) / 255.0,
+            )
+        })
+        .fold(0.0, f32::max)
 }
 
 /// Порог выреза для прозрачности текстуры (Мк.1): точка видна, если прозрачность
@@ -1184,6 +1310,15 @@ fn is_convex(triangles: &[[Vec3; 3]], center: Vec3) -> bool {
         .flatten()
         .fold(0.0f32, |m, v| m.max((*v - center).length()));
     let eps = 1.0e-3 * size.max(1.0e-6);
+    // Каждая вершина входит в несколько треугольников: проверяется один раз
+    // (у гладкой сферы так в шесть раз меньше работы).
+    let mut seen = std::collections::HashSet::new();
+    let points: Vec<Vec3> = triangles
+        .iter()
+        .flatten()
+        .filter(|v| seen.insert(v.to_array().map(f32::to_bits)))
+        .copied()
+        .collect();
     triangles.iter().all(|t| {
         let mut n = (t[1] - t[0]).cross(t[2] - t[0]).normalize_or_zero();
         if n == Vec3::ZERO {
@@ -1192,7 +1327,7 @@ fn is_convex(triangles: &[[Vec3; 3]], center: Vec3) -> bool {
         if n.dot(t[0] - center) < 0.0 {
             n = -n;
         }
-        triangles.iter().flatten().all(|v| n.dot(*v - t[0]) <= eps)
+        points.iter().all(|v| n.dot(*v - t[0]) <= eps)
     })
 }
 
@@ -1422,9 +1557,24 @@ mod tests {
         );
         // Лампа светится, сталь — гладкий металл.
         assert_eq!(part("лампа").emissive, [1.0, 0.8, 0.45]);
+        // Сталь (Мк.2): числа 1 и 1, шероховатость и металл — по картинке; самая гладкая
+        // полоса (шероховатость 25 из 255) даёт блеск около 0,81.
         let steel = part("сталь");
-        assert_eq!((steel.metal, steel.rough), (1.0, 0.15));
+        assert_eq!((steel.metal, steel.rough), (1.0, 1.0));
+        assert!(m.textures[steel.mr_map.unwrap()].linear);
+        assert!(
+            (steel.shine - (1.0 - 25.0 / 255.0f32).powi(2)).abs() < 1e-4,
+            "{}",
+            steel.shine
+        );
         assert_eq!(steel.emissive, [0.0; 3]);
+        // Табло: свечение по картинке (цвет) с множителем 2.
+        let panel = part("табло");
+        assert_eq!(panel.emissive, [2.0; 3]);
+        assert!(!m.textures[panel.emissive_map.unwrap()].linear);
+        assert_eq!(panel.shine, 0.0);
+        assert_eq!(panel.uvs.len(), panel.triangles.len());
+        assert_eq!(steel.uvs.len(), steel.triangles.len());
     }
 
     #[test]
@@ -1461,6 +1611,32 @@ mod tests {
         assert_eq!(cutout_threshold(0.5, 1.0), 0.5);
         assert_eq!(cutout_threshold(0.5, 0.5), 1.0);
         assert!(cutout_threshold(0.5, 0.0) > 1.0);
+    }
+
+    /// Мк.3: листья (почти всё либо прозрачное, либо сплошное) — вырезом, стекло и дым
+    /// (много полупрозрачного) — полупрозрачностью.
+    #[test]
+    fn blend_texture_decides_cutout_or_glass() {
+        let texture = |alphas: &[u8]| ModelTexture {
+            image: 0,
+            width: alphas.len() as u32,
+            height: 1,
+            levels: vec![alphas.iter().flat_map(|a| [200, 200, 200, *a]).collect()],
+            linear: false,
+            coverage: None,
+        };
+        // Карточка листьев: половина пустая, мягкий край у одной точки из десяти.
+        let mut leaf = vec![0u8; 45];
+        leaf.extend([128; 10]);
+        leaf.extend([255; 45]);
+        assert!(looks_cut(&texture(&leaf)));
+        // Стекло: всё полупрозрачное.
+        assert!(!looks_cut(&texture(&[90; 100])));
+        // Сплошная картинка без дыр — не вырез (BLEND ради коэффициента прозрачности).
+        assert!(!looks_cut(&texture(&[255; 100])));
+        assert!((fresnel_f0(1.5) - 0.04).abs() < 1e-6);
+        assert!((fresnel_f0(f32::NAN) - 0.04).abs() < 1e-6);
+        assert_eq!(fresnel_f0(1.0), 0.0);
     }
 
     #[test]

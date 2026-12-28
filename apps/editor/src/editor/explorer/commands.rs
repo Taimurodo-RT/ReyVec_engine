@@ -250,6 +250,7 @@ impl Explorer {
             crate::editor::font_library::ask_open(&m.ctx());
         }
         m.sub("tag", "Метки", |m| self.label_menu(m));
+        m.sub("flag", "Готовность", |m| self.stage_menu(m));
         if m.item("folder-search", "Показать в проводнике Windows")
             .clicked()
         {

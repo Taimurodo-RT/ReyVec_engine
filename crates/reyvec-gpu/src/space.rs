@@ -146,11 +146,15 @@ fn f16_bits(x: f32) -> u16 {
 /// Есть ли в буфере сцены `words` материал с текстурой (флаг MATERIAL_TEXTURED) или с
 /// картой нормалей (Мк.1): обоим нужен вариант прохода «полигоны 3D» с текстурами.
 pub(crate) fn has_textures(words: &[u32]) -> bool {
-    use reyvec_sdf::shape3d::{MATERIAL_NORMAL_SHIFT, MATERIAL_TEXTURED};
+    use reyvec_sdf::shape3d::{MATERIAL_NORMAL_SHIFT, MATERIAL_TEXTURED, MATERIAL_WORDS};
     let (at, count) = (words[2] as usize, words[3] as usize);
     (0..count).any(|m| {
-        let flags = words[at + m * 8 + 3];
-        flags & MATERIAL_TEXTURED != 0 || flags >> MATERIAL_NORMAL_SHIFT != 0
+        let w = at + m * MATERIAL_WORDS;
+        let flags = words[w + 3];
+        flags & MATERIAL_TEXTURED != 0
+            || flags >> MATERIAL_NORMAL_SHIFT != 0
+            || words[w + 8] != 0
+            || words[w + 9] != 0
     })
 }
 
@@ -158,16 +162,23 @@ pub(crate) fn has_textures(words: &[u32]) -> bool {
 /// ставят, только если галочка «Материалы Matsynth» включена).
 pub(crate) fn has_solids(words: &[u32]) -> bool {
     let (at, count) = (words[2] as usize, words[3] as usize);
-    (0..count).any(|m| words[at + m * 8 + 3] & reyvec_sdf::shape3d::MATERIAL_SOLID != 0)
+    (0..count).any(|m| {
+        words[at + m * reyvec_sdf::shape3d::MATERIAL_WORDS + 3]
+            & reyvec_sdf::shape3d::MATERIAL_SOLID
+            != 0
+    })
 }
 
 /// Ставит в записи материалов буфера сцены `words` (pack_scene) вместо номера текстуры
 /// сцены (`Material3::texture`, слово 5) номер её картинки в общем списке текстур:
 /// `slots[k]` — у текстуры `k + 1`. Текстура без картинки (не загрузилась) снимает флаг
 /// MATERIAL_TEXTURED (и вырез, Мк.1): материал рисуется своим цветом. Так же — номер
-/// карты нормалей в битах 16–31 слова флагов (Мк.1): не загрузилась — без рельефа.
+/// карты нормалей в битах 16–31 слова флагов (Мк.1): не загрузилась — без рельефа, и
+/// картинки шероховатости с металлом и свечения в словах 8 и 9 (Мк.2).
 pub(crate) fn set_texture_slots(words: &mut [u32], slots: &[Option<u32>]) {
-    use reyvec_sdf::shape3d::{MATERIAL_CUTOUT_SHIFT, MATERIAL_NORMAL_SHIFT, MATERIAL_TEXTURED};
+    use reyvec_sdf::shape3d::{
+        MATERIAL_CUTOUT_SHIFT, MATERIAL_NORMAL_SHIFT, MATERIAL_TEXTURED, MATERIAL_WORDS,
+    };
     let (at, count) = (words[2] as usize, words[3] as usize);
     let slot_of = |texture: usize| {
         texture
@@ -175,7 +186,13 @@ pub(crate) fn set_texture_slots(words: &mut [u32], slots: &[Option<u32>]) {
             .and_then(|k| slots.get(k).copied().flatten())
     };
     for m in 0..count {
-        let w = at + m * 8;
+        let w = at + m * MATERIAL_WORDS;
+        // Картинки шероховатости и металла и свечения (Мк.2): слова 8 и 9, 0 — нет.
+        for k in [8, 9] {
+            if words[w + k] != 0 {
+                words[w + k] = slot_of(words[w + k] as usize).unwrap_or(0);
+            }
+        }
         let normal = (words[w + 3] >> MATERIAL_NORMAL_SHIFT) as usize;
         if normal != 0 {
             let keep = words[w + 3] & ((1 << MATERIAL_NORMAL_SHIFT) - 1);
@@ -1391,7 +1408,8 @@ mod tests {
     #[test]
     fn texture_slots_leave_solid_records_alone() {
         let text = include_str!("../../../scenes/3d/materials.rspace");
-        let scene = reyvec_space::SpaceScene::parse(text).unwrap();
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d");
+        let scene = reyvec_space::SpaceScene::parse_in(text, Some(dir.as_ref())).unwrap();
         let mut words = reyvec_sdf::shape3d::pack_scene(&[], &scene.materials, &[]);
         let before = words.clone();
         set_texture_slots(&mut words, &[Some(7)]);
@@ -1409,12 +1427,13 @@ mod tests {
         let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
         let text = include_str!("../../../scenes/3d/foliage.rspace");
         let scene = reyvec_space::SpaceScene::parse_in(text, Some(dir)).unwrap();
-        // Картинки: листья, кирпичи, рельеф кирпичей (одна модель двух размеров — те же).
-        assert_eq!(scene.textures.len(), 3);
+        // Картинки: листья, кирпичи, рельеф кирпичей, шероховатость стали, свечение табло
+        // (одна модель двух размеров — те же).
+        assert_eq!(scene.textures.len(), 5);
         let words = reyvec_sdf::shape3d::pack_scene(&[], &scene.materials, &[]);
         assert!(has_textures(&words));
         let (at, count) = (words[2] as usize, words[3] as usize);
-        let flags = |w: &[u32], m: usize| w[at + m * 8 + 3];
+        let flags = |w: &[u32], m: usize| w[at + m * reyvec_sdf::shape3d::MATERIAL_WORDS + 3];
         let leaves = (0..count)
             .find(|&m| (flags(&words, m) >> MATERIAL_CUTOUT_SHIFT) & 0xff != 0)
             .unwrap();
@@ -1427,8 +1446,15 @@ mod tests {
         assert!(scene.textures[normal - 1].linear);
 
         let mut placed = words.clone();
-        set_texture_slots(&mut placed, &[Some(40), Some(41), Some(42)]);
-        assert_eq!(placed[at + leaves * 8 + 5], 39 + words[at + leaves * 8 + 5]);
+        set_texture_slots(
+            &mut placed,
+            &[Some(40), Some(41), Some(42), Some(43), Some(44)],
+        );
+        let mw = reyvec_sdf::shape3d::MATERIAL_WORDS;
+        assert_eq!(
+            placed[at + leaves * mw + 5],
+            39 + words[at + leaves * mw + 5]
+        );
         assert_eq!(
             flags(&placed, wall) >> MATERIAL_NORMAL_SHIFT,
             40 + normal as u32 - 1
@@ -1439,13 +1465,23 @@ mod tests {
         );
 
         let mut lost = words.clone();
-        set_texture_slots(&mut lost, &[None, None, None]);
+        set_texture_slots(&mut lost, &[None; 5]);
         assert_eq!(
             flags(&lost, leaves) & (MATERIAL_TEXTURED | 0xff << MATERIAL_CUTOUT_SHIFT),
             0
         );
         assert_eq!(flags(&lost, wall) >> MATERIAL_NORMAL_SHIFT, 0);
         assert!(!has_textures(&lost));
+        // Мк.2: картинки шероховатости с металлом (слово 8) и свечения (слово 9).
+        let mw = reyvec_sdf::shape3d::MATERIAL_WORDS;
+        let steel = (0..count).find(|&m| words[at + m * mw + 8] != 0).unwrap();
+        let panel = (0..count).find(|&m| words[at + m * mw + 9] != 0).unwrap();
+        assert_eq!(placed[at + steel * mw + 8], 39 + words[at + steel * mw + 8]);
+        assert_eq!(placed[at + panel * mw + 9], 39 + words[at + panel * mw + 9]);
+        assert_eq!(f32::from_bits(words[at + panel * mw + 10]), 2.0);
+        assert_eq!(f32::from_bits(words[at + steel * mw + 13]), 1.0);
+        assert_eq!(lost[at + steel * mw + 8], 0);
+        assert_eq!(lost[at + panel * mw + 9], 0);
     }
 
     /// Сцена со сплошными материалами просит свой конвейер освещения, обычная — нет:
@@ -1455,7 +1491,7 @@ mod tests {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d/");
         let words = |name: &str| {
             let text = std::fs::read_to_string(format!("{dir}{name}")).unwrap();
-            let scene = reyvec_space::SpaceScene::parse(&text).unwrap();
+            let scene = reyvec_space::SpaceScene::parse_in(&text, Some(dir.as_ref())).unwrap();
             reyvec_sdf::shape3d::pack_scene(&[], &scene.materials, &[])
         };
         // Галочку здесь не трогаем: общий переключатель задел бы соседние тесты.
@@ -1863,6 +1899,79 @@ mod tests {
         assert_eq!(packed.objects as usize, frame.shapes.len());
         assert_eq!(packed.dropped, 0);
         assert_eq!(packed.overflow, None);
+    }
+
+    /// Оболочки модели одной формой (2026-12-27, «растения»): пока предметов меньше
+    /// предела, программы те же, что у оболочек по отдельности (форма делится на детали);
+    /// сверх предела модель — один предмет, и ни одна не выпадает из кадра.
+    #[test]
+    fn grouped_shadow_hulls_split_back_and_fit_over_the_limit() {
+        let hulls = |n: usize| -> Vec<Shape3> {
+            (0..n)
+                .map(|i| {
+                    Shape3::Box {
+                        size: [0.2, 0.3 + 0.01 * i as f32, 0.2],
+                        round: 0.0,
+                    }
+                    .placed(
+                        [0.4 * i as f32, 0.5, 0.1 * i as f32],
+                        [0.0, 10.0 * i as f32, 0.0],
+                    )
+                })
+                .collect()
+        };
+        let frame = |models: usize, grouped: bool| {
+            let mut proxies = Vec::new();
+            for m in 0..models {
+                let at = [3.0 * (m % 40) as f32, 0.0, 3.0 * (m / 40) as f32];
+                let turn = [0.0, 25.0, 0.0];
+                if grouped {
+                    proxies.push(
+                        Shape3::Union {
+                            shapes: hulls(10),
+                            smooth: 0.0,
+                        }
+                        .placed(at, turn),
+                    );
+                } else {
+                    proxies.extend(hulls(10).into_iter().map(|h| h.placed(at, turn)));
+                }
+            }
+            SpaceFrame {
+                shapes: vec![Shape3::Sphere { radius: 0.5 }.placed([0.0, 3.0, 0.0], [0.0; 3])],
+                lamps: Vec::new(),
+                meshes: Vec::new(),
+                models: Vec::new(),
+                still: vec![true; 1 + proxies.len()],
+                proxies,
+                glows: Vec::new(),
+                terrain: None,
+                flow: None,
+            }
+        };
+        let apart = programs_with(&frame(3, false), true);
+        let grouped = programs(&frame(3, true));
+        assert_eq!(grouped.len(), apart.len());
+        assert!(grouped[1..].iter().all(|p| p.shadow_only && p.still));
+        for k in 0..400 {
+            let p = glam::Vec3::new(
+                (k % 20) as f32 * 0.4 - 1.0,
+                (k / 20 % 4) as f32 * 0.3,
+                (k / 80) as f32 * 0.6 - 0.5,
+            );
+            let (a, b) = (
+                reyvec_sdf::field3d::solid_distance(&apart, p, 1.0),
+                reyvec_sdf::field3d::solid_distance(&grouped, p, 1.0),
+            );
+            assert!(
+                (a - b).abs() < 1e-4,
+                "точка {p}: по отдельности {a}, одной формой {b}"
+            );
+        }
+        // 500 моделей по 10 оболочек: по отдельности 5001 предмет — 905 выпали бы.
+        let big = programs(&frame(500, true));
+        assert_eq!(big.len(), 501);
+        assert!(big.len() <= MAX_OBJECTS);
     }
 
     /// Кэш солнца (опыт Р2): в неподвижное идут только неподвижные предметы, сравнение

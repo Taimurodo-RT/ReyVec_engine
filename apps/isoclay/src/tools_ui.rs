@@ -139,6 +139,9 @@ impl Ui {
         widgets::card(ui, "tools-pull", "Тянуть мышью", |ui| {
             pull(ui, t)
         });
+        widgets::card(ui, "tools-brush", "Кисть материала", |ui| {
+            crate::brush::card(ui, t)
+        });
         widgets::card(ui, "tools-normals", "Сглаживание", |ui| {
             normals(ui, t)
         });
@@ -480,8 +483,14 @@ fn turn(ui: &mut egui::Ui, t: &mut Tools) {
 fn pull(ui: &mut egui::Ui, t: &mut Tools) {
     let hint = "Левой кнопкой взяться за модель и тянуть: место под кругом поедет за мышью. \
                 Мимо модели левая кнопка, как обычно, вращает камеру";
-    ui.toggle_value(&mut t.pull_mode, "Тянуть левой кнопкой")
-        .on_hover_text(hint);
+    if ui
+        .toggle_value(&mut t.pull_mode, "Тянуть левой кнопкой")
+        .on_hover_text(hint)
+        .changed()
+        && t.pull_mode
+    {
+        t.brush.on = false;
+    }
     ui.horizontal(|ui| {
         widgets::prop(ui, "Круг");
         let slider = egui::Slider::new(&mut t.pull_size, 0.02..=0.6)
