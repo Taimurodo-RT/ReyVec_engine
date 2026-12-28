@@ -470,6 +470,7 @@ impl EditorUi {
             .as_ref()
             .and_then(|(_, _, k)| k.as_ref().err().cloned());
         let mut add: Option<Result<(String, usize), String>> = None;
+        let mut switch: Option<Result<String, String>> = None;
         let mut open_kit: Option<std::path::PathBuf> = None;
         let b = &mut self.world.build;
         card(ui, "Стройка", |ui| {
@@ -526,6 +527,26 @@ impl EditorUi {
             ui.add_space(GAP_S);
             match &kit {
                 Some((e, k)) => {
+                    // Кб.9: тот же уровень другим набором — одна строка `kit` в файле.
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Набор").color(MUTED).size(FONT_SMALL));
+                        super::super::widgets::combo("build-kit")
+                            .selected_text(&e.kit)
+                            .width(200.0)
+                            .show_ui(ui, |ui| {
+                                for f in blocks_edit::kit_files(shape.root) {
+                                    if ui.selectable_label(f == e.kit, &f).clicked() && f != e.kit {
+                                        switch =
+                                            Some(blocks_edit::set_kit(shape.text, b.block, &f));
+                                    }
+                                }
+                            })
+                            .response
+                            .on_hover_text(
+                                "Наборы в папке уровня: метки те же, детали другого стиля. \
+                                 Смена — одна строка kit в файле, Ctrl+Z возвращает",
+                            );
+                    });
                     if ui
                         .button("Правила набора…")
                         .on_hover_text(
@@ -587,6 +608,15 @@ impl EditorUi {
                 self.actions.push(Action::ShapeText { text, commit: true });
             }
             Some(Err(e)) => tracing::warn!("Сетка блоков не добавлена: {e}"),
+            None => {}
+        }
+        match switch {
+            Some(Ok(text)) => {
+                self.world.build.kit = None;
+                self.world.build.kit_window = None;
+                self.actions.push(Action::ShapeText { text, commit: true });
+            }
+            Some(Err(e)) => tracing::warn!("Набор не сменён: {e}"),
             None => {}
         }
         if let Some(path) = open_kit {

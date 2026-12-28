@@ -1,0 +1,38 @@
+// Имена и фамилии демо (Жм.1) для фабрики жителей. Фамилии — мужской формой:
+// «Кузнецов» у женщины станет «Кузнецова».
+(
+    format: "reyvec-table",
+    version: 1,
+    title: "Имена",
+    note: "Имена (муж, жен) и фамилии для фабрики жителей.",
+    columns: [
+        (id: "imya", title: "Имя или фамилия", kind: Text, required: true),
+        (id: "vid", title: "Вид", kind: Choice(["муж", "жен", "фамилия"])),
+    ],
+    rows: [
+        (id: "m1", values: {"imya": "Иван", "vid": "муж"}),
+        (id: "m2", values: {"imya": "Пётр", "vid": "муж"}),
+        (id: "m3", values: {"imya": "Фёдор", "vid": "муж"}),
+        (id: "m4", values: {"imya": "Григорий", "vid": "муж"}),
+        (id: "m5", values: {"imya": "Степан", "vid": "муж"}),
+        (id: "m6", values: {"imya": "Матвей", "vid": "муж"}),
+        (id: "m7", values: {"imya": "Илья", "vid": "муж"}),
+        (id: "m8", values: {"imya": "Семён", "vid": "муж"}),
+        (id: "z1", values: {"imya": "Анна", "vid": "жен"}),
+        (id: "z2", values: {"imya": "Мария", "vid": "жен"}),
+        (id: "z3", values: {"imya": "Дарья", "vid": "жен"}),
+        (id: "z4", values: {"imya": "Ольга", "vid": "жен"}),
+        (id: "z5", values: {"imya": "Вера", "vid": "жен"}),
+        (id: "z6", values: {"imya": "Агафья", "vid": "жен"}),
+        (id: "z7", values: {"imya": "Пелагея", "vid": "жен"}),
+        (id: "z8", values: {"imya": "Настасья", "vid": "жен"}),
+        (id: "f1", values: {"imya": "Кузнецов", "vid": "фамилия"}),
+        (id: "f2", values: {"imya": "Мельников", "vid": "фамилия"}),
+        (id: "f3", values: {"imya": "Иванов", "vid": "фамилия"}),
+        (id: "f4", values: {"imya": "Пекарев", "vid": "фамилия"}),
+        (id: "f5", values: {"imya": "Ильин", "vid": "фамилия"}),
+        (id: "f6", values: {"imya": "Воронов", "vid": "фамилия"}),
+        (id: "f7", values: {"imya": "Смирнов", "vid": "фамилия"}),
+        (id: "f8", values: {"imya": "Белозерский", "vid": "фамилия"}),
+    ],
+)

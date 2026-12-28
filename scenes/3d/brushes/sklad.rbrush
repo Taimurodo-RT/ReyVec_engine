@@ -1,0 +1,25 @@
+// Кисть «склад» (Кс.2, docs/roadmap/posle-fabriki.md): стеллажи вдоль стен лицом
+// внутрь, шкафы в углах, по полу вёдра и слитки. Износ моделей — у каждой вещи свой;
+// «годы запустения» зоны (years) добавляют износ и мусор по полу (grows).
+(
+    format: "reyvec-brush",
+    version: 1,
+    title: "Склад",
+    rules: [
+        // Вдоль стен через 2,2 м: полные стеллажи втрое чаще пустых.
+        (place: Wall, step: 2.2, inset: 0.45, spacing: 1.0, wear: (0.0, 0.1), items: [
+            (shape: Use(model: "склад/стеллаж"), weight: 3),
+            (shape: Use(model: "склад/стеллаж-пустой")),
+        ]),
+        // В каждом углу шкаф, иногда открытый.
+        (place: Corner, inset: 0.6, spacing: 0.8, wear: (0.0, 0.2), items: [
+            (shape: Use(model: "мебель/шкаф"), weight: 2),
+            (shape: Use(model: "мебель/шкаф", state: "открыт")),
+        ]),
+        // По полу: вёдра и слитки, не ближе 0,9 м друг к другу и 1,3 м к стенам.
+        (place: Floor, density: 0.08, spacing: 0.9, inset: 1.3, grows: 1.5, wear: (0.0, 0.3), items: [
+            (shape: Use(model: "кузница/ведро"), weight: 2),
+            (shape: Use(model: "кузница/слитки")),
+        ]),
+    ],
+)

@@ -308,6 +308,18 @@ pub(crate) struct HeroData {
     pub dead: bool,
 }
 
+/// Открытый документ или страница сайта (Сц.6, Ин.1).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct OpenDocument {
+    pub title: String,
+    pub text: String,
+    pub kind: String,
+    /// Ссылки страницы: (имя документа, заголовок).
+    pub links: Vec<(String, String)>,
+    /// Можно вернуться на прошлую страницу.
+    pub back: bool,
+}
+
 /// Что знает о нынешнем уровне экран (`game.level.*`, Дм.5).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct LevelData {
@@ -342,8 +354,9 @@ pub(crate) struct LevelData {
     pub growth: Option<reyvec_scene::progression::Growth>,
     /// Мана героя (Иг.2, `game.hero.mana*`): сейчас и всего; без маны — `None`.
     pub mana: Option<(f64, f64)>,
-    /// Открытый документ (Сц.6): заголовок, текст, вид (`gazeta`, `pismo`…).
-    pub document: Option<(String, String, String)>,
+    /// Открытый документ (Сц.6): заголовок, текст, вид (`gazeta`, `pismo`, `sajt`…),
+    /// ссылки и есть ли путь назад (Ин.1).
+    pub document: Option<OpenDocument>,
     /// Карта мира (Жн.8).
     pub map: MapView,
     /// Уровень-задачка (Жн.11): ходы, за сколько — три звезды, звёзды сейчас.
@@ -1704,6 +1717,14 @@ impl RuiDemo {
                 self.bag_command(name, args);
             }
             "respawn" => self.requests.push(Request::World(DebugCommand::Respawn)),
+            // Страницы документов (Ин.1): ссылка и «Назад».
+            "open_page" => match args.first() {
+                Some(ScriptValue::Text(id)) if !id.is_empty() => self
+                    .requests
+                    .push(Request::World(DebugCommand::Page(Some(id.clone())))),
+                _ => tracing::warn!("интерфейс: open_page(\"имя\") — нужно имя документа"),
+            },
+            "page_back" => self.requests.push(Request::World(DebugCommand::Page(None))),
             "next_level" => self.requests.push(Request::NextLevel),
             "load_checkpoint" => self.requests.push(Request::LoadCheckpoint),
             "main_menu" => {
@@ -2843,11 +2864,17 @@ impl RuiDemo {
             s.set_flag("game.hero.mana_shown", mana_max > 0.0);
             s.set_number("game.hero.mana", mana);
             s.set_number("game.hero.mana_max", mana_max.max(1.0));
-            let (title, text, kind) = self.level.document.clone().unwrap_or_default();
+            let doc = self.level.document.clone().unwrap_or_default();
             s.set_flag("game.doc.shown", self.level.document.is_some());
-            s.set_text("game.doc.title", &title);
-            s.set_text("game.doc.text", &text);
-            s.set_text("game.doc.kind", &kind);
+            s.set_text("game.doc.title", &doc.title);
+            s.set_text("game.doc.text", &doc.text);
+            s.set_text("game.doc.kind", &doc.kind);
+            s.set_flag("game.doc.back", doc.back);
+            s.set_count("game.doc.links", doc.links.len());
+            for (i, (id, title)) in doc.links.iter().enumerate() {
+                s.set_text(&format!("game.doc.links.{i}.id"), id);
+                s.set_text(&format!("game.doc.links.{i}.title"), title);
+            }
             let now = self.started.elapsed().as_secs_f32();
             if let Some(g) = &self.level.growth {
                 let (was, _) = self.growth_seen;
@@ -4893,7 +4920,7 @@ mod tests {
     /// Сц.6: HUD демо показывает открытый документ листом посередине, без ошибок экрана.
     #[test]
     fn demo_hud_shows_an_open_document() {
-        let quads = |doc: Option<(String, String, String)>| {
+        let quads = |doc: Option<OpenDocument>| {
             let mut demo = RuiDemo::new();
             demo.set_project(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../games/demo"));
             demo.set_level(LevelData {
@@ -4917,12 +4944,31 @@ mod tests {
             s.draw([1920.0, 1080.0]).quads.len()
         };
         let without = quads(None);
-        let with = quads(Some((
-            "Вестник долины".into(),
-            "ПОЖАР! Сгорела баррикада.\nПогода: сухо.".into(),
-            "gazeta".into(),
-        )));
+        let with = quads(Some(OpenDocument {
+            title: "Вестник долины".into(),
+            text: "ПОЖАР! Сгорела баррикада.\nПогода: сухо.".into(),
+            kind: "gazeta".into(),
+            ..OpenDocument::default()
+        }));
         assert!(with > without, "лист рисуется: {with} против {without}");
+        // Ин.1: страница сайта с двумя ссылками и «Назад» — ещё три кнопки.
+        let site = quads(Some(OpenDocument {
+            title: "Форум долины".into(),
+            text: "Темы:".into(),
+            kind: "sajt".into(),
+            links: vec![
+                ("forum_novosti".into(), "Новости сарая".into()),
+                ("forum_pravila".into(), "Правила".into()),
+            ],
+            back: true,
+        }));
+        let plain = quads(Some(OpenDocument {
+            title: "Форум долины".into(),
+            text: "Темы:".into(),
+            kind: "sajt".into(),
+            ..OpenDocument::default()
+        }));
+        assert!(site > plain, "ссылки рисуются: {site} против {plain}");
     }
 
     /// Главное меню демо (Дм.5): своё у проекта, читается без ошибок, кнопки со

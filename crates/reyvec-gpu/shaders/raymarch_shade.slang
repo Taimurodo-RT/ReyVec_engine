@@ -17,7 +17,7 @@
 // расчёт, резкий — три, как раньше (на 5080 вблизи сосны три пробы везде давали 1,94 мс
 // освещения против 0,09 без материалов, 2026-12-27). Вызывается до любых ветвлений:
 // производные верны, только пока весь квадрат считает вместе.
-void solid_quad_prepare(float2 screen, float4 g)
+void solid_quad_prepare(float2 screen, float4 g, int2 px)
 {
     solid_quad.ok = false;
     solid_quad.at = 0;
@@ -56,6 +56,8 @@ void solid_quad_prepare(float2 screen, float4 g)
             float grow = max(1.0, 0.0003 / max(foot, 1e-9));
             ax *= grow;
             ay *= grow;
+            solid_pixel = px;
+            solid_pixel_material = material;
             frame = solid_frame(at, p);
             a = solid_piece_at(frame, at, p, n, 0.5 * foot * grow, along);
         }
@@ -147,7 +149,7 @@ float3 shade_pixel(VertexOut input)
 {
     int2 px = int2(input.position.xy);
 #ifdef REYVEC_SOLID_QUAD
-    solid_quad_prepare(input.screen, gbuffer_load(px));
+    solid_quad_prepare(input.screen, gbuffer_load(px), px);
 #endif
     // Края форм (7.6о): цвет из нескольких лучей внутри пикселя уже посчитан.
     if ((pc.flags & SPACE_FLAG_EDGES) != 0)

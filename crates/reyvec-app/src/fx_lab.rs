@@ -133,6 +133,9 @@ pub(crate) struct FxLab {
     pub view: View,
     pub chosen: usize,
     pub entries: Vec<Entry>,
+    /// Эффекты букв (`letter(…)`, ТК.7б) из тех же папок: не фоны, в окне их нет, но
+    /// по имени (`--fx-lab blesk`) окно объясняет, где их смотреть.
+    pub letters: Vec<String>,
     /// Папка `ui/` песочницы: свои эффекты игры (`ui/fx`) и пути экрана.
     ui_dir: PathBuf,
     screen: Option<UiScreen>,
@@ -149,6 +152,7 @@ impl FxLab {
             view: View::All,
             chosen: 0,
             entries: Vec::new(),
+            letters: Vec::new(),
             ui_dir: ui_dir.to_path_buf(),
             screen: None,
             rebuild: true,
@@ -184,11 +188,27 @@ impl FxLab {
                 self.set_view(View::One);
             }
             None => {
-                if which != "all" {
-                    tracing::warn!("окно эффектов: нет эффекта «{which}», показаны все");
+                if let Some(note) = self.missing_note(which) {
+                    tracing::warn!("{note}");
                 }
                 self.set_view(View::All);
             }
+        }
+    }
+
+    /// Что сказать, если `--fx-lab` назвал эффект, которого в окне нет.
+    fn missing_note(&self, which: &str) -> Option<String> {
+        if which == "all" {
+            None
+        } else if self.letters.iter().any(|l| l == which) {
+            Some(format!(
+                "окно эффектов: «{which}» — эффект букв, а не фона: его видно в тексте \
+                 (\"{{fx={which}}}слово{{/fx}}\"), в этом окне только фоны. Показаны все"
+            ))
+        } else {
+            Some(format!(
+                "окно эффектов: нет эффекта «{which}», показаны все"
+            ))
         }
     }
 
@@ -196,6 +216,7 @@ impl FxLab {
     pub fn scan(&mut self) {
         let chosen = self.entries.get(self.chosen).map(|e| e.path.clone());
         let mut entries = Vec::new();
+        self.letters.clear();
         let roots = [
             (reyvec_files::engine_root().join("fx"), "engine:/fx/"),
             (self.ui_dir.join("fx"), "fx/"),
@@ -216,6 +237,9 @@ impl FxLab {
                 let text = std::fs::read_to_string(&f).unwrap_or_default();
                 // Эффекты букв (`letter(…)`) — не фоны.
                 if !text.contains("effect(") {
+                    if let Some(stem) = f.file_stem() {
+                        self.letters.push(stem.to_string_lossy().into_owned());
+                    }
                     continue;
                 }
                 if let Some(e) = Entry::read(format!("{prefix}{name}"), &f) {
@@ -465,6 +489,21 @@ mod tests {
             assert!(e.error.is_none(), "{}: {:?}", e.path, e.error);
             assert!(!e.spec.params.is_empty(), "{}: нет ползунков", e.path);
         }
+    }
+
+    /// `--fx-lab blesk`: эффект букв в окне не показывается, но окно говорит, что это
+    /// эффект букв и где его видно, а не «нет эффекта».
+    #[test]
+    fn letter_effect_by_name_is_explained() {
+        let l = lab();
+        assert!(l.letters.iter().any(|n| n == "blesk"), "{:?}", l.letters);
+        let note = l.missing_note("blesk").unwrap();
+        assert!(
+            note.contains("эффект букв") && note.contains("{fx=blesk}"),
+            "{note}"
+        );
+        assert!(l.missing_note("nope").unwrap().contains("нет эффекта"));
+        assert!(l.missing_note("all").is_none());
     }
 
     /// Строка для экрана: только изменённые настройки; выбор — словом, цвет — #RRGGBB.

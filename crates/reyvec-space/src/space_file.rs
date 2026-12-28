@@ -166,6 +166,15 @@ pub struct ObjectEntry {
     /// одна на выбор (награды — «Места»: E у одной, остальные пропадают).
     #[serde(default)]
     pub arena: Option<Arena3Entry>,
+    /// Переходы состояний по «Месту» (Сс.4): у предмета-ссылки `Use` со `spot` —
+    /// следующие состояния модели. E у предмета — он прячется, виден предмет в
+    /// следующем состоянии; после последнего — снова первый. При чтении каждое состояние
+    /// встаёт отдельным предметом «<имя> · <состояние>» в конец списка, спрятанным.
+    #[serde(default)]
+    pub states: Vec<String>,
+    /// Спрятан с начала (копия состояния Сс.4). В файле не пишется.
+    #[serde(skip)]
+    pub start_hidden: bool,
 }
 
 /// Арена объёма (Жн.17 в 3D).
@@ -758,6 +767,11 @@ pub struct SpaceFile {
     /// встаёт предметом в конец списка, после растительности и сплайнов.
     #[serde(default)]
     pub blocks: Vec<reyvec_blocks::BlocksEntry>,
+    /// Зоны с кистями (Кс.2, Кс.3, Кс.7): `zones: [(name, brush, points | around, seed,
+    /// years)]` — движок заполняет зону вещами по правилам файла кисти `.rbrush`. При
+    /// чтении каждая вещь встаёт предметом «<зона> · <номер>» в конец списка.
+    #[serde(default)]
+    pub zones: Vec<crate::brush::ZoneEntry>,
     /// Файлы наборов, прочитанные для `blocks` (за ними следят, как за моделями).
     #[serde(skip)]
     pub kit_files: Vec<std::path::PathBuf>,
@@ -929,6 +943,113 @@ pub(crate) fn sample_object() -> Result<ObjectEntry, String> {
 }
 
 impl SpaceFile {
+    /// Зоны с кистями (Кс.2): вещи кисти — предметы в конце списка. Файл кисти — от
+    /// папки сцены; за ним следят, как за набором блоков.
+    fn expand_zones(&mut self, dir: Option<&Path>) -> Result<(), String> {
+        let zones = std::mem::take(&mut self.zones);
+        for (zi, z) in zones.iter().enumerate() {
+            let label = format!("зона {} («{}»)", zi + 1, z.name);
+            let path = match dir {
+                Some(d) => d.join(&z.brush),
+                None => std::path::PathBuf::from(&z.brush),
+            };
+            let text = std::fs::read_to_string(&path).map_err(|e| format!("{label}: {e}"))?;
+            let brush: crate::brush::BrushFile = ron::Options::default()
+                .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
+                .from_str(&text)
+                .map_err(|e| format!("{label}: {}: {e}", z.brush))?;
+            let placed = crate::brush::place(&brush, z).map_err(|e| format!("{label}: {e}"))?;
+            self.kit_files.push(path);
+            for m in brush.materials {
+                if !self.materials.iter().any(|h| h.name == m.name) {
+                    self.materials.push(m);
+                }
+            }
+            let sample = sample_object()?;
+            for (k, p) in placed.into_iter().enumerate() {
+                let mut o = sample.clone();
+                o.name = format!("{} · {}", z.name, k + 1);
+                // Модели красятся своими материалами: предмету хватит первого материала сцены.
+                o.material = if p.material.is_empty() {
+                    self.materials
+                        .first()
+                        .map(|m| m.name.clone())
+                        .unwrap_or_default()
+                } else {
+                    p.material
+                };
+                o.at = p.at;
+                o.turn = [0.0, p.turn, 0.0];
+                o.shape = p.shape;
+                self.objects.push(o);
+            }
+        }
+        Ok(())
+    }
+
+    /// Переходы состояний (Сс.4): предмет с `states` и его копии в каждом состоянии,
+    /// связанные проводами по кругу — `Used` прячет этот и показывает следующий.
+    fn expand_states(&mut self) -> Result<(), String> {
+        let count = self.objects.len();
+        for i in 0..count {
+            if self.objects[i].states.is_empty() {
+                continue;
+            }
+            let label = object_label(&self.objects[i], i);
+            let o = &mut self.objects[i];
+            if !matches!(o.shape, Shape3::Use { .. }) {
+                return Err(format!(
+                    "{label}: states — только у ссылки на модель Use(...)"
+                ));
+            }
+            if o.spot.is_none() {
+                return Err(format!(
+                    "{label}: states переключает «Место» — нужен spot: (say: \"открыть\")"
+                ));
+            }
+            if o.name.is_empty() {
+                return Err(format!("{label}: у предмета с states нужно имя"));
+            }
+            if o.body.is_some() || o.on.is_some() {
+                return Err(format!(
+                    "{label}: states пока только у неподвижного предмета (без body и on)"
+                ));
+            }
+            let states = std::mem::take(&mut o.states);
+            let base = o.clone();
+            let names: Vec<String> = std::iter::once(base.name.clone())
+                .chain(states.iter().map(|s| format!("{} · {s}", base.name)))
+                .collect();
+            let link = |o: &mut ObjectEntry, k: usize| {
+                let next = &names[(k + 1) % names.len()];
+                o.wires.push(Wire3Entry {
+                    on: Signal::Used,
+                    to: names[k].clone(),
+                    action: WireAction::Hide,
+                    after: 0.0,
+                });
+                o.wires.push(Wire3Entry {
+                    on: Signal::Used,
+                    to: next.clone(),
+                    action: WireAction::Show,
+                    after: 0.0,
+                });
+            };
+            link(&mut self.objects[i], 0);
+            for (k, state) in states.iter().enumerate() {
+                let mut copy = base.clone();
+                copy.name = names[k + 1].clone();
+                copy.start_hidden = true;
+                if let Shape3::Use { state: s, .. } = &mut copy.shape {
+                    *s = state.clone();
+                }
+                link(&mut copy, k + 1);
+                self.objects.push(copy);
+            }
+        }
+        Ok(())
+    }
+
     /// Копии растительности и всё вдоль сплайнов — предметы в конце списка (номера
     /// предметов из файла не сдвигаются). `ground` — земля для сплайнов «по земле».
     fn expand_copies(&mut self, ground: Option<&reyvec_terrain::HeightMap>) -> Result<(), String> {
@@ -2635,6 +2756,8 @@ impl SpaceScene {
         file.expand_copies(terrain.as_ref().map(|t| &t.map))?;
         file.expand_blocks(dir, true)?;
         file.expand_parts(dir, &mut Vec::new())?;
+        file.expand_zones(dir)?;
+        file.expand_states()?;
         let streams = std::mem::take(&mut file.streams);
         // Модели (М.0): ссылки Use раскрываются в деревья, их материалы ложатся в конец
         // списка материалов сцены.
@@ -3387,7 +3510,16 @@ impl SpaceScene {
             } else {
                 format!("эффект «{}»", e.name)
             };
-            let fx = crate::effects::SceneEffect::load(e, dir, &label)?;
+            let mut fx = crate::effects::SceneEffect::load(e, dir, &label)?;
+            if !e.on.is_empty() {
+                let Some(k) = file.objects.iter().position(|o| o.name == e.on) else {
+                    return Err(format!(
+                        "{label}: on: \"{}\" — нет предмета с таким именем",
+                        e.on
+                    ));
+                };
+                fx.object = Some(k);
+            }
             if !model_files.contains(&fx.file) {
                 model_files.push(fx.file.clone());
             }
@@ -3761,9 +3893,40 @@ impl SpaceScene {
         self.frame_with(time, &[])
     }
 
+    /// Предметы, спрятанные с начала (копии состояний Сс.4): кадр без логики игры
+    /// (редактор, снимок) их не показывает.
+    pub fn start_hidden(&self) -> Vec<usize> {
+        (0..self.objects.len())
+            .filter(|&i| self.objects[i].start_hidden)
+            .collect()
+    }
+
     /// Кадр, в котором предметы с телом стоят там, где их держит физика (`places`, 9.15).
     /// Предмет с телом неподвижен, только пока его место говорит `still` (тело спит,
     /// 9.16); без места — движущийся.
+    /// Где в момент `time` предметы, за которыми едут эффекты (Эф.3б): по одному на
+    /// [`Self::effects`], `None` — эффект стоит сам. Место тела — из `places` (как у
+    /// [`Self::frame_with`]), иначе — из файла с покачиванием, кругом и вращением.
+    pub fn effect_poses(
+        &self,
+        time: f32,
+        places: &[ObjectPlace],
+    ) -> Vec<Option<(Vec3, glam::Mat3)>> {
+        self.effects
+            .iter()
+            .map(|fx| {
+                let i = fx.object?;
+                let o = self.objects.get(i)?;
+                if let Some(p) = places.iter().find(|p| p.object == i) {
+                    return Some((Vec3::from(p.at), rotation(p.turn)));
+                }
+                let at = Vec3::from(o.at) + motion_offset(&o.bob, &o.circle, time);
+                let turn = [0, 1, 2].map(|k| o.turn[k] + o.spin[k] * time);
+                Some((at, rotation(turn)))
+            })
+            .collect()
+    }
+
     pub fn frame_with(&self, time: f32, places: &[ObjectPlace]) -> SpaceFrame {
         // Место каждого предмета одним проходом: тел бывает сотни.
         let mut place_of: Vec<Option<&ObjectPlace>> = vec![None; self.objects.len()];
@@ -4251,13 +4414,18 @@ impl SpaceFrame {
                 still_kept.push(still);
             }
         }
+        // Ушедшие формы — сразу за оставшимися, до прежних заменителей (моделей): номер
+        // предмета тот же, что у лучей, а от него зависит случайное число детали
+        // сплошного материала (`part_key`). Иначе с моделью в сцене рисунок у всех досок
+        // в «треугольниках» был другим, чем лучами.
         self.shapes = kept;
-        self.proxies.extend(moved);
+        moved.append(&mut self.proxies);
+        self.proxies = moved;
         if with_still {
             let old_proxies = self.still[shapes..shapes + proxies].to_vec();
             self.still = still_kept;
-            self.still.extend(old_proxies);
             self.still.extend(still_moved);
+            self.still.extend(old_proxies);
         }
     }
 }
@@ -5302,6 +5470,79 @@ mod tests {
     }
 
     #[test]
+    fn zones_are_filled_by_their_brushes() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/3d");
+        let text = std::fs::read_to_string(dir.join("brushes.rspace")).unwrap();
+        let scene = SpaceScene::parse_in(&text, Some(&dir)).unwrap();
+        let count = |zone: &str| {
+            let head = format!("{zone} · ");
+            scene
+                .objects()
+                .iter()
+                .filter(|o| o.name.starts_with(&head))
+                .count()
+        };
+        let (new, old, fire) = (count("склад"), count("склад через 30 лет"), count("пожар"));
+        assert!(new >= 14, "стеллажи и шкафы: {new}");
+        assert!(old > new, "через 30 лет мусора больше: {old} против {new}");
+        assert!(fire > 3, "{fire}");
+        // Кисть — файл, за которым следят.
+        assert!(
+            scene
+                .model_files
+                .iter()
+                .any(|f| f.ends_with("brushes/sklad.rbrush"))
+        );
+        // Неизвестная кисть — ошибка с именем зоны.
+        let bad = text.replace("brushes/pozhar.rbrush", "brushes/net.rbrush");
+        let e = SpaceScene::parse_in(&bad, Some(&dir)).unwrap_err();
+        assert!(e.contains("«пожар»"), "{e}");
+    }
+
+    #[test]
+    fn states_become_hidden_copies_linked_by_wires() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../games/demo/scenes/vitrina");
+        let text = std::fs::read_to_string(dir.join("bashnya-1.rspace")).unwrap();
+        let scene = SpaceScene::parse_in(&text, Some(&dir)).unwrap();
+        let objects = scene.objects();
+        let find = |n: &str| objects.iter().position(|o| o.name == n).unwrap();
+        let first = find("шкаф");
+        assert!(!objects[first].start_hidden);
+        let names = ["шкаф · открыт", "шкаф · пустой", "шкаф · заполненный"];
+        for n in names {
+            let o = &objects[find(n)];
+            assert!(o.start_hidden, "{n}");
+            assert!(o.spot.is_some(), "{n}");
+        }
+        // Провода по кругу: закрыт → открыт → … → заполненный → закрыт.
+        let next = |k: usize| {
+            objects[k]
+                .wires
+                .iter()
+                .find(|w| w.action == WireAction::Show)
+                .map(|w| w.to.clone())
+                .unwrap()
+        };
+        assert_eq!(next(first), "шкаф · открыт");
+        assert_eq!(next(find("шкаф · заполненный")), "шкаф");
+        // Ошибки: states без «Места», не у модели.
+        let bad = |obj: &str| {
+            let t = format!(
+                "(format: \"reyvec-space\", version: 1, materials: [(name: \"м\", color: (1.0, 1.0, 1.0))], objects: [{obj}])"
+            );
+            SpaceScene::parse_in(&t, Some(&dir)).unwrap_err()
+        };
+        let e = bad(
+            r#"(name: "ш", material: "м", shape: Use(model: "мебель/шкаф"), states: ["открыт"])"#,
+        );
+        assert!(e.contains("spot"), "{e}");
+        let e = bad(
+            r#"(name: "ш", material: "м", shape: Sphere(radius: 1.0), spot: (say: "x"), states: ["a"])"#,
+        );
+        assert!(e.contains("Use"), "{e}");
+    }
+
+    #[test]
     fn one_cabinet_file_gives_four_states() {
         // Сс.1: шкаф закрыт, «открыт» (ручка дверцы), «пустой» (банок нет),
         // «заполненный» (на точках полок слитки) — из одного файла модели.
@@ -5322,6 +5563,56 @@ mod tests {
         assert!(d("шкаф открыт", ingot) > 0.005, "без слитков");
         assert!(d("шкаф заполненный", ingot) < 0.005, "слиток на полке");
         assert!(d("шкаф заполненный", jar) < 0.0, "банки на месте");
+        // Сс.2: износ — тот же шкаф минус выбоины.
+        for name in ["шкаф потёртый", "шкаф побитый", "шкаф разбит"]
+        {
+            let o = scene.objects().iter().find(|o| o.name == name).unwrap();
+            assert!(
+                matches!(&o.shape, Shape3::Subtract { cut, .. } if !cut.is_empty()),
+                "{name}"
+            );
+        }
+        // Сс.3: у обгоревшего свои, тёмные копии материалов модели.
+        fn paints(s: &Shape3, out: &mut Vec<u32>) {
+            match s {
+                Shape3::Paint { material, shape } => {
+                    out.push(*material);
+                    paints(shape, out);
+                }
+                Shape3::Union { shapes, .. } => shapes.iter().for_each(|s| paints(s, out)),
+                Shape3::Subtract { base, cut, .. } => {
+                    paints(base, out);
+                    cut.iter().for_each(|s| paints(s, out));
+                }
+                Shape3::Move { shape, .. }
+                | Shape3::Repeat { shape, .. }
+                | Shape3::Mirror { shape, .. } => paints(shape, out),
+                _ => {}
+            }
+        }
+        let used = |name: &str| {
+            let o = scene.objects().iter().find(|o| o.name == name).unwrap();
+            let mut m = Vec::new();
+            paints(&o.shape, &mut m);
+            m
+        };
+        let bright = |m: &u32| {
+            scene.materials[*m as usize]
+                .color
+                .into_iter()
+                .fold(0.0, f32::max)
+        };
+        let burnt = used("шкаф обгорел");
+        assert!(
+            burnt.len() >= 3 && burnt.iter().all(|m| bright(m) < 0.1),
+            "{burnt:?}"
+        );
+        let whole = used("шкаф заполненный");
+        assert!(whole.iter().any(|m| bright(m) > 0.2));
+        assert!(
+            burnt.iter().all(|m| !whole.contains(m)),
+            "копии, а не те же"
+        );
     }
 
     #[test]
@@ -6238,8 +6529,8 @@ mod tests {
         };
         frame.hide_from_eye(&[false, true, true]);
         assert_eq!(frame.shapes, vec![ball(1.0)]);
-        assert_eq!(frame.proxies, vec![ball(9.0), ball(2.0), ball(3.0)]);
-        assert_eq!(frame.still, vec![true, false, false, true]);
+        assert_eq!(frame.proxies, vec![ball(2.0), ball(3.0), ball(9.0)]);
+        assert_eq!(frame.still, vec![true, false, true, false]);
     }
 
     #[test]

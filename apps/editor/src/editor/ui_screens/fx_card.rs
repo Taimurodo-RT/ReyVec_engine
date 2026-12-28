@@ -22,7 +22,7 @@ const ENGINE: &str = "engine:/";
 
 /// Эффект на выбор: путь, как в экране, и подпись в списке.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct FxFile {
+pub(crate) struct FxFile {
     pub path: String,
     pub label: String,
 }
@@ -42,7 +42,7 @@ thread_local! {
 }
 
 /// Шапка эффекта `path` (файл с диска, пока не поменялся — из памяти).
-pub(super) fn spec_of(ui_dir: Option<&Path>, path: &str) -> Result<EffectSpec, String> {
+pub(crate) fn spec_of(ui_dir: Option<&Path>, path: &str) -> Result<EffectSpec, String> {
     let file = file_of(ui_dir, path).ok_or_else(|| "нет папки ui/".to_owned())?;
     let time = std::fs::metadata(&file).and_then(|m| m.modified()).ok();
     SPECS.with(|c| {
@@ -71,7 +71,7 @@ fn label_of(ui_dir: Option<&Path>, path: &str) -> String {
 }
 
 /// Эффекты на выбор: сперва свои файлы игры (`own` — пути от `ui/`), потом полка движка.
-pub(super) fn choices(ui_dir: Option<&Path>, own: &[String]) -> Vec<FxFile> {
+pub(crate) fn choices(ui_dir: Option<&Path>, own: &[String]) -> Vec<FxFile> {
     let mut out: Vec<FxFile> = own
         .iter()
         .map(|p| FxFile {
@@ -99,7 +99,7 @@ pub(super) fn choices(ui_dir: Option<&Path>, own: &[String]) -> Vec<FxFile> {
 
 /// Запись `shader(…)`: путь и настройки текстом, как их написали.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct ShaderCall {
+pub(crate) struct ShaderCall {
     pub path: String,
     pub args: Vec<(String, String)>,
 }
@@ -133,7 +133,7 @@ fn split_top(s: &str) -> Vec<&str> {
 
 impl ShaderCall {
     /// Из текста модификатора `background(…)`: `shader("fx/a.slang", speed: 2)`.
-    pub(super) fn parse(raw: &str) -> Option<Self> {
+    pub(crate) fn parse(raw: &str) -> Option<Self> {
         let inner = raw.trim().strip_prefix("shader")?.trim();
         let inner = inner.strip_prefix('(')?.strip_suffix(')')?;
         let mut parts = split_top(inner).into_iter();
@@ -151,7 +151,7 @@ impl ShaderCall {
         Some(Self { path, args })
     }
 
-    pub(super) fn text(&self) -> String {
+    pub(crate) fn text(&self) -> String {
         let mut s = format!("shader(\"{}\"", self.path);
         for (n, v) in &self.args {
             s.push_str(&format!(", {n}: {v}"));
@@ -160,7 +160,7 @@ impl ShaderCall {
         s
     }
 
-    fn get(&self, name: &str) -> Option<&str> {
+    pub(crate) fn get(&self, name: &str) -> Option<&str> {
         self.args
             .iter()
             .find(|(n, _)| n == name)
@@ -168,7 +168,7 @@ impl ShaderCall {
     }
 
     /// Та же запись с настройкой `name` = `value` (текст); остальные — как были.
-    pub(super) fn with(&self, name: &str, value: String) -> Self {
+    pub(crate) fn with(&self, name: &str, value: String) -> Self {
         let mut out = self.clone();
         match out.args.iter_mut().find(|(n, _)| n == name) {
             Some(a) => a.1 = value,
@@ -197,7 +197,7 @@ fn literal_word(v: &str) -> &str {
 
 /// Ползунки настроек эффекта под выбором файла. Ответ — новая запись фона и
 /// «окончательная ли правка» (`false` — ползунок ещё тянут).
-pub(super) fn sliders(
+pub(crate) fn sliders(
     ui: &mut Ui,
     ui_dir: Option<&Path>,
     call: &ShaderCall,

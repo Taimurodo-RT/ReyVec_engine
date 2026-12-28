@@ -133,6 +133,21 @@ pub struct SpaceMark {
 /// модели сверху (лопасти вентилятора на станке завода).
 const MARK_LIFT: f32 = 0.45;
 
+/// С какого числа мест моделей в кадре кусочки окупаются сами (Bistro — 1296 мест).
+const CLUSTERS_MIN_MODELS: usize = 400;
+
+/// С какого числа треугольников во всех местах моделей кадра кусочки окупаются сами.
+const CLUSTERS_MIN_TRIANGLES: u64 = 1_000_000;
+
+/// Окупаются ли кусочки моделей (Кл.1) в кадре с `models` местами моделей и
+/// `triangles()` треугольниками в них. Замер 5080 (main 9d26002): в сценах «деревья» и
+/// «дома» кусочки стоили видеокарте на 0,25–0,3 мс больше, чем части целиком, а в
+/// Bistro (1296 мест) без них процессор перебирает каждую часть каждой модели. Пороги
+/// подгоняются по замерам на 5080. Треугольники считаются, только если мест мало.
+pub(crate) fn clusters_pay(models: usize, triangles: impl FnOnce() -> u64) -> bool {
+    models >= CLUSTERS_MIN_MODELS || triangles() >= CLUSTERS_MIN_TRIANGLES
+}
+
 /// За сколько кадров (не меньше) проверяются стены у всех значков.
 const MARK_TURNS: usize = 4;
 
@@ -1092,6 +1107,8 @@ pub(crate) struct Space3dPass {
     space_model_cull: vk::Pipeline,
     /// Включены ли кусочки моделей (панель; выключено — как до Кл.1, для сравнения).
     model_clusters: bool,
+    /// Кусочки только в больших сценах ([`clusters_pay`]); выключено — всегда.
+    model_clusters_auto: bool,
     /// Растяжение уменьшенной «3D» через FSR 1 (EASU) вместо кривой Катмулла — Рома.
     space_fsr1: bool,
     /// С растяжением FSR 1 — ещё резкость RCAS (Гр.2).
@@ -1242,6 +1259,15 @@ pub(crate) struct Space3dPass {
     space_models_per_frame: bool,
     /// Для каких частей буфер моделей не создался (не пробовать каждый кадр).
     model_buffer_failed: Option<Vec<usize>>,
+    /// Большая сцена грузится на видеокарту, не останавливая кадры
+    /// ([`Demo::set_background_uploads`]): слова моделей считаются в фоне, текстуры
+    /// идут понемногу за кадр. Выключено (снимки, замеры, тесты) — всё в первом кадре.
+    background_uploads: bool,
+    /// Слова буфера моделей, которые считаются в фоне: для каких частей и поток.
+    model_words_job: Option<(
+        Vec<usize>,
+        std::thread::JoinHandle<crate::space::ModelWords>,
+    )>,
     /// Вызовы рисования моделей из файлов этого кадра для глаза: первая вершина, число
     /// вершин, мест, первое место (с битом `space::MODEL_INSTANCE`).
     model_draws: Vec<[u32; 4]>,
@@ -1279,7 +1305,7 @@ pub(crate) struct Space3dPass {
     /// 3D» (`space_reflect`), но со сплошными материалами (0028, `raymarch_*_solid.slang`).
     /// Собираются, когда в кадре впервые есть такой материал: их шейдеры большие, сцены
     /// без них их не ждут. Края и отражения — null, если у видеокарты нет обычных.
-    space_shade_solid: Option<[vk::Pipeline; 5]>,
+    space_shade_solid: Option<[vk::Pipeline; 6]>,
     /// Конвейеры со сплошными материалами не собрались: не пробовать каждый кадр (до
     /// перезагрузки шейдеров).
     space_shade_solid_failed: bool,
@@ -1615,6 +1641,7 @@ impl Demo {
                 space_sun_bake: vk::Pipeline::null(),
                 space_model_cull: vk::Pipeline::null(),
                 model_clusters: true,
+                model_clusters_auto: true,
                 space_fsr1: false,
                 space_rcas: true,
                 cluster_lists: vec![None; frames_in_flight],
@@ -1687,6 +1714,8 @@ impl Demo {
                 model_buffer: None,
                 space_models_per_frame: false,
                 model_buffer_failed: None,
+                background_uploads: false,
+                model_words_job: None,
                 model_draws: Vec::new(),
                 world_fx: Default::default(),
                 fx_draws: Vec::new(),
@@ -2036,7 +2065,7 @@ impl Demo {
         }
         if self.direct_space(frame) {
             // При разрешении 3D 100 % освещение красит прямо в окно, иначе «вывод» растягивает.
-            let (_, _, _, color, _, _) =
+            let (_, _, _, color, _, _, _) =
                 self.add_space_passes(graph, bindless, frame, Some(target));
             if let Some(color) = color {
                 let bloom = (frame.scene == DemoScene::Space && self.light2d.glow)
@@ -2209,7 +2238,7 @@ impl Demo {
             (target_image, Access::ColorAttachment),
             (stencil, Access::StencilAttachment),
         ];
-        if let Some((g, s, e, color, tint, reflect)) = gbuffer {
+        if let Some((g, s, e, color, tint, reflect, parts)) = gbuffer {
             if let Some(c) = color {
                 uses.push((c, Access::Sampled));
             } else {
@@ -2217,6 +2246,9 @@ impl Demo {
                 uses.push((s, Access::Sampled));
                 if let Some(r) = reflect {
                     uses.push((r, Access::Sampled));
+                }
+                if let Some(x) = parts {
+                    uses.push((x, Access::Sampled));
                 }
                 if let Some(e) = e {
                     uses.push((e, Access::Sampled));
@@ -2281,7 +2313,7 @@ impl Demo {
                     d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
                     d.cmd_draw(cmd, 3, 1, 0, 0);
                 }
-                if let Some((_, _, _, Some(c), _, _)) = gbuffer {
+                if let Some((_, _, _, Some(c), _, _, _)) = gbuffer {
                     // Растяжение уменьшенной сцены «3D» на весь кадр (7.14).
                     let push = space_push(
                         &frame.space_camera,
@@ -2301,14 +2333,14 @@ impl Demo {
                     );
                     d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
                     d.cmd_draw(cmd, 3, 1, 0, 0);
-                } else if let Some((g, s, e, None, tint, reflect)) = gbuffer {
+                } else if let Some((g, s, e, None, tint, reflect, parts)) = gbuffer {
                     let push = space_push(
                         &frame.space_camera,
                         frame.extent,
                         frame.time,
                         frame.space_address,
                         SpaceSlots {
-                            gbuffer: p.texture(g),
+                            gbuffer: gbuffer_slot(p, g, parts),
                             shadows: shadow_slot(p, s, reflect),
                             target: e.map_or(0, |e| p.texture(e)),
                             meshes: tint.map_or(0, |(t, _)| tint_slot(p, t)),
@@ -2408,6 +2440,11 @@ impl Demo {
             uses.push((b, Access::Sampled));
         }
         let dither = self.light2d.dither;
+        // Эффекты сцены 2D (Эф.3б): поверх освещённого кадра, свет их не затемняет.
+        let flat_fx = frame
+            .space_fx
+            .filter(|_| frame.scene == DemoScene::File && !self.space3d.fx_draws.is_empty())
+            .map(|words| (words, self.space3d.fx_draws.clone()));
         graph.add_pass("вывод", &uses, move |p| {
             let mut push = [0u8; 32];
             push[..4].copy_from_slice(&p.texture(scene).to_ne_bytes());
@@ -2444,6 +2481,21 @@ impl Demo {
                     d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
                     let args = crate::particles::DRAW_ARGS_GLOW;
                     d.cmd_draw_indirect(cmd, list, args, 1, 16);
+                }
+                if let Some((words, draws)) = &flat_fx {
+                    let push = space_push(
+                        &frame.space_camera,
+                        p.extent(target),
+                        frame.time,
+                        *words,
+                        SpaceSlots::default(),
+                        crate::world_fx::FLAT,
+                    );
+                    d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
+                    for (i, &pipeline) in draws.iter().enumerate() {
+                        d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, pipeline);
+                        d.cmd_draw(cmd, 6, 1, 0, i as u32);
+                    }
                 }
                 d.cmd_end_rendering(cmd);
             }
@@ -2554,7 +2606,14 @@ type SpacePasses = (
     Option<ImageHandle>,
     Option<((ImageHandle, ImageHandle), u32)>,
     Option<ImageHandle>,
+    Option<ImageHandle>,
 );
+
+/// Номер буфера геометрии для освещения и краёв: сам буфер в младших 16 битах, картинка
+/// «детали 3D» плюс 1 — в старших (0 — её нет; parts_slot в space.slang).
+fn gbuffer_slot(p: &PassContext, gbuffer: ImageHandle, parts: Option<ImageHandle>) -> u32 {
+    p.texture(gbuffer) | parts.map_or(0, |x| (p.texture(x) + 1) << 16)
+}
 
 /// Номер теней для освещения (Л1): картинка теней в младших 16 битах, картинка отражений
 /// плюс 1 — в старших (0 — отражений нет; shadow_slot и reflect_slot в space.slang).
@@ -3267,6 +3326,22 @@ fn space_marks(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn clusters_pay_only_in_big_scenes() {
+        use super::{CLUSTERS_MIN_MODELS, CLUSTERS_MIN_TRIANGLES, clusters_pay};
+        // Небольшая сцена: кусочки не нужны, а треугольники считаются.
+        let mut counted = false;
+        assert!(!clusters_pay(20, || {
+            counted = true;
+            50_000
+        }));
+        assert!(counted);
+        // Много мест (Bistro): треугольники и не считаются.
+        assert!(clusters_pay(CLUSTERS_MIN_MODELS, || unreachable!()));
+        // Мало мест, но тяжёлые модели.
+        assert!(clusters_pay(3, || CLUSTERS_MIN_TRIANGLES));
+    }
+
     use super::*;
 
     #[test]

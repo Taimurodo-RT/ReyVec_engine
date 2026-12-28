@@ -1,0 +1,23 @@
+// Фракции демо (Жм.4): кто держит районы города. Красные и Ржавые — банды, враги;
+// Стража ни с кем не воюет, но союзна с Ремесленным цехом, а цех враждует с Ржавыми.
+// Районы — те же, что у профессий (поля, слобода, рынок, центр), плюс доки.
+// `run.bat --factions games\demo 30`.
+(
+    format: "reyvec-table",
+    version: 1,
+    title: "Фракции",
+    note: "Фракции города: районы в начале, сила, враги и союзники. Ход — раз в игровой день.",
+    columns: [
+        (id: "name", title: "Название", kind: Text, required: true),
+        (id: "rajony", title: "Районы", kind: Text, note: "через запятую"),
+        (id: "sila", title: "Сила", kind: Float(min: 0)),
+        (id: "vragi", title: "Враги", kind: Refs("frakcii")),
+        (id: "soyuzniki", title: "Союзники", kind: Refs("frakcii")),
+    ],
+    rows: [
+        (id: "krasnye", values: {"name": "Красные", "rajony": "слобода, доки", "sila": 30.0, "vragi": "rzhavye"}),
+        (id: "rzhavye", values: {"name": "Ржавые", "rajony": "поля", "sila": 25.0, "vragi": "krasnye, ceh"}),
+        (id: "ceh", values: {"name": "Ремесленный цех", "rajony": "рынок", "sila": 20.0, "vragi": "rzhavye", "soyuzniki": "strazha"}),
+        (id: "strazha", values: {"name": "Стража", "rajony": "центр", "sila": 40.0, "soyuzniki": "ceh"}),
+    ],
+)

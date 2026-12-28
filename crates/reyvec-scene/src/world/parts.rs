@@ -158,6 +158,14 @@ pub struct LightSource {
     pub order: u32,
 }
 
+/// Эффект из библиотеки (Эф.3б) в координатах своей сущности: прямоугольник с
+/// серединой в её начале.
+#[derive(Component, Clone, Debug)]
+pub struct FlatFx {
+    pub file: Arc<reyvec_frame::FlatEffectFile>,
+    pub order: u32,
+}
+
 /// SDF-объект в координатах своей сущности.
 #[derive(Component, Clone, Debug)]
 pub struct SdfShape {
@@ -261,6 +269,11 @@ pub enum DebugCommand {
     /// Какие решения игрок уже принял (Сц.3): выбранные варианты и переменные сюжета,
     /// которые уже не такие, как в начале.
     Decisions,
+    /// Страница документа (Ин.1): `Some(id)` — по ссылке открытой страницы, `None` —
+    /// «Назад». Кнопки экрана `open_page(id)` и `page_back()`.
+    Page(Option<String>),
+    /// Машина времени (Пв.1): вернуть мир на столько секунд времени сцены назад.
+    Rewind(f64),
 }
 
 #[derive(Component, Clone, Debug, PartialEq)]

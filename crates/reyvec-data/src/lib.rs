@@ -518,6 +518,8 @@ impl Data {
         out.extend(skills::check(self));
         out.extend(documents::check(self));
         out.extend(economy::check(self));
+        out.extend(residents::check(self));
+        out.extend(factions::check(self));
         out
     }
 
@@ -785,11 +787,16 @@ pub const EXAMPLE: &[(&str, &str)] = &[
 pub mod crafting;
 pub mod documents;
 pub mod economy;
+pub mod factions;
 pub mod happenings;
 pub mod items;
 pub mod materials;
 pub mod progression;
+pub mod residents;
 pub mod skills;
+pub mod town_day;
+pub mod town_life;
+pub mod town_talk;
 
 #[cfg(test)]
 mod tests {

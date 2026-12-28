@@ -29,7 +29,9 @@
 //                        game.hero.level_up — 2,5 с после подъёма уровня
 //   game.hero.mana_shown — у героя есть мана (Иг.2): game.hero.mana, .mana_max
 //   game.doc.shown     — открыт документ (Сц.6): game.doc.title, .text (уже собран по
-//                        памяти игры), .kind (gazeta, pismo, udostoverenie, zapiska)
+//                        памяти игры), .kind (gazeta, pismo, udostoverenie, zapiska,
+//                        sajt), .links — ссылки страницы (Ин.1): .id, .title;
+//                        .back — есть прошлая страница
 //   game.finished      — игра пройдена: титры (Дм.5)
 //   game.travel        — герой переходит на другой уровень (Пр.2): экран темнеет
 //   game.targets       — цели и враги сцены (И.9): game.targets.count — сколько их,
@@ -179,14 +181,23 @@ overlay Hud {
     }
 
     // Документ (Сц.6): газета или письмо у «Места» с document. Лист бумаги посередине,
-    // пока герой стоит рядом; текст собран из памяти игры в момент чтения.
+    // пока герой стоит рядом; текст собран из памяти игры в момент чтения. Страница
+    // сайта (Ин.1, вид sajt) — экран компьютера: под текстом кнопки-ссылки, сверху
+    // «Назад», если пришли по ссылке.
     if game.doc.shown {
         Column(spacing: 10, align: stretch) {
+            if game.doc.back {
+                Button("← Назад") { page_back() }.class(doc_back)
+            }
             Text("\(game.doc.title)").class(doc_title)
             Text("\(game.doc.text)").class(doc_text)
+            for link in game.doc.links {
+                Button("\(link.title)") { open_page(link.id) }.class(doc_link)
+            }
         }
         .class(doc_paper)
         .when(game.doc.kind == "pismo") { .background(#EFE6CF) }
+        .when(game.doc.kind == "sajt") { .background(#DCE6EE) }
         .anchor(center)
         .enter(fade, 0.2)
     }

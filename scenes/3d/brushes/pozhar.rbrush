@@ -1,0 +1,18 @@
+// След события «пожар» (Кс.3): в середине круга обгоревший открытый шкаф, вокруг угли
+// и закопчённые вёдра. Ставится зоной с `around: (at: (x, z), radius: r)` — якорем.
+(
+    format: "reyvec-brush",
+    version: 1,
+    title: "След пожара",
+    rules: [
+        (place: Center, burnt: (1.0, 1.0), wear: (0.5, 0.5), items: [
+            (shape: Use(model: "мебель/шкаф", state: "открыт")),
+        ]),
+        (place: Floor, density: 0.7, spacing: 0.45, inset: 0.2, items: [
+            (shape: Use(model: "кузница/угли"), weight: 3),
+        ]),
+        (place: Floor, density: 0.15, spacing: 0.6, inset: 0.3, burnt: (0.6, 1.0), any_turn: true, items: [
+            (shape: Use(model: "кузница/ведро")),
+        ]),
+    ],
+)

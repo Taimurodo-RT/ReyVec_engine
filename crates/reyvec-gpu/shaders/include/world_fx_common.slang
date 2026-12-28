@@ -35,6 +35,8 @@ struct Push
 
 static const uint WORLD_FX_HEADER = 16;
 static const uint WORLD_FX_WORDS = 24;
+// Флаг push: сцена 2D (Эф.3б) — без буфера геометрии и глубины.
+static const uint WORLD_FX_FLAT = 1;
 
 float world_fx_word(uint i)
 {
