@@ -212,6 +212,10 @@ pub struct SceneFile {
     /// Объекты из SDF: рисуются под векторными фигурами.
     #[serde(default)]
     pub objects: Vec<ObjectDesc>,
+    /// Эффекты из библиотеки (Эф.3б), которые стоят сами по себе. Эффект, который едет
+    /// за предметом, пишется в его `effects`.
+    #[serde(default)]
+    pub effects: Vec<EffectDesc>,
     /// Свои действия игры (9.13в): имя и клавиши по умолчанию. Скрипты читают их
     /// `input.held("имя")` и `input.pressed("имя")`, игрок перенастраивает в файле
     /// настроек управления.
@@ -226,6 +230,39 @@ pub struct SceneFile {
     /// Папка файла сцены: от неё считаются пути к рисункам (5.5). В файле не пишется.
     #[serde(skip)]
     pub dir: Option<PathBuf>,
+}
+
+/// Эффект из библиотеки шейдерных эффектов (Эф.3б) в сцене 2D:
+/// `(fx: "engine:/fx/ogon.slang", at: (0, 0.2), size: (0.3, 0.45), args: {"height": 1.1})`.
+/// Рисуется поверх фигур сцены, прозрачно, и свет сцены его не затемняет.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EffectDesc {
+    /// Файл эффекта: `engine:/fx/ogon.slang` — с полки движка, иначе от папки сцены.
+    pub fx: String,
+    /// Середина прямоугольника — от места предмета (у эффекта сцены — от начала).
+    #[serde(default)]
+    pub at: P,
+    /// Ширина и высота, единицы сцены.
+    #[serde(default = "effect_size")]
+    pub size: P,
+    /// Поворот, градусы (больше 0 — против часовой).
+    #[serde(default)]
+    pub angle: f64,
+    /// Настройки эффекта по именам из шапки файла: `{"height": 1.2, "tint": "#FF8000"}`.
+    /// Вариант выбора — словом: `{"form": "Струйка"}`.
+    #[serde(default)]
+    pub args: BTreeMap<String, reyvec_frame::EffectArg>,
+    /// Во сколько раз ярче.
+    #[serde(default = "one")]
+    pub glow: f32,
+    /// Края гаснут на эту долю ширины и высоты (0 — не гаснут, 0,3 — почти круг).
+    #[serde(default)]
+    pub fade: f32,
+}
+
+fn effect_size() -> P {
+    (0.4, 0.4)
 }
 
 /// Водоём в файле сцены (10.5): `(name: "пруд", color: "#3a78c8b0", method: Still(...))`.
@@ -370,6 +407,10 @@ pub struct NodeDesc {
     pub lights: Vec<LightDesc>,
     #[serde(default)]
     pub objects: Vec<ObjectDesc>,
+    /// Эффекты из библиотеки (Эф.3б): огонь, дым, портал. Едут вместе с предметом и
+    /// прячутся вместе с ним.
+    #[serde(default)]
+    pub effects: Vec<EffectDesc>,
     #[serde(default)]
     pub children: Vec<NodeDesc>,
     /// Движение (5.3): вращение, градусов в секунду (больше 0 — против часовой).
@@ -2075,6 +2116,7 @@ impl NodeDesc {
             shapes: layer.shapes.clone(),
             lights: Vec::new(),
             objects: Vec::new(),
+            effects: Vec::new(),
             children: Vec::new(),
             spin: 0.0,
             swing: None,

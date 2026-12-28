@@ -5668,3 +5668,58 @@ fn puzzle_counts_moves_and_undoes_them() {
     let m = reyvec_script::lock_progress(&shared);
     assert_eq!(m.number(crate::PUZZLE_MOVES), 0.0);
 }
+
+/// Эффект из библиотеки (Эф.3б): едет и качается вместе с предметом, прячется вместе с
+/// ним; эффект сцены стоит сам. Порядок — по глубине.
+#[test]
+fn effects_follow_their_node_and_hide_with_it() {
+    let dir = std::env::temp_dir().join(format!("reyvec-fx2d-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let fx = dir.join("ogon.slang");
+    std::fs::write(
+        &fx,
+        "float4 effect(float2 uv, float2 size, float time) { return 1; }",
+    )
+    .unwrap();
+    let fx = fx.display().to_string().replace('\\', "/");
+    let text = minimal(&format!(
+        r##"effects: [(fx: "{fx}", at: (2.0, 0.0), size: (1.0, 1.0))],
+        nodes: [(name: "фонарь", at: (0.0, 1.0), depth: 2, swing: (angle: 30, period: 4.0),
+            effects: [(fx: "{fx}", at: (0.0, -0.5), size: (0.2, 0.4), args: {{"height": 1.5}},
+                glow: 2.0)])]"##
+    ));
+    let mut w = world(&text);
+    w.update_at(0.0);
+    let s = w.snapshot();
+    assert_eq!(s.effects.len(), 2);
+    // Эффект сцены на глубине 0 — первым, эффект фонаря на глубине 2 — поверх.
+    assert_eq!(s.effects[0].center, [2.0, 0.0]);
+    let e = &s.effects[1];
+    assert!((e.center[1] - 0.5).abs() < 1e-6, "{:?}", e.center);
+    assert_eq!(e.right, [0.1, 0.0]);
+    assert_eq!(e.up, [0.0, 0.2]);
+    assert_eq!(e.file.glow, 2.0);
+    assert!(matches!(e.file.args["height"], reyvec_frame::EffectArg::Number(h) if h == 1.5));
+    // Через секунду фонарь отклонился на 30°: эффект ушёл вправо и наклонился.
+    w.update_at(1.0);
+    let e = &w.snapshot().effects[1];
+    assert!((e.center[0] - 0.25).abs() < 1e-5, "{:?}", e.center);
+    let tilt = e.up[0].atan2(e.up[1]).to_degrees();
+    assert!((tilt + 30.0).abs() < 1e-3, "{tilt}");
+    // Спрятанный фонарь — без эффекта.
+    let hidden = text.replace("depth: 2,", r#"depth: 2, props: {"hidden": true},"#);
+    let mut w = world(&hidden);
+    w.update_at(0.0);
+    assert_eq!(w.snapshot().effects.len(), 1);
+    // Нет файла — понятная ошибка.
+    let file = SceneFile::parse(&minimal(
+        r##"nodes: [(name: "костёр", effects: [(fx: "нет.slang")])]"##,
+    ))
+    .unwrap();
+    let e = SceneWorld::new(&file, &mut library(), &mut ShapeCache::new())
+        .err()
+        .expect("нет файла эффекта")
+        .to_string();
+    assert!(e.contains("костёр") && e.contains("эффект 1"), "{e}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

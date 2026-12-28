@@ -81,13 +81,9 @@ pub enum EffectFace {
     Fixed,
 }
 
-/// Значение настройки: число или текст (вариант выбора, цвет «#RRGGBB»).
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(untagged)]
-pub enum EffectArg {
-    Number(f32),
-    Text(String),
-}
+/// Значение настройки: число или текст (вариант выбора, цвет «#RRGGBB»). Общее с
+/// эффектами сцен 2D.
+pub use reyvec_frame::EffectArg;
 
 /// Эффект сцены, готовый к кадрам: запись и текст файла эффекта.
 #[derive(Clone, Debug, PartialEq)]

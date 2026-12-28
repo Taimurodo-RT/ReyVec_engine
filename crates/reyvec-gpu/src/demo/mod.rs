@@ -2408,6 +2408,11 @@ impl Demo {
             uses.push((b, Access::Sampled));
         }
         let dither = self.light2d.dither;
+        // Эффекты сцены 2D (Эф.3б): поверх освещённого кадра, свет их не затемняет.
+        let flat_fx = frame
+            .space_fx
+            .filter(|_| frame.scene == DemoScene::File && !self.space3d.fx_draws.is_empty())
+            .map(|words| (words, self.space3d.fx_draws.clone()));
         graph.add_pass("вывод", &uses, move |p| {
             let mut push = [0u8; 32];
             push[..4].copy_from_slice(&p.texture(scene).to_ne_bytes());
@@ -2444,6 +2449,21 @@ impl Demo {
                     d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
                     let args = crate::particles::DRAW_ARGS_GLOW;
                     d.cmd_draw_indirect(cmd, list, args, 1, 16);
+                }
+                if let Some((words, draws)) = &flat_fx {
+                    let push = space_push(
+                        &frame.space_camera,
+                        p.extent(target),
+                        frame.time,
+                        *words,
+                        SpaceSlots::default(),
+                        crate::world_fx::FLAT,
+                    );
+                    d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
+                    for (i, &pipeline) in draws.iter().enumerate() {
+                        d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, pipeline);
+                        d.cmd_draw(cmd, 6, 1, 0, i as u32);
+                    }
                 }
                 d.cmd_end_rendering(cmd);
             }

@@ -1099,6 +1099,23 @@ impl Spawner<'_> {
                 Some(me),
             );
         }
+        for (j, fx) in n.effects.iter().enumerate() {
+            let label = format!("предмет «{name}», эффект {}", j + 1);
+            let file = Arc::new(load_effect(self.dir, fx, &label).map_err(SceneError::new)?);
+            let order = self.next();
+            self.spawn(
+                (
+                    Placement {
+                        at: [fx.at.0, fx.at.1],
+                        angle: fx.angle,
+                        ..Placement::IDENTITY
+                    },
+                    GlobalPlacement::ROOT,
+                    FlatFx { file, order },
+                ),
+                Some(me),
+            );
+        }
         let glow = n.props.get("glow").and_then(crate::Prop::flag) == Some(true);
         for object in &n.objects {
             let glowing;
@@ -1148,4 +1165,37 @@ impl Spawner<'_> {
         self.layer = outer_layer;
         Ok(me)
     }
+}
+
+/// Читает файл эффекта (Эф.3б): `engine:/` — полка движка, иначе от папки сцены.
+pub(super) fn load_effect(
+    dir: Option<&std::path::Path>,
+    fx: &crate::EffectDesc,
+    label: &str,
+) -> Result<reyvec_frame::FlatEffectFile, String> {
+    if fx.fx.trim().is_empty() {
+        return Err(format!(
+            "{label}: какой эффект — fx: \"engine:/fx/ogon.slang\""
+        ));
+    }
+    if !(fx.size.0 > 0.0 && fx.size.1 > 0.0) {
+        return Err(format!("{label}: size — ширина и высота больше нуля"));
+    }
+    let file = reyvec_files::path_of(dir, &fx.fx);
+    let source = std::fs::read_to_string(&file)
+        .map_err(|e| format!("{label}: файл эффекта {}: {e}", file.display()))?;
+    if !source.contains("effect(") {
+        return Err(format!(
+            "{label}: в {} нет функции effect(uv, size, time)",
+            fx.fx
+        ));
+    }
+    Ok(reyvec_frame::FlatEffectFile {
+        path: fx.fx.clone(),
+        source: source.into(),
+        args: fx.args.clone(),
+        glow: fx.glow,
+        fade: fx.fade,
+        size: [fx.size.0 as f32, fx.size.1 as f32],
+    })
 }

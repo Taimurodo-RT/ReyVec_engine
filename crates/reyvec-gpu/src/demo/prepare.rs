@@ -1150,15 +1150,15 @@ impl Demo {
             self.space3d.fx_draws.clear();
             if !level && world_sheet.is_none() && !self.space3d.space.effects.is_empty() {
                 let _zone = crate::cpu_zone!("эффекты в мире");
-                let fx = self.space3d.world_fx.prepare(
-                    ctx,
-                    res,
+                let items = crate::world_fx::space_items(
                     &self.space3d.space.effects,
                     (&fx_poses, &fx_hidden),
-                    view_proj,
                     space_camera.eye,
-                    SPACE_COLOR_FORMAT,
                 );
+                let fx =
+                    self.space3d
+                        .world_fx
+                        .prepare(ctx, res, &items, view_proj, SPACE_COLOR_FORMAT);
                 let start = packed.words.len().next_multiple_of(2);
                 if !fx.pipelines.is_empty() && start + fx.words.len() <= crate::space::MAX_WORDS {
                     packed.words.resize(start, 0);
@@ -1205,6 +1205,25 @@ impl Demo {
             });
             self.space3d.space_pack_cache.recycle(packed.words);
         } else {
+            // Эффекты в сцене 2D (Эф.3б): слова — в буфер сцены «3D», он здесь свободен.
+            // Рисует их проход «вывод» поверх освещённого кадра.
+            self.space3d.fx_draws.clear();
+            if scene == DemoScene::File && !self.scene.effects.is_empty() {
+                let _zone = crate::cpu_zone!("эффекты 2D");
+                let items = crate::world_fx::flat_items(&self.scene.effects);
+                let cam = self.vector2d.camera;
+                let view =
+                    crate::world_fx::flat_view([cam.center.x, cam.center.y], cam.zoom, aspect);
+                let fx = self
+                    .space3d
+                    .world_fx
+                    .prepare(ctx, res, &items, view, self.format);
+                if !fx.pipelines.is_empty() && fx.words.len() <= crate::space::MAX_WORDS {
+                    res.write_words(space_buffer, 0, &fx.words);
+                    space_fx = Some(res.buffer_address(space_buffer));
+                    self.space3d.fx_draws = fx.pipelines;
+                }
+            }
             self.space3d.space_field.skip();
             self.space3d.space_stats = None;
             self.space3d.path_ref.forget(res);

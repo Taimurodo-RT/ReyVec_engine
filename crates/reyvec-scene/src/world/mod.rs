@@ -297,6 +297,7 @@ impl SceneWorld {
             shapes: Vec::new(),
             lights: file.lights.clone(),
             objects: file.objects.clone(),
+            effects: file.effects.clone(),
             children: NodeDesc::all(file),
             spin: 0.0,
             swing: None,

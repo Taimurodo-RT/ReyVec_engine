@@ -7,7 +7,8 @@
 // линейный цвет, прозрачность не умножена).
 //
 // Слова записи эффекта (`world_fx::effect_words`): середина и яркость, половина ширины и
-// мягкий край, половина высоты и угасание краёв, шесть настроек, размер в «пикселях», цвет.
+// мягкий край, половина высоты и угасание краёв, шесть настроек, размер в «пикселях», цвет,
+// прозрачность. В сцене 2D (флаг WORLD_FX_FLAT) глубину не сравнивает.
 //
 // Эффект прозрачный и рисуется поверх освещённого кадра 3D. Там, где стена или пол ближе
 // глаза, чем эффект, он гаснет — плавно на `soft` метрах (там, где огонь входит в пол,
@@ -37,12 +38,18 @@ float4 fs_main(VertexOut fx_input) : SV_Target
     float fx_fade = world_fx_word(fx_at + 11);
     float2 fx_size = float2(world_fx_word(fx_at + 18), world_fx_word(fx_at + 19));
     float4 fx_c = effect(fx_input.fx_uv, fx_size, pc.time);
-    float fx_a = saturate(fx_c.a);
+    float fx_a = saturate(fx_c.a) * world_fx_word(fx_at + 23);
     if (fx_fade > 0.0)
     {
         // Края гаснут: по доле ширины и высоты от каждого края.
         float2 fx_edge = min(fx_input.fx_uv, 1.0 - fx_input.fx_uv);
         fx_a *= smoothstep(0.0, fx_fade, fx_edge.x) * smoothstep(0.0, fx_fade, fx_edge.y);
+    }
+
+    // Сцена 2D (Эф.3б): глубины нет, эффект поверх фигур.
+    if ((pc.flags & WORLD_FX_FLAT) != 0u)
+    {
+        return float4(fx_c.rgb * fx_glow * fx_a, fx_a);
     }
 
     // Что ближе в этом пикселе: расстояние вдоль луча от ближней плоскости, как пишет
