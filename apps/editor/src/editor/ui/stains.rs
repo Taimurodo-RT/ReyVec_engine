@@ -64,6 +64,12 @@ impl EditorUi {
                 }
             });
             ui.horizontal_wrapped(|ui| {
+                // Без сплошного вещества движок не читает уровень с пятнами: кнопки
+                // выключены, пока у материала нет поля «Сплошной».
+                if no_solid.is_some() {
+                    ui.disable();
+                    st.pick = None;
+                }
                 let stain_on = matches!(aiming, Some(Mark::Stain(_)));
                 if ui
                     .selectable_label(stain_on, "+ Пятно")
