@@ -491,6 +491,37 @@ mod tests {
         }
     }
 
+    /// Из одного эффекта обратно в галерею: у всех эффектов те же ключи, что и при первом
+    /// показе галереи, — видеокарта берёт уже собранные программы, а не собирает все
+    /// заново (было: заметное подвисание при каждом возврате, ПК Романа 2026-12-28).
+    #[test]
+    fn back_to_gallery_keeps_compiled_effects() {
+        let mut l = lab();
+        l.open = true;
+        let keys = |l: &mut FxLab| {
+            let mut k: Vec<u64> = l
+                .frame([1280.0, 720.0])
+                .expect("окно открыто")
+                .0
+                .effects
+                .iter()
+                .map(|e| e.key)
+                .collect();
+            k.sort_unstable();
+            k
+        };
+        l.set_view(View::All);
+        let first = keys(&mut l);
+        assert!(first.len() >= 11, "{}", first.len());
+        l.choose(0);
+        l.set_view(View::One);
+        let one = keys(&mut l);
+        assert_eq!(one.len(), 1);
+        assert!(first.contains(&one[0]));
+        l.set_view(View::All);
+        assert_eq!(keys(&mut l), first);
+    }
+
     /// `--fx-lab blesk`: эффект букв в окне не показывается, но окно говорит, что это
     /// эффект букв и где его видно, а не «нет эффекта».
     #[test]
