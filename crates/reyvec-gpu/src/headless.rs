@@ -663,6 +663,8 @@ fn render(
             demo.set_plane_shadows(tests::PLANE_SHADOWS.get());
             demo.set_models_per_frame(tests::MODELS_PER_FRAME.get());
             demo.set_model_clusters(tests::MODEL_CLUSTERS.get());
+            // Тестовые сцены маленькие: кусочки в них проверяются всегда, а не по порогу.
+            demo.set_model_clusters_auto(false);
             demo.set_model_occlusion(tests::MODEL_OCCLUSION.get());
             demo.set_space_rt(tests::SPACE_RT.get());
             demo.set_sun_cache(tests::SUN_CACHE.get());
@@ -3025,12 +3027,15 @@ pub(crate) mod tests {
     #[test]
     #[ignore = "нужен драйвер Vulkan"]
     fn gpu_model_clusters_keep_the_frame() {
-        // Модели из файлов (станки, ящик) и деревья фабрики (листва — треугольниками,
-        // тысячи кусков: тут отсев виден).
+        // Модели из файлов (станки, ящик), деревья фабрики (листва — треугольниками,
+        // тысячи кусков: тут отсев виден) и листва со стеклом.
         let models = include_str!("../../../scenes/3d/models.rspace");
         for (file, tries) in [
             (models, 2),
             (include_str!("../../../scenes/3d/trees.rspace"), 1),
+            // Стекло (Мк.3) среди листвы: непрозрачные части — кусочками, стекло —
+            // своим проходом, кадр тот же, что без кусочков.
+            (include_str!("../../../scenes/3d/foliage.rspace"), 1),
         ] {
             clusters_keep_the_frame(file, tries, false);
         }

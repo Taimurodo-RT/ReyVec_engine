@@ -64,6 +64,10 @@ pub struct RenderSettings {
     pub space_object_boxes: bool,
     /// Кусочки моделей из файлов: видеокарта рисует только видимые куски (Кл.1).
     pub model_clusters: bool,
+    /// Кусочки сами решают, нужны ли они: только в больших сценах (много моделей или
+    /// треугольников, `demo::clusters_pay`). Выключено — всегда, если
+    /// `model_clusters`.
+    pub model_clusters_auto: bool,
     /// Отсев кусочков моделей, закрытых другими, по пирамиде глубины (Кл.2).
     pub model_occlusion: bool,
     /// Растяжение уменьшенной «3D» через FSR 1 (EASU) вместо кривой Катмулла — Рома.
@@ -156,6 +160,7 @@ impl RenderSettings {
             space_boxes: true,
             space_object_boxes: true,
             model_clusters: true,
+            model_clusters_auto: true,
             model_occlusion: true,
             space_fsr1: false,
             space_rcas: true,
@@ -274,6 +279,9 @@ impl crate::demo::Demo {
         }
         if changed!(model_clusters) {
             self.set_model_clusters(s.model_clusters);
+        }
+        if changed!(model_clusters_auto) {
+            self.set_model_clusters_auto(s.model_clusters_auto);
         }
         if changed!(space_fsr1) {
             self.set_space_fsr1(s.space_fsr1);

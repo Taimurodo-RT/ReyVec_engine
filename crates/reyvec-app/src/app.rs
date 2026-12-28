@@ -901,6 +901,17 @@ impl App {
                 r.settings_mut().model_clusters = on;
                 tracing::info!("Кусочки моделей {}", if on { "вкл" } else { "выкл" });
             }
+            PanelAction::ModelClustersAuto(on) => {
+                r.settings_mut().model_clusters_auto = on;
+                tracing::info!(
+                    "Кусочки моделей {}",
+                    if on {
+                        "только в больших сценах"
+                    } else {
+                        "всегда"
+                    }
+                );
+            }
             PanelAction::SpaceFsr1(on) => {
                 r.settings_mut().space_fsr1 = on;
                 tracing::info!("Растяжение FSR 1 {}", if on { "вкл" } else { "выкл" });
@@ -1725,6 +1736,7 @@ impl App {
                 brick_lists: reyvec_sdf::brick_lists::brick_lists(),
                 object_boxes: renderer.space_object_boxes(),
                 model_clusters: renderer.model_clusters(),
+                model_clusters_auto: renderer.model_clusters_auto(),
                 model_occlusion: renderer.model_occlusion(),
                 space_fsr1: renderer.space_fsr1(),
                 space_rcas: renderer.space_rcas(),

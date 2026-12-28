@@ -870,19 +870,15 @@ impl Demo {
                 // Кусочки моделей (Кл.1): какие куски рисовать, решает видеокарта. Процессор
                 // проверяет по взгляду только шар всей модели (Кл.3): перебор каждой части
                 // каждой модели стоил в Bistro больше всего остального кадра.
-                // Стекло (Мк.3) кусочками не рисуется: в кадре с ним — вызовы по частям,
-                // где части со стеклом уходят своему проходу.
-                let any_glass = frame.models.iter().any(|m| {
-                    m.parts
-                        .iter()
-                        .any(|p| glass_materials.get(p.material as usize) == Some(&true))
-                });
                 let fast = match self.space3d.model_buffer.as_mut() {
                     Some(buffer)
                         if self.space3d.model_clusters
                             && self.space3d.space_model_cull != vk::Pipeline::null()
                             && !index.is_empty()
-                            && !any_glass =>
+                            && (!self.space3d.model_clusters_auto
+                                || super::clusters_pay(frame.models.len(), || {
+                                    model_triangles(buffer, &frame.models, &index)
+                                })) =>
                     {
                         Some(model_jobs(
                             buffer,
@@ -891,6 +887,7 @@ impl Demo {
                             view_proj,
                             space_camera.eye,
                             &cut_materials,
+                            &glass_materials,
                         ))
                     }
                     _ => None,
@@ -899,8 +896,8 @@ impl Demo {
                     && !index.is_empty()
                 {
                     // Вызовы по частям: у каждого вызова места моделей кадра, чья часть видна.
-                    // Так рисуются модели без кусочков и карты теней. Части со стеклом
-                    // (Мк.3) — отдельным списком, только глазу (`for_eye`).
+                    // Так рисуются модели без кусочков и карты теней; стекло (Мк.3) — вторым
+                    // списком и только глазу (`for_eye`).
                     let lists = |words: &mut Vec<u32>, view: glam::Mat4, for_eye: bool| {
                         let frustum = reyvec_space::view3d::Frustum::new(view);
                         // Места по частям: (модель буфера, часть) → номера моделей кадра.
@@ -962,10 +959,11 @@ impl Demo {
                     let mut words = Vec::new();
                     let (draws, glass) = match &fast {
                         // Свои вызовы при кусочках — только запасные (список кусочков не
-                        // вышел): по месту на модель, вызов на каждую её часть.
+                        // вышел): по месту на модель, вызов на каждую её часть. Стекло —
+                        // вызовом на каждую стеклянную часть видимой модели.
                         Some(f) => {
                             words.extend_from_slice(&f.places);
-                            (f.fallback(buffer), Vec::new())
+                            (f.fallback(buffer), f.glass.clone())
                         }
                         None => lists(&mut words, view_proj, true),
                     };
@@ -1266,6 +1264,9 @@ impl Demo {
 /// Задания кусочков моделей кадра (Кл.3): место на каждую модель в кадре и одно задание
 /// на все её куски.
 pub(super) struct ModelJobs {
+    /// Вызовы проходу «стекло 3D» (Мк.3): каждая стеклянная часть видимой модели со своим
+    /// местом. В задания и запасные вызовы стекло не входит.
+    pub glass: Vec<[u32; 4]>,
     /// Места моделей, видимых глазу, по [`crate::space::SHAPE_INSTANCE_WORDS`] слов.
     pub places: Vec<u32>,
     /// Задания по [`crate::clusters::JOB_WORDS`] слов.
@@ -1274,6 +1275,8 @@ pub(super) struct ModelJobs {
     pub slots: u32,
     /// У каждого места: модель буфера и её части (с какой по какую).
     owners: Vec<(usize, usize, usize)>,
+    /// Какие части набора `owners` стеклянные (по части с первой набора).
+    glass_parts: std::collections::HashMap<(usize, usize, usize), Vec<bool>>,
 }
 
 impl ModelJobs {
@@ -1282,8 +1285,9 @@ impl ModelJobs {
     pub fn fallback(&self, buffer: &ModelBuffer) -> Vec<[u32; 4]> {
         let mut draws = Vec::new();
         for (place, &(b, a, e)) in self.owners.iter().enumerate() {
-            for &(first, count) in &buffer.ranges[b][a..e] {
-                if count > 0 {
+            let glass = self.glass_parts.get(&(b, a, e));
+            for (k, &(first, count)) in buffer.ranges[b][a..e].iter().enumerate() {
+                if count > 0 && !glass.is_some_and(|g| g[k]) {
                     draws.push([
                         first,
                         count,
@@ -1307,6 +1311,7 @@ pub(super) fn model_jobs(
     view_proj: glam::Mat4,
     eye: glam::Vec3,
     cut_materials: &[bool],
+    glass_materials: &[bool],
 ) -> ModelJobs {
     let frustum = reyvec_space::view3d::Frustum::new(view_proj);
     // Есть ли у частей модели с какой по какую материал с вырезом (Мк.1): сквозь дыры
@@ -1317,6 +1322,8 @@ pub(super) fn model_jobs(
         jobs: Vec::new(),
         slots: 0,
         owners: Vec::new(),
+        glass: Vec::new(),
+        glass_parts: Default::default(),
     };
     for (m, &b) in models.iter().zip(index) {
         let parts = buffer.ranges[b].len();
@@ -1335,9 +1342,17 @@ pub(super) fn model_jobs(
         if !frustum.sphere(c, r) {
             continue;
         }
-        let first = buffer.clusters[b][a].0;
-        let count: u32 = buffer.clusters[b][a..e].iter().map(|p| p.1).sum();
-        if count == 0 {
+        let glass = out.glass_parts.entry((b, a, e)).or_insert_with(|| {
+            (a..e)
+                .map(|k| {
+                    m.parts
+                        .get(k)
+                        .is_some_and(|p| glass_materials.get(p.material as usize) == Some(&true))
+                })
+                .collect()
+        });
+        let any_glass = glass.iter().any(|&g| g);
+        if !any_glass && buffer.clusters[b][a..e].iter().all(|p| p.1 == 0) {
             continue;
         }
         let place = (out.places.len() / crate::space::SHAPE_INSTANCE_WORDS) as u32;
@@ -1357,9 +1372,57 @@ pub(super) fn model_jobs(
         } else {
             0
         };
-        out.jobs
-            .extend([(1 + place) | flag, first, count, out.slots]);
-        out.slots += count;
+        // Непрозрачные части подряд — одно задание (их куски в буфере стоят подряд);
+        // стеклянная часть разрывает ряд и идёт своим вызовом проходу «стекло 3D».
+        let glass = &out.glass_parts[&(b, a, e)];
+        let mut run: Option<(u32, u32)> = None;
+        for k in a..e {
+            if glass[k - a] {
+                if let Some((first, count)) = run.take() {
+                    out.jobs
+                        .extend([(1 + place) | flag, first, count, out.slots]);
+                    out.slots += count;
+                }
+                let (first, count) = buffer.ranges[b][k];
+                if count > 0 {
+                    out.glass
+                        .push([first, count, 1, crate::space::MODEL_INSTANCE | (1 + place)]);
+                }
+                continue;
+            }
+            let (first, count) = buffer.clusters[b][k];
+            run = Some(match run {
+                Some((f, c)) => (f, c + count),
+                None => (first, count),
+            });
+        }
+        if let Some((first, count)) = run.filter(|r| r.1 > 0) {
+            out.jobs
+                .extend([(1 + place) | flag, first, count, out.slots]);
+            out.slots += count;
+        }
     }
     out
+}
+
+/// Треугольников во всех местах моделей кадра (до отсева): по частям `only` каждой.
+fn model_triangles(
+    buffer: &ModelBuffer,
+    models: &[reyvec_space::space_file::ModelPlace],
+    index: &[usize],
+) -> u64 {
+    models
+        .iter()
+        .zip(index)
+        .map(|(m, &b)| {
+            let parts = &buffer.ranges[b];
+            let (a, e) = m.only.map_or((0, parts.len()), |(a, e)| {
+                (a.min(parts.len()), e.min(parts.len()))
+            });
+            parts[a..e.max(a)]
+                .iter()
+                .map(|p| u64::from(p.1) / 3)
+                .sum::<u64>()
+        })
+        .sum()
 }
