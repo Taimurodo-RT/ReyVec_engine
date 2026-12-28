@@ -21,11 +21,16 @@ pub use reyvec_scene::WorldFile;
 pub use reyvec_scene::bots;
 pub use reyvec_scene::crafting;
 pub use reyvec_scene::economy;
+pub use reyvec_scene::factions;
 pub use reyvec_scene::passage;
 pub use reyvec_scene::progression;
 /// Проверка повтора мира (Дт.1): для `--repeat-check` песочницы.
 pub use reyvec_scene::repeat;
 pub use reyvec_scene::replay;
+pub use reyvec_scene::residents;
+pub use reyvec_scene::town_day;
+pub use reyvec_scene::town_life;
+pub use reyvec_scene::town_talk;
 /// Энциклопедия мира (Сц.1): карточки и где каждая упомянута.
 pub use reyvec_story::lore;
 /// Следы решений (Сц.3): где каждая переменная сюжета ставится и где читается.
@@ -48,6 +53,7 @@ mod scenario;
 mod shots;
 pub mod snapshot;
 mod sound;
+pub mod sprites;
 mod story_screen;
 mod story_window;
 mod ui_video;

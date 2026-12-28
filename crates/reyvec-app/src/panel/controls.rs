@@ -753,6 +753,21 @@ fn space_experiments(ui: &mut egui::Ui, info: &PanelInfo, actions: &mut Vec<Pane
         {
             actions.push(PanelAction::ModelClusters(clusters));
         }
+        let mut auto = info.model_clusters_auto;
+        if ui
+            .add_enabled(
+                info.model_clusters,
+                egui::Checkbox::new(&mut auto, "Кусочки только в больших сценах"),
+            )
+            .on_hover_text(
+                "Кусочки включаются сами, когда в кадре много моделей (от 400 мест) или \
+             треугольников (от миллиона): в небольших сценах части целиком видеокарта \
+             рисует быстрее. Выключите, чтобы кусочки были всегда",
+            )
+            .changed()
+        {
+            actions.push(PanelAction::ModelClustersAuto(auto));
+        }
         let mut occlusion = info.model_occlusion;
         if ui
             .add_enabled(

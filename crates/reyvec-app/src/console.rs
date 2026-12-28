@@ -131,6 +131,10 @@ const HELP: &[(&str, &str)] = &[
         "решения",
         "какие решения игрок уже принял: выбранные ответы и переменные сюжета, которые уже не как в начале (decisions)",
     ),
+    (
+        "назад [секунды]",
+        "машина времени: мир на N секунд назад (без числа — на 10), дальше новая ветка; помнит последнюю минуту, кроме воды и земли (rewind)",
+    ),
     ("очистить", "очистить журнал (clear)"),
 ];
 
@@ -226,6 +230,11 @@ pub(crate) fn parse(line: &str) -> Result<Command, String> {
         },
         "бот" | "bot" => bot(&args),
         "решения" | "decisions" => none(&args, Command::World(DebugCommand::Decisions)),
+        "назад" | "rewind" => match args.as_slice() {
+            [] => Ok(Command::World(DebugCommand::Rewind(10.0))),
+            [s] => Ok(Command::World(DebugCommand::Rewind(number(s)?))),
+            _ => Err("назад N — одно число секунд".into()),
+        },
         "осмотр" | "inspect" => Ok(Command::World(DebugCommand::Inspect(
             (!args.is_empty()).then(|| args.join(" ")),
         ))),
@@ -745,6 +754,14 @@ mod tests {
             Ok(Command::World(DebugCommand::Inspect(Some(
                 "старая печь".into()
             ))))
+        );
+        assert_eq!(
+            parse("назад"),
+            Ok(Command::World(DebugCommand::Rewind(10.0)))
+        );
+        assert_eq!(
+            parse("назад 2,5"),
+            Ok(Command::World(DebugCommand::Rewind(2.5)))
         );
         assert!(parse("бот лентяй").unwrap_err().contains("ломатель"));
         assert_eq!(parse("запись тест"), Ok(Command::Record(RecordTo::Tests)));

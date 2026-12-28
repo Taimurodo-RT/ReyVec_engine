@@ -185,6 +185,47 @@ pub struct Scene {
     pub water: Option<WaterInfo>,
     /// Земля для панели (10.7), если в сцене есть земля.
     pub earth: Option<EarthInfo>,
+    /// Эффекты из библиотеки (Эф.3б): огонь, дым, портал прямо в сцене 2D, по глубине
+    /// снизу вверх. Спрятанных предметов здесь нет.
+    pub effects: Vec<FlatEffect>,
+}
+
+/// Значение настройки эффекта: число или текст (вариант выбора, цвет «#RRGGBB»).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(untagged)]
+pub enum EffectArg {
+    Number(f32),
+    Text(String),
+}
+
+/// Текст файла эффекта и настройки записи: общие у всех кадров.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FlatEffectFile {
+    /// Путь, как в файле сцены: для сообщений.
+    pub path: String,
+    /// Текст файла эффекта.
+    pub source: Arc<str>,
+    /// Настройки по именам из шапки файла.
+    pub args: std::collections::BTreeMap<String, EffectArg>,
+    /// Во сколько раз ярче.
+    pub glow: f32,
+    /// Края гаснут на эту долю ширины и высоты.
+    pub fade: f32,
+    /// Ширина и высота, единицы сцены (для «пикселей» эффекта).
+    pub size: [f32; 2],
+}
+
+/// Эффект в снимке сцены 2D (Эф.3б): прямоугольник в координатах сцены.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FlatEffect {
+    pub file: Arc<FlatEffectFile>,
+    /// Середина и половины сторон (вправо и вверх по картинке эффекта) — с поворотом и
+    /// размером предмета, за которым он едет.
+    pub center: [f32; 2],
+    pub right: [f32; 2],
+    pub up: [f32; 2],
+    /// Прозрачность предмета (0…1).
+    pub opacity: f32,
 }
 
 /// Цель или враг в снимке сцены (И.9).
@@ -500,6 +541,15 @@ impl Scene {
                         op.a = lerp2(pp.a, op.a, t);
                         op.b = lerp2(pp.b, op.b, t);
                     }
+                }
+            }
+        }
+        if prev.effects.len() == cur.effects.len() {
+            for (o, p) in out.effects.iter_mut().zip(&prev.effects) {
+                if Arc::ptr_eq(&o.file, &p.file) {
+                    o.center = lerp2(p.center, o.center, t);
+                    o.right = lerp2(p.right, o.right, t);
+                    o.up = lerp2(p.up, o.up, t);
                 }
             }
         }

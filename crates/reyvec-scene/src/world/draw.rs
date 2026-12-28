@@ -69,6 +69,9 @@ type Icons<'w, 's> = Query<
     ),
     Without<Hidden>,
 >;
+/// Эффекты из библиотеки (Эф.3б) и где их сущности.
+type FlatEffects<'w, 's> = Query<'w, 's, (&'static FlatFx, &'static GlobalPlacement)>;
+
 /// События, звуки, переход, музыка, картинки и снаряды мира.
 type GameRes<'w> = (
     Res<'w, Events>,
@@ -99,7 +102,12 @@ pub(super) fn collect(
     (events, sounds, (travel, menu), (music, acoustics), images, shots): GameRes,
     scripts: Res<ScriptRes>,
     scripted: Query<(), With<Scripted>>,
-    (phys, water, earth): (Res<PhysicsRes>, Res<water::WaterRes>, Res<earth::EarthRes>),
+    (phys, water, earth, effects): (
+        Res<PhysicsRes>,
+        Res<water::WaterRes>,
+        Res<earth::EarthRes>,
+        FlatEffects,
+    ),
     mut snapshot: ResMut<Snapshot>,
 ) {
     let mut free = Vec::new();
@@ -229,7 +237,19 @@ pub(super) fn collect(
     sdf.sort_by_key(|(o, _)| *o);
     let jellies = phys.extra.jelly_objects(&phys.physics);
 
+    let mut fx: Vec<_> = effects
+        .iter()
+        .filter(|(_, g)| !g.hidden && g.opacity > 0.0)
+        .collect();
+    fx.sort_by(|a, b| {
+        a.1.depth
+            .total_cmp(&b.1.depth)
+            .then(a.0.order.cmp(&b.0.order))
+    });
+    let effects = fx.into_iter().map(|(f, g)| flat_effect(f, g)).collect();
+
     snapshot.0 = Scene {
+        effects,
         // Ставит `SceneWorld::snapshot`.
         generation: 0,
         background: settings.background,
@@ -446,5 +466,21 @@ fn target_view(t: &Target) -> crate::TargetView {
         hp: d.hp,
         max_hp: d.max_hp,
         alive: d.alive(),
+    }
+}
+
+/// Эффект (Эф.3б) в снимке: середина и половины сторон в координатах сцены.
+pub(super) fn flat_effect(f: &FlatFx, g: &GlobalPlacement) -> reyvec_frame::FlatEffect {
+    let [a, b, c, d, e, ff] = g.affine.as_coeffs();
+    let [w, h] = [
+        f64::from(f.file.size[0]) * 0.5,
+        f64::from(f.file.size[1]) * 0.5,
+    ];
+    reyvec_frame::FlatEffect {
+        file: f.file.clone(),
+        center: [e as f32, ff as f32],
+        right: [(a * w) as f32, (b * w) as f32],
+        up: [(c * h) as f32, (d * h) as f32],
+        opacity: g.opacity,
     }
 }

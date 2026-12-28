@@ -7,7 +7,8 @@
 // линейный цвет, прозрачность не умножена).
 //
 // Слова записи эффекта (`world_fx::effect_words`): середина и яркость, половина ширины и
-// мягкий край, половина высоты и угасание краёв, шесть настроек, размер в «пикселях», цвет.
+// мягкий край, половина высоты и угасание краёв, шесть настроек, размер в «пикселях», цвет,
+// прозрачность. В сцене 2D (флаг WORLD_FX_FLAT) глубину не сравнивает.
 //
 // Эффект прозрачный и рисуется поверх освещённого кадра 3D. Там, где стена или пол ближе
 // глаза, чем эффект, он гаснет — плавно на `soft` метрах (там, где огонь входит в пол,
@@ -37,7 +38,7 @@ float4 fs_main(VertexOut fx_input) : SV_Target
     float fx_fade = world_fx_word(fx_at + 11);
     float2 fx_size = float2(world_fx_word(fx_at + 18), world_fx_word(fx_at + 19));
     float4 fx_c = effect(fx_input.fx_uv, fx_size, pc.time);
-    float fx_a = saturate(fx_c.a);
+    float fx_a = saturate(fx_c.a) * world_fx_word(fx_at + 23);
     if (fx_fade > 0.0)
     {
         // Края гаснут: по доле ширины и высоты от каждого края.
@@ -45,12 +46,18 @@ float4 fs_main(VertexOut fx_input) : SV_Target
         fx_a *= smoothstep(0.0, fx_fade, fx_edge.x) * smoothstep(0.0, fx_fade, fx_edge.y);
     }
 
+    // Сцена 2D (Эф.3б): глубины нет, эффект поверх фигур.
+    if ((pc.flags & WORLD_FX_FLAT) != 0u)
+    {
+        return float4(fx_c.rgb * fx_glow * fx_a, fx_a);
+    }
+
     // Что ближе в этом пикселе: расстояние вдоль луча от ближней плоскости, как пишет
     // реймарчинг (unpack_gbuffer в space.slang).
     uint fx_w, fx_h;
-    textures_u[pc.gbuffer].GetDimensions(fx_w, fx_h);
+    textures_u[pc.gbuffer & 0xffff].GetDimensions(fx_w, fx_h);
     int2 fx_px = min(int2(fx_input.position.xy), int2(fx_w, fx_h) - 1);
-    float fx_t = asfloat(textures_u[pc.gbuffer].Load(int3(fx_px, 0)).x);
+    float fx_t = asfloat(textures_u[pc.gbuffer & 0xffff].Load(int3(fx_px, 0)).x);
     if (fx_t >= 0.0)
     {
         float2 fx_s = float2(fx_input.position.x / float(fx_w) * 2.0 - 1.0,

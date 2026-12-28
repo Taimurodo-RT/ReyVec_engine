@@ -530,6 +530,14 @@ impl WindowRenderer {
         }
     }
 
+    /// Большие сцены грузятся на видеокарту в фоне, не останавливая кадры
+    /// ([`Demo::set_background_uploads`]): для окна, где сидит человек.
+    pub fn set_background_uploads(&mut self, on: bool) {
+        if let Some(demo) = self.demo.as_mut() {
+            demo.set_background_uploads(on);
+        }
+    }
+
     /// Сцена «3D», которая рисуется. `None` — кадр ещё не готов.
     pub fn space_scene(&self) -> Option<&reyvec_space::SpaceScene> {
         self.demo.as_ref().map(Demo::space_scene)
@@ -960,6 +968,11 @@ impl WindowRenderer {
     /// Кусочки моделей из файлов (Кл.1): включены ли.
     pub fn model_clusters(&self) -> bool {
         self.demo.as_ref().is_none_or(|d| d.model_clusters())
+    }
+
+    /// Кусочки моделей только в больших сценах: включено ли.
+    pub fn model_clusters_auto(&self) -> bool {
+        self.demo.as_ref().is_none_or(|d| d.model_clusters_auto())
     }
 
     /// Шаг луча отсеивает предметы и по коробке (М.1в): включено ли.

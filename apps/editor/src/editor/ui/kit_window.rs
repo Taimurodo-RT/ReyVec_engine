@@ -1036,26 +1036,39 @@ fn why_panel(
     if why.label.is_some() {
         level = pin_row(ui, kit, why);
     }
-    for (r, pieces) in &why.placed {
-        let name = kit
-            .rules
-            .get(*r)
-            .map_or("?", |r| if r.name.is_empty() { &r.on } else { &r.name });
-        ui.horizontal(|ui| {
-            if ui
-                .link(RichText::new(format!("{}. {name}", r + 1)).size(FONT_SMALL))
-                .on_hover_text("Открыть правило")
-                .clicked()
-            {
-                w.rule = *r;
-                w.cases = false;
-            }
-            ui.label(
-                RichText::new(format!("→ {}", pieces.join(", ")))
-                    .color(TEXT_DIM)
-                    .size(FONT_SMALL),
-            );
-        });
+    if !why.corners.is_empty() && !why.placed.is_empty() {
+        ui.label(
+            RichText::new("Правила клетки:")
+                .color(MUTED)
+                .size(FONT_SMALL),
+        );
+    }
+    for (title, list) in [("", &why.placed), ("По углам клетки:", &why.corners)] {
+        if !title.is_empty() && !list.is_empty() {
+            ui.label(RichText::new(title).color(MUTED).size(FONT_SMALL))
+                .on_hover_text("Правила по углам ставят детали в углы клеток: тут — детали всех четырёх углов этой клетки");
+        }
+        for (r, pieces) in list {
+            let name = kit
+                .rules
+                .get(*r)
+                .map_or("?", |r| if r.name.is_empty() { &r.on } else { &r.name });
+            ui.horizontal(|ui| {
+                if ui
+                    .link(RichText::new(format!("{}. {name}", r + 1)).size(FONT_SMALL))
+                    .on_hover_text("Открыть правило")
+                    .clicked()
+                {
+                    w.rule = *r;
+                    w.cases = false;
+                }
+                ui.label(
+                    RichText::new(format!("→ {}", pieces.join(", ")))
+                        .color(TEXT_DIM)
+                        .size(FONT_SMALL),
+                );
+            });
+        }
     }
     (edit, level, close)
 }

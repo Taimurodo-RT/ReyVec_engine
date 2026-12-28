@@ -82,6 +82,8 @@ pub(crate) enum PanelAction {
     ObjectBoxes(bool),
     /// Кусочки моделей из файлов (Кл.1).
     ModelClusters(bool),
+    /// Кусочки моделей только в больших сценах (выключено — всегда).
+    ModelClustersAuto(bool),
     /// Отсев кусочков моделей, закрытых другими (Кл.2).
     ModelOcclusion(bool),
     /// Растяжение уменьшенной «3D» через FSR 1.
@@ -256,6 +258,8 @@ pub(crate) struct PanelInfo<'a> {
     pub object_boxes: bool,
     /// Кусочки моделей из файлов (Кл.1).
     pub model_clusters: bool,
+    /// Кусочки только в больших сценах (сами по числу моделей и треугольников).
+    pub model_clusters_auto: bool,
     /// Отсев кусочков моделей, закрытых другими (Кл.2).
     pub model_occlusion: bool,
     /// Растяжение уменьшенной «3D» через FSR 1.
@@ -1140,6 +1144,7 @@ mod tests {
             brick_lists: false,
             object_boxes: true,
             model_clusters: true,
+            model_clusters_auto: true,
             model_occlusion: true,
             space_fsr1: false,
             space_rcas: true,

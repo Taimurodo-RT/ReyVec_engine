@@ -470,7 +470,40 @@ impl Bot {
             })
             .clone();
         self.click_at(w.rect.center());
+        self.scroll_list_to(w.rect.bottom(), to);
         self.pick(to);
+    }
+
+    /// Прокручивает открытый выпадающий список, пока пункт `text` не окажется в его
+    /// видимой части (список ниже поля `below` высотой `combo_height`): длинный
+    /// список (уровни проекта) иначе прячет пункт, и щелчок мимо.
+    fn scroll_list_to(&mut self, below: f32, text: &str) {
+        let limit = below + 200.0 - 12.0;
+        for _ in 0..60 {
+            let Some(item) = self
+                .widgets
+                .iter()
+                .filter(|w| w.label == text)
+                .filter(|w| !matches!(w.role, Role::ComboBox | Role::ListItem | Role::Label))
+                .min_by(|a, b| a.rect.top().total_cmp(&b.rect.top()))
+                .cloned()
+            else {
+                return;
+            };
+            if item.rect.center().y <= limit {
+                return;
+            }
+            let at = pos2(item.rect.center().x, below + 40.0);
+            self.frame(vec![Event::PointerMoved(at)]);
+            self.frame(vec![Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: vec2(0.0, -40.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+                modifiers: Modifiers::NONE,
+            }]);
+            self.settle();
+        }
     }
 
     /// Вписывает числа в поля строки с подписью `label`.

@@ -142,6 +142,7 @@ mod shape_edit;
 mod shapes;
 mod socket_edit;
 mod space_edit;
+mod space_fx;
 mod space_sound;
 mod space_stains;
 mod speech_ui;
@@ -2303,13 +2304,22 @@ impl Editor {
             || "встроенный пример".to_owned(),
             |n| n.to_string_lossy().into_owned(),
         );
+        let shape_error = self.shape.as_ref().and_then(|_| renderer.space_error());
+        // Открыт уровень 3D — в строке состояния его ошибка, а не прошлой сцены 2D: та
+        // остаётся в подставке и до правки показывалась под именем уровня 3D.
         let engine_error = renderer
             .shader_error()
             .map(|e| format!("шейдер: {e}"))
-            .or_else(|| renderer.scene_error());
-        let shape_error = self.shape.as_ref().and_then(|_| renderer.space_error());
+            .or_else(|| {
+                if level_3d.is_some() {
+                    shape_error.clone()
+                } else {
+                    renderer.scene_error()
+                }
+            });
         let doc = self.doc.as_ref();
         let error = doc
+            .filter(|_| level_3d.is_none())
             .and_then(SceneDoc::error)
             .map(ToOwned::to_owned)
             .or(engine_error);
