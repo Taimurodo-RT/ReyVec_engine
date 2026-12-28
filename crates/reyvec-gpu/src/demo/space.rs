@@ -1486,6 +1486,16 @@ impl Demo {
         }
     }
 
+    /// Конвейер прохода «детали 3D» (raymarch_parts.slang): есть, когда освещение берёт
+    /// конвейеры со сплошными материалами (оно читает его ответ вместо поиска по сцене).
+    pub(super) fn space_parts_for(&self, solid: bool) -> Option<vk::Pipeline> {
+        self.space3d
+            .space_shade_solid
+            .filter(|_| solid)
+            .map(|set| set[5])
+            .filter(|p| *p != vk::Pipeline::null())
+    }
+
     /// Собирает конвейеры освещения со сплошными материалами (0028), если в кадре
     /// `frame` такой материал есть, а конвейеров ещё нет. Сборка — короткая пауза при
     /// первой сцене с ними; не собрались — кадр рисуется без них, ошибка в журнале.
@@ -1535,6 +1545,8 @@ impl Demo {
         for (normal, name) in [
             (self.space3d.space_edges, "raymarch_edges_solid"),
             (self.space3d.space_reflect, "raymarch_reflect_solid"),
+            // Детали точек пикселей (raymarch_parts.slang) — освещению без поиска по сцене.
+            (self.space3d.space_march_compute, "raymarch_parts"),
         ] {
             if normal == vk::Pipeline::null() {
                 made.push(vk::Pipeline::null());
@@ -1558,7 +1570,8 @@ impl Demo {
                 }
             }
         }
-        self.space3d.space_shade_solid = Some([made[0], made[1], made[2], made[3], made[4]]);
+        self.space3d.space_shade_solid =
+            Some([made[0], made[1], made[2], made[3], made[4], made[5]]);
     }
 
     /// Убирает конвейеры освещения со сплошными материалами: при следующем кадре с ними

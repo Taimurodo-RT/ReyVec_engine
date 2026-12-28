@@ -48,9 +48,9 @@ float4 fs_main(VertexOut fx_input) : SV_Target
     // Что ближе в этом пикселе: расстояние вдоль луча от ближней плоскости, как пишет
     // реймарчинг (unpack_gbuffer в space.slang).
     uint fx_w, fx_h;
-    textures_u[pc.gbuffer].GetDimensions(fx_w, fx_h);
+    textures_u[pc.gbuffer & 0xffff].GetDimensions(fx_w, fx_h);
     int2 fx_px = min(int2(fx_input.position.xy), int2(fx_w, fx_h) - 1);
-    float fx_t = asfloat(textures_u[pc.gbuffer].Load(int3(fx_px, 0)).x);
+    float fx_t = asfloat(textures_u[pc.gbuffer & 0xffff].Load(int3(fx_px, 0)).x);
     if (fx_t >= 0.0)
     {
         float2 fx_s = float2(fx_input.position.x / float(fx_w) * 2.0 - 1.0,

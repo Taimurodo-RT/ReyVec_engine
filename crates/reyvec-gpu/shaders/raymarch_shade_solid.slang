@@ -6,4 +6,7 @@
 // Где рисунок плавный, материал пикселя — один расчёт с рельефом по соседям 2×2
 // (solid_quad_prepare); остальное — три пробы.
 #define REYVEC_SOLID_QUAD 1
+// Деталь точки (on: Part) — только из картинки «детали 3D» (raymarch_parts.slang): поиска
+// по сцене в освещении нет.
+#define REYVEC_SOLID_PARTS 1
 #include "raymarch_shade.slang"
