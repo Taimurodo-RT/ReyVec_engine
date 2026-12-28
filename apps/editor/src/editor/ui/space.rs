@@ -49,6 +49,8 @@ pub(crate) enum Mark {
     Camera(usize),
     /// Зона акустики (номер в списке `sound_zones`, Пд.1): значок в её середине.
     SoundZone(usize),
+    /// Эффект в мире (номер в списке `effects`, Пд.11): значок в его середине.
+    Effect(usize),
 }
 
 impl SceneUi {
@@ -82,6 +84,10 @@ fn mark_at(text: &str, m: Mark) -> Option<Vec3> {
             .get(i)?
             .as_ref()
             .map(|z| Vec3::from(z.at)),
+        Mark::Effect(i) => crate::editor::space_fx::effects(text)
+            .get(i)?
+            .as_ref()
+            .map(|e| Vec3::from(e.at)),
     }
 }
 
@@ -93,6 +99,7 @@ fn move_mark(text: &str, m: Mark, at: [f64; 3]) -> Result<String, EditError> {
         Mark::Hero => space_edit::move_hero(text, at),
         Mark::Camera(i) => space_edit::move_camera(text, i, at),
         Mark::SoundZone(i) => space_sound::move_zone(text, i, at),
+        Mark::Effect(i) => crate::editor::space_fx::move_effect(text, i, at),
     }
 }
 
@@ -564,6 +571,39 @@ impl EditorUi {
             crate::editor::icons::paint_sized(&painter, p, 12.0, "volume-2", ring);
             out.push((Mark::SoundZone(i), p));
         }
+        // Эффекты в мире (Пд.11): плоская рамка размера эффекта, значок искр в середине.
+        for (i, fx) in crate::editor::space_fx::effects(shape.text)
+            .iter()
+            .enumerate()
+        {
+            let Some(e) = fx else { continue };
+            let selected = chosen(Mark::Effect(i));
+            let color = if selected {
+                ACCENT
+            } else {
+                TEXT_DIM.gamma_multiply(0.6)
+            };
+            for (a, b) in box_edges(e.at, [e.size[0], e.size[1], 0.0]) {
+                if let (Some(pa), Some(pb)) = (to_screen(a), to_screen(b)) {
+                    painter.line_segment(
+                        [pa, pb],
+                        Stroke::new(if selected { 1.5 } else { 1.0 }, color),
+                    );
+                }
+            }
+            let Some(p) = to_screen(Vec3::from(e.at)) else {
+                continue;
+            };
+            let ring = if selected { ACCENT } else { TEXT };
+            painter.circle_filled(p, LAMP_DOT + 3.0, PANEL.gamma_multiply(0.85));
+            painter.circle_stroke(
+                p,
+                LAMP_DOT + 3.0,
+                Stroke::new(if selected { 2.5 } else { 1.5 }, ring),
+            );
+            crate::editor::icons::paint_sized(&painter, p, 12.0, "sparkles", ring);
+            out.push((Mark::Effect(i), p));
+        }
         // Модели из файлов и герой (Ур.3): значок в кружке у ног.
         let count = space_edit::meshes(shape.text).len();
         let others = (0..count)
@@ -723,6 +763,13 @@ impl EditorUi {
                 "Выбрать зону звука (её значок в окне тянут мышью)",
             ));
         }
+        for (i, e) in crate::editor::space_fx::effects(text).iter().enumerate() {
+            rows.push((
+                Mark::Effect(i),
+                crate::editor::space_fx::effect_label(i, e.as_ref()),
+                "Выбрать эффект (его значок в окне тянут мышью)",
+            ));
+        }
         rows.retain(|(_, name, _)| name.to_lowercase().contains(query));
         if rows.is_empty() {
             return;
@@ -736,6 +783,7 @@ impl EditorUi {
                 Mark::Lamp(_) => "Лампы",
                 Mark::Camera(_) => "Камеры",
                 Mark::SoundZone(_) => "Звук",
+                Mark::Effect(_) => "Эффекты",
             };
             if last != Some(group) {
                 ui.label(RichText::new(group).color(MUTED).size(FONT_SMALL));
@@ -774,6 +822,13 @@ impl EditorUi {
             && i < space_sound::zones(shape.text).len()
         {
             self.sound_zone_inspector(ui, shape, i);
+            return;
+        }
+        if self.world.shape_selected.is_empty()
+            && let Some(Mark::Effect(i)) = self.world.space.mark
+            && i < crate::editor::space_fx::effects(shape.text).len()
+        {
+            self.effect_inspector(ui, shape, i);
             return;
         }
         if self.world.shape_selected.is_empty()
@@ -905,6 +960,7 @@ impl EditorUi {
         }
         self.cameras_card(ui, shape);
         self.sound_card(ui, shape);
+        self.effects_card(ui, shape);
     }
 
     /// Камера окна редактора в координатах сцены: глаз и точка в 5 м впереди.
@@ -1292,7 +1348,20 @@ impl EditorUi {
                                 for name in reyvec_sdf::solid_material::matter_names() {
                                     if ui.selectable_label(now == name, name).clicked() {
                                         out.push((
-                                            space_edit::set_solid_matter(text, i, name),
+                                            space_edit::set_solid_kind(text, i, name, false),
+                                            true,
+                                        ));
+                                        ui.close();
+                                    }
+                                }
+                                // Почвы (Мт.5): земля слоями — дёрн, верхний слой, порода.
+                                ui.separator();
+                                ui.label(RichText::new("Почвы").color(MUTED).size(FONT_SMALL));
+                                for name in reyvec_sdf::solid_material::earth_names() {
+                                    let label = format!("{name} — {}", earth_label(name));
+                                    if ui.selectable_label(now == name, label).clicked() {
+                                        out.push((
+                                            space_edit::set_solid_kind(text, i, name, true),
                                             true,
                                         ));
                                         ui.close();
@@ -1309,11 +1378,25 @@ impl EditorUi {
                     });
                 });
                 if let Some(sm) = solid {
-                    for (field, name, v) in [
-                        ("burn", "Огонь", sm.burn),
-                        ("wet", "Вода", sm.wet),
-                        ("wear", "Износ", sm.wear),
-                    ] {
+                    let earth = sm.source == reyvec_sdf::solid_material::SolidSource::Earth;
+                    if earth {
+                        ui.label(
+                            RichText::new(
+                                "Почва: слои по глубине под нетронутой землёй сцены. Ставится \
+                                 слоем земли (layers / кисть «Покраска»)",
+                            )
+                            .color(MUTED)
+                            .size(FONT_SMALL),
+                        );
+                    }
+                    let first = if earth {
+                        ("cover", "Покров", sm.cover)
+                    } else {
+                        ("burn", "Огонь", sm.burn)
+                    };
+                    for (field, name, v) in
+                        [first, ("wet", "Вода", sm.wet), ("wear", "Износ", sm.wear)]
+                    {
                         ui.horizontal(|ui| {
                             ui.add_space(40.0);
                             prop(ui, name);
@@ -1535,6 +1618,7 @@ impl EditorUi {
             Some(Mark::Mesh(i)) => space_edit::remove_mesh(text, i),
             Some(Mark::Camera(i)) => space_edit::remove_camera(text, i),
             Some(Mark::SoundZone(i)) => space_sound::remove_zone(text, i),
+            Some(Mark::Effect(i)) => crate::editor::space_fx::remove_effect(text, i),
             _ => return false,
         };
         self.world.space.mark = None;
@@ -1582,6 +1666,19 @@ fn model_looks_card(ui: &mut Ui, root: &std::path::Path, file: &str) {
                 .size(FONT_SMALL),
         );
     });
+}
+
+/// Подпись почвы по-русски (Мт.5).
+fn earth_label(name: &str) -> &'static str {
+    match name {
+        "forest" => "лесная",
+        "loam" => "суглинок",
+        "garden" => "садовая",
+        "clay" => "глина",
+        "sandy" => "песчаная",
+        "chalk" => "меловая",
+        _ => "почва",
+    }
 }
 
 #[cfg(test)]

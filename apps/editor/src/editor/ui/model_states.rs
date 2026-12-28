@@ -204,6 +204,149 @@ pub(in crate::editor::ui) fn write_use_state(
     ron_edit::set_field_at(text, open, "state", &shape_edit::quoted(state))
 }
 
+/// Поле `field` ссылки `Use`: `None` — убрать (вместе с запятой перед ним).
+pub(in crate::editor::ui) fn write_use_field(
+    text: &str,
+    part: &shape_edit::Part,
+    field: &str,
+    value: Option<&str>,
+) -> Result<String, EditError> {
+    let open = part
+        .open
+        .ok_or_else(|| EditError("у ссылки нет скобок".into()))?;
+    let Some(value) = value else {
+        let s = text.as_bytes();
+        let f = ron_edit::fields(s, open).ok_or_else(|| EditError("поля".into()))?;
+        let Some(k) = f.iter().position(|f| f.name == field) else {
+            return Ok(text.to_owned());
+        };
+        return Ok(match k.checked_sub(1) {
+            Some(prev) => format!("{}{}", &text[..f[prev].value.end], &text[f[k].value.end..]),
+            None => ron_edit::remove_span(text, f[k].name_start, f[k].value.end),
+        });
+    };
+    ron_edit::set_field_at(text, open, field, value)
+}
+
+/// Число поля `field` ссылки `Use` (нет — 0).
+fn use_number(text: &str, part: &shape_edit::Part, field: &str) -> f64 {
+    let Some(open) = part.open else { return 0.0 };
+    ron_edit::fields(text.as_bytes(), open)
+        .and_then(|f| f.into_iter().find(|f| f.name == field))
+        .and_then(|f| text[f.value].trim().parse().ok())
+        .unwrap_or(0.0)
+}
+
+/// Износ и обгорелость копии модели (Пд.12, движок — Сс.2): сколы по поверхности, другие
+/// сколы — новое число случайности; обгорелые материалы темнее. Ноль — поле убирается.
+pub(in crate::editor::ui) fn use_wear_rows(
+    ui: &mut Ui,
+    text: &str,
+    part: &shape_edit::Part,
+    send: &mut impl FnMut(Result<String, EditError>, bool),
+    end: &mut bool,
+) {
+    for (field, name, hint) in [
+        (
+            "wear",
+            "Износ",
+            "0 — целый, 1 — разбитый: сколы по краям и поверхности",
+        ),
+        (
+            "burnt",
+            "Обгорелость",
+            "0 — как новый, 1 — весь в копоти: материалы темнее",
+        ),
+    ] {
+        let now = use_number(text, part, field);
+        ui.horizontal(|ui| {
+            super::prop(ui, name);
+            let mut v = now as f32;
+            ui.spacing_mut().slider_width = 130.0;
+            let r = ui
+                .add(egui::Slider::new(&mut v, 0.0..=1.0))
+                .on_hover_text(hint);
+            if r.changed() {
+                let v = (f64::from(v) * 100.0).round() / 100.0;
+                let value = (v > 0.0).then(|| ron_edit::num(v));
+                send(
+                    write_use_field(text, part, field, value.as_deref()),
+                    !r.dragged(),
+                );
+            }
+            *end |= r.drag_stopped();
+        });
+    }
+    if use_number(text, part, "wear") > 0.0
+        && ui
+            .button("Другие сколы")
+            .on_hover_text("Тот же износ, сколы в других местах")
+            .clicked()
+    {
+        let seed = use_number(text, part, "wear_seed") as u64 + 1;
+        send(
+            write_use_field(text, part, "wear_seed", Some(&seed.to_string())),
+            true,
+        );
+    }
+}
+
+/// Переходы состояний по E (Пд.13, движок — Сс.4): у предмета уровня с «Местом» —
+/// какие состояния модели идут по кругу после нажатия E. Пусто — поле убирается.
+pub(in crate::editor::ui) fn states_cycle_card(
+    ui: &mut Ui,
+    text: &str,
+    object: usize,
+    file: Option<&str>,
+    send: &mut impl FnMut(Result<String, EditError>, bool),
+) {
+    let all = file.map(model_states::states).unwrap_or_default();
+    let Some(open) = super::super::space_edit::object_open(text, object) else {
+        return;
+    };
+    let f = ron_edit::fields(text.as_bytes(), open).unwrap_or_default();
+    let has_spot = f.iter().any(|f| f.name == "spot");
+    if all.is_empty() || !has_spot {
+        return;
+    }
+    let now: Vec<String> = f
+        .iter()
+        .find(|f| f.name == "states")
+        .and_then(|f| ron::from_str(&text[f.value.clone()]).ok())
+        .unwrap_or_default();
+    card(ui, "Переключать по E", |ui| {
+        ui.label(
+            RichText::new(
+                "У предмета есть «Место»: E переключает его на следующее отмеченное \
+                 состояние, после последнего — снова первое.",
+            )
+            .color(MUTED)
+            .size(FONT_SMALL),
+        );
+        for name in all.keys() {
+            let mut on = now.contains(name);
+            if ui.checkbox(&mut on, name.as_str()).changed() {
+                let mut list = now.clone();
+                if on {
+                    list.push(name.clone());
+                } else {
+                    list.retain(|n| n != name);
+                }
+                let r = if list.is_empty() {
+                    match f.iter().position(|x| x.name == "states") {
+                        Some(k) => Ok(ron_edit::remove_span(text, f[k].name_start, f[k].value.end)),
+                        None => Ok(text.to_owned()),
+                    }
+                } else {
+                    let v: Vec<String> = list.iter().map(|n| shape_edit::quoted(n)).collect();
+                    ron_edit::set_field_at(text, open, "states", &format!("[{}]", v.join(", ")))
+                };
+                send(r, true);
+            }
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -229,5 +372,43 @@ mod tests {
         let t = write_use_state(&t, &part_of(&t, 2), "").unwrap();
         assert!(t.contains("(name: \"шкаф открыт\", material: \"пол\", at: (-1.1, 0.0, 0.0),\n            shape: Use(model: \"мебель/шкаф\"))"), "{t}");
         reyvec_space::SpaceScene::parse_in(&t, Some(&dir)).unwrap();
+    }
+    /// Пд.12–Пд.13: износ, обгорелость, другие сколы и переходы по E пишутся в файл
+    /// уровня, и его читает движок.
+    #[test]
+    fn level_object_wear_and_cycle() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/3d");
+        let text = std::fs::read_to_string(dir.join("states.rspace")).unwrap();
+        let part_of = |t: &str| {
+            let root = shape_edit::parse(t).unwrap();
+            root.at(&[1]).unwrap().clone()
+        };
+        let t = write_use_field(&text, &part_of(&text), "wear", Some("0.6")).unwrap();
+        let t = write_use_field(&t, &part_of(&t), "wear_seed", Some("3")).unwrap();
+        let t = write_use_field(&t, &part_of(&t), "burnt", Some("0.4")).unwrap();
+        assert!((use_number(&t, &part_of(&t), "wear") - 0.6).abs() < 1e-9);
+        assert_eq!(use_number(&t, &part_of(&t), "wear_seed"), 3.0);
+        let read =
+            |t: &str| -> Result<reyvec_space::space_file::SpaceFile, ron::error::SpannedError> {
+                ron::Options::default()
+                    .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
+                    .from_str(t)
+            };
+        let file = read(&t).unwrap();
+        let o = &file.objects[1];
+        match &o.shape {
+            reyvec_sdf::Shape3::Use {
+                wear,
+                wear_seed,
+                burnt,
+                ..
+            } => {
+                assert!((wear - 0.6).abs() < 1e-6 && *wear_seed == 3 && (burnt - 0.4).abs() < 1e-6);
+            }
+            s => panic!("{s:?}"),
+        }
+        let t = write_use_field(&t, &part_of(&t), "burnt", None).unwrap();
+        assert_eq!(use_number(&t, &part_of(&t), "burnt"), 0.0);
+        assert!(read(&t).is_ok());
     }
 }

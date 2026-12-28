@@ -74,6 +74,43 @@ pub(crate) fn set_solid_matter(text: &str, i: usize, matter: &str) -> Result<Str
     }
 }
 
+/// Поля сплошного материала, которых у почвы нет (Мт.5): она всегда в мире.
+const NOT_EARTH: [&str; 8] = [
+    "face", "cut", "along", "on", "center", "size", "tint", "burn",
+];
+
+/// Почва (Мт.5) или строительный материал Matsynth у материала `i`: `earth` — имя из
+/// `reyvec_sdf::solid_material::earth_names`. У почвы пишется `source: Earth`, поля
+/// куска и огня убираются; обратно к строительному — убираются `source` и `cover`.
+pub(crate) fn set_solid_kind(
+    text: &str,
+    i: usize,
+    matter: &str,
+    earth: bool,
+) -> Result<String, EditError> {
+    let mut t = set_solid_matter(text, i, matter)?;
+    if earth {
+        t = set_solid(&t, i, "source", "Earth")?;
+    }
+    let drop: &[&str] = if earth {
+        &NOT_EARTH
+    } else {
+        &["source", "cover"]
+    };
+    for f in drop {
+        let Some(open) = solid_open(&t, i) else { break };
+        let s = t.as_bytes();
+        let found = fields(s, open)
+            .unwrap_or_default()
+            .into_iter()
+            .find(|x| x.name == *f);
+        if let Some(x) = found {
+            t = crate::editor::ron_edit::remove_span(&t, x.name_start, x.value.end);
+        }
+    }
+    Ok(t)
+}
+
 /// Поле `field` записи `solid` материала `i` (у материала уже есть сплошной материал).
 pub(crate) fn set_solid(
     text: &str,
@@ -947,6 +984,23 @@ mod tests {
         let t = remove_camera(&t, 0).unwrap();
         assert_eq!(cameras(&t).len(), 1);
         reyvec_space::SpaceScene::parse(&t).unwrap();
+    }
+
+    #[test]
+    fn earth_soil_replaces_building_fields() {
+        let text = "(format: \"reyvec-space\", version: 1,\n    materials: [\n        (name: \"земля\", color: \"#556633\", solid: (matter: \"pine\", size: (8.0, 0.2, 6.0), burn: 0.3, wet: 0.2)),\n    ],\n)";
+        let t = set_solid_kind(text, 0, "loam", true).unwrap();
+        let m = materials(&t)[0].clone().unwrap().solid.unwrap();
+        assert_eq!(m.matter, "loam");
+        assert_eq!(m.source, reyvec_sdf::solid_material::SolidSource::Earth);
+        assert!(!t.contains("size") && !t.contains("burn"), "{t}");
+        assert!(t.contains("wet: 0.2"), "{t}");
+        let t = set_solid(&t, 0, "cover", "0.8").unwrap();
+        assert!((materials(&t)[0].clone().unwrap().solid.unwrap().cover - 0.8).abs() < 1e-6);
+        let t = set_solid_kind(&t, 0, "brick", false).unwrap();
+        let m = materials(&t)[0].clone().unwrap().solid.unwrap();
+        assert_eq!(m.source, reyvec_sdf::solid_material::SolidSource::Matsynth);
+        assert!(!t.contains("cover") && !t.contains("source"), "{t}");
     }
 
     #[test]
