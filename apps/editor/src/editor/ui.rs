@@ -54,6 +54,7 @@ mod projects;
 mod sockets;
 mod space;
 mod space_fx;
+mod space_modules;
 mod space_sound;
 mod spline;
 mod stains;
@@ -1316,6 +1317,7 @@ impl EditorUi {
         self.feed_node_hits(ctx.input(|i| i.time));
         // Окно модулей «Что добавим в уровень?» (Ил.11а) поверх всего.
         self.modules_window(&ctx, info);
+        self.modules3_window(&ctx, info);
         if let Some(back) = self.script_step.take()
             && let Some(code) = &self.code
         {

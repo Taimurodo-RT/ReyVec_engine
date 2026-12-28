@@ -40,6 +40,8 @@ pub(crate) struct World {
     /// Пары «Соединить?», от которых отказались (Ил.12): откуда, куда.
     pub(in crate::editor::ui) pair_skip: Vec<(Vec<usize>, Vec<usize>)>,
     pub(in crate::editor::ui) modules_open: bool,
+    /// Окно модулей уровня 3D открыто.
+    pub(in crate::editor::ui) modules3_open: bool,
     /// Переименование в строке иерархии (F2): путь и текст.
     pub(in crate::editor::ui) renaming: Option<(Vec<usize>, String)>,
     /// Предмет, который тянут в иерархии.
@@ -128,6 +130,7 @@ impl World {
             recording: None,
             pair_skip: Vec::new(),
             modules_open: false,
+            modules3_open: false,
             renaming: None,
             dragging: None,
             drop_target: None,

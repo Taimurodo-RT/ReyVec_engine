@@ -39,6 +39,10 @@ impl EditorUi {
             );
         }
         ui.add_space(GAP_S);
+        if shape.scene && shape.live.is_none() {
+            self.modules3_button(ui);
+            ui.add_space(GAP_S);
+        }
         // Поиск по иерархии (Ур.3), как в 2D.
         Frame::NONE
             .fill(BG)

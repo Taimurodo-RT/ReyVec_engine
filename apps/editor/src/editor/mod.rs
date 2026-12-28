@@ -143,6 +143,7 @@ mod shapes;
 mod socket_edit;
 mod space_edit;
 mod space_fx;
+mod space_modules;
 mod space_sound;
 mod space_stains;
 mod speech_ui;
