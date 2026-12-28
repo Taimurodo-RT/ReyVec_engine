@@ -7,8 +7,6 @@
 // (textures_u, include/textures.slang) или с образцами MSAA. slangc предупреждает о
 // совпадении binding (E39001): так и задумано, ячейка одна, вид чтения — по флагам.
 [[vk::binding(0, 0)]] Texture2DMS<uint4> textures_ums[];
-// Картинка «цвет полигонов 3D» с образцами MSAA (8.14б2), та же ячейка binding 0.
-[[vk::binding(0, 0)]] Texture2DMS<float4> textures_fms[];
 
 // Номер картинки полигонов: младшие 16 бит pc.meshes. Старшие (8.14б2, при
 // SPACE_FLAG_MESH_COLOR) — номер картинки их цвета.
@@ -39,18 +37,21 @@ float4 mesh_sample(int2 px, int sub)
     return best;
 }
 
-// Цвет текстуры полигона (8.14б2) материала `material` в пикселе `px`: из картинки «цвет
-// полигонов 3D». Луч края `sub` берёт свой образец, если он накрыт этим материалом;
-// иначе (и у луча середины пикселя, `sub` < 0) — ближайший образец этого материала. Нет
-// такого образца (луч края пересёк соседнюю грань складки, 8.2а) — белый: цвет материала
-// как есть.
-float3 mesh_tint(int2 px, int sub, float material)
+// Упакованный цвет полигона (8.14б2, Мк.2: pack_tint) материала `material` в пикселе
+// `px`: из картинки «цвет полигонов 3D» (x — цвет текстуры и байт шероховатости с
+// металлом, y — цвет картинки свечения). Луч края `sub` берёт свой образец, если он накрыт
+// этим материалом; иначе (и у луча середины пикселя, `sub` < 0) — ближайший образец этого
+// материала. Нет такого образца (луч края пересёк соседнюю грань складки, 8.2а) — белый,
+// шероховатость и металл 1, без свечения: материал как есть.
+static const uint2 MESH_TINT_NONE = uint2(0xffffffffu, 0u);
+
+uint2 mesh_tint(int2 px, int sub, float material)
 {
     if ((pc.flags & SPACE_FLAG_MESH_COLOR) == 0)
-        return float3(1.0, 1.0, 1.0);
+        return MESH_TINT_NONE;
     uint colors = pc.meshes >> 16;
     if ((pc.flags & SPACE_FLAG_MESH_MS) == 0)
-        return textures[colors].Load(int3(px, 0)).rgb;
+        return textures_u[colors].Load(int3(px, 0)).xy;
     int pick = -1;
     if (sub >= 0)
     {
@@ -74,8 +75,8 @@ float3 mesh_tint(int2 px, int sub, float material)
         }
     }
     if (pick < 0)
-        return float3(1.0, 1.0, 1.0);
-    return textures_fms[colors].Load(px, pick).rgb;
+        return MESH_TINT_NONE;
+    return textures_ums[colors].Load(px, pick).xy;
 }
 
 // Образцы пикселя `px` расходятся (7.18е2): часть накрыта, часть нет, разные материалы

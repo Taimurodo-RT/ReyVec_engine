@@ -34,7 +34,8 @@ impl WorldScreens {
         for (name, pixels) in wanted {
             if !self.list.iter().any(|(n, _, _)| n == name) {
                 let mut p = Preview::new(ui_dir);
-                p.set_source(Source::First, Some(&ui_dir.join(format!("{name}.rui"))));
+                let file = reyvec_space::screen_file(name);
+                p.set_source(Source::First, Some(&ui_dir.join(format!("{file}.rui"))));
                 self.list.push((name.clone(), *pixels, p));
             }
         }
@@ -95,6 +96,15 @@ mod tests {
         assert_eq!((list[0].name, list[0].pixels), ("menu", [640, 360]));
         assert!(!list[0].draw.quads.is_empty());
         assert!(w.any());
+        // Второй монитор с тем же экраном — свой экран из того же файла.
+        let two = vec![
+            ("menu".to_owned(), [640, 360]),
+            ("menu#2".to_owned(), [320, 180]),
+        ];
+        let list = w.frame(&ui, &two);
+        assert_eq!(list.len(), 2);
+        assert_eq!((list[1].name, list[1].pixels), ("menu#2", [320, 180]));
+        assert!(!list[1].draw.quads.is_empty());
         // Нет файла — нет картинки (на стекле останется заглушка), без ошибки.
         let missing = vec![("нет".to_owned(), [64, 64])];
         assert!(w.frame(&ui, &missing).is_empty());

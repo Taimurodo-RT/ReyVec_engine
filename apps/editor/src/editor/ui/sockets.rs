@@ -346,6 +346,41 @@ impl EditorUi {
         }
     }
 
+    /// Пд.2: у выбранного предмета уровня (модели, рецепта вроде дома, глины или модели
+    /// glTF с узлами `SOCKET_`) его точки крепления видны всегда, с подписью: сразу ясно,
+    /// куда можно поставить деталь.
+    fn selected_sockets(&self, ui: &Ui, shape: &ShapeInfo, rect: Rect) {
+        let name = match (self.world.shape_selected.as_slice(), self.world.space.mark) {
+            ([i], _) => space_edit::objects(shape.text)
+                .get(*i)
+                .cloned()
+                .flatten()
+                .map(|o| o.name),
+            ([], Some(super::space::Mark::Mesh(i))) => space_edit::meshes(shape.text)
+                .get(i)
+                .cloned()
+                .flatten()
+                .map(|m| m.name),
+            _ => None,
+        };
+        let Some(name) = name.filter(|n| !n.is_empty()) else {
+            return;
+        };
+        let all: Vec<Placed> = socket_edit::scene_sockets(shape.text, shape.root)
+            .into_iter()
+            .filter(|p| p.object == name)
+            .collect();
+        if all.is_empty() {
+            return;
+        }
+        let to_screen = self.socket_screen(ui, shape);
+        let painter = ui.painter_at(rect);
+        for p in &all {
+            let len = Self::axis_length(shape, p.at);
+            Self::paint_socket(&painter, &to_screen, p.at, p.rot, len, &p.socket, false);
+        }
+    }
+
     /// Деталь из «Ассетов» тянут над уровнем: видны точки предметов, ближайшая к мыши
     /// подсвечена. Ответ — она (если мышь рядом).
     pub(super) fn socket_targets(
@@ -361,6 +396,7 @@ impl EditorUi {
                 .is_some_and(shapes::is_shape)
         });
         if !dragging_model {
+            self.selected_sockets(ui, shape, rect);
             return None;
         }
         let all = socket_edit::scene_sockets(shape.text, shape.root);

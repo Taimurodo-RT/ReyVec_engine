@@ -12,11 +12,13 @@ use crate::picture;
 
 mod deform;
 mod exact;
+mod paint;
 mod shape;
 mod special;
 mod volume;
 
 pub use deform::{Deform, Pull};
+pub use paint::{Dab, Paint};
 pub use shape::{Normals, Piece, PieceKey};
 pub use special::{Collision, Lods, MAX_LODS, hull_edges};
 pub use volume::{Cut, DETAIL, Figure, MAX_DETAIL, Reshape, figure_distance};
@@ -73,6 +75,8 @@ pub struct Edits {
     pub reshape: Reshape,
     /// Изгиб, скрутка, сужение.
     pub deform: Deform,
+    /// Кисть материала (Мт.4а).
+    pub paint: Paint,
     /// Упрощённые версии для дали (С.9п).
     pub lods: Lods,
     /// Формы столкновений (С.9п).
@@ -92,6 +96,7 @@ impl Default for Edits {
             normals: Normals::Keep,
             reshape: Reshape::default(),
             deform: Deform::default(),
+            paint: Paint::default(),
             lods: Lods::Keep,
             collision: Collision::Keep,
         }
@@ -263,6 +268,7 @@ impl Source {
         let reshaped = !edits.hidden.is_empty()
             || !edits.reshape.is_empty()
             || !edits.deform.is_empty()
+            || !edits.paint.is_empty()
             || edits.keep < 1.0
             || edits
                 .materials
@@ -283,6 +289,7 @@ impl Source {
         if edits.keep < 1.0 {
             out.reduce(edits.keep.max(0.0))?;
         }
+        out.paint(&edits.paint)?;
         for (index, e) in &edits.materials {
             if e.remove {
                 continue;
@@ -1470,6 +1477,53 @@ mod tests {
                 "{n:?} {face}"
             );
         }
+    }
+
+    #[test]
+    fn paint_moves_touched_triangles_to_the_named_material() {
+        let glb = two_cubes();
+        let dab = |x: f32, name: &str| Dab {
+            at: Vec3::new(x, 0.5, 0.5),
+            radius: 1.2,
+            name: name.into(),
+            color: [0.3, 0.2, 0.1],
+        };
+        let e = Edits {
+            paint: Paint {
+                to_space: Mat4::IDENTITY,
+                // Второй кубик сначала дубом, потом сверху снова дубом с гарью: имя одно
+                // на мазок, материал на имя — один.
+                dabs: vec![dab(3.5, "matter:oak"), dab(3.5, "matter:oak,burn=0.50")],
+            },
+            ..Default::default()
+        };
+        let m = load(&Source::parse(&glb).unwrap().apply(&e).unwrap());
+        assert_eq!(m.triangle_count(), 24);
+        let count = |name: &str| -> usize {
+            m.parts
+                .iter()
+                .filter(|p| p.material == name)
+                .map(|p| p.triangles.len())
+                .sum()
+        };
+        assert_eq!(count("matter:oak,burn=0.50"), 12);
+        assert_eq!(count("matter:oak"), 0);
+        assert_eq!(count("a"), 12);
+        let burnt = m.parts.iter().find(|p| p.material != "a").unwrap();
+        assert!((burnt.color[0] - 0.3).abs() < 1e-3);
+        // Первый кубик не задет.
+        let a = m.parts.iter().find(|p| p.material == "a").unwrap();
+        assert!(a.triangles.iter().flatten().all(|v| v.x < 1.1));
+        // Ничего не задето — модель та же.
+        let none = Edits {
+            paint: Paint {
+                dabs: vec![dab(10.0, "matter:oak")],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let same = load(&Source::parse(&glb).unwrap().apply(&none).unwrap());
+        assert!(same.parts.iter().all(|p| p.material == "a"));
     }
 
     #[test]

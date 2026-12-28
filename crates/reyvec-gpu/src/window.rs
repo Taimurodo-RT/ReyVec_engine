@@ -942,6 +942,11 @@ impl WindowRenderer {
         self.demo.as_ref().is_none_or(|d| d.glossy())
     }
 
+    /// Резкость RCAS после растяжения FSR 1: включена ли.
+    pub fn space_rcas(&self) -> bool {
+        self.demo.as_ref().is_none_or(|d| d.space_rcas())
+    }
+
     /// Растяжение уменьшенной «3D» через FSR 1: включено ли.
     pub fn space_fsr1(&self) -> bool {
         self.demo.as_ref().is_some_and(|d| d.space_fsr1())

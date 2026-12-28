@@ -3,7 +3,9 @@
 #   (alphaMode MASK, doubleSided);
 # - "кладка": a low brick wall with a color picture and a normal map (relief);
 # - "лампа": a small glowing cube on the wall (emissiveFactor);
-# - "сталь": a polished metal block (metallic 1, roughness 0.15).
+# - "сталь": a metal block with a metallicRoughness picture: polished stripes between
+#   rough brushed ones, and a painted (non-metal) band (task Mk.2);
+# - "табло": a dark panel with an emissive picture: glowing amber dots (task Mk.2).
 # Own work, CC0. Run: python3 foliage.py (writes foliage.glb next to this file).
 import json, math, os, random, struct, zlib
 
@@ -90,6 +92,23 @@ def brick_normal(x, y):
     return tuple(int(round((v / l * 0.5 + 0.5) * 255)) for v in n) + (255,)
 
 
+def steel_mr(x, y):
+    # Green = roughness, blue = metalness (glTF). Stripes of 16 px: polished / brushed;
+    # the bottom quarter is painted (not metal, rough).
+    if y >= 96:
+        return (0, 230, 0, 255)
+    rough = 25 if (x // 16) % 2 == 0 else 170
+    return (0, rough, 255, 255)
+
+
+def panel_emit(x, y):
+    # Amber dots on a 16 px grid, black between them.
+    dx, dy = (x % 16) - 7.5, (y % 16) - 7.5
+    if dx * dx + dy * dy < 16:
+        return (255, 170, 40, 255)
+    return (0, 0, 0, 255)
+
+
 blob = bytearray()
 views, accessors = [], []
 
@@ -156,27 +175,32 @@ for k in range(3):
 wall = box((0.6, 0.4, 0.0), (0.8, 0.4, 0.125), (2.0, 1.0))
 lamp = box((0.6, 0.88, 0.0), (0.08, 0.08, 0.08))
 steel = box((2.0, 0.25, 0.3), (0.25, 0.25, 0.25))
+panel = [((0, 0, 1), [(1.7, 0.6, -0.6), (2.3, 0.6, -0.6), (2.3, 1.0, -0.6), (1.7, 1.0, -0.6)], (1.5, 1.0))]
 
 images = [
     add(png(SIZE, SIZE, leaf_pixel)),
     add(png(SIZE, SIZE, brick_color)),
     add(png(SIZE, SIZE, brick_normal)),
+    add(png(SIZE, SIZE, steel_mr)),
+    add(png(SIZE, SIZE, panel_emit)),
 ]
 doc = {
     "asset": {"version": "2.0", "generator": "ReyVec foliage.py", "copyright": "CC0"},
     "scene": 0,
-    "scenes": [{"nodes": [0, 1, 2, 3]}],
+    "scenes": [{"nodes": [0, 1, 2, 3, 4]}],
     "nodes": [
         {"name": "куст", "mesh": 0},
         {"name": "кладка", "mesh": 1},
         {"name": "лампа", "mesh": 2},
         {"name": "сталь", "mesh": 3},
+        {"name": "табло", "mesh": 4},
     ],
     "meshes": [
         {"name": "куст", "primitives": [primitive(cards, 0)]},
         {"name": "кладка", "primitives": [primitive(wall, 1)]},
         {"name": "лампа", "primitives": [primitive(lamp, 2)]},
         {"name": "сталь", "primitives": [primitive(steel, 3)]},
+        {"name": "табло", "primitives": [primitive(panel, 4)]},
     ],
     "materials": [
         {"name": "листья", "alphaMode": "MASK", "alphaCutoff": 0.5, "doubleSided": True,
@@ -186,14 +210,19 @@ doc = {
         {"name": "лампа", "emissiveFactor": [1.0, 0.8, 0.45],
          "pbrMetallicRoughness": {"baseColorFactor": [1.0, 0.85, 0.55, 1.0], "metallicFactor": 0.0}},
         {"name": "сталь",
-         "pbrMetallicRoughness": {"baseColorFactor": [0.75, 0.76, 0.78, 1.0], "metallicFactor": 1.0, "roughnessFactor": 0.15}},
+         "pbrMetallicRoughness": {"baseColorFactor": [0.75, 0.76, 0.78, 1.0], "metallicFactor": 1.0, "roughnessFactor": 1.0,
+                                  "metallicRoughnessTexture": {"index": 3}}},
+        {"name": "табло", "emissiveTexture": {"index": 4}, "emissiveFactor": [2.0, 2.0, 2.0],
+         "pbrMetallicRoughness": {"baseColorFactor": [0.05, 0.05, 0.06, 1.0], "metallicFactor": 0.0, "roughnessFactor": 0.6}},
     ],
-    "textures": [{"source": 0, "sampler": 0}, {"source": 1, "sampler": 0}, {"source": 2, "sampler": 0}],
+    "textures": [{"source": k, "sampler": 0} for k in range(5)],
     "samplers": [{"magFilter": 9729, "minFilter": 9987}],
     "images": [
         {"name": "листья", "bufferView": images[0], "mimeType": "image/png"},
         {"name": "кладка", "bufferView": images[1], "mimeType": "image/png"},
         {"name": "кладка-рельеф", "bufferView": images[2], "mimeType": "image/png"},
+        {"name": "сталь-шероховатость", "bufferView": images[3], "mimeType": "image/png"},
+        {"name": "табло-свечение", "bufferView": images[4], "mimeType": "image/png"},
     ],
     "accessors": accessors,
     "bufferViews": views,

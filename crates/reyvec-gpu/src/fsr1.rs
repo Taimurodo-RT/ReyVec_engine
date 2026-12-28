@@ -7,8 +7,14 @@
 //! Приближённые обратные числа — те же битовые приёмы, что в `ffx_a.h`
 //! (`APrxLoRcpF1`, `APrxLoRsqF1`), поэтому процессор и шейдер считают одинаково.
 //!
-//! Процессор — эталон: [`easu`] считает то же, что `fsr_easu` в
-//! `shaders/include/fsr1.slang`, и проверяется тестами.
+//! Резкость RCAS (Гр.2) — перевод `FsrRcasF` оттуда же (без `FSR_RCAS_DENOISE`). Она
+//! рассчитана на цвета от 0 до 1, а у нас цвет до сведения к экрану бывает ярче белого,
+//! поэтому RCAS работает над `c / (1 + c)` и возвращает обратно (`to_unit`, `from_unit`).
+//! Чтобы не заводить ещё одну картинку и проход, растянутые соседи (крест вокруг
+//! пикселя) считаются тем же EASU в том же шейдере.
+//!
+//! Процессор — эталон: [`easu`] и [`rcas`] считают то же, что `fsr_easu` и `fsr_rcas`
+//! в `shaders/include/fsr1.slang`, и проверяются тестами.
 
 /// `APrxLoRcpF1`: грубое 1/x.
 pub(crate) fn rcp_lo(x: f32) -> f32 {
@@ -18,6 +24,54 @@ pub(crate) fn rcp_lo(x: f32) -> f32 {
 /// `APrxLoRsqF1`: грубое 1/√x.
 pub(crate) fn rsq_lo(x: f32) -> f32 {
     f32::from_bits(0x5f34_7d74u32.wrapping_sub(x.to_bits() >> 1))
+}
+
+/// `APrxMedRcpF1`: 1/x поточнее (один шаг Ньютона).
+pub(crate) fn rcp_med(x: f32) -> f32 {
+    let b = f32::from_bits(0x7ef1_9fffu32.wrapping_sub(x.to_bits()));
+    b * (-b * x + 2.0)
+}
+
+/// Предел резкости RCAS (`FSR_RCAS_LIMIT`).
+const RCAS_LIMIT: f32 = 0.25 - 1.0 / 16.0;
+
+/// Сила резкости RCAS из «ступеней ослабления» (`FsrRcasCon`: 0 — наибольшая).
+pub(crate) fn rcas_strength(stops: f32) -> f32 {
+    (-stops).exp2()
+}
+
+/// Цвет до белого и обратно: RCAS считает в нём.
+pub(crate) fn to_unit(c: f32) -> f32 {
+    let c = c.max(0.0);
+    c / (1.0 + c)
+}
+
+pub(crate) fn from_unit(t: f32) -> f32 {
+    let t = t.clamp(0.0, 0.999);
+    t / (1.0 - t)
+}
+
+/// `FsrRcasF`: пиксель `e` с соседями креста `b` (сверху), `d` (слева), `f` (справа),
+/// `h` (снизу), цвета от 0 до 1; `strength` — [`rcas_strength`].
+pub(crate) fn rcas(
+    b: [f32; 3],
+    d: [f32; 3],
+    e: [f32; 3],
+    f: [f32; 3],
+    h: [f32; 3],
+    strength: f32,
+) -> [f32; 3] {
+    let mut lobe = f32::NEG_INFINITY;
+    for ch in 0..3 {
+        let mn4 = b[ch].min(d[ch]).min(f[ch]).min(h[ch]);
+        let mx4 = b[ch].max(d[ch]).max(f[ch]).max(h[ch]);
+        let hit_min = mn4.min(e[ch]) * (1.0 / (4.0 * mx4));
+        let hit_max = (1.0 - mx4.max(e[ch])) * (1.0 / (4.0 * mn4 - 4.0));
+        lobe = lobe.max((-hit_min).max(hit_max));
+    }
+    let lobe = (-RCAS_LIMIT).max(lobe.min(0.0)) * strength;
+    let r = rcp_med(4.0 * lobe + 1.0);
+    [0, 1, 2].map(|ch| (lobe * b[ch] + lobe * d[ch] + lobe * h[ch] + lobe * f[ch] + e[ch]) * r)
 }
 
 fn sat(x: f32) -> f32 {
@@ -177,9 +231,86 @@ pub(crate) fn easu(src: &[[f32; 3]], sw: u32, sh: u32, dw: u32, dh: u32) -> Vec<
     out
 }
 
+/// EASU и RCAS вместе (как `fsr_upscale` в шейдере): растянутый пиксель и четыре
+/// растянутых соседа (у края кадра — сам пиксель), RCAS в цвете до белого.
+pub(crate) fn easu_rcas_pixel(
+    fetch: &dyn Fn(i32, i32) -> [f32; 3],
+    ip: [u32; 2],
+    src: (u32, u32),
+    dst: (u32, u32),
+    strength: f32,
+) -> [f32; 3] {
+    let at = |dx: i32, dy: i32| {
+        let x = (ip[0] as i32 + dx).clamp(0, dst.0 as i32 - 1) as u32;
+        let y = (ip[1] as i32 + dy).clamp(0, dst.1 as i32 - 1) as u32;
+        easu_pixel(fetch, [x, y], src, dst).map(to_unit)
+    };
+    rcas(at(0, -1), at(-1, 0), at(0, 0), at(1, 0), at(0, 1), strength).map(from_unit)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Сила в шейдере (RCAS_STRENGTH в raymarch_upscale.slang) — 0,2 ступени, как у AMD.
+    #[test]
+    fn shader_strength_is_two_tenths_of_a_stop() {
+        assert!((rcas_strength(0.2) - 0.870_550_6).abs() < 1e-6);
+    }
+
+    #[test]
+    fn rcas_keeps_flat_and_never_rings_past_the_cross() {
+        let flat = [0.4, 0.2, 0.7];
+        let out = rcas(flat, flat, flat, flat, flat, 1.0);
+        for ch in 0..3 {
+            assert!((out[ch] - flat[ch]).abs() < 5e-3, "{out:?}");
+        }
+        // Светлая точка в тёмном кресте: ярче не становится, а темнее белого — да.
+        let (dark, light) = ([0.2; 3], [0.6; 3]);
+        let out = rcas(dark, dark, light, dark, dark, 1.0);
+        assert!(out[0] > 0.6 - 1e-3 && out[0] <= 1.0, "{out:?}");
+        // Сила 0 — без изменений (с точностью приближённого 1/x).
+        let out = rcas(dark, dark, light, dark, dark, 0.0);
+        assert!((out[0] - 0.6).abs() < 5e-3, "{out:?}");
+        // Цвет до белого и обратно — тот же.
+        for c in [0.0, 0.3, 1.0, 7.5] {
+            assert!((from_unit(to_unit(c)) - c).abs() < 1e-3 * (1.0 + c));
+        }
+    }
+
+    /// Перепад после EASU с RCAS круче, чем без него. Кайма у резкости есть (так задумано
+    /// в FSR), но маленькая: не дальше 0,1 за пределами перепада.
+    #[test]
+    fn rcas_makes_the_stretched_edge_steeper() {
+        let (sw, sh) = (16u32, 8u32);
+        let src: Vec<[f32; 3]> = (0..sw * sh)
+            .map(|i| [if i % sw >= 8 { 0.8 } else { 0.1 }; 3])
+            .collect();
+        let fetch = |x: i32, y: i32| {
+            src[(y.clamp(0, sh as i32 - 1) as u32 * sw + x.clamp(0, sw as i32 - 1) as u32) as usize]
+        };
+        let (dw, dh) = (2 * sw, 2 * sh);
+        let y = dh / 2;
+        let row = |sharp: bool| -> Vec<f32> {
+            (0..dw)
+                .map(|x| {
+                    if sharp {
+                        easu_rcas_pixel(&fetch, [x, y], (sw, sh), (dw, dh), rcas_strength(0.2))[0]
+                    } else {
+                        easu_pixel(&fetch, [x, y], (sw, sh), (dw, dh))[0]
+                    }
+                })
+                .collect()
+        };
+        let (soft, sharp) = (row(false), row(true));
+        let steep = |r: &[f32]| {
+            r.windows(2)
+                .map(|w| (w[1] - w[0]).abs())
+                .fold(0.0, f32::max)
+        };
+        assert!(steep(&sharp) >= steep(&soft) - 1e-4, "{soft:?} {sharp:?}");
+        assert!(sharp.iter().all(|&v| (0.0..=0.9).contains(&v)), "{sharp:?}");
+    }
 
     #[test]
     fn approximations_are_close_and_never_nan_at_zero() {

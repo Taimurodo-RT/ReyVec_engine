@@ -213,6 +213,26 @@ impl EditorEngine {
         self.renderer.set_world_ui(screens)
     }
 
+    /// Растяжение уменьшенной «3D» способом FSR 1 (Гр.1): включено ли.
+    pub(crate) fn space_fsr1(&self) -> bool {
+        self.renderer.space_fsr1()
+    }
+
+    /// Растяжение FSR 1 со следующего кадра (Пд.7).
+    pub(crate) fn set_space_fsr1(&mut self, on: bool) {
+        self.renderer.settings_mut().space_fsr1 = on
+    }
+
+    /// Отсев кусочков моделей, закрытых другими (Кл.2): включён ли.
+    pub(crate) fn model_occlusion(&self) -> bool {
+        self.renderer.model_occlusion()
+    }
+
+    /// Отсев закрытых моделей со следующего кадра (Пд.7).
+    pub(crate) fn set_model_occlusion(&mut self, on: bool) {
+        self.renderer.settings_mut().model_occlusion = on
+    }
+
     /// Включает и выключает сглаживание 3D по картинке со следующего кадра.
     pub(crate) fn set_post_aa(&mut self, on: bool) {
         self.renderer.settings_mut().post_aa = on

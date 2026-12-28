@@ -122,7 +122,27 @@ pub enum SceneCommand {
     },
     /// Земля 3D (10.17): выкопать шар (`fill` — нет) или насыпать его.
     Dig3 { at: [f64; 3], r: f64, fill: bool },
+    /// След на предмете в 3D (Мт.8/9, `scene.hole`, `scene.stain`): точка мира `at` на
+    /// предмете `id`, поперечник `size` (м).
+    Mark {
+        id: u64,
+        at: [f64; 3],
+        size: f64,
+        mark: Mark,
+    },
 }
+
+/// Что за след ([`SceneCommand::Mark`]).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Mark {
+    /// Дырка от пули; `cheap` — только тёмный след без выемки.
+    Hole { cheap: bool },
+    /// Пятно: вид из [`STAIN_KINDS`] и густота 0…1.
+    Stain { kind: String, amount: f64 },
+}
+
+/// Виды пятен `scene.stain`: кровь, грязь, сажа, вода, подпалина кольцом.
+pub const STAIN_KINDS: [&str; 5] = ["blood", "dirt", "soot", "water", "scorch"];
 
 /// Что нашёл луч (`scene.ray`).
 #[derive(Clone, Debug, PartialEq)]
@@ -630,6 +650,80 @@ pub(crate) fn install(lua: &Lua, view: &SharedView) -> mlua::Result<()> {
             });
             Ok(())
         })?,
+    )?;
+    let v = Arc::clone(view);
+    scene.set(
+        "hole",
+        lua.create_function(
+            move |lua, (it, x, y, z, size, cheap): (Lv, f64, f64, f64, f64, Option<bool>)| {
+                let view = &mut *lock(&v);
+                let id = target(lua, view, "hole", &it)?;
+                if ![x, y, z, size].iter().all(|n| n.is_finite()) || size <= 0.0 {
+                    return Err(err(
+                        lua,
+                        "scene.hole: место — числа, размер больше 0".into(),
+                    ));
+                }
+                view.commands.push(SceneCommand::Mark {
+                    id,
+                    at: [x, y, z],
+                    size,
+                    mark: Mark::Hole {
+                        cheap: cheap.unwrap_or(false),
+                    },
+                });
+                Ok(())
+            },
+        )?,
+    )?;
+    let v = Arc::clone(view);
+    scene.set(
+        "stain",
+        lua.create_function(
+            move |lua,
+                  (it, x, y, z, size, kind, amount): (
+                Lv,
+                f64,
+                f64,
+                f64,
+                f64,
+                Option<String>,
+                Option<f64>,
+            )| {
+                let view = &mut *lock(&v);
+                let id = target(lua, view, "stain", &it)?;
+                if ![x, y, z, size].iter().all(|n| n.is_finite()) || size <= 0.0 {
+                    return Err(err(
+                        lua,
+                        "scene.stain: место — числа, размер больше 0".into(),
+                    ));
+                }
+                let kind = kind.unwrap_or_else(|| "blood".into());
+                if !STAIN_KINDS.contains(&kind.as_str()) {
+                    return Err(err(
+                        lua,
+                        format!(
+                            "scene.stain: пятна «{kind}» нет; есть: {}",
+                            STAIN_KINDS.join(", ")
+                        ),
+                    ));
+                }
+                let amount = amount.unwrap_or(1.0);
+                if !amount.is_finite() {
+                    return Err(err(lua, "scene.stain: густота — число".into()));
+                }
+                view.commands.push(SceneCommand::Mark {
+                    id,
+                    at: [x, y, z],
+                    size,
+                    mark: Mark::Stain {
+                        kind,
+                        amount: amount.clamp(0.0, 1.0),
+                    },
+                });
+                Ok(())
+            },
+        )?,
     )?;
     let v = Arc::clone(view);
     scene.set(

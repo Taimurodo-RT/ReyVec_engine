@@ -4,12 +4,13 @@
 // отдаёт вместе с формой: «дверь», «окно <этаж>.<номер>», «фонарь», «труба». Запуск:
 //     .\run.bat --space-file scenes\3d\houses.rspace
 //
-// Слева — двухэтажный под двускатной крышей, посередине — деревянный под вальмовой,
-// справа — трёхэтажный кирпичный с плоской крышей, повёрнут на 15°.
+// Справа — двухэтажный под двускатной крышей, посередине — деревянный под вальмовой,
+// слева — трёхэтажный кирпичный на два подъезда с плоской крышей, окнами на боках,
+// пожарной лестницей справа и следами износа, повёрнут на 35° к нам правым боком.
 (
     format: "reyvec-space",
     version: 1,
-    camera: Some((eye: (0.0, 6.0, 22.0), look_at: (0.0, 3.5, 0.0))),
+    camera: Some((eye: (-1.0, 7.0, 25.0), look_at: (-1.0, 3.5, 0.0))),
 
     materials: [
         (name: "трава", color: (0.16, 0.24, 0.09), grid: true),
@@ -22,7 +23,7 @@
     objects: [
         (name: "трава", material: "трава", shape: Plane(normal: (0.0, 1.0, 0.0), offset: 0.0)),
 
-        (name: "дом 1", material: "трава", at: (-8.0, 0.0, 0.0), turn: (0.0, 0.0, 0.0),
+        (name: "дом 1", material: "трава", at: (9.0, 0.0, 0.0), turn: (0.0, 0.0, 0.0),
             shape: Use(model: "фабрика/дом-деревня")),
         (name: "дом 1: дверь", material: "трава", on: (object: "дом 1", socket: "дверь"),
             shape: Use(model: "детали/дверь")),
@@ -52,11 +53,15 @@
         (name: "дом 2: окно 1.2", material: "трава", on: (object: "дом 2", socket: "окно 1.2"),
             shape: Use(model: "детали/окно")),
 
-        (name: "дом 3", material: "трава", at: (8.5, 0.0, 0.0), turn: (0.0, -15.0, 0.0),
+        (name: "дом 3", material: "трава", at: (-9.5, 0.0, -1.0), turn: (0.0, -35.0, 0.0),
             shape: Use(model: "фабрика/дом-городской")),
-        (name: "дом 3: дверь", material: "трава", on: (object: "дом 3", socket: "дверь"),
+        (name: "дом 3: дверь 1", material: "трава", on: (object: "дом 3", socket: "дверь 1"),
             shape: Use(model: "детали/дверь")),
-        (name: "дом 3: фонарь", material: "трава", on: (object: "дом 3", socket: "фонарь"),
+        (name: "дом 3: фонарь 1", material: "трава", on: (object: "дом 3", socket: "фонарь 1"),
+            shape: Use(model: "детали/фонарь")),
+        (name: "дом 3: дверь 2", material: "трава", on: (object: "дом 3", socket: "дверь 2"),
+            shape: Use(model: "детали/дверь")),
+        (name: "дом 3: фонарь 2", material: "трава", on: (object: "дом 3", socket: "фонарь 2"),
             shape: Use(model: "детали/фонарь")),
         (name: "дом 3: труба", material: "трава", on: (object: "дом 3", socket: "труба"),
             shape: Use(model: "детали/труба")),
@@ -68,6 +73,14 @@
             shape: Use(model: "детали/окно")),
         (name: "дом 3: окно 1.4", material: "трава", on: (object: "дом 3", socket: "окно 1.4"),
             shape: Use(model: "детали/окно")),
+        (name: "дом 3: окно лево 1.1", material: "трава", on: (object: "дом 3", socket: "окно лево 1.1"),
+            shape: Use(model: "детали/окно")),
+        (name: "дом 3: окно лево 1.2", material: "трава", on: (object: "дом 3", socket: "окно лево 1.2"),
+            shape: Use(model: "детали/окно")),
+        (name: "дом 3: окно право 1.1", material: "трава", on: (object: "дом 3", socket: "окно право 1.1"),
+            shape: Use(model: "детали/окно")),
+        (name: "дом 3: окно право 1.2", material: "трава", on: (object: "дом 3", socket: "окно право 1.2"),
+            shape: Use(model: "детали/окно")),
         (name: "дом 3: окно 2.1", material: "трава", on: (object: "дом 3", socket: "окно 2.1"),
             shape: Use(model: "детали/окно")),
         (name: "дом 3: окно 2.2", material: "трава", on: (object: "дом 3", socket: "окно 2.2"),
@@ -76,6 +89,14 @@
             shape: Use(model: "детали/окно")),
         (name: "дом 3: окно 2.4", material: "трава", on: (object: "дом 3", socket: "окно 2.4"),
             shape: Use(model: "детали/окно")),
+        (name: "дом 3: окно лево 2.1", material: "трава", on: (object: "дом 3", socket: "окно лево 2.1"),
+            shape: Use(model: "детали/окно")),
+        (name: "дом 3: окно лево 2.2", material: "трава", on: (object: "дом 3", socket: "окно лево 2.2"),
+            shape: Use(model: "детали/окно")),
+        (name: "дом 3: окно право 2.1", material: "трава", on: (object: "дом 3", socket: "окно право 2.1"),
+            shape: Use(model: "детали/окно")),
+        (name: "дом 3: окно право 2.2", material: "трава", on: (object: "дом 3", socket: "окно право 2.2"),
+            shape: Use(model: "детали/окно")),
         (name: "дом 3: окно 3.1", material: "трава", on: (object: "дом 3", socket: "окно 3.1"),
             shape: Use(model: "детали/окно")),
         (name: "дом 3: окно 3.2", material: "трава", on: (object: "дом 3", socket: "окно 3.2"),
@@ -83,6 +104,14 @@
         (name: "дом 3: окно 3.3", material: "трава", on: (object: "дом 3", socket: "окно 3.3"),
             shape: Use(model: "детали/окно")),
         (name: "дом 3: окно 3.4", material: "трава", on: (object: "дом 3", socket: "окно 3.4"),
+            shape: Use(model: "детали/окно")),
+        (name: "дом 3: окно лево 3.1", material: "трава", on: (object: "дом 3", socket: "окно лево 3.1"),
+            shape: Use(model: "детали/окно")),
+        (name: "дом 3: окно лево 3.2", material: "трава", on: (object: "дом 3", socket: "окно лево 3.2"),
+            shape: Use(model: "детали/окно")),
+        (name: "дом 3: окно право 3.1", material: "трава", on: (object: "дом 3", socket: "окно право 3.1"),
+            shape: Use(model: "детали/окно")),
+        (name: "дом 3: окно право 3.2", material: "трава", on: (object: "дом 3", socket: "окно право 3.2"),
             shape: Use(model: "детали/окно")),
     ],
 )
