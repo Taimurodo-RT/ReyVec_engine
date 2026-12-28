@@ -128,16 +128,20 @@ fn earth_raw(a: EarthAt, p: vec3f) -> SolidRaw {
     let heap = solid_ss(0.4, 7.0, a.loose);
     let hard = a.wear * (1.0 - heap);
 
+    let mat_ = solid_ss(0.42, 0.62, a.cover * 1.25 - 0.10 + 0.24 * solid_fbm(vec3f(p.x * 6.5, 3.5, p.z * 6.5))) * up * (1.0 - 0.85 * a.wear) * (1.0 - heap) * solid_ss(0.045, 0.012, a.deep);
+    let bend = vec3f(solid_noise(p * 60.0), solid_noise(p * 60.0 + vec3f(31.0, 0.0, 0.0)), solid_noise(p * 60.0 + vec3f(0.0, 57.0, 0.0))) * 0.35;
+    let size = s.crumb;
+    // ReyVec: under full cover the soil is not seen (see src/earth.rs `raw`).
+    var c = vec3f(0.0); var h = 0.0; var r = 0.96;
+    if (mat_ < 1.0) {
     let d0 = max(a.deep + a.p.y - p.y, 0.0);
     let d = d0 * (1.0 + 0.30 * solid_noise(p * 2.9)) + 0.10 * s.ends.x * solid_noise(p * 40.0) + 0.02 * solid_ss(0.02, 0.15, d0) * solid_fbm(p * 11.0);
-    var c = mix(s.a, s.b, solid_ss(s.ends.x * 0.5, s.ends.x * 1.5, d));
+    c = mix(s.a, s.b, solid_ss(s.ends.x * 0.5, s.ends.x * 1.5, d));
     c = mix(c, s.c, solid_ss(s.ends.y * 0.82, s.ends.y * 1.18, d));
     c = mix(c, s.d, solid_ss(s.ends.z * 0.84, s.ends.z * 1.16, d));
     c = mix(c, mix(c, s.c, 0.18) * 1.10, heap);
     c *= 1.0 + 0.16 * solid_fbm(p * 4.3);
 
-    let bend = vec3f(solid_noise(p * 60.0), solid_noise(p * 60.0 + vec3f(31.0, 0.0, 0.0)), solid_noise(p * 60.0 + vec3f(0.0, 57.0, 0.0))) * 0.35;
-    let size = s.crumb;
     let kb = solid_keep(3.0 * size, a.px); let km = solid_keep(1.1 * size, a.px); let ks = solid_keep(0.36 * size, a.px);
     var big = vec4f(0.0); var mid = vec4f(0.0); var small = vec4f(0.0);
     if (heap < 1.0) {
@@ -147,7 +151,7 @@ fn earth_raw(a: EarthAt, p: vec3f) -> SolidRaw {
     }
     let open = (1.0 - 0.85 * hard) * (1.0 - 0.65 * s.crack * up * (1.0 - heap) * solid_ss(0.6, 0.2, a.sat));
     let rough = open * max(mix(0.55, 1.0, solid_ss(-0.4, 0.4, solid_noise(p * 13.0))), heap);
-    var h = rough * size * (0.85 * (earth_dome(big) * (0.5 + big.y) - 0.35) * kb + 0.42 * (earth_dome(mid) * (0.4 + mid.y) - 0.3) * km + 0.13 * (earth_dome(small) - 0.4) * ks);
+    h = rough * size * (0.85 * (earth_dome(big) * (0.5 + big.y) - 0.35) * kb + 0.42 * (earth_dome(mid) * (0.4 + mid.y) - 0.3) * km + 0.13 * (earth_dome(small) - 0.4) * ks);
     let shade = earth_pit(big, 0.62, 0.816, kb) * earth_pit(mid, 0.58, 0.797, km) * earth_pit(small, 0.72, 0.865, ks) / 0.729;
     var tone = mix(1.0, shade * (1.0 + 0.24 * (big.z - 0.5) * kb + 0.30 * (mid.z - 0.5) * km), 0.30 + 0.70 * rough);
     if (heap > 0.0) {
@@ -157,7 +161,7 @@ fn earth_raw(a: EarthAt, p: vec3f) -> SolidRaw {
     }
     c *= tone;
     c *= 1.0 + 0.09 * hard;
-    var r = mix(0.96, 0.80, hard);
+    r = mix(0.96, 0.80, hard);
 
     let dry = solid_ss(0.45, 0.10, a.sat) * s.crack * up * (1.0 - heap) * solid_ss(0.30, 0.05, a.deep) * solid_keep(0.012, a.px);
     if (dry > 0.0) {
@@ -196,7 +200,7 @@ fn earth_raw(a: EarthAt, p: vec3f) -> SolidRaw {
     c = mix(c, mix(vec3f(0.23, 0.150, 0.080), vec3f(0.33, 0.27, 0.165), big.w) * (0.9 + 0.3 * solid_noise(p * 90.0)), 0.75 * bits * lie);
     h += 0.0009 * bits * lie;
 
-    let mat_ = solid_ss(0.42, 0.62, a.cover * 1.25 - 0.10 + 0.24 * solid_fbm(vec3f(p.x * 6.5, 3.5, p.z * 6.5))) * up * (1.0 - 0.85 * a.wear) * (1.0 - heap) * solid_ss(0.045, 0.012, a.deep);
+    }
     if (mat_ > 0.0) {
         let moss = a.earth == EARTH_FOREST;
         let f = select(260.0, 185.0, moss);
