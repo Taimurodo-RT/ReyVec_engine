@@ -1,0 +1,34 @@
+// Сцена «карта цветами» (Кс.6, docs/roadmap/posle-fabriki.md). Зоны не написаны руками:
+// их даёт картинка brushes/karta.png (24×16 точек, по метру на точку). Красные пятна —
+// склады (кисть brushes/sklad.rbrush), тёмная полоса — след пожара (brushes/pozhar.rbrush),
+// белое — пусто. Запуск:
+//     .\run.bat --space-file scenes\3d\brush-map.rspace
+//
+// Перерисуй karta.png в Paint чистыми цветами (без сглаживания) и открой сцену снова —
+// склады и пожарище встанут по новой картинке. Пятно любой формы собирается из
+// прямоугольников; на стыке двух прямоугольников одного пятна кисть видит стену.
+(
+    format: "reyvec-space",
+    version: 1,
+    camera: Some((eye: (0.0, 17.0, 13.0), look_at: (0.0, 0.0, 0.5))),
+
+    materials: [
+        (name: "пол", color: (0.32, 0.30, 0.27), grid: true),
+    ],
+
+    lamps: [
+        (at: (-6.0, 8.0, 6.0), color: (1.0, 0.95, 0.85), power: 70.0, range: 45.0),
+        (at: (6.0, 8.0, 6.0), color: (1.0, 0.95, 0.85), power: 70.0, range: 45.0),
+    ],
+
+    objects: [
+        (name: "пол", material: "пол", shape: Plane(normal: (0.0, 1.0, 0.0), offset: 0.0)),
+    ],
+
+    zone_maps: [
+        (image: "brushes/karta.png", size: (24.0, 16.0), seed: 7, colors: [
+            (color: (220, 40, 40), brush: "brushes/sklad.rbrush", name: "склад"),
+            (color: (40, 40, 40), brush: "brushes/pozhar.rbrush", name: "пожар"),
+        ]),
+    ],
+)
