@@ -546,7 +546,27 @@ fn cliff_with_brick_bounds_measures_like_without() {
         skipped += m - n;
         // Где часть пропущена, на стеке её шар (не меньше итога): итог тот же.
         assert!((a.0 - b.0).abs() < 1e-5, "{p}: {} и {}", a.0, b.0);
-        assert_eq!(bounds.part_at(p).is_some(), whole.part_at(p).is_some(), "{p}");
+        assert_eq!(
+            bounds.part_at(p).is_some(),
+            whole.part_at(p).is_some(),
+            "{p}"
+        );
     }
     assert!(skipped > 0, "ни одна часть не пропущена");
+    // В сцене каждый кусок — своя деталь-предмет: луч читает только куски рядом.
+    let parts = crate::shape3d::compile_parts(&built.shape).unwrap();
+    assert!(parts.len() > 4, "кусков у уступов: {}", parts.len());
+    for i in 0..200 {
+        let t = i as f32;
+        let p = glam::Vec3::new(
+            (t * 0.41).sin() * 4.0,
+            2.0 + (t * 0.29).cos() * 2.5,
+            (t * 0.67).sin() * 3.0,
+        );
+        let split = parts
+            .iter()
+            .map(|q| q.distance(p).0)
+            .fold(f32::MAX, f32::min);
+        assert!((split - whole.distance(p).0).abs() < 1e-5, "{p}");
+    }
 }
