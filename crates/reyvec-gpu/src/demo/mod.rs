@@ -1242,6 +1242,15 @@ pub(crate) struct Space3dPass {
     space_models_per_frame: bool,
     /// Для каких частей буфер моделей не создался (не пробовать каждый кадр).
     model_buffer_failed: Option<Vec<usize>>,
+    /// Большая сцена грузится на видеокарту, не останавливая кадры
+    /// ([`Demo::set_background_uploads`]): слова моделей считаются в фоне, текстуры
+    /// идут понемногу за кадр. Выключено (снимки, замеры, тесты) — всё в первом кадре.
+    background_uploads: bool,
+    /// Слова буфера моделей, которые считаются в фоне: для каких частей и поток.
+    model_words_job: Option<(
+        Vec<usize>,
+        std::thread::JoinHandle<crate::space::ModelWords>,
+    )>,
     /// Вызовы рисования моделей из файлов этого кадра для глаза: первая вершина, число
     /// вершин, мест, первое место (с битом `space::MODEL_INSTANCE`).
     model_draws: Vec<[u32; 4]>,
@@ -1687,6 +1696,8 @@ impl Demo {
                 model_buffer: None,
                 space_models_per_frame: false,
                 model_buffer_failed: None,
+                background_uploads: false,
+                model_words_job: None,
                 model_draws: Vec::new(),
                 world_fx: Default::default(),
                 fx_draws: Vec::new(),

@@ -530,6 +530,14 @@ impl WindowRenderer {
         }
     }
 
+    /// Большие сцены грузятся на видеокарту в фоне, не останавливая кадры
+    /// ([`Demo::set_background_uploads`]): для окна, где сидит человек.
+    pub fn set_background_uploads(&mut self, on: bool) {
+        if let Some(demo) = self.demo.as_mut() {
+            demo.set_background_uploads(on);
+        }
+    }
+
     /// Сцена «3D», которая рисуется. `None` — кадр ещё не готов.
     pub fn space_scene(&self) -> Option<&reyvec_space::SpaceScene> {
         self.demo.as_ref().map(Demo::space_scene)
