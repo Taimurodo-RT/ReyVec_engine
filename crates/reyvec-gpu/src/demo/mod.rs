@@ -1078,6 +1078,8 @@ pub(crate) struct Space3dPass {
     /// Считать ли значки над моделями сцены «3D» (И.9б) и они сами в последнем кадре.
     space_marks_on: bool,
     space_marks: Vec<SpaceMark>,
+    /// Значки только над моделями с таким началом имени (пусто — над всеми).
+    space_marks_prefix: &'static str,
     /// Номер кадра для значков: стены проверяются у четверти значков за кадр.
     space_mark_turn: usize,
     /// Кирпичи поля моделей сцены «3D» (8.15): кирпич сцены и его картинка (None — не
@@ -1627,6 +1629,7 @@ impl Demo {
                 shake_offset: glam::Vec3::ZERO,
                 space_marks_on: false,
                 space_marks: Vec::new(),
+                space_marks_prefix: "",
                 space_mark_turn: 0,
                 space_bricks: Vec::new(),
                 space_plane_shadows: false,
@@ -3287,11 +3290,12 @@ fn space_marks(
     time: f32,
     aspect: f32,
     (before, turn): (&[SpaceMark], usize),
+    prefix: &str,
 ) -> Vec<SpaceMark> {
     // Формы с шарами — только если хоть один луч понадобится.
     let sight = std::cell::OnceCell::new();
     let on_screen = |p: [f32; 2]| p[0].abs() <= 1.2 && p[1].abs() <= 1.2;
-    let tops = space.model_tops(time);
+    let tops = space.model_tops_named(time, prefix);
     let period = MARK_TURNS.max(tops.len().div_ceil(MARK_RAYS));
     let mut rays = 0;
     tops.into_iter()

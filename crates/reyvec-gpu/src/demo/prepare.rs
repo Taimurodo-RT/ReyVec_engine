@@ -552,6 +552,7 @@ impl Demo {
                         time,
                         aspect,
                         (&self.space3d.space_marks, self.space3d.space_mark_turn),
+                        self.space3d.space_marks_prefix,
                     )
                 } else {
                     Vec::new()
