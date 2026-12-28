@@ -18,6 +18,9 @@
 // что у земли (верх воды в мокрых точках, глубоко под землёй в сухих), луч по нему тот
 // же (`g_terrain_part`).
 //
+// Нетронутые высоты (Мт.5): слово 30 — где копия высот до лепки (0 — нет), по ней почвы
+// выбирают слой (terrain_untouched_height в solid_material.slang).
+//
 // Вода с волнами (10.19): слово 28 — где раздел воды (0 — нет): уровень, материал,
 // наибольшее отклонение от уровня, 5 пустых, 8 волн по 8 слов (направление x и z,
 // волновое число, частота, высота, острота, сдвиг фазы, длина). Сумма волн Герстнера,
@@ -45,6 +48,7 @@ static const uint TERRAIN_CUTS = 26;
 static const uint TERRAIN_CUT_AT = 27;
 static const uint TERRAIN_SEA = 28;
 static const uint TERRAIN_FLOW = 29;
+static const uint TERRAIN_UNTOUCHED = 30; // Мт.5: копия нетронутых высот, 0 — нет
 static const uint TERRAIN_CUT_WORDS = 8;
 static const uint TERRAIN_CUT_ROUNDS = 8; // как rays::CUT_ROUNDS
 static const uint TERRAIN_CUT_STEPS = 64; // как rays::CUT_STEPS

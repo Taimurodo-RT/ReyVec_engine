@@ -1162,6 +1162,29 @@ pub fn compile_long(shape: &Shape3, part_bounds: bool) -> Result<Program, Compil
     })
 }
 
+/// Программа для счёта поля на процессоре (сетка столкновений, сетка для слабых
+/// видеокарт): как [`compile_long`] без границ частей, но кирпич (скала, глина) пишется,
+/// даже если видеокарта ещё не загрузила его картинку — у [`compile`] такой кирпич
+/// становится точкой, и сетки у формы не выходило (скала у воды не загружала сцену).
+pub fn compile_cpu(shape: &Shape3) -> Result<Program, CompileError> {
+    let mut out = Emit {
+        cpu: true,
+        ..Emit::default()
+    };
+    emit(shape, Placement::IDENTITY, 0, 0, &mut out)?;
+    Ok(Program {
+        words: out.words,
+        bounds: shape.bounds(),
+        bounds_box: tight_box(shape),
+        shadow_only: false,
+        no_shadow: false,
+        still: false,
+        fields: out.fields,
+        bricks: out.bricks,
+        bricked: false,
+    })
+}
+
 /// Деталей не меньше стольких — форма делится на детали-предметы ([`compile_parts`]).
 pub const SPLIT_MIN_PARTS: usize = 8;
 /// Деталей больше стольких — форма не делится (предел предметов сцены шейдера).
@@ -1339,6 +1362,9 @@ struct Emit {
     bricks: Vec<BrickRef>,
     /// Писать ли границы частей ([`op::SKIP`]).
     part_bounds: bool,
+    /// Программа только для счёта на процессоре ([`compile_cpu`]): кирпич пишется и
+    /// без картинки на видеокарте, его числа берутся из [`Program::bricks`].
+    cpu: bool,
     /// Сколько итогов жёстких объединений лежит на стеке прямо под пишущейся формой
     /// (М.1, [`union_slots`]).
     hard: usize,
@@ -1437,7 +1463,7 @@ fn emit(
             Ok(1)
         }
         // Кирпич без картинки (видеокарта её не загрузила) — тени нет: точка.
-        Shape3::Brick { brick } => match brick.0.texture() {
+        Shape3::Brick { brick } => match brick.0.texture().or(out.cpu.then_some(0)) {
             Some(_) => {
                 let b = &brick.0;
                 prim_with(
@@ -2180,6 +2206,32 @@ pub struct MaterialMaps {
     /// Карта нормалей: номер в `SpaceScene::textures` плюс 1, 0 — без неё. Видеокарта
     /// заменяет его номером картинки в общем списке текстур, как у `texture`.
     pub normal: u32,
+    /// Картинка шероховатости и металла (Мк.2), номер как у `normal`; слово 8 записи.
+    pub mr: u32,
+    /// Картинка свечения (Мк.2), номер как у `normal`; слово 9 записи.
+    pub emissive_map: u32,
+    /// Цвет свечения (Мк.2), линейный, ярче 1 можно; с картинкой свечения — её множитель.
+    /// Слова 10–12 записи. В отличие от `glow` — свой цвет, а не доля цвета материала.
+    pub emissive: [f32; 3],
+    /// Металличность (Мк.2) — множитель синего канала картинки `mr`; слово 13 записи.
+    /// Шероховатость — слово 7 (`rough`).
+    pub metal: f32,
+    /// Стекло и полупрозрачность (Мк.3): флаг [`MATERIAL_GLASS`], слова 14–15
+    /// ([`glass_words`]). Части с ним рисует проход «стекло 3D», а не «полигоны 3D».
+    pub glass: Option<crate::model3d::Glass>,
+}
+
+/// Слова 14–15 записи материала (Мк.3): покрытие (число) и пропускание с долей отражения
+/// в лоб (по 16 бит, доля × 65 535). У непрозрачного — нули.
+pub fn glass_words(glass: Option<crate::model3d::Glass>) -> [u32; 2] {
+    let Some(g) = glass else {
+        return [0, 0];
+    };
+    let unit = |v: f32| (v.clamp(0.0, 1.0) * 65535.0).round() as u32;
+    [
+        g.alpha.clamp(0.0, 1.0).to_bits(),
+        unit(g.transmission) | (unit(g.f0) << 16),
+    ]
 }
 
 /// Порог выреза в слове флагов: биты 8–15 (Мк.1), порог × 255; 0 — без выреза.
@@ -2207,7 +2259,10 @@ pub fn material_flags(m: &Material3, solid: bool) -> u32 {
         0
     };
     let normal = if maps { m.maps.normal.min(0xffff) } else { 0 };
+    let glass = m.maps.glass.filter(|_| maps);
     (u32::from(m.grid) * MATERIAL_GRID)
+        | (u32::from(glass.is_some()) * MATERIAL_GLASS)
+        | (u32::from(glass.is_some_and(|g| g.by_texture) && textured) * MATERIAL_GLASS_TEXTURE)
         | (u32::from(textured) * MATERIAL_TEXTURED)
         | (u32::from(m.bulb) * MATERIAL_BULB)
         | (u32::from(solid) * MATERIAL_SOLID)
@@ -2225,6 +2280,10 @@ pub const MATERIAL_BULB: u32 = 4;
 /// Флаг материала (0028): сплошной материал; слово 5 — адрес его записи
 /// ([`crate::solid_material::solid_words`]) в буфере сцены. Текстуру отменяет.
 pub const MATERIAL_SOLID: u32 = 8;
+/// Флаг материала (Мк.3): стекло или полупрозрачность ([`MaterialMaps::glass`]).
+pub const MATERIAL_GLASS: u32 = 16;
+/// Флаг материала (Мк.3): покрытие стекла умножается на прозрачность текстуры цвета.
+pub const MATERIAL_GLASS_TEXTURE: u32 = 32;
 
 /// Лампа: точечный источник света с мягкой тенью.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -2244,7 +2303,10 @@ pub struct Lamp3 {
 pub const SHADOW_LAMPS: usize = 2;
 
 /// Слов в записи материала и лампы.
-const MATERIAL_WORDS: usize = 8;
+/// Слов на материал: 8 основных и 8 карт моделей из файлов (Мк.2: картинки шероховатости
+/// и металла, свечения, цвет свечения, металл; Мк.3: стекло, [`glass_words`]). Как MATERIAL_WORDS в
+/// `space.slang`.
+pub const MATERIAL_WORDS: usize = 16;
 /// Сколько материалов различает буфер геометрии сцены «3D» (7.20б: 12 бит номера,
 /// `GBUFFER_MATERIALS` в space.slang). Материалы с большими номерами рисуются последним;
 /// файл сцены с большим числом не загружается, сцена из уровня пишет предупреждение.
@@ -2353,7 +2415,7 @@ pub fn plane_objects(objects: &[Program]) -> Vec<u32> {
 /// - объекты по 8 слов ([`OBJECT_WORDS`]): начало программы, её длина в словах, флаги
 ///   ([`OBJECT_SHADOW_ONLY`], [`OBJECT_PLANE`]), 1 запасное, шар-граница (середина и
 ///   радиус; радиус -1 — граница не нужна, форма бесконечна);
-/// - материалы по 8 слов: цвет (3 числа), флаги ([`MATERIAL_GRID`]), свечение, 3 запасных;
+/// - материалы по [`MATERIAL_WORDS`] слов: цвет (3 числа), флаги ([`MATERIAL_GRID`]), свечение, текстура или адрес сплошного, блеск, шероховатость; потом карты моделей (Мк.2);
 /// - лампы по 8 слов: место (3 числа), дальность, цвет (3 числа), яркость;
 /// - программы подряд;
 /// - список плоскостей: номера объектов (не больше [`MAX_PLANES`]);
@@ -2480,6 +2542,17 @@ pub fn pack_scene_cached(
             m.shine.clamp(0.0, 1.0).to_bits(),
             m.rough.clamp(0.0, 1.0).to_bits(),
         ]);
+        let maps = m.solid.is_none();
+        let e = m.maps.emissive.map(|v| if maps { v.max(0.0) } else { 0.0 });
+        out.extend([
+            if maps { m.maps.mr } else { 0 },
+            if maps { m.maps.emissive_map } else { 0 },
+            e[0].to_bits(),
+            e[1].to_bits(),
+            e[2].to_bits(),
+            m.maps.metal.clamp(0.0, 1.0).to_bits(),
+        ]);
+        out.extend(glass_words(m.maps.glass.filter(|_| maps)));
     }
     for l in lamps {
         out.extend(l.at.map(f32::to_bits));
@@ -3074,7 +3147,7 @@ mod tests {
         .unwrap();
         let w = pack_scene(&[a.clone(), b.clone(), floor.clone()], &materials, &lamps);
         let o = |i: usize| HEADER_WORDS + 8 * i;
-        assert_eq!(&w[..6], &[3, 16, 40, 1, 48, 1]);
+        assert_eq!(&w[..6], &[3, 16, 40, 1, 56, 1]);
         assert_eq!(&w[12..14], &[0, 0], "поля уровня нет");
         let (start_b, len_b) = (w[o(1)] as usize, w[o(1) + 1] as usize);
         assert_eq!(len_b, b.words.len());

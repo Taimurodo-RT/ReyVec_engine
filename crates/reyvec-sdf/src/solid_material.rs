@@ -19,18 +19,24 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use matsynth::earth::{Earth, Here};
 use matsynth::solid::{At, Face, Matter, look};
 use serde::{Deserialize, Serialize};
 
 use crate::material_file::Color3;
 
-/// Откуда материал. Сейчас один источник; новый добавляется вариантом и веткой в
+/// Откуда материал. Новый источник добавляется вариантом и веткой в
 /// `include/solid_material.slang` (слово 10 записи, биты 12–15), сцены не меняются.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub enum SolidSource {
     /// Matsynth: 27 строительных материалов (дерево, кирпич, бетон, металлы, ткани…).
     #[default]
     Matsynth,
+    /// Почвы Matsynth (Мт.5): земля со слоями — дёрн, тёмный верхний слой, светлее ниже,
+    /// внизу порода. Слой — по глубине под нетронутой поверхностью земли сцены: в
+    /// воронке, траншее, стенке пещеры видно, что под травой. Имена — [`earth_names`].
+    /// Всегда в мире (`on`, `along`, `center`, `size` не нужны).
+    Earth,
 }
 
 /// Чем сделана видимая грань.
@@ -117,6 +123,10 @@ pub struct SolidEntry {
     /// Случайное число куска: два куска с разными числами не совпадают рисунком.
     #[serde(default = "one")]
     pub seed: u32,
+    /// Только у почв (`source: Earth`): живой покров сверху — 0 голая земля, 1 сплошь
+    /// трава (мох, дёрн — какой у почвы). В раскопе покрова нет.
+    #[serde(default)]
+    pub cover: f32,
 }
 
 fn one() -> u32 {
@@ -157,6 +167,9 @@ pub struct Solid3 {
     pub stains: [Stain3; MAX_STAINS],
     #[serde(default)]
     pub stain_count: u32,
+    /// Живой покров почвы (Мт.5, только `source: Earth`).
+    #[serde(default)]
+    pub cover: f32,
 }
 
 /// Сколько пятен помнит один кусок (одна деталь предмета).
@@ -339,9 +352,42 @@ fn matter_by_name(name: &str) -> Option<Matter> {
     Matter::ALL.iter().copied().find(|m| m.name() == name)
 }
 
+/// Имена почв Matsynth (`source: Earth`), как их пишут в файле.
+pub fn earth_names() -> impl Iterator<Item = &'static str> {
+    Earth::ALL.iter().map(|e| e.name())
+}
+
 impl SolidEntry {
     /// Проверка имени и чисел; ошибка — понятным текстом.
     pub fn resolve(&self) -> Result<Solid3, String> {
+        if self.source == SolidSource::Earth {
+            let Some(e) = Earth::ALL.iter().find(|e| e.name() == self.matter) else {
+                let names: Vec<_> = earth_names().collect();
+                return Err(format!(
+                    "почвы «{}» нет; есть: {}",
+                    self.matter,
+                    names.join(", ")
+                ));
+            };
+            return Ok(Solid3 {
+                source: SolidSource::Earth,
+                matter: e.id(),
+                face: SolidFace::Finished,
+                cut: SolidFace::Finished,
+                along: SolidAlong::X,
+                on: SolidOn::World,
+                center: [0.0; 3],
+                half: [0.0; 3],
+                tint: [0.0; 3],
+                burn: 0.0,
+                wet: self.wet.clamp(0.0, 1.0),
+                wear: self.wear.clamp(0.0, 1.0),
+                seed: self.seed,
+                stains: [Stain3::default(); MAX_STAINS],
+                stain_count: 0,
+                cover: self.cover.clamp(0.0, 1.0),
+            });
+        }
         let Some(m) = matter_by_name(&self.matter) else {
             let names: Vec<_> = matter_names().collect();
             return Err(format!(
@@ -376,8 +422,76 @@ impl SolidEntry {
             seed: self.seed,
             stains: [Stain3::default(); MAX_STAINS],
             stain_count: 0,
+            cover: 0.0,
         })
     }
+}
+
+/// Приставка имени материала glTF со сплошным материалом (Мт.4а).
+pub const MODEL_PREFIX: &str = "matter:";
+
+/// Сплошной материал из имени материала модели (Мт.4а): `matter:oak` или
+/// `matter:oak,burn=0.3,wet=0.5,wear=0.2`. Так кисть IsoClay кладёт материал и его
+/// ручки на часть треугольников, а сцене не нужно знать про каждую модель. `None` —
+/// имя без приставки, ошибка — приставка есть, но имя или число не читается.
+pub fn entry_from_model_name(name: &str) -> Option<Result<SolidEntry, String>> {
+    let rest = name.strip_prefix(MODEL_PREFIX)?;
+    let mut words = rest.split(',').map(str::trim);
+    let matter = words.next().unwrap_or_default().to_string();
+    let mut e: SolidEntry = match ron::from_str(&format!("(matter: {matter:?})")) {
+        Ok(e) => e,
+        Err(err) => return Some(Err(err.to_string())),
+    };
+    for w in words.filter(|w| !w.is_empty()) {
+        let Some((key, value)) = w.split_once('=') else {
+            return Some(Err(format!("«{w}»: нужно имя=число")));
+        };
+        let Ok(v) = value.trim().parse::<f32>() else {
+            return Some(Err(format!("«{w}»: не число")));
+        };
+        let slot = match key.trim() {
+            "burn" => &mut e.burn,
+            "wet" => &mut e.wet,
+            "wear" => &mut e.wear,
+            other => return Some(Err(format!("«{other}»: есть burn, wet, wear"))),
+        };
+        *slot = v.clamp(0.0, 1.0);
+    }
+    Some(e.resolve().map(|_| e))
+}
+
+/// Имя материала модели для [`entry_from_model_name`]; нулевые ручки не пишутся.
+pub fn model_name(matter: &str, burn: f32, wet: f32, wear: f32) -> String {
+    let mut out = format!("{MODEL_PREFIX}{matter}");
+    for (key, v) in [("burn", burn), ("wet", wet), ("wear", wear)] {
+        if v > 0.005 {
+            out.push_str(&format!(",{key}={v:.2}"));
+        }
+    }
+    out
+}
+
+/// Средний цвет материала (линейный): простой вид, когда сплошные материалы выключены,
+/// и цвет в программах, которые их не знают.
+pub fn average_color(s: &Solid3) -> [f32; 3] {
+    let mut world = *s;
+    world.on = SolidOn::World;
+    world.half = [ENDLESS; 3];
+    let mut sum = [0.0f32; 3];
+    let n = 64;
+    for i in 0..n {
+        let t = i as f32 / n as f32;
+        let p = [
+            t * 0.37,
+            (t * 7.0).fract() * 0.21,
+            (t * 13.0).fract() * 0.29,
+        ];
+        let c = look_world(&world, p, [0.0, 1.0, 0.0], 0.01).albedo;
+        for k in 0..3 {
+            sum[k] += c[k] / n as f32;
+        }
+    }
+    sum
 }
 
 /// Включены ли сплошные материалы (галочка на панели). Выключены — у материалов их
@@ -426,8 +540,39 @@ pub struct SolidLook {
     pub metal: f32,
 }
 
-/// Процессорный эталон куска в мире (`on: World`).
+/// Процессорный эталон почвы (`source: Earth`, Мт.5) в точке мира `p` с нормалью `n`;
+/// `deep` — на сколько точка ниже нетронутой поверхности земли (м). В шейдере — ветка
+/// почвы в `solid_any_raw` (`include/solid_material.slang`), `deep` — по нетронутым
+/// высотам раздела земли (`terrain_untouched_height`).
+pub fn look_earth(s: &Solid3, p: [f32; 3], n: [f32; 3], px: f32, deep: f32) -> SolidLook {
+    let e = Earth::ALL[(s.matter as usize).min(Earth::ALL.len() - 1)];
+    let l = matsynth::earth::look(
+        e,
+        &Here {
+            p,
+            n,
+            deep,
+            px,
+            sat: s.wet,
+            wear: s.wear,
+            cover: s.cover,
+            ..Here::default()
+        },
+    );
+    SolidLook {
+        albedo: l.albedo,
+        normal: l.normal,
+        rough: l.rough,
+        metal: 0.0,
+    }
+}
+
+/// Процессорный эталон куска в мире (`on: World`). У почвы — [`look_earth`] у самой
+/// нетронутой поверхности.
 pub fn look_world(s: &Solid3, p: [f32; 3], n: [f32; 3], px: f32) -> SolidLook {
+    if s.source == SolidSource::Earth {
+        return look_earth(s, p, n, px, 0.0);
+    }
     let (q, qn) = piece_point(s, p, n);
     let local = [0, 1, 2].map(|k| p[k] - s.center[k]);
     let l = look_piece(s, s.face, q, qn, s.half, s.seed, px, stain_mix(s, local));
@@ -526,7 +671,8 @@ pub const SOLID_WORDS: usize = 12;
 /// осях детали (`on: Part`), грань выреза (17–18, Мт.3); слово 11 — случайное число;
 /// слово 12 — сколько пятен (Мт.8), за ним по [`STAIN_WORDS`] на пятно: середина (3
 /// числа), радиус, вид (биты 0–3) и густота (биты 4–13, доли 0…1023), случайное число и
-/// два запасных. У `on: Part` середина — сдвиг в
+/// два запасных. У почвы (источник 1, Мт.5) ось волокна 3 — без поворота, слово 6 —
+/// живой покров, огня нет. У `on: Part` середина — сдвиг в
 /// осях детали, нулевой полуразмер — размер детали. Читает `solid_surface` в `include/solid_material.slang`.
 pub fn solid_words(s: &Solid3) -> Vec<u32> {
     let unit = |v: f32| (v.clamp(0.0, 1.0) * 1023.0).round() as u32;
@@ -544,7 +690,13 @@ pub fn solid_words(s: &Solid3) -> Vec<u32> {
     };
     let source = match s.source {
         SolidSource::Matsynth => 0,
+        SolidSource::Earth => 1,
     };
+    // У почвы — всегда мир без поворота (ось 3: точка куска = точка мира), слово 6 —
+    // покров.
+    let earth = s.source == SolidSource::Earth;
+    let along = if earth { 3 } else { along };
+    let tint0 = if earth { s.cover } else { s.tint[0] };
     let f = f32::to_bits;
     [
         f(s.center[0]),
@@ -553,7 +705,7 @@ pub fn solid_words(s: &Solid3) -> Vec<u32> {
         f(s.half[0]),
         f(s.half[1]),
         f(s.half[2]),
-        f(s.tint[0]),
+        f(tint0),
         f(s.tint[1]),
         f(s.tint[2]),
         unit(s.burn) | unit(s.wet) << 10 | unit(s.wear) << 20,
@@ -597,6 +749,45 @@ pub fn solid_record_len(s: &Solid3) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Мт.5: почва по имени, запись без поворота с покровом в слове 6; в раскопе
+    /// (глубоко под нетронутой поверхностью) другой слой, чем наверху.
+    #[test]
+    fn earth_layers_change_with_depth() {
+        let e: SolidEntry = ron::from_str("(source: Earth, matter: \"loam\", cover: 0.8)").unwrap();
+        let s = e.resolve().unwrap();
+        assert_eq!(s.source, SolidSource::Earth);
+        assert_eq!(s.on, SolidOn::World);
+        let w = solid_words(&s);
+        assert_eq!(w.len(), SOLID_WORDS + 1);
+        assert_eq!((w[10] >> 12) & 15, 1, "источник — почвы");
+        assert_eq!((w[10] >> 10) & 3, 3, "без поворота");
+        assert_eq!((w[10] >> 16) & 1, 0, "в мире");
+        assert_eq!(f32::from_bits(w[6]), 0.8);
+        let bad: SolidEntry = ron::from_str("(source: Earth, matter: \"pine\")").unwrap();
+        assert!(bad.resolve().unwrap_err().contains("loam"));
+        // Стенка траншеи: чем глубже, тем светлее и рыжее (подпочва), чем верх под травой.
+        let bare = Solid3 { cover: 0.0, ..s };
+        let wall = |deep: f32| {
+            let mut sum = [0.0f32; 3];
+            for k in 0..64 {
+                let p = [3.0 + 0.031 * k as f32, -deep, 1.0 + 0.017 * k as f32];
+                let l = look_earth(&bare, p, [1.0, 0.0, 0.0], 0.001, deep);
+                (0..3).for_each(|i| sum[i] += l.albedo[i] / 64.0);
+            }
+            sum
+        };
+        let top = wall(0.02);
+        let low = wall(0.9);
+        assert!(low[0] > top[0] * 1.3, "верх {top:?}, низ {low:?}");
+        // Покров зеленит верх.
+        let lawn = look_earth(&s, [3.0, 0.0, 1.0], [0.0, 1.0, 0.0], 0.001, 0.0);
+        assert!(lawn.albedo[1] > lawn.albedo[0], "трава {:?}", lawn.albedo);
+        assert_eq!(
+            look_world(&s, [3.0, 0.0, 1.0], [0.0, 1.0, 0.0], 0.001),
+            lawn
+        );
+    }
 
     fn entry(matter: &str) -> SolidEntry {
         ron::from_str(&format!("(matter: \"{matter}\")")).expect("файл")
@@ -832,7 +1023,7 @@ mod tests {
 
     #[test]
     fn the_scene_buffer_points_the_material_at_its_record() {
-        use crate::shape3d::{MATERIAL_SOLID, Material3, pack_scene};
+        use crate::shape3d::{MATERIAL_SOLID, MATERIAL_WORDS, Material3, pack_scene};
         let plain = Material3 {
             color: [0.5; 3],
             glow: 0.0,
@@ -851,7 +1042,7 @@ mod tests {
             ..plain
         };
         let w = pack_scene(&[], &[plain, board], &[]);
-        let m = w[2] as usize + 8;
+        let m = w[2] as usize + MATERIAL_WORDS;
         assert_ne!(w[m + 3] & MATERIAL_SOLID, 0);
         assert_eq!(w[w[2] as usize + 3] & MATERIAL_SOLID, 0);
         let at = w[m + 5] as usize;
@@ -862,5 +1053,35 @@ mod tests {
         SOLID_MATERIALS.store(true, Ordering::Relaxed);
         assert_eq!(off[m + 3] & MATERIAL_SOLID, 0);
         assert_eq!(off.len(), w.len());
+    }
+
+    #[test]
+    fn model_material_names_carry_matter_and_knobs() {
+        assert!(entry_from_model_name("доска").is_none());
+        let e = entry_from_model_name("matter:oak,burn=0.4,wet=1")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (e.matter.as_str(), e.burn, e.wet, e.wear),
+            ("oak", 0.4, 1.0, 0.0)
+        );
+        assert!(entry_from_model_name("matter:тесто").unwrap().is_err());
+        assert!(entry_from_model_name("matter:oak,soot=1").unwrap().is_err());
+        let name = model_name("pine", 0.0, 0.5, 0.25);
+        assert_eq!(name, "matter:pine,wet=0.50,wear=0.25");
+        let back = entry_from_model_name(&name).unwrap().unwrap();
+        assert_eq!((back.wet, back.wear), (0.5, 0.25));
+        // Обгоревшее темнее нового.
+        let light = |n: &str| {
+            let c = average_color(
+                &entry_from_model_name(n)
+                    .unwrap()
+                    .unwrap()
+                    .resolve()
+                    .unwrap(),
+            );
+            c[0] + c[1] + c[2]
+        };
+        assert!(light("matter:pine,burn=1") < light("matter:pine") * 0.7);
     }
 }

@@ -815,22 +815,33 @@ impl EditorUi {
             });
         }
         match node {
-            Some((path, node)) => node_inspector(
-                ui,
-                path,
-                node,
-                info.scene_text
-                    .and_then(|t| crate::editor::part_fold::copy_of(t, path))
-                    .map(|mut c| {
-                        c.moved = info.parts_moved.contains(&c.file);
-                        c
-                    })
-                    .as_ref(),
-                editing,
-                (WORKSPACES[self.workspace].name == LOGIC_WORKSPACE).then_some(file),
-                &mut self.world.name_edit,
-                &mut self.actions,
-            ),
+            Some((path, node)) => {
+                node_inspector(
+                    ui,
+                    path,
+                    node,
+                    info.scene_text
+                        .and_then(|t| crate::editor::part_fold::copy_of(t, path))
+                        .map(|mut c| {
+                            c.moved = info.parts_moved.contains(&c.file);
+                            c
+                        })
+                        .as_ref(),
+                    editing,
+                    (WORKSPACES[self.workspace].name == LOGIC_WORKSPACE).then_some(file),
+                    &mut self.world.name_edit,
+                    &mut self.actions,
+                );
+                // Вещество, источник, станция, события (Пд.8).
+                super::matter2d::matter_card(
+                    ui,
+                    path,
+                    node,
+                    info.scene_path,
+                    editing,
+                    &mut self.actions,
+                );
+            }
             None => parts::scene_settings(ui, file, info.scene_name, editing, &mut self.actions),
         }
         if !editing {

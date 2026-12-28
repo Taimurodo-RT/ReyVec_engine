@@ -249,6 +249,7 @@ impl Demo {
                     clusters,
                     cluster_at,
                     cluster_count,
+                    spheres: Default::default(),
                 });
                 index
             }
@@ -445,7 +446,7 @@ impl Demo {
             .space
             .screens
             .iter()
-            .map(|s| (s.ui.clone(), s.pixels))
+            .map(|s| (s.key.clone(), s.pixels))
             .collect()
     }
 
@@ -461,7 +462,7 @@ impl Demo {
             hit.uv[0] * s.pixels[0] as f32,
             hit.uv[1] * s.pixels[1] as f32,
         ];
-        Some((s.ui.clone(), px))
+        Some((s.key.clone(), px))
     }
 
     /// Где экран под точкой картинки сцены `screen` (как у [`Self::space_screen_at`]) в
@@ -788,7 +789,20 @@ impl Demo {
 
     /// Флаги шейдера растяжения (`raymarch_upscale.slang`) от настроек.
     pub(super) fn upscale_flags(&self) -> u32 {
-        u32::from(self.space3d.space_fsr1) * super::UPSCALE_FLAG_FSR1
+        if !self.space3d.space_fsr1 {
+            return 0;
+        }
+        super::UPSCALE_FLAG_FSR1 | (u32::from(self.space3d.space_rcas) * super::UPSCALE_FLAG_RCAS)
+    }
+
+    /// Резкость RCAS после растяжения FSR 1 (Гр.2): включена ли (панель).
+    pub fn space_rcas(&self) -> bool {
+        self.space3d.space_rcas
+    }
+
+    /// Резкость RCAS: работает только вместе с растяжением FSR 1.
+    pub fn set_space_rcas(&mut self, on: bool) {
+        self.space3d.space_rcas = on;
     }
 
     /// Отсев кусочков, закрытых другими (Кл.2): включён ли (панель).

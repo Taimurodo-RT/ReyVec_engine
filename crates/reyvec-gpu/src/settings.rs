@@ -68,6 +68,8 @@ pub struct RenderSettings {
     pub model_occlusion: bool,
     /// Растяжение уменьшенной «3D» через FSR 1 (EASU) вместо кривой Катмулла — Рома.
     pub space_fsr1: bool,
+    /// С растяжением FSR 1 — ещё резкость RCAS.
+    pub space_rcas: bool,
     /// Тени моделей от плоскостей граней, а не от кирпичей поля.
     pub plane_shadows: bool,
     /// Лучевые ядра видеокарты для теней (опыт; где их нет — выключено).
@@ -156,6 +158,7 @@ impl RenderSettings {
             model_clusters: true,
             model_occlusion: true,
             space_fsr1: false,
+            space_rcas: true,
             plane_shadows: false,
             space_rt: false,
             shadow_reuse: false,
@@ -274,6 +277,9 @@ impl crate::demo::Demo {
         }
         if changed!(space_fsr1) {
             self.set_space_fsr1(s.space_fsr1);
+        }
+        if changed!(space_rcas) {
+            self.set_space_rcas(s.space_rcas);
         }
         if changed!(model_occlusion) {
             self.set_model_occlusion(s.model_occlusion);

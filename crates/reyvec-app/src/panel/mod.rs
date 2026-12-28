@@ -86,6 +86,8 @@ pub(crate) enum PanelAction {
     ModelOcclusion(bool),
     /// Растяжение уменьшенной «3D» через FSR 1.
     SpaceFsr1(bool),
+    /// Резкость RCAS после растяжения FSR 1.
+    SpaceRcas(bool),
     /// Отражения у блестящих материалов (Л1).
     Reflections(bool),
     /// Размытые отражения шероховатых материалов (Л2).
@@ -258,6 +260,8 @@ pub(crate) struct PanelInfo<'a> {
     pub model_occlusion: bool,
     /// Растяжение уменьшенной «3D» через FSR 1.
     pub space_fsr1: bool,
+    /// Резкость RCAS после растяжения FSR 1.
+    pub space_rcas: bool,
     /// Отражения у блестящих материалов (Л1).
     pub reflections: bool,
     /// Размытые отражения шероховатых материалов (Л2).
@@ -1138,6 +1142,7 @@ mod tests {
             model_clusters: true,
             model_occlusion: true,
             space_fsr1: false,
+            space_rcas: true,
             reflections: true,
             glossy: true,
             path_ref: false,

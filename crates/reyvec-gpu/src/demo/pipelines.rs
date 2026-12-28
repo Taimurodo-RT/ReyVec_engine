@@ -157,6 +157,18 @@ impl Demo {
                     }
                     continue;
                 }
+                "glass3d_tint" => (
+                    &mut self.space3d.space_glass[0],
+                    SPACE_COLOR_FORMAT,
+                    Msaa::Off,
+                    None,
+                ),
+                "glass3d" => (
+                    &mut self.space3d.space_glass[1],
+                    SPACE_COLOR_FORMAT,
+                    Msaa::Off,
+                    None,
+                ),
                 "mesh_shadow" => (
                     &mut self.space3d.space_mesh_shadow,
                     SHADOW_MAP_FORMAT,
@@ -243,6 +255,9 @@ impl Demo {
             for p in self.space3d.space_mesh_color {
                 ctx.device.destroy_pipeline(p, None);
             }
+            for p in self.space3d.space_glass {
+                ctx.device.destroy_pipeline(p, None);
+            }
             ctx.device
                 .destroy_pipeline(self.space3d.space_mesh_shadow, None);
             ctx.device.destroy_pipeline(self.space3d.space_cone, None);
@@ -277,6 +292,8 @@ impl Demo {
                 .destroy_pipeline(self.space3d.space_post_aa, None);
             ctx.device
                 .destroy_pipeline(self.space3d.space_reflect, None);
+            self.space3d.world_fx.destroy(ctx);
+            self.space3d.fx_draws.clear();
             ctx.device
                 .destroy_pipeline(self.space3d.space_reflect_blur, None);
             ctx.device.destroy_pipeline(self.space3d.space_path, None);
@@ -314,6 +331,7 @@ impl Demo {
         self.space3d.space_mesh = vk::Pipeline::null();
         self.space3d.space_mesh_ms = [vk::Pipeline::null(); 2];
         self.space3d.space_mesh_color = [vk::Pipeline::null(); 3];
+        self.space3d.space_glass = [vk::Pipeline::null(); 2];
         self.space3d.space_mesh_shadow = vk::Pipeline::null();
         self.space3d.space_cone = vk::Pipeline::null();
         self.space3d.space_shadow = vk::Pipeline::null();

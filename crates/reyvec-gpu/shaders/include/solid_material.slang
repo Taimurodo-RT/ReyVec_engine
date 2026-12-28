@@ -1,8 +1,9 @@
 // Сплошные материалы (решение 0028): цвет, рельеф и шероховатость по точке внутри куска,
 // из формул Matsynth (include/matsynth/*.slang, лицензия MPL-2.0). Процессорный эталон —
 // crates/reyvec-sdf/src/solid_material.rs (look_world); запись — solid_words там же.
-// Источник материала — слово 10 записи (биты 12–15): сейчас один, Matsynth (0). Новый
-// источник — ещё одна ветка в solid_raw (solid_look.slang), сцены не меняются.
+// Источник материала — слово 10 записи (биты 12–15): Matsynth (0) или почвы Matsynth (1,
+// Мт.5). Новый источник — ещё одна ветка в solid_any_raw (solid_look.slang), сцены не
+// меняются.
 
 #ifndef REYVEC_SOLID_MATERIAL
 #define REYVEC_SOLID_MATERIAL
@@ -12,8 +13,11 @@
 // Флаг материала MATERIAL_SOLID — в space.slang (его читает и march.slang).
 
 // Вектор мира в оси куска (x — вдоль волокна, z — сквозь, +z — лицо), как piece_vector.
+// Ось 3 — без поворота (почва, Мт.5: её формулы — в осях мира, y вверх).
 float3 solid_to_piece(float3 v, uint along)
 {
+    if (along == 3)
+        return v;
     if (along == 1)
         return float3(v.y, v.x, v.z);
     if (along == 2)
@@ -24,6 +28,8 @@ float3 solid_to_piece(float3 v, uint along)
 // Обратно, как world_vector.
 float3 solid_from_piece(float3 v, uint along)
 {
+    if (along == 3)
+        return v;
     if (along == 1)
         return float3(v.y, v.x, v.z);
     if (along == 2)
@@ -230,6 +236,37 @@ SolidFrame solid_frame(uint at, float3 p)
     return f;
 }
 
+// Нетронутая высота земли над (x, z) (Мт.5): по копии высот раздела земли (слово 30),
+// без копии — нынешняя. Как TerrainRays::untouched_height. Всегда сама земля, не карта
+// текущей воды (g_terrain_part не читается).
+float terrain_untouched_height(float x, float z)
+{
+    uint base = pc.scene[15];
+    uint copy = pc.scene[base + TERRAIN_UNTOUCHED];
+    if (copy == 0)
+        copy = pc.scene[base + TERRAIN_HEIGHTS];
+    int w = int(pc.scene[base + TERRAIN_W]);
+    int h = int(pc.scene[base + TERRAIN_H]);
+    float s = asfloat(pc.scene[base + TERRAIN_STEP]);
+    float fx = (x - asfloat(pc.scene[base + TERRAIN_OX])) / s;
+    float fz = (z - asfloat(pc.scene[base + TERRAIN_OZ])) / s;
+    float fi = floor(fx);
+    float fj = floor(fz);
+    float tx = fx - fi;
+    float tz = fz - fj;
+    float c4[4];
+    [unroll]
+    for (int k = 0; k < 4; k++)
+    {
+        int i = clamp(int(fi) + (k & 1), 0, w - 1);
+        int j = clamp(int(fj) + (k >> 1), 0, h - 1);
+        c4[k] = asfloat(pc.scene[base + copy + uint(j * w + i)]);
+    }
+    if (tx >= tz)
+        return c4[0] + (c4[1] - c4[0]) * tx + (c4[3] - c4[1]) * tz;
+    return c4[0] + (c4[2] - c4[0]) * tz + (c4[3] - c4[2]) * tx;
+}
+
 // Точка мира `p` с нормалью `n` (пиксель — `px` метров) в осях куска `f` записи `at`
 // буфера сцены (12 слов, solid_words). `along` — как лежит кусок.
 SolidAt solid_piece_at(SolidFrame f, uint at, float3 p, float3 n, float px, out uint along)
@@ -249,6 +286,13 @@ SolidAt solid_piece_at(SolidFrame f, uint at, float3 p, float3 n, float px, out 
     a.burn = max(float(weather & 1023) / 1023.0, f.stain_burn);
     a.wet = max(float((weather >> 10) & 1023) / 1023.0, f.stain_wet);
     a.wear = float((weather >> 20) & 1023) / 1023.0;
+    if (((info >> 12) & 15) == 1)
+    {
+        // Почва (Мт.5): глубина под нетронутой поверхностью земли, покров — слово 6.
+        a.matter |= SOLID_EARTH;
+        a.half_ = float3(terrain_on() ? terrain_untouched_height(p.x, p.z) - p.y : 0.0, 0.0, 0.0);
+        a.burn = a.tint.x;
+    }
     return a;
 }
 
@@ -260,12 +304,12 @@ SolidSurface solid_surface_flat(uint at, float3 p, float3 n, float px)
     uint along;
     SolidFrame f = solid_frame(at, p);
     SolidAt a = solid_piece_at(f, at, p, n, px, along);
-    SolidRaw r = solid_raw(a, a.p);
+    SolidRaw r = solid_any_raw(a, a.p);
     SolidSurface s;
     s.albedo = clamp(r.c, float3(0.003), float3(0.92)) * f.stain_color;
     s.normal = n;
     s.rough = min(clamp(r.r, 0.04, 1.0) + f.stain_rough, 1.0);
-    s.metal = solid_metalness(a);
+    s.metal = solid_any_metalness(a);
     return s;
 }
 
@@ -304,7 +348,7 @@ SolidSurface solid_surface_filtered(uint at, float3 p, float3 n, float3 dir, flo
     {
         // Вершины треугольника на круге радиусом 0,4 пикселя.
         float2 o = float2(i == 0 ? 0.0 : (i == 1 ? -0.3464 : 0.3464), i == 0 ? 0.4 : -0.2);
-        SolidRaw r = solid_raw(a, a.p + pax * o.x + pay * o.y);
+        SolidRaw r = solid_any_raw(a, a.p + pax * o.x + pay * o.y);
         albedo += clamp(r.c, float3(0.003), float3(0.92));
         rough += clamp(r.r, 0.04, 1.0);
         // Плоскость h = h0 + gx·ox + gy·oy: у этого треугольника Σox·oy = 0,
@@ -324,7 +368,7 @@ SolidSurface solid_surface_filtered(uint at, float3 p, float3 n, float3 dir, flo
     s.albedo = albedo / 3.0 * f.stain_color;
     s.normal = normalize(n - g);
     s.rough = min(rough / 3.0 + f.stain_rough, 1.0);
-    s.metal = solid_metalness(a);
+    s.metal = solid_any_metalness(a);
     return s;
 }
 

@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use super::*;
-use crate::editor::labels::{COLORS, COUNT};
+use crate::editor::labels::{COLORS, COUNT, Stage};
 
 /// Группа видов файлов для фильтра.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,6 +119,8 @@ pub(super) struct Filter {
     pub(super) unused: bool,
     /// Только файлы со ссылками на пропавшие файлы (А.4).
     pub(super) broken: bool,
+    /// Ступень готовности (Фб.6): нет — любая; `Some(None)` — без отметки.
+    pub(super) stage: Option<Option<Stage>>,
 }
 
 /// Что фильтру нужно знать о проекте целиком (собирается один раз на перечитывание).
@@ -150,11 +152,24 @@ impl Filter {
             + usize::from(self.age != Age::Any)
             + usize::from(self.unused)
             + usize::from(self.broken)
+            + usize::from(self.stage.is_some())
     }
 
     /// Проходит ли файл. Папки фильтр не показывает: он ищет файлы.
-    pub(super) fn keeps(&self, item: &Item, marks: &[u8], now: SystemTime, facts: &Facts) -> bool {
+    pub(super) fn keeps(
+        &self,
+        item: &Item,
+        marks: &[u8],
+        stage: Option<Stage>,
+        now: SystemTime,
+        facts: &Facts,
+    ) -> bool {
         if item.folder {
+            return false;
+        }
+        if let Some(want) = self.stage
+            && stage != want
+        {
             return false;
         }
         if self.unused {
@@ -200,7 +215,10 @@ impl Explorer {
     pub(super) fn apply_filter(&self, items: &mut Vec<Item>) {
         let now = SystemTime::now();
         let facts = self.facts();
-        items.retain(|i| self.filter.keeps(i, &self.marks(&i.path), now, &facts));
+        items.retain(|i| {
+            self.filter
+                .keeps(i, &self.marks(&i.path), self.stage(&i.path), now, &facts)
+        });
     }
 
     /// Указатель ссылок и файлы с пропавшими ссылками — только если фильтр о них спрашивает.
@@ -253,10 +271,13 @@ impl Explorer {
                     if depth < 10 {
                         stack.push((item.path, depth + 1));
                     }
-                } else if self
-                    .filter
-                    .keeps(&item, &self.marks(&item.path), now, &facts)
-                {
+                } else if self.filter.keeps(
+                    &item,
+                    &self.marks(&item.path),
+                    self.stage(&item.path),
+                    now,
+                    &facts,
+                ) {
                     out.push(item);
                 }
             }
@@ -302,6 +323,28 @@ impl Explorer {
                 if r.clicked() {
                     self.filter.label = Some(i);
                 }
+            }
+            ui.separator();
+            ui.label(RichText::new("Готовность").color(MUTED).small());
+            let counts = self.labels.stage_counts();
+            if ui.radio(self.filter.stage.is_none(), "Любая").clicked() {
+                self.filter.stage = None;
+            }
+            for (s, n) in Stage::ALL.into_iter().zip(counts) {
+                let text = RichText::new(format!("{} · {n}", s.label())).color(s.color());
+                if ui
+                    .radio(self.filter.stage == Some(Some(s)), text)
+                    .on_hover_text(s.hint())
+                    .clicked()
+                {
+                    self.filter.stage = Some(Some(s));
+                }
+            }
+            if ui
+                .radio(self.filter.stage == Some(None), "Без отметки")
+                .clicked()
+            {
+                self.filter.stage = Some(None);
             }
             ui.separator();
             ui.label(RichText::new("Ссылки").color(MUTED).small());
