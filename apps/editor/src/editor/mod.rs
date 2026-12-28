@@ -204,6 +204,8 @@ struct Awake {
     touched: bool,
     /// Первые кадры: окно раскладывается, камера встаёт.
     starting: bool,
+    /// Уровень 3D читается в фоне: плашка с ходом загрузки и приём уровня.
+    loading: bool,
 }
 
 impl Awake {
@@ -215,8 +217,9 @@ impl Awake {
             egui_soon,
             touched,
             starting,
+            loading,
         } = self;
-        playing || scenario || live_screen || egui_soon || touched || starting
+        playing || scenario || live_screen || egui_soon || touched || starting || loading
     }
 }
 /// Сколько висит надпись о переходе на другой уровень в «Симуляции».
@@ -404,6 +407,7 @@ pub fn run_editor(config: EditorConfig) -> Result<EditorExit, AppError> {
         broke: false,
         snapshot_requested: false,
         scenario,
+        level_loading: None,
         scenes,
         restore,
         autosave_at: Instant::now(),
@@ -552,6 +556,9 @@ struct Editor {
     snapshot_requested: bool,
     /// Сценарий, который редактор выполняет сам (`--scenario`).
     scenario: Option<scenario::Runner>,
+    /// Уровень 3D читается в фоне: с какого мгновения и сколько кадров нарисовано за это
+    /// время (в журнал, когда уровень придёт).
+    level_loading: Option<(Instant, u32)>,
     /// Проверочная ошибка (`REYVEC_EDITOR_BREAK`) уже была.
     broke: bool,
     /// Уровни проекта (меню «Файл → Открыть уровень»).
@@ -764,6 +771,12 @@ impl Editor {
             shape.rebuild()
         };
         match scene {
+            // Уровень 3D с сотнями моделей читается секунды: в фоне, окно рисует дальше
+            // с плашкой «Загружаю уровень». Снимки без окна ждут уровень сразу.
+            Some(text) if shape.scene && !self.automated => {
+                r.set_space_file_in_background(&text, Some(shape.root.clone()));
+                self.level_loading = Some((Instant::now(), 0));
+            }
             Some(text) => r.set_space_file_in(&text, Some(shape.root.clone())),
             None => tracing::warn!(
                 "Модель {} не прочиталась: {}",
@@ -2416,7 +2429,13 @@ impl Editor {
                 .extend(menu::text_events(&cmds, || clip.clone()));
         }
         let mut orders = scenario::Orders::default();
-        if let Some(s) = self.scenario.as_mut() {
+        // Пока уровень 3D читается в фоне, сценарий ждёт: его следующий шаг — уже про
+        // открытый уровень.
+        if let Some(s) = self
+            .scenario
+            .as_mut()
+            .filter(|_| self.level_loading.is_none())
+        {
             orders = s.drive(clock::since(self.game_start).as_secs_f64());
             if s.finished().is_some() {
                 return self.close(event_loop);
@@ -2440,6 +2459,8 @@ impl Editor {
         }
         let break_tab = break_at.as_deref() == Some("tab");
         self.broke |= break_tab;
+        let loading = self.level_loading.and_then(|_| renderer.space_loading());
+        let plate_rect = self.ui.viewport();
         let editor_ui = &mut self.ui;
         let mut out = self.egui_ctx.run_ui(input, |ui| {
             // Ошибка внутри вкладки не роняет редактор: вкладка встаёт с плашкой.
@@ -2452,6 +2473,9 @@ impl Editor {
                 editor_ui.tab_failed(e);
             }
             editor_ui.notices(ui);
+            if let Some(done) = loading {
+                loading_plate(ui.ctx(), plate_rect, done);
+            }
         });
         for ev in &out.platform_output.events {
             if let egui::output::OutputEvent::Clicked(w) = ev
@@ -2595,6 +2619,9 @@ impl Editor {
             Ok(FrameStatus::Presented) => {
                 self.frames += 1;
                 self.stats_frames += 1;
+                if let Some((_, frames)) = self.level_loading.as_mut() {
+                    *frames += 1;
+                }
                 if let Some(t) = renderer.gpu_timings() {
                     self.gpu_ms = Some(t.total_ms);
                     self.gpu_avg.add(t);
@@ -2659,6 +2686,18 @@ impl Editor {
             Ok(FrameStatus::Skipped) => {}
             Err(e) => return self.fail(event_loop, e.into()),
         }
+        if let Some((since, frames)) = self.level_loading
+            && self
+                .engine
+                .as_ref()
+                .is_none_or(|r| r.space_loading().is_none())
+        {
+            self.level_loading = None;
+            tracing::info!(
+                "Уровень 3D загружен за {:.1} с, окно нарисовало за это время {frames} кадров",
+                since.elapsed().as_secs_f32()
+            );
+        }
         self.awake = Awake {
             playing: self.play != PlayState::Edit || self.simulating,
             scenario: self.automated || self.scenario.is_some(),
@@ -2666,6 +2705,7 @@ impl Editor {
             egui_soon,
             touched: self.last_input.elapsed() < AWAKE_AFTER_INPUT,
             starting: !self.centered || self.start.elapsed() < Duration::from_secs(3),
+            loading: self.level_loading.is_some(),
         }
         .keeps_drawing();
         if !self.minimized && self.awake {
@@ -3305,6 +3345,26 @@ fn open_in_system(path: &std::path::Path, reveal: bool) {
     }
 }
 
+/// Плашка «Загружаю уровень» посреди окна сцены, пока уровень 3D читается в фоне.
+/// `done`: сколько моделей готово и сколько всего (всего 0 — ещё не считали).
+fn loading_plate(ctx: &egui::Context, viewport: Option<egui::Rect>, done: (usize, usize)) {
+    let center = viewport.unwrap_or_else(|| ctx.content_rect()).center();
+    let text = match done {
+        (_, 0) => "Загружаю уровень…".to_owned(),
+        (n, total) => format!("Загружаю уровень… моделей {n} из {total}"),
+    };
+    egui::Area::new(egui::Id::unique("level-loading"))
+        .order(egui::Order::Foreground)
+        .interactable(false)
+        .pivot(egui::Align2::CENTER_CENTER)
+        .fixed_pos(center)
+        .show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.label(egui::RichText::new(text).size(16.0));
+            });
+        });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3336,6 +3396,10 @@ mod tests {
             },
             Awake {
                 starting: true,
+                ..Awake::default()
+            },
+            Awake {
+                loading: true,
                 ..Awake::default()
             },
         ] {

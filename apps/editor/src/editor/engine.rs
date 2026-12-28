@@ -128,6 +128,8 @@ impl EditorEngine {
         time: f32,
         ui: Option<UiFrame>,
     ) -> Result<FrameStatus, GpuError> {
+        // Уровень 3D, который читается в фоне, готов — в кадр.
+        self.game.poll_space(&mut self.renderer);
         let world = self.game.feed(&mut self.renderer, time);
         self.renderer.render(size, time, world, ui)
     }
@@ -296,6 +298,23 @@ impl EditorEngine {
 
     pub(crate) fn set_space_file_in(&mut self, text: &str, dir: Option<std::path::PathBuf>) {
         self.game.set_space_file_in(&mut self.renderer, text, dir)
+    }
+
+    /// Как [`Self::set_space_file_in`], но уровень читается в фоне: окно рисует дальше,
+    /// а уровень появляется, когда готов (ход — в [`Self::space_loading`]).
+    pub(crate) fn set_space_file_in_background(
+        &mut self,
+        text: &str,
+        dir: Option<std::path::PathBuf>,
+    ) {
+        self.game
+            .set_space_file_in_background(&mut self.renderer, text, dir)
+    }
+
+    /// Пока уровень 3D читается в фоне: сколько моделей готово и сколько всего
+    /// (всего 0 — моделей ещё не считали). `None` — ничего не читается.
+    pub(crate) fn space_loading(&self) -> Option<(usize, usize)> {
+        self.game.space_loading()
     }
 
     /// Правка земли уровня 3D сразу на экране (Ур.10: мазок кисти, пока его тянут).
