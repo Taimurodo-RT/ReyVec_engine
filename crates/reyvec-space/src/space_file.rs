@@ -4382,13 +4382,18 @@ impl SpaceFrame {
                 still_kept.push(still);
             }
         }
+        // Ушедшие формы — сразу за оставшимися, до прежних заменителей (моделей): номер
+        // предмета тот же, что у лучей, а от него зависит случайное число детали
+        // сплошного материала (`part_key`). Иначе с моделью в сцене рисунок у всех досок
+        // в «треугольниках» был другим, чем лучами.
         self.shapes = kept;
-        self.proxies.extend(moved);
+        moved.append(&mut self.proxies);
+        self.proxies = moved;
         if with_still {
             let old_proxies = self.still[shapes..shapes + proxies].to_vec();
             self.still = still_kept;
-            self.still.extend(old_proxies);
             self.still.extend(still_moved);
+            self.still.extend(old_proxies);
         }
     }
 }
@@ -6492,8 +6497,8 @@ mod tests {
         };
         frame.hide_from_eye(&[false, true, true]);
         assert_eq!(frame.shapes, vec![ball(1.0)]);
-        assert_eq!(frame.proxies, vec![ball(9.0), ball(2.0), ball(3.0)]);
-        assert_eq!(frame.still, vec![true, false, false, true]);
+        assert_eq!(frame.proxies, vec![ball(2.0), ball(3.0), ball(9.0)]);
+        assert_eq!(frame.still, vec![true, false, true, false]);
     }
 
     #[test]
