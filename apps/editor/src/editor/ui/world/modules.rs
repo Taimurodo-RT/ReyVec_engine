@@ -422,7 +422,13 @@ fn module_row(ui: &mut Ui, m: &Module, why: Option<&str>) -> bool {
 }
 
 /// Строка: превью предмета `node` (или значок), название, что делает, «Поставить».
-fn row(ui: &mut Ui, title: &str, about: &str, icon: &str, node: Option<&NodeDesc>) -> bool {
+pub(in crate::editor::ui) fn row(
+    ui: &mut Ui,
+    title: &str,
+    about: &str,
+    icon: &str,
+    node: Option<&NodeDesc>,
+) -> bool {
     let mut put = false;
     // Под мышью превью оживает (Ил.11б): время с начала наведения.
     let hover_id = ui.scope_id().with(("module-hover", title));
