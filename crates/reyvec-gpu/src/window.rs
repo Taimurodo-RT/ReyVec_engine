@@ -1325,7 +1325,7 @@ impl WindowRenderer {
         if let Some(res) = self.resources.as_mut() {
             res.begin_frame(&self.ctx, self.frame_number, completed);
             if let Some(demo) = self.demo.as_mut() {
-                demo.update(&self.ctx, res, time)?;
+                demo.update(&self.ctx, res, time, self.scene)?;
             }
         }
 
