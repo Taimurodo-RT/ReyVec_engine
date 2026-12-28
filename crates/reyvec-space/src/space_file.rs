@@ -4189,9 +4189,14 @@ impl SpaceScene {
     /// Модели сцены и середины их верха в момент `time` (И.9б): над ними игра вешает
     /// значки. Модели «в руке» не в счёт.
     pub fn model_tops(&self, time: f32) -> Vec<ModelTop> {
+        self.model_tops_named(time, "")
+    }
+
+    /// [`Self::model_tops`] только у моделей, чьё имя начинается с `prefix`.
+    pub fn model_tops_named(&self, time: f32, prefix: &str) -> Vec<ModelTop> {
         self.meshes
             .iter()
-            .filter(|m| !m.entry.held)
+            .filter(|m| !m.entry.held && m.entry.name.starts_with(prefix))
             .map(|m| {
                 let (at, r) = self.mesh_place(&m.entry, time);
                 ModelTop {
@@ -6223,6 +6228,11 @@ mod tests {
         let tops = scene.model_tops(1.0);
         assert_eq!(tops.len(), 96);
         assert!(tops.iter().all(|m| m.name.starts_with("станок")));
+        // По началу имени: только станки первого ряда, остальным ни точек, ни лучей.
+        let row: Vec<_> = scene.model_tops_named(1.0, "станок 1-");
+        assert!(!row.is_empty() && row.len() < tops.len());
+        assert!(row.iter().all(|m| m.name.starts_with("станок 1-")));
+        assert!(scene.model_tops_named(1.0, "нет таких").is_empty());
         let first = &tops[0];
         assert_eq!(first.name, "станок 1-1");
         assert!(

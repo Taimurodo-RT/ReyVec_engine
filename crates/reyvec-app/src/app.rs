@@ -1979,6 +1979,8 @@ impl App {
         // прошлом кадре.
         let space = renderer.scene() == DemoScene::Space;
         renderer.settings_mut().space_marks = space;
+        // Значки нужны только станкам: лучи стен у всех моделей в Bistro стоили 4 мс.
+        renderer.settings_mut().space_marks_prefix = crate::rui_demo::MACHINE_WORD;
         let machines = space.then(|| {
             renderer
                 .space_marks()

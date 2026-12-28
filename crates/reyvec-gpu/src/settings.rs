@@ -46,6 +46,9 @@ pub struct RenderSettings {
     pub glossy: bool,
     /// Значки над моделями (И.9б).
     pub space_marks: bool,
+    /// Значки только над моделями, чьё имя начинается так (пусто — над всеми): лучи
+    /// стен дорогие, а игре нужны значки немногих моделей (песочнице — станков).
+    pub space_marks_prefix: &'static str,
     /// Режим показа 3D (Ур.8): обычный, без света, только свет, нормали.
     pub space_view: SpaceView,
 
@@ -152,6 +155,7 @@ impl RenderSettings {
             reflections: true,
             glossy: true,
             space_marks: false,
+            space_marks_prefix: "",
             space_view: SpaceView::Lit,
             space_field: false,
             space_ao_field: true,
@@ -254,6 +258,9 @@ impl crate::demo::Demo {
         }
         if changed!(space_marks) {
             self.set_space_marks(s.space_marks);
+        }
+        if changed!(space_marks_prefix) {
+            self.set_space_marks_prefix(s.space_marks_prefix);
         }
         if changed!(space_view) {
             self.set_space_view(s.space_view);
