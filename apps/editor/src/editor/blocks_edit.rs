@@ -363,6 +363,45 @@ pub(crate) fn stand_text(text: &str, block: usize, rows: &[String]) -> Result<St
     Ok(t)
 }
 
+/// Сменить набор блока `block` (Кб.9): тот же уровень другим стилем.
+pub(crate) fn set_kit(text: &str, block: usize, kit: &str) -> Result<String, String> {
+    let open = block_open(text, block)?;
+    super::ron_edit::set_field_at(text, open, "kit", &super::ron_edit::string(kit)).map_err(|e| e.0)
+}
+
+/// Наборы (`.rkit`) в папке уровня и вложенных папках (до трёх уровней): пути от папки
+/// с `/`, по алфавиту.
+pub(crate) fn kit_files(root: &Path) -> Vec<String> {
+    fn walk(dir: &Path, root: &Path, depth: u32, out: &mut Vec<String>) {
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for e in rd.flatten() {
+            let path = e.path();
+            if path.is_dir() {
+                if depth < 3 {
+                    walk(&path, root, depth + 1, out);
+                }
+            } else if path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(reyvec_blocks::is_kit_file)
+                && let Ok(rel) = path.strip_prefix(root)
+            {
+                let parts: Vec<String> = rel
+                    .components()
+                    .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                    .collect();
+                out.push(parts.join("/"));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, root, 0, &mut out);
+    out.sort();
+    out
+}
+
 /// Ручное исключение клетки `cell` блока `block` (Кб.6): `Some((деталь, поворот))` —
 /// закрепить (пустое имя — ничего не ставить), `None` — снять.
 pub(crate) fn set_pin(
@@ -420,6 +459,29 @@ pub(crate) fn cell_at(entry_at: [f32; 3], cell: [f32; 3], p: [f32; 3]) -> [i32; 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Кб.9: смена набора меняет одну строку `kit`, остальное на месте; наборы склада
+    /// и шахты находятся в папке сцен 3D.
+    #[test]
+    fn kit_switch_changes_one_line() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/3d");
+        let text = std::fs::read_to_string(dir.join("blocks.rspace")).unwrap();
+        let t = set_kit(&text, 0, "наборы/деревянная-шахта.rkit").unwrap();
+        assert_eq!(entries(&t)[0].kit, "наборы/деревянная-шахта.rkit");
+        assert_eq!(entries(&t)[0].floors, entries(&text)[0].floors);
+        let changed = text.lines().zip(t.lines()).filter(|(a, b)| a != b).count();
+        assert_eq!(changed, 1);
+        assert_eq!(text.lines().count(), t.lines().count());
+        let kits = kit_files(&dir);
+        assert!(
+            kits.contains(&"наборы/бетонный-склад.rkit".to_owned()),
+            "{kits:?}"
+        );
+        assert!(
+            kits.contains(&"наборы/деревянная-шахта.rkit".to_owned()),
+            "{kits:?}"
+        );
+    }
 
     #[test]
     fn pins_are_set_replaced_and_removed() {
