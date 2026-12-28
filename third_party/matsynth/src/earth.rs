@@ -331,174 +331,6 @@ fn raw(e: Earth, a: &Here, p: V) -> Raw {
     let heap = ss(0.4, 7.0, a.loose);
     let hard = a.wear * (1.0 - heap);
 
-    // Which layer: the borders wave, and roots and worms have stirred each a little into the next.
-    let d = (a.deep + a.p[1] - p[1]).max(0.0);
-    let d = d * (1.0 + 0.30 * noise(mul(p, 2.9)))
-        + 0.10 * s.ends[0] * noise(mul(p, 40.0))
-        + 0.02 * ss(0.02, 0.15, d) * fbm3(mul(p, 11.0));
-    let at = |b: f32, soft: f32| ss(b * (1.0 - soft), b * (1.0 + soft), d);
-    let mut c = mix(
-        mix(
-            mix(s.layer[0], s.layer[1], at(s.ends[0], 0.5)),
-            s.layer[2],
-            at(s.ends[1], 0.18),
-        ),
-        s.layer[3],
-        at(s.ends[2], 0.16),
-    );
-    // a heap is all of it turned over, dried and paler
-    c = mix(c, mul(mix(c, s.layer[2], 0.18), 1.10), heap);
-    let cloud = fbm3(mul(p, 4.3));
-    c = mul(c, 1.0 + 0.16 * cloud);
-
-    // Crumbs of three sizes, pressed flat where feet went.
-    let bend = mul(
-        [
-            noise(mul(p, 60.0)),
-            noise(add(mul(p, 60.0), [31.0, 0.0, 0.0])),
-            noise(add(mul(p, 60.0), [0.0, 57.0, 0.0])),
-        ],
-        0.35,
-    );
-    let size = s.crumb;
-    let (kb, km, ks) = (
-        keep(3.0 * size, a.px),
-        keep(1.1 * size, a.px),
-        keep(0.36 * size, a.px),
-    );
-    // what is too fine for the pixel, or buried in a heap, is not worked out at all
-    let seen = |k: f32, q: V| {
-        if k > 0.0 && heap < 1.0 {
-            grains(q)
-        } else {
-            [0.0; 4]
-        }
-    };
-    let big = seen(kb, add(mul(p, 0.30 / size), bend));
-    let mid = seen(km, add(mul(p, 0.85 / size), bend));
-    let small = seen(ks, mul(p, 2.7 / size));
-    // clay that has dried out in plates is smooth between its cracks
-    let open =
-        (1.0 - 0.85 * hard) * (1.0 - 0.65 * s.crack * up * (1.0 - heap) * ss(0.6, 0.2, a.sat));
-    let dome = |g: [f32; 4]| ss(0.0, 0.5, g[0]);
-    // some places are crumbled and some are smooth
-    let rough = open * lerp(0.55, 1.0, ss(-0.4, 0.4, noise(mul(p, 13.0)))).max(heap);
-    let mut h = rough
-        * size
-        * (0.85 * (dome(big) * (0.5 + big[1]) - 0.35) * kb
-            + 0.42 * (dome(mid) * (0.4 + mid[1]) - 0.3) * km
-            + 0.13 * (dome(small) - 0.4) * ks);
-    // light does not reach between them
-    let pit = |g: [f32; 4], least: f32, mean: f32, k: f32| {
-        lerp(mean, lerp(least, 1.0, ss(0.0, 0.32, g[0])), k)
-    };
-    let shade =
-        pit(big, 0.62, 0.816, kb) * pit(mid, 0.58, 0.797, km) * pit(small, 0.72, 0.865, ks) / 0.729;
-    let mut tone = lerp(
-        1.0,
-        shade * (1.0 + 0.24 * (big[2] - 0.5) * kb + 0.30 * (mid[2] - 0.5) * km),
-        0.30 + 0.70 * rough,
-    );
-    if heap > 0.0 {
-        let (t, l) = lumps(p, size, a.px);
-        tone = lerp(tone, t, heap);
-        h = lerp(h, l, heap);
-    }
-    c = mul(c, tone);
-    c = mul(c, 1.0 + 0.09 * hard);
-    let mut r = lerp(0.96, 0.80, hard);
-
-    // Cracks, when a clay soil dries out.
-    let dry = ss(0.45, 0.10, a.sat)
-        * s.crack
-        * up
-        * (1.0 - heap)
-        * ss(0.30, 0.05, a.deep)
-        * keep(0.012, a.px);
-    if dry > 0.0 {
-        let gap = plates(
-            p[0] * 11.0 + 0.10 * noise(mul(p, 38.0)),
-            p[2] * 11.0 + 0.10 * noise(add(mul(p, 38.0), [31.0, 0.0, 0.0])),
-        );
-        let line = ss(0.050, 0.018, gap) * dry * ss(-0.55, 0.1, noise(mul(p, 3.1)));
-        c = mul(c, 1.0 - 0.80 * line);
-        h -= 0.007 * line;
-    }
-
-    // Stones, more of them further down.
-    let share = s.stones * (0.5 + 2.2 * ss(0.05, s.ends[2], d));
-    let egg = |q: V, f: f32, share: f32| {
-        if keep(0.5 / f, a.px) > 0.0 {
-            pebble(q, f, share)
-        } else {
-            [9.0, 0.5, 0.5]
-        }
-    };
-    let (g1, g2) = (
-        egg(p, 21.0, share),
-        egg(add(p, [3.7, 1.9, 8.3]), 52.0, 1.4 * share),
-    );
-    let g = if g1[0] < g2[0] { g1 } else { g2 };
-    let wide = if g1[0] < g2[0] {
-        1.0 / 21.0
-    } else {
-        1.0 / 52.0
-    };
-    let stone = ss(1.0, 0.94, g[0]) * keep(0.5 * wide, a.px);
-    let face = 1.0
-        + 0.10 * noise(mul(p, 170.0))
-        + 0.14 * noise(mul(p, 700.0)) * keep(0.0014, a.px)
-        + 0.45 * (g[1] - 0.5);
-    let warm = g[2] - 0.5;
-    let rock = [
-        s.stone[0] * face * (1.0 + 0.16 * warm),
-        s.stone[1] * face,
-        s.stone[2] * face * (1.0 - 0.22 * warm),
-    ];
-    // soil clings to them, most of all round the rim
-    let clean = 0.90 - 0.45 * ss(0.55, 1.0, g[0]) - 0.35 * ss(-0.1, 0.5, noise(mul(p, 75.0)));
-    c = mix(c, rock, stone * clean);
-    c = mul(
-        c,
-        1.0 - 0.42 * ss(1.25, 1.0, g[0]) * (1.0 - stone) * keep(0.5 * wide, a.px),
-    );
-    h = lerp(
-        h,
-        wide * 0.17 * (1.0 - g[0] * g[0]).max(0.0).sqrt() + 0.000_35 * noise(mul(p, 210.0)),
-        stone,
-    );
-    r = lerp(r, 0.78, stone);
-
-    // Roots: thick ones few, fine ones many near the top; torn ends show in a cut.
-    let deepest = ss(s.ends[2] * 1.2, s.ends[0], d) * (1.0 - stone) * (1.0 - 0.7 * heap);
-    let seen = deepest * lerp(1.0, 0.25 + 0.75 * ss(0.0, 0.02, a.deep), up);
-    let thick = ss(0.0026, 0.0018, thread(p, 6.0)) * keep(0.004, a.px);
-    let fine = ss(0.000_75, 0.000_45, thread(p, 31.0)) * keep(0.0014, a.px);
-    let root = thick.max(fine) * seen;
-    c = mix(
-        c,
-        mul([0.27, 0.185, 0.110], 0.85 + 0.35 * noise(mul(p, 300.0))),
-        0.80 * root,
-    );
-    h += 0.0011 * thick * seen + 0.000_3 * fine * seen;
-
-    // Bits of dead stem and needle on ground that was left alone.
-    let lie =
-        (1.0 - ss(0.0, 0.012, a.deep)) * up * (1.0 - a.wear) * (1.0 - heap) * keep(0.0025, a.px);
-    let stick = |u: f32, v: f32, z: f32| ss(0.42, 0.56, noise([u * 46.0, z, v * 460.0]));
-    let bits = stick(p[0] + 0.4 * p[2], p[2] - 0.4 * p[0], 2.5)
-        .max(stick(p[2] - 0.7 * p[0], p[0] + 0.7 * p[2], 7.5))
-        .max(stick(0.3 * p[0] - p[2], p[0] + 0.3 * p[2], 5.5));
-    c = mix(
-        c,
-        mul(
-            mix([0.23, 0.150, 0.080], [0.33, 0.27, 0.165], big[3]),
-            0.9 + 0.3 * noise(mul(p, 90.0)),
-        ),
-        0.75 * bits * lie,
-    );
-    h += 0.0009 * bits * lie;
-
     // The living cover, where the caller has no blades to draw or stands too far away to see them.
     let mat = ss(
         0.42,
@@ -508,6 +340,186 @@ fn raw(e: Earth, a: &Here, p: V) -> Raw {
         * (1.0 - 0.85 * a.wear)
         * (1.0 - heap)
         * ss(0.045, 0.012, a.deep);
+    let bend = mul(
+        [
+            noise(mul(p, 60.0)),
+            noise(add(mul(p, 60.0), [31.0, 0.0, 0.0])),
+            noise(add(mul(p, 60.0), [0.0, 57.0, 0.0])),
+        ],
+        0.35,
+    );
+    let size = s.crumb;
+    // ReyVec: under full cover the soil's colour and roughness are not seen at all (the
+    // cover replaces them), so it is not worked out: on the ground the soil was most of the
+    // cost. Only its faint relief under the blades (0.3 of it) goes.
+    let (mut c, mut h, mut r) = if mat < 1.0 {
+        // Which layer: the borders wave, and roots and worms have stirred each a little into the next.
+        let d = (a.deep + a.p[1] - p[1]).max(0.0);
+        let d = d * (1.0 + 0.30 * noise(mul(p, 2.9)))
+            + 0.10 * s.ends[0] * noise(mul(p, 40.0))
+            + 0.02 * ss(0.02, 0.15, d) * fbm3(mul(p, 11.0));
+        let at = |b: f32, soft: f32| ss(b * (1.0 - soft), b * (1.0 + soft), d);
+        let mut c = mix(
+            mix(
+                mix(s.layer[0], s.layer[1], at(s.ends[0], 0.5)),
+                s.layer[2],
+                at(s.ends[1], 0.18),
+            ),
+            s.layer[3],
+            at(s.ends[2], 0.16),
+        );
+        // a heap is all of it turned over, dried and paler
+        c = mix(c, mul(mix(c, s.layer[2], 0.18), 1.10), heap);
+        let cloud = fbm3(mul(p, 4.3));
+        c = mul(c, 1.0 + 0.16 * cloud);
+
+        // Crumbs of three sizes, pressed flat where feet went.
+        let (kb, km, ks) = (
+            keep(3.0 * size, a.px),
+            keep(1.1 * size, a.px),
+            keep(0.36 * size, a.px),
+        );
+        // what is too fine for the pixel, or buried in a heap, is not worked out at all
+        let seen = |k: f32, q: V| {
+            if k > 0.0 && heap < 1.0 {
+                grains(q)
+            } else {
+                [0.0; 4]
+            }
+        };
+        let big = seen(kb, add(mul(p, 0.30 / size), bend));
+        let mid = seen(km, add(mul(p, 0.85 / size), bend));
+        let small = seen(ks, mul(p, 2.7 / size));
+        // clay that has dried out in plates is smooth between its cracks
+        let open =
+            (1.0 - 0.85 * hard) * (1.0 - 0.65 * s.crack * up * (1.0 - heap) * ss(0.6, 0.2, a.sat));
+        let dome = |g: [f32; 4]| ss(0.0, 0.5, g[0]);
+        // some places are crumbled and some are smooth
+        let rough = open * lerp(0.55, 1.0, ss(-0.4, 0.4, noise(mul(p, 13.0)))).max(heap);
+        let mut h = rough
+            * size
+            * (0.85 * (dome(big) * (0.5 + big[1]) - 0.35) * kb
+                + 0.42 * (dome(mid) * (0.4 + mid[1]) - 0.3) * km
+                + 0.13 * (dome(small) - 0.4) * ks);
+        // light does not reach between them
+        let pit = |g: [f32; 4], least: f32, mean: f32, k: f32| {
+            lerp(mean, lerp(least, 1.0, ss(0.0, 0.32, g[0])), k)
+        };
+        let shade =
+            pit(big, 0.62, 0.816, kb) * pit(mid, 0.58, 0.797, km) * pit(small, 0.72, 0.865, ks)
+                / 0.729;
+        let mut tone = lerp(
+            1.0,
+            shade * (1.0 + 0.24 * (big[2] - 0.5) * kb + 0.30 * (mid[2] - 0.5) * km),
+            0.30 + 0.70 * rough,
+        );
+        if heap > 0.0 {
+            let (t, l) = lumps(p, size, a.px);
+            tone = lerp(tone, t, heap);
+            h = lerp(h, l, heap);
+        }
+        c = mul(c, tone);
+        c = mul(c, 1.0 + 0.09 * hard);
+        let mut r = lerp(0.96, 0.80, hard);
+
+        // Cracks, when a clay soil dries out.
+        let dry = ss(0.45, 0.10, a.sat)
+            * s.crack
+            * up
+            * (1.0 - heap)
+            * ss(0.30, 0.05, a.deep)
+            * keep(0.012, a.px);
+        if dry > 0.0 {
+            let gap = plates(
+                p[0] * 11.0 + 0.10 * noise(mul(p, 38.0)),
+                p[2] * 11.0 + 0.10 * noise(add(mul(p, 38.0), [31.0, 0.0, 0.0])),
+            );
+            let line = ss(0.050, 0.018, gap) * dry * ss(-0.55, 0.1, noise(mul(p, 3.1)));
+            c = mul(c, 1.0 - 0.80 * line);
+            h -= 0.007 * line;
+        }
+
+        // Stones, more of them further down.
+        let share = s.stones * (0.5 + 2.2 * ss(0.05, s.ends[2], d));
+        let egg = |q: V, f: f32, share: f32| {
+            if keep(0.5 / f, a.px) > 0.0 {
+                pebble(q, f, share)
+            } else {
+                [9.0, 0.5, 0.5]
+            }
+        };
+        let (g1, g2) = (
+            egg(p, 21.0, share),
+            egg(add(p, [3.7, 1.9, 8.3]), 52.0, 1.4 * share),
+        );
+        let g = if g1[0] < g2[0] { g1 } else { g2 };
+        let wide = if g1[0] < g2[0] {
+            1.0 / 21.0
+        } else {
+            1.0 / 52.0
+        };
+        let stone = ss(1.0, 0.94, g[0]) * keep(0.5 * wide, a.px);
+        let face = 1.0
+            + 0.10 * noise(mul(p, 170.0))
+            + 0.14 * noise(mul(p, 700.0)) * keep(0.0014, a.px)
+            + 0.45 * (g[1] - 0.5);
+        let warm = g[2] - 0.5;
+        let rock = [
+            s.stone[0] * face * (1.0 + 0.16 * warm),
+            s.stone[1] * face,
+            s.stone[2] * face * (1.0 - 0.22 * warm),
+        ];
+        // soil clings to them, most of all round the rim
+        let clean = 0.90 - 0.45 * ss(0.55, 1.0, g[0]) - 0.35 * ss(-0.1, 0.5, noise(mul(p, 75.0)));
+        c = mix(c, rock, stone * clean);
+        c = mul(
+            c,
+            1.0 - 0.42 * ss(1.25, 1.0, g[0]) * (1.0 - stone) * keep(0.5 * wide, a.px),
+        );
+        h = lerp(
+            h,
+            wide * 0.17 * (1.0 - g[0] * g[0]).max(0.0).sqrt() + 0.000_35 * noise(mul(p, 210.0)),
+            stone,
+        );
+        r = lerp(r, 0.78, stone);
+
+        // Roots: thick ones few, fine ones many near the top; torn ends show in a cut.
+        let deepest = ss(s.ends[2] * 1.2, s.ends[0], d) * (1.0 - stone) * (1.0 - 0.7 * heap);
+        let seen = deepest * lerp(1.0, 0.25 + 0.75 * ss(0.0, 0.02, a.deep), up);
+        let thick = ss(0.0026, 0.0018, thread(p, 6.0)) * keep(0.004, a.px);
+        let fine = ss(0.000_75, 0.000_45, thread(p, 31.0)) * keep(0.0014, a.px);
+        let root = thick.max(fine) * seen;
+        c = mix(
+            c,
+            mul([0.27, 0.185, 0.110], 0.85 + 0.35 * noise(mul(p, 300.0))),
+            0.80 * root,
+        );
+        h += 0.0011 * thick * seen + 0.000_3 * fine * seen;
+
+        // Bits of dead stem and needle on ground that was left alone.
+        let lie = (1.0 - ss(0.0, 0.012, a.deep))
+            * up
+            * (1.0 - a.wear)
+            * (1.0 - heap)
+            * keep(0.0025, a.px);
+        let stick = |u: f32, v: f32, z: f32| ss(0.42, 0.56, noise([u * 46.0, z, v * 460.0]));
+        let bits = stick(p[0] + 0.4 * p[2], p[2] - 0.4 * p[0], 2.5)
+            .max(stick(p[2] - 0.7 * p[0], p[0] + 0.7 * p[2], 7.5))
+            .max(stick(0.3 * p[0] - p[2], p[0] + 0.3 * p[2], 5.5));
+        c = mix(
+            c,
+            mul(
+                mix([0.23, 0.150, 0.080], [0.33, 0.27, 0.165], big[3]),
+                0.9 + 0.3 * noise(mul(p, 90.0)),
+            ),
+            0.75 * bits * lie,
+        );
+        h += 0.0009 * bits * lie;
+        (c, h, r)
+    } else {
+        ([0.0; 3], 0.0, 0.96)
+    };
+
     if mat > 0.0 {
         let moss = e == Earth::Forest;
         let (f, long) = if moss { (185.0, 1.0) } else { (260.0, 0.30) };
