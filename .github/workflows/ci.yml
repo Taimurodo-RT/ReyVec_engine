@@ -114,7 +114,11 @@ jobs:
           if ($p.ExitCode -ne 0) { Write-Error "player program --version exit code $($p.ExitCode)"; exit 1 }
           # Launcher (one window with buttons, launcher.bat): build the window and all its
           # buttons without showing it; every button must point at an existing .bat.
-          .\scripts\launcher.ps1 -SelfTest
+          # "My assets" reads a folder on Roman's PC: here a stand-in folder with two scenes.
+          $assets = Join-Path $env:RUNNER_TEMP "launcher-assets"
+          New-Item -ItemType Directory -Force -Path $assets | Out-Null
+          foreach ($n in "rasteniya.rspace", "unknown-scene.rspace", "notes.txt") { Set-Content -Path (Join-Path $assets $n) -Value "()" }
+          .\scripts\launcher.ps1 -SelfTest -AssetsDir $assets
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # Редактор собирается отдельно и может не собраться, не ломая песочницу;
           # его сборку проверяет задача «Editor».
