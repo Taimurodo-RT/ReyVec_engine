@@ -195,6 +195,11 @@ SurfaceMaterial surface_material(float3 p, float3 dir, float mat, float3 n, floa
 #ifdef REYVEC_SOLID
     if ((pc.scene[m + 3] & MATERIAL_SOLID) != 0)
     {
+        // Деталь точки пикселя — из картинки «детали 3D» (solid_part_at). Лучам краёв
+        // (sub ≥ 0) и отражениям — поиск: их точка может лежать на другой детали или на
+        // грани выреза, а не там, где середина пикселя.
+        solid_pixel = primary && sub < 0 ? px : int2(-1, -1);
+        solid_pixel_material = material;
 #ifdef REYVEC_SOLID_SINGLE
         // Лучи краёв и отражений: один расчёт без рельефа.
         SolidSurface solid = solid_surface_flat(pc.scene[m + 5], p, n, max(length(ax), length(ay)));

@@ -315,7 +315,7 @@ impl Demo {
                     }
                 },
             );
-            return (out, out, None, Some(out), None, None);
+            return (out, out, None, Some(out), None, None, None);
         }
         // Предварительное шагание конусами (7.8): точка на квадрат 8×8 пикселей.
         let tiles = vk::Extent2D {
@@ -912,8 +912,42 @@ impl Demo {
                 }
                 self.add_denoise_passes(graph, bindless, frame, path, gbuffer, light, albedo, out);
             }
-            return (gbuffer, out, None, Some(out), None, None);
+            return (gbuffer, out, None, Some(out), None, None, None);
         }
+        // Детали точек со сплошным материалом on: Part (0028): свой короткий проход, чтобы
+        // освещение и края не искали деталь по сцене в каждом пикселе (на 5080 это
+        // втрое удорожало освещение сцены «материалы»).
+        let parts = self.space_parts_for(frame.space_solid).map(|pipeline| {
+            let parts = graph.create("детали 3D", ext, GBUFFER_FORMAT);
+            let uses = [
+                (gbuffer, Access::ComputeSampled),
+                (parts, Access::ComputeWrite),
+            ];
+            graph.add_pass("детали 3D", &uses, move |p| {
+                let push = space_push(
+                    &camera,
+                    ext,
+                    frame.time,
+                    frame.space_address,
+                    SpaceSlots {
+                        gbuffer: p.texture(gbuffer),
+                        target: p.storage(parts),
+                        ..SpaceSlots::default()
+                    },
+                    0,
+                );
+                let (d, cmd) = (p.device, p.cmd);
+                // SAFETY: граф перевёл буфер геометрии в чтение, картинку деталей в
+                // запись; буфер сцены этого кадра жив, пока кадр рисуется.
+                unsafe {
+                    bindless.bind_compute(d, cmd);
+                    d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, pipeline);
+                    d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
+                    d.cmd_dispatch(cmd, ext.width.div_ceil(8), ext.height.div_ceil(8), 1);
+                }
+            });
+            parts
+        });
         // Тени и затенение в углах (7.4): мягкие, поэтому в половинном разрешении —
         // точка на квадрат 2×2 пикселя, вчетверо меньше лучей (7.6б). «Сцена»
         // растягивает их обратно с оглядкой на глубину и нормаль.
@@ -1436,6 +1470,9 @@ impl Demo {
                 (shadows, Access::ComputeSampled),
                 (edges, Access::ComputeWrite),
             ];
+            if let Some(x) = parts {
+                uses.push((x, Access::ComputeSampled));
+            }
             if let Some(m) = meshes {
                 uses.push((m, Access::ComputeSampled));
             }
@@ -1455,7 +1492,7 @@ impl Demo {
                     frame.time,
                     frame.space_address,
                     SpaceSlots {
-                        gbuffer: p.texture(gbuffer),
+                        gbuffer: gbuffer_slot(p, gbuffer, parts),
                         shadows: shadow_slot(p, shadows, reflect),
                         target: p.storage(edges),
                         cone: p.texture(cone),
@@ -1517,6 +1554,9 @@ impl Demo {
             if let Some(r) = reflect {
                 uses.push((r, Access::Sampled));
             }
+            if let Some(x) = parts {
+                uses.push((x, Access::Sampled));
+            }
             let (pipeline, dither) = match window {
                 Some(_) => (
                     self.space_shade_for(frame.space_solid, 2),
@@ -1531,7 +1571,7 @@ impl Demo {
                     frame.time,
                     frame.space_address,
                     SpaceSlots {
-                        gbuffer: p.texture(gbuffer),
+                        gbuffer: gbuffer_slot(p, gbuffer, parts),
                         shadows: shadow_slot(p, shadows, reflect),
                         target: edges.map_or(0, |e| p.texture(e)),
                         meshes: tint.map_or(0, |t| tint_slot(p, t)),
@@ -1599,6 +1639,7 @@ impl Demo {
             color,
             tint.map(|t| (t, tint_bits)),
             reflect,
+            parts,
         )
     }
 }

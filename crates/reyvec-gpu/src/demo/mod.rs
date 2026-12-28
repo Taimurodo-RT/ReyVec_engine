@@ -1256,7 +1256,7 @@ pub(crate) struct Space3dPass {
     /// 3D» (`space_reflect`), но со сплошными материалами (0028, `raymarch_*_solid.slang`).
     /// Собираются, когда в кадре впервые есть такой материал: их шейдеры большие, сцены
     /// без них их не ждут. Края и отражения — null, если у видеокарты нет обычных.
-    space_shade_solid: Option<[vk::Pipeline; 5]>,
+    space_shade_solid: Option<[vk::Pipeline; 6]>,
     /// Конвейеры со сплошными материалами не собрались: не пробовать каждый кадр (до
     /// перезагрузки шейдеров).
     space_shade_solid_failed: bool,
@@ -2004,7 +2004,7 @@ impl Demo {
         }
         if self.direct_space(frame) {
             // При разрешении 3D 100 % освещение красит прямо в окно, иначе «вывод» растягивает.
-            let (_, _, _, color, _, _) =
+            let (_, _, _, color, _, _, _) =
                 self.add_space_passes(graph, bindless, frame, Some(target));
             if let Some(color) = color {
                 let bloom = (frame.scene == DemoScene::Space && self.light2d.glow)
@@ -2177,7 +2177,7 @@ impl Demo {
             (target_image, Access::ColorAttachment),
             (stencil, Access::StencilAttachment),
         ];
-        if let Some((g, s, e, color, tint, reflect)) = gbuffer {
+        if let Some((g, s, e, color, tint, reflect, parts)) = gbuffer {
             if let Some(c) = color {
                 uses.push((c, Access::Sampled));
             } else {
@@ -2185,6 +2185,9 @@ impl Demo {
                 uses.push((s, Access::Sampled));
                 if let Some(r) = reflect {
                     uses.push((r, Access::Sampled));
+                }
+                if let Some(x) = parts {
+                    uses.push((x, Access::Sampled));
                 }
                 if let Some(e) = e {
                     uses.push((e, Access::Sampled));
@@ -2249,7 +2252,7 @@ impl Demo {
                     d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
                     d.cmd_draw(cmd, 3, 1, 0, 0);
                 }
-                if let Some((_, _, _, Some(c), _, _)) = gbuffer {
+                if let Some((_, _, _, Some(c), _, _, _)) = gbuffer {
                     // Растяжение уменьшенной сцены «3D» на весь кадр (7.14).
                     let push = space_push(
                         &frame.space_camera,
@@ -2269,14 +2272,14 @@ impl Demo {
                     );
                     d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
                     d.cmd_draw(cmd, 3, 1, 0, 0);
-                } else if let Some((g, s, e, None, tint, reflect)) = gbuffer {
+                } else if let Some((g, s, e, None, tint, reflect, parts)) = gbuffer {
                     let push = space_push(
                         &frame.space_camera,
                         frame.extent,
                         frame.time,
                         frame.space_address,
                         SpaceSlots {
-                            gbuffer: p.texture(g),
+                            gbuffer: gbuffer_slot(p, g, parts),
                             shadows: shadow_slot(p, s, reflect),
                             target: e.map_or(0, |e| p.texture(e)),
                             meshes: tint.map_or(0, |(t, _)| tint_slot(p, t)),
@@ -2522,7 +2525,14 @@ type SpacePasses = (
     Option<ImageHandle>,
     Option<((ImageHandle, ImageHandle), u32)>,
     Option<ImageHandle>,
+    Option<ImageHandle>,
 );
+
+/// Номер буфера геометрии для освещения и краёв: сам буфер в младших 16 битах, картинка
+/// «детали 3D» плюс 1 — в старших (0 — её нет; parts_slot в space.slang).
+fn gbuffer_slot(p: &PassContext, gbuffer: ImageHandle, parts: Option<ImageHandle>) -> u32 {
+    p.texture(gbuffer) | parts.map_or(0, |x| (p.texture(x) + 1) << 16)
+}
 
 /// Номер теней для освещения (Л1): картинка теней в младших 16 битах, картинка отражений
 /// плюс 1 — в старших (0 — отражений нет; shadow_slot и reflect_slot в space.slang).

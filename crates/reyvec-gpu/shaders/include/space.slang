@@ -637,7 +637,7 @@ float4 unpack_gbuffer(uint2 v)
 // Точка буфера геометрии пикселя `px` (картинка pc.gbuffer).
 float4 gbuffer_load(int2 px)
 {
-    return unpack_gbuffer(textures_u[pc.gbuffer].Load(int3(px, 0)).xy);
+    return unpack_gbuffer(textures_u[pc.gbuffer & 0xffff].Load(int3(px, 0)).xy);
 }
 
 // Картинка теней 3D (pc.shadows, младшие 16 бит). Старшие 16 бит у проходов «края 3D» и
@@ -645,6 +645,13 @@ float4 gbuffer_load(int2 px)
 uint shadow_slot()
 {
     return pc.shadows & 0xffff;
+}
+
+// Картинка «детали 3D» (raymarch_parts.slang, solid_part_at) плюс 1 — в старших 16
+// битах pc.gbuffer у проходов «края 3D», «освещение 3D» и «сцена»; 0 — её нет.
+uint parts_slot()
+{
+    return pc.gbuffer >> 16;
 }
 
 uint reflect_slot()
@@ -655,7 +662,7 @@ uint reflect_slot()
 int2 gbuffer_size()
 {
     uint w, h;
-    textures_u[pc.gbuffer].GetDimensions(w, h);
+    textures_u[pc.gbuffer & 0xffff].GetDimensions(w, h);
     return int2(w, h);
 }
 

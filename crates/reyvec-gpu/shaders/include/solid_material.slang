@@ -159,6 +159,71 @@ uint solid_part_key(uint object, uint word)
     return (object * 0x9e3779b1u) ^ (word * 0x85ebca77u);
 }
 
+// Деталь, которая дала материал в точке мира `p` (on: Part): адрес слов её команды в
+// буфере сцены (0xffffffff — не нашлась), предмет `winner` и грань выреза `cut` (Мт.3).
+// Предмет — scene_pick (в режиме «треугольники» и среди заменителей для теней), деталь —
+// sdf_object_part (у модели кирпичами — по списку кирпича).
+uint solid_part_find(float3 p, out uint winner, out bool cut)
+{
+    cut = false;
+    winner = SCENE_ALL;
+    // Режим «треугольники» (Мт.4): формы рисуются сетками, а в буфере сцены остаются
+    // заменителями для теней, лучу глаза не видны — второй круг ищет и среди них. Цикл,
+    // а не два вызова: scene_pick встраивается в шейдер один раз (он большой).
+    [loop]
+    for (uint k = 0; k < 2; k++)
+    {
+        float second;
+        float2 near = scene_pick(p, 0.02, k == 1, true, SCENE_ALL, winner, second);
+        if (winner < min(pc.scene[0], MAX_OBJECTS) && abs(near.x) <= 0.01)
+            break;
+    }
+    if (winner >= min(pc.scene[0], MAX_OBJECTS))
+        return 0xffffffffu;
+    uint w = pc.scene[1] + winner * OBJECT_WORDS;
+    return sdf_object_part(pc.scene, pc.scene[w], min(pc.scene[w + 1], MAX_PROGRAM_WORDS),
+                           (pc.scene[w + 2] & OBJECT_BRICKS) != 0, p, cut);
+}
+
+// Картинка «детали 3D» (raymarch_parts.slang): деталь точки пикселя, найденная заранее
+// своим коротким проходом, — тяжёлому освещению не нужен поиск по сцене в каждом пикселе
+// (на 5080 он втрое удорожал освещение сцены «материалы», 2026-12-27). x — адрес детали
+// (0xffffffff — нет), y — предмет (биты 0–11), материал пикселя (12–23), вырез (31).
+// Номер картинки плюс 1 — в старших 16 битах pc.gbuffer (parts_slot в space.slang).
+// `solid_pixel` — пиксель, чья это точка (−1 — точка не середины пикселя: луч края,
+// отражение); `solid_pixel_material` — материал точки, проверка, что ответ про неё.
+static int2 solid_pixel = int2(-1, -1);
+static uint solid_pixel_material = 0xffffffffu;
+
+uint solid_parts_pack(uint winner, uint material, bool cut)
+{
+    return (winner & 0xfffu) | ((material & 0xfffu) << 12) | (cut ? 0x80000000u : 0u);
+}
+
+// Деталь в `p`: из картинки «детали 3D», если точка — пиксель с тем же материалом, иначе
+// поиском (REYVEC_SOLID_PARTS — освещение, у него каждая точка — пиксель: поиска нет).
+uint solid_part_at(float3 p, out uint winner, out bool cut)
+{
+    uint slot = parts_slot();
+    if (slot != 0 && solid_pixel.x >= 0)
+    {
+        uint2 v = textures_u[slot - 1].Load(int3(solid_pixel, 0)).xy;
+        if (((v.y >> 12) & 0xfffu) == solid_pixel_material)
+        {
+            winner = v.y & 0xfffu;
+            cut = (v.y >> 31) != 0;
+            return v.x;
+        }
+    }
+#ifdef REYVEC_SOLID_PARTS
+    winner = 0;
+    cut = false;
+    return 0xffffffffu;
+#else
+    return solid_part_find(p, winner, cut);
+#endif
+}
+
 // Оси куска записи `at` в точке мира `p` (на поверхности). `on: World` — мир: сдвиг на
 // середину. `on: Part` (бит 16 слова 10) — оси детали, которая дала материал в `p`:
 // предмет — scene_pick (в режиме «треугольники» и среди заменителей для теней), деталь —
@@ -183,20 +248,11 @@ SolidFrame solid_frame(uint at, float3 p)
     if (((info >> 16) & 1) != 0)
     {
         uint winner;
-        float second;
-        float2 near = scene_pick(p, 0.02, false, true, SCENE_ALL, winner, second);
-        // Режим «треугольники» (Мт.4): формы рисуются сетками, а в буфере сцены остаются
-        // заменителями для теней, лучу глаза не видны — ищем и среди них.
-        if (winner >= min(pc.scene[0], MAX_OBJECTS) || abs(near.x) > 0.01)
-            scene_pick(p, 0.02, true, true, SCENE_ALL, winner, second);
-        uint w = pc.scene[1] + winner * OBJECT_WORDS;
-        if (winner < min(pc.scene[0], MAX_OBJECTS))
+        bool cut;
+        uint i = solid_part_at(p, winner, cut);
+        if (i != 0xffffffffu)
         {
-            uint start = pc.scene[w];
-            bool cut;
-            uint i = sdf_object_part(pc.scene, start, min(pc.scene[w + 1], MAX_PROGRAM_WORDS),
-                                     (pc.scene[w + 2] & OBJECT_BRICKS) != 0, p, cut);
-            if (i != 0xffffffffu)
+            uint start = pc.scene[pc.scene[1] + winner * OBJECT_WORDS];
             {
                 if (cut)
                     f.face = (info >> 17) & 3;
