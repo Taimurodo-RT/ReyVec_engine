@@ -244,6 +244,73 @@ fn chips(
     cuts
 }
 
+/// Передняя стена этажа с вырезами `cuts` (проёмы, сколы) — полосами по X между
+/// проёмами: у каждой полосы только её вырезы. Целая стена с вырезами всех проёмов —
+/// одна деталь, и каждый шаг луча у фасада считал все вырезы этажа (дом на два подъезда:
+/// замер 5080 — тени 0,95 → 2,38 мс). Полоса — стена, пересечённая с коробкой без
+/// скруглений, поэтому вместе полосы дают ту же стену без швов, а сцена делит их на
+/// детали-предметы со своими коробками.
+fn wall_strips(wall: Shape3, cuts: Vec<Shape3>, front_z: f32) -> Vec<Shape3> {
+    if cuts.is_empty() {
+        return vec![wall];
+    }
+    let span = |c: &Shape3| {
+        c.bounds_box()
+            .map_or((f32::MIN, f32::MAX), |(lo, hi)| (lo.x, hi.x))
+    };
+    // Края полос — посередине между соседними вырезами (по их серединам).
+    let mut mids: Vec<f32> = cuts
+        .iter()
+        .map(|c| {
+            let (a, b) = span(c);
+            (a + b) / 2.0
+        })
+        .collect();
+    mids.sort_by(f32::total_cmp);
+    mids.dedup_by(|a, b| (*a - *b).abs() < 0.3);
+    let Some((lo, hi)) = wall.bounds_box() else {
+        return vec![Shape3::Subtract {
+            base: Box::new(wall),
+            cut: cuts,
+            smooth: 0.0,
+        }];
+    };
+    let margin = 1.0;
+    let mut edges = vec![lo.x - margin];
+    edges.extend(mids.windows(2).map(|w| (w[0] + w[1]) / 2.0));
+    edges.push(hi.x + margin);
+    let (y, z) = ((lo.y + hi.y) / 2.0, front_z);
+    let (h, d) = (hi.y - lo.y + 2.0 * margin, hi.z - lo.z + 2.0 * margin);
+    edges
+        .windows(2)
+        .map(|e| {
+            let (a, b) = (e[0], e[1]);
+            let slab = boxed([(a + b) / 2.0, y, z], [b - a, h, d], 0.0);
+            let piece = Shape3::Intersect {
+                shapes: vec![wall.clone(), slab],
+                smooth: 0.0,
+            };
+            let own: Vec<Shape3> = cuts
+                .iter()
+                .filter(|c| {
+                    let (ca, cb) = span(c);
+                    cb > a - 0.01 && ca < b + 0.01
+                })
+                .cloned()
+                .collect();
+            if own.is_empty() {
+                piece
+            } else {
+                Shape3::Subtract {
+                    base: Box::new(piece),
+                    cut: own,
+                    smooth: 0.0,
+                }
+            }
+        })
+        .collect()
+}
+
 /// Боковая стена этажа (`side` −1 — левая, 1 — правая) с окнами и точки окон.
 fn side_wall(
     side: f32,
@@ -470,18 +537,10 @@ impl Generator for House {
                 [width, floor_h, FRONT],
                 0.03,
             );
-            parts.push(paint(
-                dirty(&mut wear_rng, wear),
-                if cuts.is_empty() {
-                    wall
-                } else {
-                    Shape3::Subtract {
-                        base: Box::new(wall),
-                        cut: cuts,
-                        smooth: 0.0,
-                    }
-                },
-            ));
+            let material = dirty(&mut wear_rng, wear);
+            for strip in wall_strips(wall, cuts, front_z) {
+                parts.push(paint(material, strip));
+            }
             if side_windows {
                 for (side, name) in [(-1.0, "лево"), (1.0, "право")] {
                     let (wall, socks) = side_wall(side, width, depth, base, floor_h);
@@ -746,6 +805,50 @@ mod tests {
              generator_version: 1, seed: {seed}, params: {{{params}}})"
         );
         RecipeFile::parse(&text).unwrap().build().unwrap()
+    }
+
+    #[test]
+    fn wall_strips_measure_like_the_whole_wall() {
+        // Замер 5080: дом на два подъезда — тени 0,95 → 2,38 мс, потому что стена этажа со
+        // всеми вырезами была одной деталью. Полосы дают ту же стену.
+        let wall = boxed([0.0, 1.5, 2.35], [11.0, 3.0, 0.3], 0.03);
+        let cuts: Vec<Shape3> = [-4.1, -1.4, 1.4, 4.1, -5.3]
+            .iter()
+            .map(|&x| boxed([x, 1.6, 2.5], [0.9, 0.9, 0.22], 0.03))
+            .collect();
+        let whole = Shape3::Subtract {
+            base: Box::new(wall.clone()),
+            cut: cuts.clone(),
+            smooth: 0.0,
+        };
+        let strips = wall_strips(wall, cuts, 2.5);
+        assert_eq!(strips.len(), 5, "полос");
+        let joined = Shape3::Union {
+            shapes: strips,
+            smooth: 0.0,
+        };
+        for i in 0..2000 {
+            let t = i as f32;
+            let p = glam::Vec3::new(
+                (t * 0.37).sin() * 6.0,
+                1.5 + (t * 0.53).cos() * 1.8,
+                2.35 + (t * 0.71).sin() * 0.4,
+            );
+            let (a, b) = (whole.distance(p), joined.distance(p));
+            // Снаружи стены: то же расстояние (внутри стены на стыке полос — меньше, но
+            // знак тот же, поверхность одна).
+            assert_eq!(a < 0.0, b < 0.0, "{p}: {a} и {b}");
+            if a > 0.0 {
+                assert!((a - b).abs() < 1e-4, "{p}: {a} и {b}");
+            }
+        }
+        // В сцене полосы — отдельные детали.
+        let built = house(
+            "\"ширина\": 11.0, \"этажи\": 3.0, \"окна\": 2.0, \"подъезды\": 2.0, \"износ\": 0.7",
+            3,
+        );
+        let parts = crate::shape3d::compile_parts(&built.shape).unwrap().len();
+        assert!(parts > 40, "деталей {parts}");
     }
 
     #[test]
