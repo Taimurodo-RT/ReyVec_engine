@@ -40,7 +40,7 @@ fn laid(path: &Path, w: usize) -> Result<Canvas, String> {
     let dir = path.parent().ok_or("нет папки")?;
     let name = path.file_name().ok_or("нет имени")?.to_string_lossy();
     // Слова — на главном языке проекта, как во вкладке «Интерфейс».
-    let lang_dir = dir.join("lang");
+    let lang_dir = crate::editor::ui_screens::lang_dir(dir);
     let texts = lang_dir
         .is_dir()
         .then(|| reyvec_ui::lang::Texts::load(&lang_dir, "ru").ok())
