@@ -9,12 +9,20 @@ impl Demo {
     /// Обновляет сцену перед записью кадра. Каждые 2 секунды загружает новую шахматку
     /// (другой размер клеток), а старую отдаёт в очередь отложенного удаления: так в
     /// песочнице всё время работают загрузка текстур и безопасное удаление.
+    ///
+    /// Только в сцене `Gpu`, где шахматку видно: загрузка ждёт, пока видеокарта дорисует
+    /// прошлый кадр, и в больших сценах давала рывок раз в 2 с (Bistro: кадр 12 → 25 мс).
+    /// При возврате в сцену `Gpu` нужная шахматка грузится в первом же кадре.
     pub fn update(
         &mut self,
         ctx: &GpuContext,
         res: &mut GpuResources,
         time: f32,
+        scene: DemoScene,
     ) -> Result<(), GpuError> {
+        if scene != DemoScene::Gpu {
+            return Ok(());
+        }
         let phase = (time / 2.0) as u32 % CHECKER_CELLS.len() as u32;
         if phase == self.basic.checker_phase {
             return Ok(());
@@ -410,12 +418,18 @@ impl Demo {
             self.space3d.space_compute_running = space_compute;
         }
         // Со сглаживанием по картинке (8.12а) лучей краёв нет.
-        let space_edges = if scene == DemoScene::Space
+        let mut space_edges = if scene == DemoScene::Space
             && self.space3d.space_smooth
             && !self.post_aa_on()
             && self.space3d.space_edges != vk::Pipeline::null()
         {
-            self.edge_list(ctx, res, slot, self.space3d.space_scale.apply(extent))
+            self.edge_list(
+                ctx,
+                res,
+                slot,
+                self.space3d.space_scale.apply(extent),
+                false,
+            )
         } else {
             None
         };
@@ -729,6 +743,12 @@ impl Demo {
             );
             self.space3d.space_grid = packed.grid;
             space_solid = crate::space::has_solids(&packed.words);
+            // Первый кадр со сплошными материалами: месту лучей краёв (Мт.5) нужен буфер
+            // побольше уже в этом кадре.
+            if space_solid && space_edges.is_some_and(|e| e.3 == 0) {
+                space_edges =
+                    self.edge_list(ctx, res, slot, self.space3d.space_scale.apply(extent), true);
+            }
             // Эталон 3D сверяет сцену по словам до адресов кадра (они у ячеек кадров разные).
             let mut restir_prev = None;
             if path_on {

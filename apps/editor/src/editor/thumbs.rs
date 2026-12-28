@@ -10,7 +10,8 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, channel};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::SystemTime;
 
 use glam::Vec3;
@@ -409,6 +410,53 @@ enum Job {
     Render(PathBuf, PathBuf),
 }
 
+/// Очередь работ потока миниатюр. Чтения готовых картинок идут первыми (они быстрые), а
+/// снимки — с конца: последним просили то, что видно сейчас. Раньше очередь шла по порядку,
+/// и в свежем проекте модели `.glb` ждали 20–45 с, пока снимутся ~60 сцен, которые
+/// попросили раньше (находка проверки на 5080).
+#[derive(Default)]
+struct Queue {
+    state: Mutex<(Vec<Job>, Vec<Job>, bool)>,
+    ready: Condvar,
+}
+
+impl Queue {
+    fn push(&self, job: Job) {
+        let Ok(mut st) = self.state.lock() else {
+            return;
+        };
+        match job {
+            Job::Read(..) => st.0.push(job),
+            Job::Render(..) => st.1.push(job),
+        }
+        self.ready.notify_one();
+    }
+
+    /// Следующая работа; `None` — очередь закрыта (редактор закрыл проект).
+    fn pop(&self) -> Option<Job> {
+        let mut st = self.state.lock().ok()?;
+        loop {
+            if st.2 {
+                return None;
+            }
+            if !st.0.is_empty() {
+                return Some(st.0.remove(0));
+            }
+            if let Some(job) = st.1.pop() {
+                return Some(job);
+            }
+            st = self.ready.wait(st).ok()?;
+        }
+    }
+
+    fn close(&self) {
+        if let Ok(mut st) = self.state.lock() {
+            st.2 = true;
+        }
+        self.ready.notify_all();
+    }
+}
+
 /// Сколько миниатюр держать в видеокарте (у каждой две картинки). Папка с тысячами
 /// рисунков (значки Phosphor) без предела копила картинки до потолка видеокарты (3840
 /// текстур), и редактор падал. Сверх предела выбрасываются давно не показанные.
@@ -417,7 +465,7 @@ const MAX_KEPT: usize = 600;
 /// Миниатюры проводника: просит поток снять или прочитать, отдаёт готовые текстуры.
 pub(crate) struct Thumbs {
     project: Option<PathBuf>,
-    jobs: Sender<Job>,
+    jobs: Arc<Queue>,
     done: Receiver<(PathBuf, Option<Picture>)>,
     /// Готовые текстуры: целая (панель сведений) и вдвое меньше (плитки), и кадр, когда
     /// миниатюру последний раз показывали.
@@ -432,13 +480,14 @@ pub(crate) struct Thumbs {
 
 impl Thumbs {
     pub(crate) fn new(project: Option<&Path>) -> Self {
-        let (jobs, rx) = channel::<Job>();
+        let jobs = Arc::new(Queue::default());
+        let rx = Arc::clone(&jobs);
         let (tx, done) = channel();
         // Один поток на все миниатюры: редактор не тормозит, процессор не занят целиком.
         let spawned = std::thread::Builder::new()
             .name("миниатюры".into())
             .spawn(move || {
-                while let Ok(job) = rx.recv() {
+                while let Some(job) = rx.pop() {
                     let (file, pic) = match job {
                         Job::Read(file, thumb) => {
                             let pic = read_png(&thumb);
@@ -519,7 +568,7 @@ impl Thumbs {
                 let job = if !is_fresh {
                     // Пока снимается новая, видна старая (если она была).
                     if have.is_none() && thumb.is_file() {
-                        let _ = self.jobs.send(Job::Read(file.to_path_buf(), thumb.clone()));
+                        self.jobs.push(Job::Read(file.to_path_buf(), thumb.clone()));
                     }
                     Some(Job::Render(file.to_path_buf(), thumb))
                 } else if have.is_none() {
@@ -529,7 +578,7 @@ impl Thumbs {
                 };
                 if let Some(job) = job {
                     self.asked.insert(file.to_path_buf());
-                    let _ = self.jobs.send(job);
+                    self.jobs.push(job);
                 }
             }
         }
@@ -572,6 +621,13 @@ impl Thumbs {
     pub(crate) fn forget(&mut self) {
         self.textures.clear();
         self.checked.clear();
+    }
+}
+
+impl Drop for Thumbs {
+    /// Поток миниатюр заканчивается вместе с проводником.
+    fn drop(&mut self) {
+        self.jobs.close();
     }
 }
 
@@ -619,6 +675,26 @@ mod tests {
         let (pic, deps) = render(&p.join("scenes/3d/forge.rspace")).unwrap();
         assert!(pic.rgba.chunks(4).any(|c| c[3] > 0));
         assert!(!deps.is_empty());
+    }
+
+    /// Готовые картинки читаются первыми, снимки — с последнего попрошенного.
+    #[test]
+    fn reads_go_first_and_newest_render_next() {
+        let q = Queue::default();
+        let p = |s: &str| PathBuf::from(s);
+        q.push(Job::Render(p("сцена-1"), p("1.png")));
+        q.push(Job::Render(p("сцена-60"), p("60.png")));
+        q.push(Job::Read(p("старая"), p("с.png")));
+        q.push(Job::Render(p("ящик.glb"), p("я.png")));
+        let order: Vec<String> = (0..4)
+            .map(|_| match q.pop() {
+                Some(Job::Read(f, _)) | Some(Job::Render(f, _)) => f.display().to_string(),
+                None => String::new(),
+            })
+            .collect();
+        assert_eq!(order, ["старая", "ящик.glb", "сцена-60", "сцена-1"]);
+        q.close();
+        assert!(q.pop().is_none());
     }
 
     /// Уменьшенная копия вдвое меньше, прозрачные точки не темнят край.

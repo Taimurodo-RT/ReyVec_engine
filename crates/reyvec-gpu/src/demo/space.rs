@@ -614,13 +614,23 @@ impl Demo {
         res: &mut GpuResources,
         slot: usize,
         extent: vk::Extent2D,
-    ) -> Option<(vk::DeviceAddress, vk::Buffer, vk::Buffer)> {
+        solid: bool,
+    ) -> Option<(vk::DeviceAddress, vk::Buffer, vk::Buffer, u32)> {
         // Заголовок, две половины по пикселю кадра (include/edges.slang, 8.11б), доли
         // света ненадёжных пикселей и список работ их лучей (по 4 слова на пиксель края,
-        // 8.25).
+        // 8.25). Когда в кадре (`solid`) или в прошлых сценах были сплошные материалы, дальше — место лучей краёв
+        // (edge_rays_at): по 4 слова на луч, лучей — половина пикселей кадра. Лучи сверх
+        // места шагает сам вариант со сплошными материалами.
+        let wh = extent.width * extent.height;
+        let rays = if solid || self.space3d.space_shade_solid.is_some() {
+            wh / 2
+        } else {
+            0
+        };
         let size = EDGE_HEADER as u64 * 4
-            + 2 * u64::from(extent.width) * u64::from(extent.height) * 4
-            + 8 * u64::from(MAX_EDGE_PIXELS) * 4;
+            + 2 * u64::from(wh) * 4
+            + 8 * u64::from(MAX_EDGE_PIXELS) * 4
+            + u64::from(rays) * 16;
         let entry = self.space3d.space_edge_lists.get_mut(slot)?;
         if entry.is_some_and(|(_, have)| have < size)
             && let Some((id, _)) = entry.take()
@@ -672,6 +682,7 @@ impl Demo {
             res.buffer_address(id),
             res.buffer_raw(id)?,
             res.buffer_raw(count)?,
+            rays,
         ))
     }
 

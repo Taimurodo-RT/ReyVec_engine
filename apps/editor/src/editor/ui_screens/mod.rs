@@ -700,6 +700,18 @@ fn load_like(
     load_as(dir, file, src, lang, theme, old, like)
 }
 
+/// Папка переводов экранов `dir`: своя `lang`, если она есть, иначе общая папка движка —
+/// как в игре (`RuiDemo::load`). Без этого у демо, где своих переводов нет, кнопки на
+/// холсте были подписаны ключами (`menu.new_game`), а в игре — словами.
+pub(crate) fn lang_dir(dir: &Path) -> PathBuf {
+    let own = dir.join("lang");
+    if own.is_dir() {
+        return own;
+    }
+    let engine = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ui/lang");
+    if engine.is_dir() { engine } else { own }
+}
+
 fn load_as(
     dir: &Path,
     file: &str,
@@ -716,7 +728,7 @@ fn load_as(
             Vec::new(),
         ));
     }
-    let lang_dir = dir.join("lang");
+    let lang_dir = lang_dir(dir);
     let mut langs = Vec::new();
     let mut gaps = Vec::new();
     let mut texts = None;
@@ -1096,6 +1108,18 @@ mod tests {
         s.apply(&Edit::Text("x".into()), pos);
         assert!(s.open.as_ref().unwrap().note.is_some());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// У демо своих переводов нет: холст берёт общие движка, как игра, и кнопки меню
+    /// подписаны словами, а не ключами (находка проверки на 5080).
+    #[test]
+    fn demo_menu_takes_engine_translations() {
+        let ui = project().join("games/demo/ui");
+        assert!(!ui.join("lang").exists(), "у демо появились свои переводы");
+        let (_, langs, _) = load_as(&ui, "menu.rui", None, None, None, None, None).unwrap();
+        assert!(!langs.is_empty(), "переводы не нашлись");
+        let texts = Texts::load(&lang_dir(&ui), MAIN_LANG).unwrap();
+        assert!(texts.letters(MAIN_LANG).contains('Н'));
     }
 
     #[test]

@@ -457,7 +457,7 @@ fn render(
                     inputs: play.inputs.clone(),
                 });
             }
-            demo.update(ctx, gpu, scene.time)?;
+            demo.update(ctx, gpu, scene.time, scene.scene)?;
             demo.set_msaa(ctx, gpu, &ShaderLibrary::new(false), scene.msaa)?;
             demo.set_perceptual_edges(scene.perceptual_edges);
             demo.set_fill(scene.fill);
