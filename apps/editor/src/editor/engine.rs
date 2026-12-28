@@ -61,6 +61,12 @@ impl EditorEngine {
         })
     }
 
+    /// Модели и текстуры нового уровня 3D уходят на видеокарту по частям, без замирания
+    /// кадра (для окна, где сидит человек; снимки ждут всё сразу).
+    pub(crate) fn set_background_uploads(&mut self, on: bool) {
+        self.renderer.set_background_uploads(on)
+    }
+
     pub(crate) fn adapter_name(&self) -> String {
         self.renderer.adapter().name.clone()
     }

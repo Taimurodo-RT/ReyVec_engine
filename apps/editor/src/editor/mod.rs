@@ -1366,13 +1366,16 @@ impl Editor {
                 .and_then(|p| p.parent().map(ToOwned::to_owned)),
             ..Default::default()
         };
-        let renderer = EditorEngine::open(
+        let mut renderer = EditorEngine::open(
             window.clone(),
             [size.width, size.height],
             self.config.gpu.clone(),
             self.config.vsync,
             files,
         )?;
+        renderer.set_background_uploads(
+            self.config.snapshot.is_none() && self.config.max_frames.is_none(),
+        );
         self.adapter = renderer.adapter_name();
         tracing::info!(
             "Редактор открыт: {}×{}, {}, {}",
