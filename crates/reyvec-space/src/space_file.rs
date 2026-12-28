@@ -772,6 +772,11 @@ pub struct SpaceFile {
     /// чтении каждая вещь встаёт предметом «<зона> · <номер>» в конец списка.
     #[serde(default)]
     pub zones: Vec<crate::brush::ZoneEntry>,
+    /// Картинки зон (Кс.6): `zone_maps: [(image: "карта.png", size: (20, 16), colors:
+    /// [(color: (255, 0, 0), brush: "brushes/sklad.rbrush")])]` — PNG чистыми цветами, каждый
+    /// цвет — кисть; пятна цвета становятся зонами (прямоугольниками) в конце `zones`.
+    #[serde(default)]
+    pub zone_maps: Vec<crate::brush::ZoneMapEntry>,
     /// Файлы наборов, прочитанные для `blocks` (за ними следят, как за моделями).
     #[serde(skip)]
     pub kit_files: Vec<std::path::PathBuf>,
@@ -946,6 +951,22 @@ impl SpaceFile {
     /// Зоны с кистями (Кс.2): вещи кисти — предметы в конце списка. Файл кисти — от
     /// папки сцены; за ним следят, как за набором блоков.
     fn expand_zones(&mut self, dir: Option<&Path>) -> Result<(), String> {
+        for (mi, m) in std::mem::take(&mut self.zone_maps).into_iter().enumerate() {
+            let label = format!("картинка зон {} ({})", mi + 1, m.image);
+            let path = match dir {
+                Some(d) => d.join(&m.image),
+                None => std::path::PathBuf::from(&m.image),
+            };
+            let img = image::open(&path)
+                .map_err(|e| format!("{label}: {e}"))?
+                .to_rgb8();
+            let (w, h) = (img.width() as usize, img.height() as usize);
+            let zones = m
+                .zones_from_pixels(w, h, img.as_raw())
+                .map_err(|e| format!("{label}: {e}"))?;
+            self.kit_files.push(path);
+            self.zones.extend(zones);
+        }
         let zones = std::mem::take(&mut self.zones);
         for (zi, z) in zones.iter().enumerate() {
             let label = format!("зона {} («{}»)", zi + 1, z.name);
@@ -5733,7 +5754,7 @@ mod tests {
         let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d"));
         let text = include_str!("../../../scenes/3d/blocks.rspace");
         let scene = SpaceScene::parse_in(text, Some(dir)).unwrap();
-        let names: Vec<&str> = scene.objects.iter().map(|o| o.name.as_str()).collect();
+        let names: Vec<&str> = scene.objects().iter().map(|o| o.name.as_str()).collect();
         let count = |prefix: &str| names.iter().filter(|n| n.starts_with(prefix)).count();
         assert_eq!(count("блоки: нет правила"), 0, "все клетки нашли правило");
         // Столбы стены — сами на четырёх углах; проём и окна — тоже «стенка», поэтому
@@ -6947,4 +6968,19 @@ mod tests {
         // Дорога кистью: на ней материал дороги, хотя по правилам там трава или камень.
         assert_eq!(map.layer(-45.0, -35.0), 4);
     }
+}
+
+/// Кс.6: сцена «карта цветами» читается, картинка даёт склады и пожар.
+#[test]
+fn zone_map_scene_fills_from_the_picture() {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/3d/brush-map.rspace");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let scene = SpaceScene::parse_in(&text, path.parent()).unwrap();
+    let names: Vec<&str> = scene.objects().iter().map(|o| o.name.as_str()).collect();
+    assert!(
+        names.iter().filter(|n| n.starts_with("склад ")).count() > 10,
+        "{names:?}"
+    );
+    assert!(names.iter().any(|n| n.starts_with("пожар ")), "{names:?}");
 }

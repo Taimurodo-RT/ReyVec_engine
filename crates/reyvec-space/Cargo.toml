@@ -12,6 +12,7 @@ publish.workspace = true
 reyvec-blocks.workspace = true
 reyvec-files.workspace = true
 glam.workspace = true
+image = { workspace = true, features = ["png"] }
 ron.workspace = true
 reyvec-frame.workspace = true
 reyvec-sdf.workspace = true

@@ -509,3 +509,184 @@ mod tests {
         );
     }
 }
+
+/// Картинка зон (Кс.6): PNG, где каждый чистый цвет — своя кисть. Картинка ложится на пол
+/// прямоугольником `size` (метры по X и Z) с серединой в `at`; верх картинки — дальний
+/// край (−Z). Пиксели одного цвета собираются в прямоугольники, каждый — зона с этой кистью.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ZoneMapEntry {
+    /// Путь к PNG от папки сцены.
+    pub image: String,
+    pub size: [f32; 2],
+    #[serde(default)]
+    pub at: [f32; 2],
+    #[serde(default)]
+    pub y: f32,
+    #[serde(default)]
+    pub seed: u64,
+    #[serde(default)]
+    pub years: f32,
+    /// Цвет → кисть. Цвета, которых нет в списке (белый фон), пропускаются.
+    pub colors: Vec<ZoneColor>,
+}
+
+/// Цвет картинки зон и его кисть.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ZoneColor {
+    /// Цвет 0–255; совпадение с точностью ±24 по каждому каналу (сглаживание краёв Paint).
+    pub color: [u8; 3],
+    pub brush: String,
+    #[serde(default)]
+    pub name: String,
+}
+
+/// Сколько прямоугольников самое большее даёт картинка: мелкая пестрота — не карта.
+pub const MAX_MAP_ZONES: usize = 256;
+
+impl ZoneMapEntry {
+    /// Зоны из картинки размера `w`×`h` с цветами `rgb` (по 3 байта на пиксель, строки сверху).
+    pub fn zones_from_pixels(
+        &self,
+        w: usize,
+        h: usize,
+        rgb: &[u8],
+    ) -> Result<Vec<ZoneEntry>, String> {
+        if w == 0 || h == 0 || rgb.len() < w * h * 3 {
+            return Err("картинка зон пустая".into());
+        }
+        if !(self.size[0] > 0.0 && self.size[1] > 0.0) {
+            return Err("у картинки зон размер должен быть больше нуля".into());
+        }
+        let near = |p: usize, c: [u8; 3]| {
+            (0..3).all(|k| (rgb[p * 3 + k] as i32 - c[k] as i32).abs() <= 24)
+        };
+        // Номер цвета каждого пикселя (или нет).
+        let class: Vec<Option<usize>> = (0..w * h)
+            .map(|p| self.colors.iter().position(|c| near(p, c.color)))
+            .collect();
+        let mut used = vec![false; w * h];
+        let (cw, ch) = (self.size[0] / w as f32, self.size[1] / h as f32);
+        let (x0, z0) = (
+            self.at[0] - self.size[0] / 2.0,
+            self.at[1] - self.size[1] / 2.0,
+        );
+        let mut out = Vec::new();
+        for y in 0..h {
+            for x in 0..w {
+                let p = y * w + x;
+                let Some(c) = class[p] else { continue };
+                if used[p] {
+                    continue;
+                }
+                // Жадно: вправо, пока тот же цвет, потом вниз, пока вся полоса того же цвета.
+                let mut x1 = x + 1;
+                while x1 < w && !used[y * w + x1] && class[y * w + x1] == Some(c) {
+                    x1 += 1;
+                }
+                let mut y1 = y + 1;
+                while y1 < h && (x..x1).all(|i| !used[y1 * w + i] && class[y1 * w + i] == Some(c)) {
+                    y1 += 1;
+                }
+                for yy in y..y1 {
+                    for xx in x..x1 {
+                        used[yy * w + xx] = true;
+                    }
+                }
+                if out.len() == MAX_MAP_ZONES {
+                    return Err(format!(
+                        "в картинке зон больше {MAX_MAP_ZONES} прямоугольников — нужна карта чистыми цветами крупными пятнами"
+                    ));
+                }
+                let (ax, bx) = (x0 + x as f32 * cw, x0 + x1 as f32 * cw);
+                let (az, bz) = (z0 + y as f32 * ch, z0 + y1 as f32 * ch);
+                let col = &self.colors[c];
+                let base = if col.name.is_empty() {
+                    &col.brush
+                } else {
+                    &col.name
+                };
+                let k = out.len();
+                out.push(ZoneEntry {
+                    name: format!("{base} {}", k + 1),
+                    brush: col.brush.clone(),
+                    points: vec![[ax, az], [bx, az], [bx, bz], [ax, bz]],
+                    around: None,
+                    y: self.y,
+                    seed: self.seed.wrapping_add(k as u64),
+                    years: self.years,
+                });
+            }
+        }
+        Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod map_tests {
+    use super::*;
+
+    fn map() -> ZoneMapEntry {
+        ZoneMapEntry {
+            image: String::new(),
+            size: [4.0, 2.0],
+            at: [0.0, 0.0],
+            y: 0.0,
+            seed: 1,
+            years: 0.0,
+            colors: vec![
+                ZoneColor {
+                    color: [255, 0, 0],
+                    brush: "a.rbrush".into(),
+                    name: "склад".into(),
+                },
+                ZoneColor {
+                    color: [0, 0, 255],
+                    brush: "b.rbrush".into(),
+                    name: String::new(),
+                },
+            ],
+        }
+    }
+
+    /// Кс.6: пятна чистых цветов становятся прямоугольными зонами своих кистей, белое
+    /// пропускается, края картинки ложатся на края `size`.
+    #[test]
+    fn colour_patches_become_zones() {
+        let (r, b, w) = ([250u8, 10, 5], [0u8, 0, 255], [255u8, 255, 255]);
+        // 4×2: верхняя строка — две красные и две синие, нижняя — две красные и белые.
+        let px = [r, r, b, b, r, r, w, w];
+        let rgb: Vec<u8> = px.iter().flatten().copied().collect();
+        let zones = map().zones_from_pixels(4, 2, &rgb).unwrap();
+        assert_eq!(zones.len(), 2, "{zones:?}");
+        assert_eq!(zones[0].brush, "a.rbrush");
+        assert_eq!(zones[0].name, "склад 1");
+        assert_eq!(
+            zones[0].points,
+            vec![[-2.0, -1.0], [0.0, -1.0], [0.0, 1.0], [-2.0, 1.0]]
+        );
+        assert_eq!(zones[1].brush, "b.rbrush");
+        assert_eq!(
+            zones[1].points,
+            vec![[0.0, -1.0], [2.0, -1.0], [2.0, 0.0], [0.0, 0.0]]
+        );
+        assert!(zones.iter().all(|z| z.outline().is_ok()));
+        assert_ne!(zones[0].seed, zones[1].seed);
+    }
+
+    #[test]
+    fn a_noisy_picture_is_refused() {
+        let mut rgb = Vec::new();
+        for k in 0..(40 * 40) {
+            let c = if (k + k / 40) % 2 == 0 {
+                [255u8, 0, 0]
+            } else {
+                [255, 255, 255]
+            };
+            rgb.extend(c);
+        }
+        let e = map().zones_from_pixels(40, 40, &rgb).unwrap_err();
+        assert!(e.contains("прямоугольников"), "{e}");
+    }
+}
