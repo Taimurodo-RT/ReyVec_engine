@@ -446,6 +446,9 @@ impl Demo {
             let mut baked_inline = std::time::Duration::ZERO;
             // Какие формы объёма убраны из кадра: спрятанное скриптом (С.6).
             let mut space_gone: Vec<bool> = Vec::new();
+            // Где предметы, за которыми едут эффекты (Эф.3б), и спрятан ли такой предмет.
+            let mut fx_poses: Vec<Option<(glam::Vec3, glam::Mat3)>> = Vec::new();
+            let mut fx_hidden: Vec<bool> = Vec::new();
             let (mut frame, level_materials) = if level {
                 let _zone = crate::cpu_zone!("уровень в объёме");
                 let center = [self.vector2d.camera.center.x, self.vector2d.camera.center.y];
@@ -510,6 +513,16 @@ impl Demo {
                         // Модели, которые ведёт мир (Жн.25: герой-модель).
                         self.space3d.space.set_mesh_places(&game.meshes);
                         let mut frame = self.space3d.space.frame_with(time, &game.places);
+                        if !self.space3d.space.effects.is_empty() {
+                            fx_poses = self.space3d.space.effect_poses(time, &game.places);
+                            fx_hidden = self
+                                .space3d
+                                .space
+                                .effects
+                                .iter()
+                                .map(|e| e.object.is_some_and(|o| game.hidden.contains(&o)))
+                                .collect();
+                        }
                         // Спрятанное скриптом (С.6) в кадр не идёт.
                         space_gone = frame.remove_objects(&game.hidden);
                         // Свет ламп дальних частей уровня (Ур.13б) — тоже.
@@ -519,6 +532,9 @@ impl Demo {
                         frame
                     }
                     None => {
+                        if !self.space3d.space.effects.is_empty() {
+                            fx_poses = self.space3d.space.effect_poses(time, &[]);
+                        }
                         let mut frame = self.space3d.space.frame(time);
                         // Без логики игры копии состояний (Сс.4) не видны.
                         space_gone = frame.remove_objects(&self.space3d.space.start_hidden());
@@ -1135,14 +1151,15 @@ impl Demo {
             self.space3d.fx_draws.clear();
             if !level && world_sheet.is_none() && !self.space3d.space.effects.is_empty() {
                 let _zone = crate::cpu_zone!("эффекты в мире");
-                let fx = self.space3d.world_fx.prepare(
-                    ctx,
-                    res,
+                let items = crate::world_fx::space_items(
                     &self.space3d.space.effects,
-                    view_proj,
+                    (&fx_poses, &fx_hidden),
                     space_camera.eye,
-                    SPACE_COLOR_FORMAT,
                 );
+                let fx =
+                    self.space3d
+                        .world_fx
+                        .prepare(ctx, res, &items, view_proj, SPACE_COLOR_FORMAT);
                 let start = packed.words.len().next_multiple_of(2);
                 if !fx.pipelines.is_empty() && start + fx.words.len() <= crate::space::MAX_WORDS {
                     packed.words.resize(start, 0);
@@ -1189,6 +1206,25 @@ impl Demo {
             });
             self.space3d.space_pack_cache.recycle(packed.words);
         } else {
+            // Эффекты в сцене 2D (Эф.3б): слова — в буфер сцены «3D», он здесь свободен.
+            // Рисует их проход «вывод» поверх освещённого кадра.
+            self.space3d.fx_draws.clear();
+            if scene == DemoScene::File && !self.scene.effects.is_empty() {
+                let _zone = crate::cpu_zone!("эффекты 2D");
+                let items = crate::world_fx::flat_items(&self.scene.effects);
+                let cam = self.vector2d.camera;
+                let view =
+                    crate::world_fx::flat_view([cam.center.x, cam.center.y], cam.zoom, aspect);
+                let fx = self
+                    .space3d
+                    .world_fx
+                    .prepare(ctx, res, &items, view, self.format);
+                if !fx.pipelines.is_empty() && fx.words.len() <= crate::space::MAX_WORDS {
+                    res.write_words(space_buffer, 0, &fx.words);
+                    space_fx = Some(res.buffer_address(space_buffer));
+                    self.space3d.fx_draws = fx.pipelines;
+                }
+            }
             self.space3d.space_field.skip();
             self.space3d.space_stats = None;
             self.space3d.path_ref.forget(res);

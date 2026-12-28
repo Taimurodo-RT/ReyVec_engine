@@ -3510,7 +3510,16 @@ impl SpaceScene {
             } else {
                 format!("эффект «{}»", e.name)
             };
-            let fx = crate::effects::SceneEffect::load(e, dir, &label)?;
+            let mut fx = crate::effects::SceneEffect::load(e, dir, &label)?;
+            if !e.on.is_empty() {
+                let Some(k) = file.objects.iter().position(|o| o.name == e.on) else {
+                    return Err(format!(
+                        "{label}: on: \"{}\" — нет предмета с таким именем",
+                        e.on
+                    ));
+                };
+                fx.object = Some(k);
+            }
             if !model_files.contains(&fx.file) {
                 model_files.push(fx.file.clone());
             }
@@ -3895,6 +3904,29 @@ impl SpaceScene {
     /// Кадр, в котором предметы с телом стоят там, где их держит физика (`places`, 9.15).
     /// Предмет с телом неподвижен, только пока его место говорит `still` (тело спит,
     /// 9.16); без места — движущийся.
+    /// Где в момент `time` предметы, за которыми едут эффекты (Эф.3б): по одному на
+    /// [`Self::effects`], `None` — эффект стоит сам. Место тела — из `places` (как у
+    /// [`Self::frame_with`]), иначе — из файла с покачиванием, кругом и вращением.
+    pub fn effect_poses(
+        &self,
+        time: f32,
+        places: &[ObjectPlace],
+    ) -> Vec<Option<(Vec3, glam::Mat3)>> {
+        self.effects
+            .iter()
+            .map(|fx| {
+                let i = fx.object?;
+                let o = self.objects.get(i)?;
+                if let Some(p) = places.iter().find(|p| p.object == i) {
+                    return Some((Vec3::from(p.at), rotation(p.turn)));
+                }
+                let at = Vec3::from(o.at) + motion_offset(&o.bob, &o.circle, time);
+                let turn = [0, 1, 2].map(|k| o.turn[k] + o.spin[k] * time);
+                Some((at, rotation(turn)))
+            })
+            .collect()
+    }
+
     pub fn frame_with(&self, time: f32, places: &[ObjectPlace]) -> SpaceFrame {
         // Место каждого предмета одним проходом: тел бывает сотни.
         let mut place_of: Vec<Option<&ObjectPlace>> = vec![None; self.objects.len()];

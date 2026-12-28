@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use glam::Vec3;
+use glam::{Mat3, Vec3};
 use serde::Deserialize;
 
 /// Эффект в файле сцены.
@@ -24,6 +24,10 @@ pub struct EffectEntry {
     pub name: String,
     /// Файл эффекта: `engine:/fx/ogon.slang` — с полки движка, иначе от папки сцены.
     pub fx: String,
+    /// Едет за предметом сцены с этим именем (`on: "факел"`): тогда `at` и `turn` —
+    /// от предмета, в его поворотах, и эффект прячется вместе с ним. Пусто — стоит сам.
+    #[serde(default)]
+    pub on: String,
     /// Середина прямоугольника, м.
     #[serde(default)]
     pub at: [f32; 3],
@@ -77,13 +81,9 @@ pub enum EffectFace {
     Fixed,
 }
 
-/// Значение настройки: число или текст (вариант выбора, цвет «#RRGGBB»).
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(untagged)]
-pub enum EffectArg {
-    Number(f32),
-    Text(String),
-}
+/// Значение настройки: число или текст (вариант выбора, цвет «#RRGGBB»). Общее с
+/// эффектами сцен 2D.
+pub use reyvec_frame::EffectArg;
 
 /// Эффект сцены, готовый к кадрам: запись и текст файла эффекта.
 #[derive(Clone, Debug, PartialEq)]
@@ -95,6 +95,8 @@ pub struct SceneEffect {
     pub file: PathBuf,
     /// Текст файла эффекта.
     pub source: Arc<str>,
+    /// Номер предмета, за которым едет эффект (`on`).
+    pub object: Option<usize>,
 }
 
 /// Где прямоугольник эффекта в этом кадре: середина и половины сторон (вправо и вверх
@@ -131,18 +133,28 @@ impl SceneEffect {
             path: entry.fx.clone(),
             file,
             source: source.into(),
+            object: None,
         })
     }
 
-    /// Прямоугольник в кадре при глазе `eye`.
+    /// Прямоугольник в кадре при глазе `eye`, сам по себе.
     pub fn quad(&self, eye: Vec3) -> EffectQuad {
+        self.quad_on(eye, None)
+    }
+
+    /// Прямоугольник в кадре при глазе `eye`; `on` — где сейчас предмет, за которым едет
+    /// эффект, и его поворот.
+    pub fn quad_on(&self, eye: Vec3, on: Option<(Vec3, Mat3)>) -> EffectQuad {
         let e = &self.entry;
-        let center = Vec3::from(e.at);
+        let (center, base) = match on {
+            Some((at, turn)) => (at + turn * Vec3::from(e.at), turn),
+            None => (Vec3::from(e.at), Mat3::IDENTITY),
+        };
         let [w, h] = [e.size[0] * 0.5, e.size[1] * 0.5];
         let to_eye = eye - center;
         let (right, up) = match e.face {
             EffectFace::Fixed => {
-                let m = reyvec_sdf::shape3d::rotation(e.turn);
+                let m = base * reyvec_sdf::shape3d::rotation(e.turn);
                 (m * Vec3::X, m * Vec3::Y)
             }
             EffectFace::Upright => {
@@ -174,6 +186,7 @@ mod tests {
         SceneEffect {
             entry: EffectEntry {
                 name: String::new(),
+                on: String::new(),
                 fx: "fx.slang".into(),
                 at: [1.0, 2.0, 3.0],
                 size: [2.0, 4.0],
@@ -187,6 +200,7 @@ mod tests {
             path: "fx.slang".into(),
             file: PathBuf::new(),
             source: "".into(),
+            object: None,
         }
     }
 
@@ -228,6 +242,22 @@ mod tests {
         let q = effect(EffectFace::Fixed, [0.0, 90.0, 0.0]).quad(Vec3::ZERO);
         assert!(close(q.right.cross(q.up).normalize(), Vec3::X), "{q:?}");
         assert!(close(q.up, Vec3::new(0.0, 2.0, 0.0)));
+    }
+
+    /// За предметом: середина — от предмета в его повороте, лицо поставленного — тоже.
+    #[test]
+    fn effect_on_object_follows_its_place_and_turn() {
+        let turn = reyvec_sdf::shape3d::rotation([0.0, 90.0, 0.0]);
+        let on = Some((Vec3::new(10.0, 0.0, 0.0), turn));
+        let q = effect(EffectFace::Fixed, [0.0; 3]).quad_on(Vec3::ZERO, on);
+        // (1, 2, 3) повёрнуто на 90° вокруг Y: (3, 2, −1).
+        assert!(close(q.center, Vec3::new(13.0, 2.0, -1.0)), "{q:?}");
+        assert!(close(q.right.cross(q.up).normalize(), Vec3::X), "{q:?}");
+        let q = effect(EffectFace::Upright, [0.0; 3]).quad_on(Vec3::new(13.0, 2.0, 9.0), on);
+        assert!(
+            close(q.up, Vec3::new(0.0, 2.0, 0.0))
+                && close(q.right.cross(q.up).normalize(), Vec3::Z)
+        );
     }
 
     /// Настройки в файле — числа и слова, целые числа тоже.
