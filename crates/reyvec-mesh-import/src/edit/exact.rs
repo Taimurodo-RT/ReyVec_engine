@@ -72,7 +72,13 @@ fn run(corners: &[[Vec3; 3]], cuts: &[Cut]) -> Option<Exact> {
         (mesh, from) = step(&engine, &mesh, &from, &tool, None, cut.add)?;
     }
     let report = mesh.topology_report();
-    if !report.is_closed_manifold() || mesh.triangle_count() == 0 {
+    // Плоские треугольники-нити (три точки на одной прямой) Crater оставляет на швах
+    // реза; `is_closed_manifold` их не прощает, и рез уходил в объём. Тело от них не
+    // дырявое: смотрим только на дыры, лишние и вывернутые рёбра.
+    let closed = report.boundary_edges == 0
+        && report.non_manifold_edges == 0
+        && report.orientation_conflicts == 0;
+    if !closed || mesh.triangle_count() == 0 {
         return None;
     }
     let v = mesh.vertices();
