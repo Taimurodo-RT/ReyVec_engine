@@ -243,13 +243,6 @@ pub(super) fn tool_button(
     r.on_hover_text(format!("{name}\n{hint}"))
 }
 
-/// Черта между группами плавающей панели.
-pub(super) fn tool_sep(ui: &mut Ui) {
-    let (r, _) = ui.allocate_exact_size(vec2(9.0, 22.0), Sense::hover());
-    ui.painter()
-        .vline(r.center().x, r.y_range(), Stroke::new(LINE, BORDER));
-}
-
 /// Самая большая рамка со сторонами `size`, которая влезает в `area`, по центру.
 /// `None` — без рамки (по окну).
 pub(super) fn fit(area: Rect, size: Option<[f32; 2]>) -> Option<Rect> {
@@ -280,8 +273,8 @@ pub(super) const MODE_BUTTON: f32 = 28.0;
 const NARROW_TAB: f32 = 34.0;
 const TAB_PAD: f32 = 8.0;
 
-/// Режимы, которые уже работают: что, название и пояснение при наведении.
-const MODES: [(Mode, &str, &str); 2] = [
+/// Режимы: что, название и пояснение при наведении.
+const MODES: [(Mode, &str, &str); 3] = [
     (
         Mode::Visual,
         "Визуальный",
@@ -291,6 +284,11 @@ const MODES: [(Mode, &str, &str); 2] = [
         Mode::Text,
         "Текстовый",
         "Файл .rui текстом, рядом — экран по этому тексту",
+    ),
+    (
+        Mode::Motion,
+        "Анимация",
+        "Движение экрана: появление, отклик, плавность у блока и у всей темы",
     ),
 ];
 
@@ -342,11 +340,11 @@ fn mode_button(
 }
 
 /// Значки режимов (Lucide): стрелка мыши, скобки кода, хлопушка анимации.
-fn paint_mode(p: &egui::Painter, c: egui::Pos2, m: Option<Mode>, col: Color32) {
+fn paint_mode(p: &egui::Painter, c: egui::Pos2, m: Mode, col: Color32) {
     let name = match m {
-        Some(Mode::Visual) => "mouse-pointer-2",
-        Some(Mode::Text) => "code-xml",
-        None => "clapperboard",
+        Mode::Visual => "mouse-pointer-2",
+        Mode::Text => "code-xml",
+        Mode::Motion => "clapperboard",
     };
     crate::editor::icons::paint(p, c, name, col);
 }
@@ -670,28 +668,20 @@ impl UiScreens {
         self.preview = Some((text, screen));
     }
 
-    /// Переключатель режимов в строке вкладок: «Визуальный», «Текстовый», «Анимация» (позже).
+    /// Переключатель режимов в строке вкладок: «Визуальный», «Текстовый», «Анимация».
     pub(super) fn mode_switch(&mut self, ui: &mut Ui) {
         let mut pick = None;
         ui.spacing_mut().item_spacing.x = 2.0;
         for (m, name, hint) in MODES {
             let on = self.mode == m;
             if mode_button(ui, on, name, hint, true, |p, c, col| {
-                paint_mode(p, c, Some(m), col)
+                paint_mode(p, c, m, col)
             })
             .clicked()
             {
                 pick = Some(m);
             }
         }
-        mode_button(
-            ui,
-            false,
-            "Анимация",
-            "Режим анимации экранов — позже",
-            false,
-            |p, c, col| paint_mode(p, c, None, col),
-        );
         if self.mode == Mode::Text
             && named_icon(
                 ui,
@@ -717,6 +707,10 @@ impl UiScreens {
         }
         self.mode = m;
         self.live = None;
+        if let Some(o) = self.open.as_mut() {
+            o.refocus = 45;
+            o.refocus_at = None;
+        }
         if m == Mode::Text {
             let path = self.open.as_ref().map(Self::path_of);
             if let Some(p) = path
@@ -730,8 +724,9 @@ impl UiScreens {
     /// Окно просмотра: экран рисует движок, здесь — выбор щелчком и обводка. `ppp` —
     /// пикселей на точку интерфейса.
     /// Панель под холстом (И.11з): быстро добавить текст, кнопку, столбец,
-    /// строку, прямоугольник (внутрь выбранного или после него), копия и удаление
-    /// выбранного. «Отменить» — общая кнопка в верхней полосе окна.
+    /// строку, прямоугольник (внутрь выбранного или после него). Копия, удаление и
+    /// выравнивание — в панели справа и в меню блока (Роман, 2026-12-28: здесь они
+    /// повторяли её). «Отменить» — общая кнопка в верхней полосе окна.
     pub(super) fn toolbar(&mut self, ui: &mut Ui, area: Rect) {
         let Some(open) = self.open.as_ref() else {
             return;
@@ -741,9 +736,6 @@ impl UiScreens {
         };
         let selected = open.selected.clone();
         let target = default_place(screen, selected.as_deref());
-        let own = selected
-            .as_ref()
-            .is_some_and(|p| !p.is_empty() && !inside_button(screen, p));
         const ADD: [(&str, &str, &str); 5] = [
             ("Text", "Текст", "Добавить текст"),
             ("Button", "Кнопка", "Добавить кнопку"),
@@ -760,8 +752,6 @@ impl UiScreens {
         let left = (area.center().x - TOOLS_WIDTH * 0.5).max(from);
         let bar = Rect::from_min_size(pos2(left, area.center().y - 21.0), vec2(TOOLS_WIDTH, 42.0));
         let mut ops = Vec::new();
-        let mut many = None;
-        let mut align = None;
         let hint = "Внутрь выбранного столбца или после выбранного блока";
         ui.scope_builder(
             egui::UiBuilder::new()
@@ -780,56 +770,9 @@ impl UiScreens {
                         ops.push(Op::Insert(place, b.text.to_owned()));
                     }
                 }
-                tool_sep(ui);
-                let glyph = |g: &'static str| {
-                    move |p: &egui::Painter, c, col| crate::editor::icons::paint(p, c, g, col)
-                };
-                let copy = tool_button(
-                    ui,
-                    "Копия выбранного",
-                    "Такой же блок сразу после",
-                    own,
-                    glyph("copy"),
-                );
-                let remove = tool_button(
-                    ui,
-                    "Удалить выбранное",
-                    "Блок со всем, что внутри (можно отменить)",
-                    own,
-                    glyph("trash"),
-                );
-                many = if copy.clicked() {
-                    Some(false)
-                } else if remove.clicked() {
-                    Some(true)
-                } else {
-                    None
-                };
-                tool_sep(ui);
-                for (name, h, edge) in ALIGN_BUTTONS {
-                    let hint = if h {
-                        "Место у родителя по горизонтали (в столбце и на слое). Можно выбрать \
-                         несколько блоков с Shift"
-                    } else {
-                        "Место у родителя по вертикали (в строке и на слое). Можно выбрать \
-                         несколько блоков с Shift"
-                    };
-                    let b = tool_button(ui, name, hint, own, move |p, c, col| {
-                        paint_align(p, c, h, edge, col)
-                    });
-                    if b.clicked() {
-                        align = Some((h, edge));
-                    }
-                }
             },
         );
         self.run(ops);
-        if let Some(remove) = many {
-            self.remove_or_copy_chosen(remove);
-        }
-        if let Some((h, edge)) = align {
-            self.align_chosen(h, edge);
-        }
     }
 
     pub(crate) fn view(&mut self, ui: &mut Ui, view: Rect, ppp: f32) {
@@ -1021,6 +964,31 @@ impl UiScreens {
             if let Some(r) = open.selected.as_ref().and_then(|p| screen.block_rect(p)) {
                 open.lens_to = Some(lens::Lens::focus(view, open.ppp, r));
                 ui.ctx().request_repaint();
+            }
+        }
+        // Режим сменили: окно холста другое (в «Текстовом» — половина), и приближенный
+        // выбранный блок уехал бы с середины. Лупа как есть — экран и так виден весь.
+        if open.refocus > 0 {
+            open.refocus -= 1;
+            ui.ctx().request_repaint();
+            // Экран раскладывается под новое окно не сразу: пока режим свежий, лупа
+            // едет за блоком каждый раз, когда его место поменялось.
+            let now = open
+                .selected
+                .as_ref()
+                .filter(|p| !p.is_empty())
+                .and_then(|p| screen.block_rect(p))
+                .filter(|_| !open.lens.is_plain() || open.lens_to.is_some());
+            if let Some(r) = now
+                && open.refocus_at != Some(r)
+            {
+                open.refocus_at = Some(r);
+                let scale = open.lens_to.map_or(open.lens.scale, |l| l.scale);
+                let base = lens::Lens {
+                    scale,
+                    pan: open.lens.pan,
+                };
+                open.lens_to = Some(base.center_on(view, open.ppp, r));
             }
         }
         // Рамка выбора (раунд 10): тянут по пустому месту — выбрать блоки внутри.
@@ -1306,12 +1274,21 @@ impl UiScreens {
                 ),
                 None => self.shape_bar(ui, free),
             }
+        } else if self.mode == Mode::Motion {
+            let mut free = view;
+            if self.open.as_ref().is_some_and(|o| o.error.is_some()) {
+                free.min.y += ERROR_BAR;
+            }
+            self.lens_badge(ui, free);
+            if let Some(strip) = self.tools {
+                self.motion_bar(ui, strip);
+            }
         }
     }
 }
 
 /// Ширина кнопок панели инструментов: 13 кнопок, промежутки, две черты и поля.
-const TOOLS_WIDTH: f32 = 13.0 * 30.0 + 15.0 * 2.0 + 2.0 * 9.0 + 2.0 * GAP_M + 4.0;
+const TOOLS_WIDTH: f32 = 5.0 * 30.0 + 4.0 * 2.0 + 2.0 * GAP_M + 4.0;
 /// Ширина кнопок формы окна.
 const SHAPES_WIDTH: f32 = 260.0;
 
@@ -1628,6 +1605,35 @@ mod tests {
             "{mid:?} {:?}",
             view.center()
         );
+        // Смена режима (Роман, 2026-12-28): окно холста другое, а приближенный блок
+        // снова посередине — в «Текстовом», «Анимации» и обратно в «Визуальном».
+        for mode in ["Текстовый", "Анимация", "Визуальный"] {
+            bot.click(mode);
+            for _ in 0..60 {
+                bot.frame(vec![]);
+            }
+            let view = bot.ui.viewport().expect("окно просмотра");
+            let open = bot.ui.ui_screens().open.as_ref().unwrap();
+            let screen = open.screen.as_ref().unwrap();
+            let block = screen.block_rect(&[0, 1]).unwrap();
+            let (r, ppp) = open.lens.virtual_view(view, open.ppp);
+            let mid = pos2(
+                r.min.x + (block[0] + block[2]) * 0.5 / ppp,
+                r.min.y + (block[1] + block[3]) * 0.5 / ppp,
+            );
+            assert!(
+                (mid - view.center()).length() < 1.5,
+                "{mode}: {mid:?} {:?} {:?} {:?} {}",
+                view.center(),
+                open.lens,
+                open.selected,
+                open.refocus
+            );
+        }
+        let view = bot.ui.viewport().expect("окно просмотра");
+        let open = bot.ui.ui_screens().open.as_ref().unwrap();
+        let screen = open.screen.as_ref().unwrap();
+        let block = screen.block_rect(&[0, 1]).unwrap();
         // Видеокарте — увеличенный рисунок: прямоугольники крупнее, чем без лупы.
         let scale = open.lens.scale;
         let size = [view.width(), view.height()];
@@ -1749,7 +1755,9 @@ mod tests {
         }
         bot.click("Визуальный");
         assert_eq!(bot.ui.ui_screens().mode, Mode::Visual);
-        assert!(bot.find("Анимация").disabled);
+        bot.click("Анимация");
+        assert_eq!(bot.ui.ui_screens().mode, Mode::Motion);
+        assert!(bot.find("▶ Проиграть экран").rect.width() > 0.0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
