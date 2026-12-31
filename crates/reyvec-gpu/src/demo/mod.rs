@@ -1090,6 +1090,9 @@ pub(crate) struct Space3dPass {
     space_bricks: Vec<(reyvec_sdf::brick3d::BrickRef, Option<TextureId>)>,
     /// Тени моделей от плоскостей граней, как до 8.15 (для сравнения с кирпичами).
     space_plane_shadows: bool,
+    /// Тени моделей картами (Тр.1): в сцене только из моделей файлов солнце и лампы
+    /// берут тени из карт по треугольникам моделей, а не лучами по кирпичам.
+    model_shadow_maps: bool,
     /// Сколько образцов видеокарта умеет для картинки полигонов (2× и 4×, только при
     /// стандартных точках образцов).
     mesh_counts: vk::SampleCountFlags,
@@ -1636,6 +1639,7 @@ impl Demo {
                 space_mark_turn: 0,
                 space_bricks: Vec::new(),
                 space_plane_shadows: false,
+                model_shadow_maps: false,
                 mesh_counts,
                 space_mesh_shadow: vk::Pipeline::null(),
                 space_cone: vk::Pipeline::null(),

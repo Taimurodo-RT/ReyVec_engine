@@ -701,6 +701,18 @@ fn space_experiments(ui: &mut egui::Ui, info: &PanelInfo, actions: &mut Vec<Pane
         {
             actions.push(PanelAction::BrickShadows(bricks));
         }
+        let mut maps = info.model_shadow_maps;
+        if ui
+            .checkbox(&mut maps, "Тени моделей картами")
+            .on_hover_text(
+                "Тр.1: в сцене только из моделей файлов (без форм SDF) тени солнца и ламп \
+             вблизи берутся из карт теней по треугольникам моделей, а не лучами по \
+             кирпичам поля. Сравните вид и время «теней 3D» и «краёв 3D: тени»",
+            )
+            .changed()
+        {
+            actions.push(PanelAction::ModelShadowMaps(maps));
+        }
         let mut parts = info.part_bounds;
         if ui
             .checkbox(&mut parts, "Границы частей внутри моделей")

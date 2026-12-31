@@ -965,6 +965,10 @@ impl App {
                     if on { "вкл" } else { "выкл" }
                 );
             }
+            PanelAction::ModelShadowMaps(on) => {
+                r.settings_mut().model_shadow_maps = on;
+                tracing::info!("Тени моделей картами {}", if on { "вкл" } else { "выкл" });
+            }
             PanelAction::EdgeShadowReuse(on) => {
                 r.settings_mut().edge_shadow_reuse = on;
                 tracing::info!(
@@ -1737,6 +1741,7 @@ impl App {
                 edge_shadow_reuse: renderer.edge_shadow_reuse(),
                 edge_far: renderer.edge_far(),
                 brick_shadows: renderer.brick_shadows(),
+                model_shadow_maps: renderer.model_shadow_maps(),
                 part_bounds: reyvec_sdf::shape3d::part_bounds(),
                 solid_materials: reyvec_sdf::solid_material::solid_materials(),
                 split_parts: reyvec_sdf::shape3d::split_parts(),
@@ -3470,6 +3475,16 @@ impl App {
                             } else {
                                 "«лучи»"
                             }
+                        );
+                    }
+                    continue;
+                }
+                Act::ModelMaps(on) => {
+                    if let Some(r) = self.renderer.as_mut() {
+                        r.settings_mut().model_shadow_maps = on;
+                        tracing::info!(
+                            "Сценарий: тени моделей {}",
+                            if on { "картами" } else { "лучами" }
                         );
                     }
                     continue;

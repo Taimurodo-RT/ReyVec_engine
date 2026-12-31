@@ -604,6 +604,18 @@ impl Demo {
                 }
                 frame.hide_from_eye(&hide);
             }
+            // Тени моделей картами (Тр.1): в сцене только из моделей файлов (и бесконечных
+            // плоскостей, которые ничего не заслоняют) солнце и лампы берут тени из карт по
+            // треугольникам моделей, а не лучами по их кирпичам. Формы SDF в картах не
+            // видны, поэтому с ними — как раньше. Шарики ламп (идут последними) светятся
+            // и тени не бросают: они не в счёт.
+            let bulbs = self.space3d.space.bulb_shapes().iter().flatten().count();
+            let solid = frame.shapes.len().saturating_sub(bulbs);
+            let model_maps = self.space3d.model_shadow_maps
+                && !level
+                && shape_places.is_empty()
+                && !frame.models.is_empty()
+                && frame.shapes[..solid].iter().all(|s| s.bounds().is_none());
             // Лист мира с объёмом (С.4) — в кадр объёма, после замен объёма (выдавливания,
             // сетки «треугольников»): кадр листа собирается как у 2.5D-вида, без своей
             // стены и земли, и ставится на место листа. Его материалы — после материалов
@@ -634,6 +646,7 @@ impl Demo {
             // «треугольники» у солнца свои карты.
             if !level
                 && shape_places.is_empty()
+                && !model_maps
                 && self.space3d.space_sun_bake != vk::Pipeline::null()
             {
                 space_sun = self.space3d.sun_cache.prepare(
@@ -652,6 +665,7 @@ impl Demo {
                 && !level
                 && !world
                 && shape_places.is_empty()
+                && !model_maps
                 && !path_on;
             let reuse_still = reuse_on && self.space3d.shadow_reuse.same_still(&frame);
             if !reuse_on {
@@ -808,7 +822,7 @@ impl Demo {
             // Карты по кускам взгляда: ближняя подробная, дальняя грубая.
             let sun_maps: Vec<glam::Mat4> = if !level
                 && sun_on
-                && !shape_places.is_empty()
+                && (!shape_places.is_empty() || model_maps)
                 && self.space3d.space_mesh_shadow != vk::Pipeline::null()
             {
                 crate::space::SUN_SPLITS
@@ -1008,16 +1022,19 @@ impl Demo {
                         None => lists(&mut words, view_proj, true),
                     };
                     // Квадраты карт теней — как у сеток из форм: лампы, потом солнце.
-                    let lamp_views: &[glam::Mat4] = if self.space3d.lamp_draws.is_empty() {
-                        &[]
-                    } else {
-                        &lamp_maps
-                    };
-                    let sun_views: &[glam::Mat4] = if self.space3d.sun_draws.is_empty() {
-                        &[]
-                    } else {
-                        &sun_maps
-                    };
+                    // Без сеток из форм (Тр.1) квадраты карт — только для моделей.
+                    let lamp_views: &[glam::Mat4] =
+                        if self.space3d.lamp_draws.is_empty() && !model_maps {
+                            &[]
+                        } else {
+                            &lamp_maps
+                        };
+                    let sun_views: &[glam::Mat4] =
+                        if self.space3d.sun_draws.is_empty() && !model_maps {
+                            &[]
+                        } else {
+                            &sun_maps
+                        };
                     let map_draws: Vec<Vec<[u32; 4]>> = lamp_views
                         .iter()
                         .chain(sun_views)
@@ -1030,6 +1047,18 @@ impl Demo {
                         res.buffer_address(id),
                         &words,
                     ) {
+                        if model_maps && map_draws.iter().any(|d| !d.is_empty()) {
+                            // Квадраты карт без сеток из форм: пустые списки держат счёт
+                            // квадратов (лампы, потом солнце), рисуют в них только модели.
+                            crate::space::set_sun_maps(&mut packed.words, &sun_maps);
+                            self.space3d.sun_draws = vec![Vec::new(); sun_maps.len()];
+                            if !lamp_maps.is_empty() {
+                                crate::space::set_shadow_maps(&mut packed.words, &lamp_maps);
+                                crate::space::set_lamp_maps_down(&mut packed.words);
+                                space_shadow_maps = lamp_maps.len() as u32;
+                                self.space3d.lamp_draws = vec![Vec::new(); lamp_maps.len()];
+                            }
+                        }
                         self.space3d.model_draws = draws;
                         self.space3d.model_map_draws = map_draws;
                         self.space3d.glass_draws = glass;
