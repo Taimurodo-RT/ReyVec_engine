@@ -66,6 +66,9 @@ const LOCKSTEP_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 #[derive(Default)]
 pub struct Game3d {
     logic: Option<SpaceLogic>,
+    /// Хранилище файлов (Ар.4а): модели сцен 3D разбираются один раз, пока не
+    /// поменялись на диске. Создаётся при первой загрузке.
+    assets: Option<std::sync::Arc<reyvec_assets::Assets>>,
     error: Option<String>,
     /// Ящик объёма на почте частей мира (шаг С.2): его получает каждая новая физика.
     mail: Option<crate::bridge::Mailbox>,
@@ -100,11 +103,19 @@ impl Game3d {
     /// Иначе `None` (рисуется прежняя), текст ошибки в [`Self::error`]. Шаг Д.7в: файл
     /// читает мир, графика получает готовую сцену.
     pub fn load(&mut self, text: &str, dir: Option<&std::path::Path>) -> Option<SpaceScene> {
-        self.loaded(SpaceScene::parse_in(text, dir))
+        let assets = self.assets();
+        self.loaded(SpaceScene::parse_with(text, dir, Some(&assets)))
+    }
+
+    /// Хранилище файлов игры 3D (Ар.4а): его же берёт фоновое чтение сцены хозяина.
+    pub fn assets(&mut self) -> std::sync::Arc<reyvec_assets::Assets> {
+        self.assets
+            .get_or_insert_with(reyvec_assets::Assets::new)
+            .clone()
     }
 
     /// Как [`Self::load`], но файл уже прочитан (в фоновом потоке, пока окно рисует
-    /// ход загрузки): принимает ответ [`SpaceScene::parse_in`].
+    /// ход загрузки): принимает ответ [`SpaceScene::parse_with`].
     pub fn loaded(&mut self, parsed: Result<SpaceScene, String>) -> Option<SpaceScene> {
         let space = match parsed {
             Ok(space) => space,

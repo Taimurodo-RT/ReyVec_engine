@@ -527,6 +527,45 @@ pub fn mesh_shapes_except(
     settings: &MeshSettings,
     skip: &[bool],
 ) -> SceneMeshes {
+    mesh_shapes_in(shapes, settings, skip, None)
+}
+
+/// Сетка программы формы как производная хранилища файлов (Ар.4в): ключ — стабильный
+/// хэш слов программы локальной формы (после [`split_rigid`], материал уже в словах) и
+/// настроек сетки. Одна и та же форма в любой сцене и после перезагрузки — один расчёт.
+#[derive(Clone, Copy, Debug)]
+pub struct ShapeMeshDerive(pub MeshSettings);
+
+impl reyvec_assets::Derive for ShapeMeshDerive {
+    type Input = Program;
+    type Out = ShapeMesh;
+
+    fn key(&self, program: &Program) -> u64 {
+        let s = &self.0;
+        reyvec_assets::stable_hash_of(&(
+            "сетка формы",
+            &program.words,
+            s.max_cell.to_bits(),
+            s.min_cells,
+            s.max_samples,
+            s.max_error.to_bits(),
+        ))
+    }
+
+    fn derive(&self, program: &Program) -> Option<ShapeMesh> {
+        mesh_program(program, &self.0)
+    }
+}
+
+/// Как [`mesh_shapes_except`]; с хранилищем `assets` готовые сетки берутся из него, а
+/// недостающие кладутся туда (Ар.4в). Сетки, которые эта сцена не просила, хранилище
+/// забывает: в памяти — сетки последней сцены.
+pub fn mesh_shapes_in(
+    shapes: &[Shape3],
+    settings: &MeshSettings,
+    skip: &[bool],
+    assets: Option<&reyvec_assets::Assets>,
+) -> SceneMeshes {
     // Сначала формы сводятся к разным программам (по порядку первого появления), потом
     // разные сетки строятся сразу на всех ядрах: в больших сценах их сотни, и по одной
     // постройка шла минутами. Порядок и номера сеток те же, что при постройке по одной.
@@ -549,13 +588,23 @@ pub fn mesh_shapes_except(
             Some((place, slot))
         })
         .collect();
-    let built = mesh_programs(&programs, settings);
+    let built: Vec<Option<Arc<ShapeMesh>>> = match assets {
+        Some(assets) => {
+            let built = assets.derive_many(&ShapeMeshDerive(*settings), &programs);
+            assets.forget_unused::<ShapeMeshDerive>();
+            built
+        }
+        None => mesh_programs(&programs, settings)
+            .into_iter()
+            .map(|m| m.map(Arc::new))
+            .collect(),
+    };
     let mut index_of = vec![None; built.len()];
     let mut meshes = Vec::new();
     for (slot, mesh) in built.into_iter().enumerate() {
         if let Some(mesh) = mesh {
             index_of[slot] = Some(meshes.len());
-            meshes.push(Arc::new(mesh));
+            meshes.push(mesh);
         }
     }
     let instances = placed

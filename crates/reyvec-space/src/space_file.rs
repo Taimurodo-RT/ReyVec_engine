@@ -2805,6 +2805,16 @@ impl SpaceScene {
 
     /// Читает текст файла; пути к моделям glTF — от папки `dir` (папки файла сцены).
     pub fn parse_in(text: &str, dir: Option<&Path>) -> Result<Self, String> {
+        Self::parse_with(text, dir, None)
+    }
+
+    /// Как [`Self::parse_in`], но файлы моделей `.rshape` берутся из хранилища (Ар.4а):
+    /// модель, которая не менялась на диске, не разбирается заново.
+    pub fn parse_with(
+        text: &str,
+        dir: Option<&Path>,
+        assets: Option<&reyvec_assets::Assets>,
+    ) -> Result<Self, String> {
         // `body: ()` без `Some(…)` (9.15); `Some(…)`, как у камеры, тоже читается.
         let mut file: SpaceFile = ron::Options::default()
             .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
@@ -2851,6 +2861,9 @@ impl SpaceScene {
             })
             .collect();
         let mut resolver = reyvec_sdf::shape_model::Resolver::new(dir, &mut file.materials);
+        if let Some(assets) = assets {
+            resolver = resolver.with_assets(assets);
+        }
         for (i, o) in file.objects.iter_mut().enumerate() {
             let label = object_label(o, i);
             resolver
