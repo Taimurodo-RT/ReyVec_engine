@@ -345,3 +345,32 @@ fn store_with_workers_is_dropped_and_its_threads_end() {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
 }
+
+#[test]
+fn watch_marks_changed_files_and_reports_them() {
+    let dir = Dir::new("watch");
+    let leg = dir.write("leg.txt", "ножка");
+    let table = dir.write("table.txt", "use: leg.txt");
+    let assets = Assets::with_workers(0);
+    assets.load_now::<Text>(&table).unwrap();
+    let _watch = assets.watch(&dir.0).unwrap();
+    // Слежка на некоторых системах включается не мгновенно.
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    std::fs::write(&leg, "ножка резная").unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut changed = Vec::new();
+    while !changed.iter().any(|p: &PathBuf| p.ends_with("leg.txt")) {
+        changed.extend(assets.take_disk_changes());
+        assert!(
+            std::time::Instant::now() < deadline,
+            "слежка не сообщила о правке"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(
+        assets.touched_by::<Text>(&table, &changed),
+        "стол зависит от ножки"
+    );
+    assert!(!assets.touched_by::<Text>(&table, &[dir.0.join("other.txt")]));
+    assert_eq!(*assets.load_now::<Text>(&table).unwrap(), "ножка резная");
+}

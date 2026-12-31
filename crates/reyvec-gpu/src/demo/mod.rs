@@ -312,10 +312,6 @@ const EDGE_RAYS_WORD: usize = 19;
 /// получает два луча вместо четырёх. На заводе при виде сверху пиксель накрывает от 1 до
 /// 10 см: с порогом 4 см два луча получает дальняя часть цеха.
 pub const EDGE_FAR_METERS: f32 = 0.04;
-/// Полоса `B` поля слоя у выдавливания через поле (опыт 7.18б), м: как у поля уровня в
-/// `docs/decisions/0020-level-field.md`. На собственной сетке профиля значения до неё не
-/// доходят; в заголовке примитива она нужна порогу «только оценка».
-const EXTRUDE_FIELD_BAND: f32 = 1.0;
 
 /// Сколько времени кадра можно тратить на постройку недостающих уровней детализации, мс.
 const DETAIL_BUDGET_MS: f64 = 1.0;
@@ -883,8 +879,6 @@ pub(crate) struct FrameData {
     space_fx: Option<vk::DeviceAddress>,
     /// Тени из прошлого кадра (опыт Р3); `None` — опыт выключен.
     space_reuse: Option<crate::shadow_reuse::ReuseFrame>,
-    /// Замер фильтра на тензорных ядрах (опыт Р4); `None` — выключен.
-    space_bench: Option<crate::tensor_bench::BenchFrame>,
     /// Опыт 7.6м: лучи вычислительным шейдером, он пишет буфер геометрии прямо в
     /// картинку. `false` — пиксельным шейдером.
     space_compute: bool,
@@ -1141,11 +1135,6 @@ pub(crate) struct Space3dPass {
     space_sun_envelope: vk::Pipeline,
     /// Тени из прошлого кадра, пока камера стоит (опыт Р3).
     shadow_reuse: crate::shadow_reuse::ShadowReuse,
-    /// Замер фильтра на тензорных ядрах (опыт Р4) и его конвейеры (`filter_plain.slang`,
-    /// `filter_tensor.slang`; второй — null, если тензорных ядер нет).
-    tensor_bench: crate::tensor_bench::TensorBench,
-    bench_plain: vk::Pipeline,
-    bench_tensor: vk::Pipeline,
     /// Опыт 7.6м: те же лучи вычислительным шейдером (`cs_main` в `raymarch.slang`),
     /// если в файле сцены нет `compute: false` и видеокарта умеет писать в картинки через
     /// общий список (иначе конвейера нет, null).
@@ -1186,10 +1175,6 @@ pub(crate) struct Space3dPass {
     path_ref: crate::path_ref::PathRef,
     /// Его проход (raymarch_path.slang).
     space_path: vk::Pipeline,
-    /// Кандидаты ReSTIR DI режима «качество» (raymarch_restir.slang).
-    space_restir: vk::Pipeline,
-    /// Шумодав режима «качество» (raymarch_denoise.slang).
-    space_denoise: vk::Pipeline,
     /// Счётчики лучей 3D включены (флажок на панели, 7.18д2).
     space_counters_on: bool,
     /// Длинный шаг в пустоте (7.18д4, флажок на панели).
@@ -1233,14 +1218,6 @@ pub(crate) struct Space3dPass {
     space_counter_buffers: Vec<Option<(BufferId, BufferId)>>,
     /// Считал ли последний кадр ячейки (иначе в её копии — старые числа).
     space_counted_slots: Vec<bool>,
-    /// Выдавливание через поле слоя (опыт 7.18б): подменять ли в сцене «3D» выдавленные
-    /// фигуры верхнего уровня примитивом «поле слоя».
-    space_extrude_field: bool,
-    /// Поля слоя опытных фигур по контуру и шагу сетки профиля: картинка и само поле.
-    field_textures:
-        std::collections::HashMap<(String, u32), (TextureId, reyvec_sdf::shape3d::FieldRef)>,
-    /// Сбросить поля слоя при следующей подготовке кадра (сменился файл сцены).
-    field_textures_stale: bool,
     /// Сетки форм сцены «3D» из файла (8.20а, режим «треугольники»): строятся в фоне
     /// после чтения файла; пока только считаются и пишутся в журнал.
     space_meshes: Option<reyvec_sdf::shape_mesh::SceneMeshes>,
@@ -1291,9 +1268,6 @@ pub(crate) struct Space3dPass {
     /// Вызовы частей со стеклом (Мк.3) для прохода «стекло 3D»: в `model_draws`,
     /// кусочках и картах теней их нет.
     glass_draws: Vec<[u32; 4]>,
-    /// Сколько фигур последнего кадра сцены «3D» нарисовано через поле слоя и сколько
-    /// выдавленных фигур верхнего уровня в кадре было.
-    field_shapes: (usize, usize),
     /// Запечённое поле расстояний (7.10б) и его проход «поле» (`field_bake.slang`).
     space_field: crate::field::SpaceField,
     space_field_bake: vk::Pipeline,
@@ -1667,9 +1641,6 @@ impl Demo {
                 cluster_occlusion: vec![false; frames_in_flight],
                 space_sun_envelope: vk::Pipeline::null(),
                 shadow_reuse: crate::shadow_reuse::ShadowReuse::new(),
-                tensor_bench: crate::tensor_bench::TensorBench::new(),
-                bench_plain: vk::Pipeline::null(),
-                bench_tensor: vk::Pipeline::null(),
                 space_march_compute: vk::Pipeline::null(),
                 space_compute_running: false,
                 space_edge_find: vk::Pipeline::null(),
@@ -1687,8 +1658,6 @@ impl Demo {
                 space_reflect_blur: vk::Pipeline::null(),
                 path_ref: crate::path_ref::PathRef::new(),
                 space_path: vk::Pipeline::null(),
-                space_restir: vk::Pipeline::null(),
-                space_denoise: vk::Pipeline::null(),
                 space_counters_on: false,
                 space_free: true,
                 space_boxes: true,
@@ -1712,9 +1681,6 @@ impl Demo {
                 space_counted: None,
                 space_counter_buffers: vec![None; frames_in_flight],
                 space_counted_slots: vec![false; frames_in_flight],
-                space_extrude_field: false,
-                field_textures: std::collections::HashMap::new(),
-                field_textures_stale: false,
                 space_meshes: None,
                 space_meshes_job: None,
                 space_meshes_stale: false,
@@ -1735,7 +1701,6 @@ impl Demo {
                 fx_draws: Vec::new(),
                 model_map_draws: Vec::new(),
                 glass_draws: Vec::new(),
-                field_shapes: (0, 0),
                 space_field: crate::field::SpaceField::new(
                     frames_in_flight,
                     reyvec_sdf::field3d::FIELD_SIZE,
@@ -1963,24 +1928,6 @@ impl Demo {
                 res.bindless.pipeline_layout,
                 shaders.compute("sun_envelope"),
             )?;
-            demo.space3d.bench_plain = crate::pipeline::compute_pipeline(
-                &ctx.device,
-                res.bindless.pipeline_layout,
-                shaders.compute("filter_plain"),
-            )?;
-            // Тензорные ядра (опыт Р4): матрицы 16×16 у NVIDIA, 8×8 у lavapipe.
-            let tensor_shader = match ctx.tensor {
-                16 => Some("filter_tensor"),
-                8 => Some("filter_tensor8"),
-                _ => None,
-            };
-            if let Some(name) = tensor_shader {
-                demo.space3d.bench_tensor = crate::pipeline::compute_pipeline(
-                    &ctx.device,
-                    res.bindless.pipeline_layout,
-                    shaders.compute(name),
-                )?;
-            }
             if res.bindless.storage_images {
                 let layout = res.bindless.pipeline_layout;
                 demo.space3d.space_march_compute = crate::pipeline::compute_pipeline(
@@ -2022,16 +1969,6 @@ impl Demo {
                     &ctx.device,
                     layout,
                     shaders.compute("raymarch_path"),
-                )?;
-                demo.space3d.space_restir = crate::pipeline::compute_pipeline(
-                    &ctx.device,
-                    layout,
-                    shaders.compute("raymarch_restir"),
-                )?;
-                demo.space3d.space_denoise = crate::pipeline::compute_pipeline(
-                    &ctx.device,
-                    layout,
-                    shaders.compute("raymarch_denoise"),
                 )?;
             }
             demo.light2d.bloom_down = build(
@@ -2880,36 +2817,6 @@ const REFLECT_BLUR_VERTICAL: u32 = 2;
 /// Сторона квадрата пикселей, который накрывает один конус (как в raymarch_cone.slang).
 const CONE_TILE: u32 = 8;
 /// Освещённая сцена «3D» в уменьшенном разрешении (7.14), до растяжения на кадр.
-/// Флаг прохода «путь 3D»: режим «качество», путь от буфера геометрии (PATH_LIVE в
-/// raymarch_path.slang).
-const PATH_LIVE: u32 = 16;
-/// Флаг прохода «путь 3D»: прямой свет первой точки — ReSTIR DI (PATH_RESTIR).
-const PATH_RESTIR: u32 = 32;
-/// Флаг прохода «путь 3D»: свет для шумодава отдельно от цвета первой точки (PATH_SPLIT).
-const PATH_SPLIT: u32 = 64;
-/// Флаг прохода «путь 3D»: отражённый свет первой точки — ReSTIR GI (PATH_GI).
-const PATH_GI: u32 = 128;
-/// Флаг прохода ReSTIR: «ReSTIR GI: соседи» вместо «кандидатов» (как в raymarch_restir.slang).
-const RESTIR_GI_NEIGHBORS: u32 = 1;
-/// Флаг прохода «путь 3D»: кэш света (PATH_CACHE в raymarch_path.slang).
-const PATH_CACHE: u32 = 256;
-/// Флаг прохода «путь 3D»: новый отскок ReSTIR GI у одного пикселя квадрата 2×2 за кадр;
-/// группы запуска — по месту в квадрате, их число по сторонам чётное (PATH_GI_QUARTER).
-const PATH_GI_QUARTER: u32 = 512;
-/// Флаг прохода «путь 3D»: карта кэша солнца готова, её номер — в старших 16 битах флагов
-/// (PATH_SUN_STATIC в raymarch_path.slang).
-const PATH_SUN_STATIC: u32 = 1024;
-/// Флаги «ReSTIR: кандидаты» для «кэш света: сводка»: свести, стереть (raymarch_restir.slang).
-const CACHE_RESOLVE: u32 = 2;
-const CACHE_CLEAR: u32 = 4;
-/// Ячеек кэша света и сколько их в строке сетки запуска сводки (CACHE_SIZE, CACHE_ROW).
-const CACHE_ENTRIES: u32 = 1 << 21;
-const CACHE_ROW: u32 = 2048;
-/// Виды проходов шумодава (как DENOISE_* в raymarch_denoise.slang) и число размытий.
-const DENOISE_TEMPORAL: u32 = 1;
-const DENOISE_ATROUS: u32 = 2;
-const DENOISE_COMPOSE: u32 = 3;
-const DENOISE_PASSES: u32 = 4;
 const SPACE_COLOR_FORMAT: vk::Format = vk::Format::R16G16B16A16_SFLOAT;
 /// Тени сцены «3D» (7.4): солнце, затенение в углах и две лампы — доли от 0 до 1.
 const SHADOW3D_FORMAT: vk::Format = vk::Format::R16G16B16A16_SFLOAT;
