@@ -48,10 +48,64 @@ pub(super) fn edit_text(src: &str, edits: &[Edit], pos: reyvec_ui::Pos) -> Resul
             Edit::First(value) => {
                 reyvec_ui::edit::set_first_arg(&text, pos.line, pos.column, value)
             }
+            Edit::Kind(to) => set_kind(&text, pos, to),
             Edit::Actions(list) => {
                 crate::editor::ui_screens::actions::set_actions(&text, pos.line, pos.column, list)
             }
         })
+}
+
+/// Виды раскладки, которые меняются друг на друга (Ир.7).
+pub(super) const LAYOUT_KINDS: [&str; 4] = ["Stack", "Grid", "Column", "Row"];
+
+/// Другой вид раскладки блока (Ир.7): слово блока меняется, дети и модификаторы
+/// остаются. Уходит то, чего у нового вида нет (столбцы сетки; у стопки — промежуток и
+/// `justify`), сетка без столбцов получает `columns: 2`.
+pub(super) fn set_kind(src: &str, pos: reyvec_ui::Pos, to: &str) -> Result<String, String> {
+    let (l, c) = (pos.line, pos.column);
+    let block = reyvec_ui::edit::block_at(src, l, c).ok_or("блок не найден в файле")?;
+    let from = block.kind.as_str();
+    if from == to {
+        return Ok(src.to_owned());
+    }
+    if !LAYOUT_KINDS.contains(&from) || !LAYOUT_KINDS.contains(&to) {
+        return Err(format!("{from} не меняется на {to}"));
+    }
+    // Место слова: строка `l`, столбец `c` (буквы, с 1).
+    let line_at = src
+        .split_inclusive('\n')
+        .take(l.saturating_sub(1) as usize)
+        .map(str::len)
+        .sum::<usize>();
+    let at = line_at
+        + src[line_at..]
+            .char_indices()
+            .nth(c.saturating_sub(1) as usize)
+            .map_or(0, |(i, _)| i);
+    if !src[at..].starts_with(from) {
+        return Err("блок не найден в файле".into());
+    }
+    let mut t = src.to_owned();
+    t.replace_range(at..at + from.len(), to);
+    let arg = reyvec_ui::edit::set_named_arg;
+    if from == "Grid" {
+        t = arg(&t, l, c, "columns", None)?;
+        t = arg(&t, l, c, "cell", None)?;
+    }
+    if to == "Grid" {
+        t = arg(&t, l, c, "columns", Some("2"))?;
+    }
+    if to == "Stack" {
+        t = reyvec_ui::edit::remove_modifier(&t, l, c, "spacing")?;
+        t = arg(&t, l, c, "spacing", None)?;
+        t = arg(&t, l, c, "justify", None)?;
+    }
+    // `Row()` без значений — просто `Row`.
+    let word_end = at + to.len();
+    if t[word_end..].starts_with("()") {
+        t.replace_range(word_end..word_end + 2, "");
+    }
+    Ok(t)
 }
 
 /// Новый размер блока в тексте файла: свой `.size(ш, в)` правится (и свои `.width` /

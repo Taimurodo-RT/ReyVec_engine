@@ -11,6 +11,8 @@ use reyvec_vector::Color;
 use super::ease_pick::{ease_pick, ease_tail};
 use super::*;
 
+mod layout_box;
+
 /// Сетка места у родителя (СП.2): клетки 3×3 по строкам — слово `.align(…)` и подпись.
 const PLACE_GRID: [[(&str, &str); 3]; 3] = [
     [
@@ -510,121 +512,6 @@ impl<'a> Card<'a> {
             );
         }
         r.on_hover_text(label).clicked() && !on
-    }
-
-    /// Ширина или высота с режимом (СП.2): «Своя» и «%» — с числом, «По содержимому»
-    /// — сколько вышло сейчас.
-    fn size_row(&mut self, ui: &mut Ui, label: &str, name: &'static str, len: Len, now: f32) {
-        ui.horizontal(|ui| {
-            Self::label(ui, label);
-            let mode = SizeMode::of(len);
-            crate::editor::widgets::combo(("ui-style-size", name))
-                .selected_text(mode.label())
-                .width(86.0)
-                .show_ui(ui, |ui| {
-                    for m in SizeMode::ALL {
-                        if ui
-                            .selectable_label(m == mode, m.label())
-                            .on_hover_text(m.hint())
-                            .clicked()
-                            && m != mode
-                        {
-                            self.edits.push((
-                                match m {
-                                    SizeMode::Content => Edit::Remove(name),
-                                    SizeMode::Fill => Edit::Set(name, "fill".into()),
-                                    SizeMode::Own => Edit::Set(name, num(now.round())),
-                                    SizeMode::Percent => Edit::Set(name, "50%".into()),
-                                },
-                                true,
-                            ));
-                        }
-                    }
-                });
-            match (mode, len) {
-                (SizeMode::Own, Len::Px(v)) => {
-                    if let Some((v, done)) = Self::number(ui, v, 0.0..=4000.0, "") {
-                        self.edits.push((Edit::Set(name, num(v)), done));
-                    }
-                }
-                (SizeMode::Percent, Len::Percent(p)) => {
-                    if let Some((v, done)) = Self::number(ui, p, 1.0..=100.0, "%") {
-                        self.edits
-                            .push((Edit::Set(name, format!("{}%", num(v))), done));
-                    }
-                }
-                _ => {
-                    ui.add_sized(
-                        [FIELD_W, 22.0],
-                        egui::Label::new(RichText::new(num(now.round())).color(MUTED)),
-                    )
-                    .on_hover_text("Сколько вышло сейчас");
-                }
-            }
-            self.chip(ui, name);
-        });
-    }
-
-    /// Место у родителя сеткой 3×3 и «Растянуть» (СП.2). Щелчок по выбранной клетке
-    /// возвращает «как решит родитель».
-    fn place_grid(&mut self, ui: &mut Ui, now: &str) {
-        ui.horizontal(|ui| {
-            Self::label(ui, "Место");
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
-                for row in PLACE_GRID {
-                    ui.horizontal(|ui| {
-                        for (word, hint) in row {
-                            let on = word == now;
-                            let (rect, r) =
-                                ui.allocate_exact_size(vec2(20.0, 14.0), Sense::click());
-                            r.widget_info(|| {
-                                egui::WidgetInfo::labeled(
-                                    egui::Role::Button,
-                                    true,
-                                    format!("Место: {hint}"),
-                                )
-                            });
-                            let fill = if on {
-                                ACCENT
-                            } else if r.hovered() {
-                                Color32::WHITE
-                            } else {
-                                MUTED.gamma_multiply(0.5)
-                            };
-                            ui.painter().rect_filled(rect, RADIUS_S, RAISED);
-                            ui.painter().circle_filled(rect.center(), 2.5, fill);
-                            if r.on_hover_text(hint).clicked() {
-                                self.edits.push((
-                                    if on {
-                                        Edit::Remove("align")
-                                    } else {
-                                        Edit::Set("align", word.to_owned())
-                                    },
-                                    true,
-                                ));
-                            }
-                        }
-                    });
-                }
-            });
-            let stretch = now == "stretch";
-            if ui
-                .add(egui::Button::selectable(stretch, "Растянуть"))
-                .on_hover_text("Во всю ширину и высоту родителя (.align(stretch))")
-                .clicked()
-            {
-                self.edits.push((
-                    if stretch {
-                        Edit::Remove("align")
-                    } else {
-                        Edit::Set("align", "stretch".into())
-                    },
-                    true,
-                ));
-            }
-            self.chip(ui, "align");
-        });
     }
 }
 
@@ -1431,29 +1318,26 @@ impl UiScreens {
             });
         } else {
             Card::section(ui, "Раскладка", |ui| {
-                let px = |l: Len| match l {
-                    Len::Px(v) => Some(v),
-                    _ => None,
-                };
+                // Одной плотной карточкой (Ир.7): вид, размер, место и отступы, промежуток.
+                if let Some(word) = layout_box::layout_word(&el.kind)
+                    && !path.is_empty()
+                    && !table
+                    && el.pos.file == 0
+                {
+                    card.kind_row(ui, word);
+                }
                 let size = screen.block_rect(&path).map(|r| {
                     let scale = points_per_px(screen);
                     [(r[2] - r[0]) * scale, (r[3] - r[1]) * scale]
                 });
-                for (label, name, len, i) in [
-                    ("Ширина", "width", el.placement.width, 0),
-                    ("Высота", "height", el.placement.height, 1),
-                ] {
-                    let now = px(len).or(size.map(|s| s[i])).unwrap_or(0.0);
-                    card.size_row(ui, label, name, len, now);
+                card.size_pair(ui, el, size);
+                card.place_and_padding(ui, align_word(el.placement.align), el.placement.padding);
+                if matches!(
+                    el.kind,
+                    Kind::Column | Kind::Row | Kind::Grid { .. } | Kind::Scroll
+                ) {
+                    card.spacing_row(ui, el.placement.spacing, el.placement.justify);
                 }
-                card.number_row(
-                    ui,
-                    "Отступ",
-                    "padding",
-                    el.placement.padding[0],
-                    0.0..=400.0,
-                    "",
-                );
                 card.number_row(
                     ui,
                     "Снаружи",
@@ -1462,20 +1346,6 @@ impl UiScreens {
                     0.0..=400.0,
                     "",
                 );
-                if matches!(
-                    el.kind,
-                    Kind::Column | Kind::Row | Kind::Grid { .. } | Kind::Scroll
-                ) {
-                    card.number_row(
-                        ui,
-                        "Промежуток",
-                        "spacing",
-                        el.placement.spacing,
-                        0.0..=400.0,
-                        "",
-                    );
-                }
-                card.place_grid(ui, align_word(el.placement.align));
                 // Положение (круг 6): по раскладке, свободно (`.free` — x, y от угла
                 // родителя) или сдвиг от места в раскладке (`.offset`).
                 if !path.is_empty() && !table {
@@ -2852,6 +2722,7 @@ fn transition_args(mask: u16, secs: f32, ease: reyvec_ease::Ease) -> String {
 #[cfg(test)]
 mod tests {
     use crate::editor::mouse_build::Bot;
+    use reyvec_ui::model::Len;
 
     /// Правка секунд или кривой у `.transition` не теряет названных свойств и плавности.
     #[test]
@@ -3549,6 +3420,107 @@ mod tests {
             "{}",
             read()
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Ир.7: «Раскладка» одной карточкой — вид раскладки значками, отступы по сторонам и
+    /// все сразу, «По краям», замок пропорций; файл после каждой правки читается.
+    #[test]
+    fn layout_card_is_set_with_the_mouse() {
+        let dir = std::env::temp_dir().join(format!("reyvec-ir7-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        let scene = dir.join("scenes/empty.ron");
+        let text = "(format: \"reyvec-scene\", version: 1, nodes: [])".to_owned();
+        std::fs::write(&scene, &text).unwrap();
+        let mut bot = Bot::new(&dir, scene, text);
+        bot.click("Интерфейс");
+        bot.click("Создать");
+        bot.click("Создать экран");
+        let file = dir.join("ui/new_screen.rui");
+        let read = || std::fs::read_to_string(&file).unwrap();
+        let load = || {
+            let (s, ..) =
+                super::super::load(&dir.join("ui"), "new_screen.rui").expect("экран читается");
+            s.element(&[0]).expect("блок").clone()
+        };
+        bot.click("Добавить столбец");
+        bot.settle();
+        assert!(matches!(load().kind, reyvec_ui::model::Kind::Column));
+        bot.click("Дети: строкой (Row)");
+        bot.settle();
+        assert!(
+            matches!(load().kind, reyvec_ui::model::Kind::Row),
+            "{}",
+            read()
+        );
+        bot.click("Дети: сеткой (Grid)");
+        bot.settle();
+        assert!(read().contains("columns: 2)"), "{}", read());
+        assert!(matches!(
+            load().kind,
+            reyvec_ui::model::Kind::Grid { columns: 2, .. }
+        ));
+        bot.click("Дети: столбцом (Column)");
+        bot.settle();
+        assert!(!read().contains("columns"), "{}", read());
+        assert!(matches!(load().kind, reyvec_ui::model::Kind::Column));
+        // «По краям» = justify: between в скобках; второй щелчок убирает.
+        bot.click("По краям");
+        bot.settle();
+        assert!(read().contains("justify: between"), "{}", read());
+        assert_eq!(load().placement.justify, reyvec_ui::model::Justify::Between);
+        bot.click("По краям");
+        bot.settle();
+        assert!(!read().contains("justify"), "{}", read());
+        // Стопка: промежутка у неё нет — он уходит, файл читается.
+        bot.click("Дети: друг на друге (Stack)");
+        bot.settle();
+        assert!(
+            matches!(load().kind, reyvec_ui::model::Kind::Stack),
+            "{}",
+            read()
+        );
+        bot.click("Дети: столбцом (Column)");
+        bot.settle();
+        // Отступ одной стороны, потом всех сразу.
+        let top = bot.find("Отступ сверху");
+        bot.set_number(&top, 12.0);
+        bot.settle();
+        assert_eq!(load().placement.padding[0], 12.0, "{}", read());
+        let all = bot.find("Отступ со всех сторон");
+        bot.set_number(&all, 8.0);
+        bot.settle();
+        assert!(read().contains(".padding(8)"), "{}", read());
+        assert_eq!(load().placement.padding, [8.0; 4]);
+        // Своя ширина и высота, замок: новая ширина тянет высоту в той же доле.
+        bot.choose("Авто", "Своя");
+        bot.settle();
+        bot.choose("Авто", "Своя");
+        bot.settle();
+        let el = load();
+        let (Len::Px(w0), Len::Px(h0)) = (el.placement.width, el.placement.height) else {
+            panic!("ширина и высота свои:\n{}", read());
+        };
+        assert!(w0 > 0.0 && h0 > 0.0, "{w0} × {h0}");
+        bot.click("Сохранять пропорции ширины и высоты");
+        bot.settle();
+        let width = bot.numbers_right_of("Ширина", 0)[0].clone();
+        bot.set_number(&width, f64::from(w0 * 2.0));
+        bot.settle();
+        let el = load();
+        assert_eq!(el.placement.width, Len::Px(w0 * 2.0), "{}", read());
+        assert_eq!(
+            el.placement.height,
+            Len::Px((h0 * 2.0).round()),
+            "{}",
+            read()
+        );
+        // Место сеткой осталось прежним.
+        bot.click("Место: справа");
+        bot.settle();
+        assert!(read().contains(".align(right)"), "{}", read());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
