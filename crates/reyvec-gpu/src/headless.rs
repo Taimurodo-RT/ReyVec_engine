@@ -348,6 +348,8 @@ fn render(
         game_ui: None,
     };
     let extent = vk::Extent2D { width, height };
+    #[cfg(test)]
+    let mut space_after: Option<reyvec_space::SpaceScene> = None;
     let size = u64::from(width) * u64::from(height) * 4;
     let no_memory = GpuError::Vulkan {
         what: "подходящий тип памяти",
@@ -447,6 +449,15 @@ fn render(
             let (text, dir) = scene.files.space_text();
             if let Some(space) = game.space_load(text, dir) {
                 demo.set_space(space);
+            }
+            // Правка уровня в редакторе (перенос предмета): кадры до снимаемого рисуют
+            // прежний файл, снимаемый — новый.
+            #[cfg(test)]
+            if let Some(before) = tests::SPACE_BEFORE.get() {
+                space_after = Some(demo.space_scene().clone());
+                demo.set_space(
+                    reyvec_space::SpaceScene::parse_in(before, None).expect("прежний файл 3D"),
+                );
             }
             // Мир с объёмом и листом (С.4): лист — в кадре объёма.
             demo.set_world_sheet(game.sheet());
@@ -661,6 +672,7 @@ fn render(
                 demo.wait_space_meshes();
             }
             demo.set_plane_shadows(tests::PLANE_SHADOWS.get());
+            demo.set_model_shadow_maps(tests::MODEL_SHADOW_MAPS.get());
             demo.set_models_per_frame(tests::MODELS_PER_FRAME.get());
             demo.set_model_clusters(tests::MODEL_CLUSTERS.get());
             // Тестовые сцены маленькие: кусочки в них проверяются всегда, а не по порогу.
@@ -708,7 +720,9 @@ fn render(
         // Тени из прошлого кадра (опыт Р3): сначала кадр на 1/20 секунды раньше с той же
         // камерой, снимается второй. Эталон 3D: снимается последний из PATH_FRAMES кадров.
         #[cfg(test)]
-        let pre_frames = if tests::SHADOW_REUSE.get() || tests::WARM_SCENE.get().is_some() {
+        let pre_frames = if tests::SPACE_BEFORE.get().is_some() {
+            2
+        } else if tests::SHADOW_REUSE.get() || tests::WARM_SCENE.get().is_some() {
             1
         } else {
             tests::PATH_FRAMES
@@ -758,6 +772,10 @@ fn render(
             d.reset_fences(&[r.fence]).ctx("забор")?;
             d.reset_command_pool(r.pool, vk::CommandPoolResetFlags::empty())
                 .ctx("командный пул")?;
+        }
+        #[cfg(test)]
+        if let (Some(space), Some(demo)) = (space_after.take(), r.demo.as_mut()) {
+            demo.set_space(space);
         }
         d.begin_command_buffer(
             cmd,
@@ -943,6 +961,9 @@ pub(crate) mod tests {
     use crate::validation_error_count;
     use reyvec_vector::SceneItem;
 
+    /// Правки уровня 3D в редакторе (перенос предмета, смена сцены).
+    mod level_edit;
+
     /// Кадр без окна с игрой из `reyvec-scene` (как у хозяина).
     fn render_headless(
         options: &GpuOptions,
@@ -1012,10 +1033,9 @@ pub(crate) mod tests {
         let img = render_headless(&options, &scene).expect("кадр без окна");
         assert_eq!(validation_error_count(), errors, "ошибки проверки Vulkan");
         let field = img.field.expect("поле считалось");
-        let frame = reyvec_space::SpaceScene::parse(reyvec_space::space_file::EXAMPLE)
-            .unwrap()
-            .frame(time);
-        let programs = crate::space::field_programs(&frame);
+        let space = reyvec_space::SpaceScene::parse(reyvec_space::space_file::EXAMPLE).unwrap();
+        let frame = space.frame(time);
+        let programs = crate::space::field_programs(&frame, &space.materials);
         let size = field.window.size;
         let mut seed = 99u32;
         let mut rnd = |n: i32| {
@@ -1080,10 +1100,9 @@ pub(crate) mod tests {
         let img = render_headless(&options, &scene).expect("кадр без окна");
         assert_eq!(validation_error_count(), errors, "ошибки проверки Vulkan");
         let field = img.field.expect("поле считалось");
-        let frame = reyvec_space::SpaceScene::parse_in(text, Some(&dir))
-            .unwrap()
-            .frame(0.0);
-        let programs = crate::space::field_programs(&frame);
+        let space = reyvec_space::SpaceScene::parse_in(text, Some(&dir)).unwrap();
+        let frame = space.frame(0.0);
+        let programs = crate::space::field_programs(&frame, &space.materials);
         assert!(
             programs.len() > 8,
             "деревце делится на детали: {}",
@@ -1184,6 +1203,7 @@ pub(crate) mod tests {
         pub(super) static TRIANGLES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         /// Тени моделей от плоскостей граней, как до 8.15 (обычно — от кирпичей поля).
         pub(super) static PLANE_SHADOWS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        pub(super) static MODEL_SHADOW_MAPS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         pub(super) static MODELS_PER_FRAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         /// Кусочки моделей (Кл.1); по умолчанию, как в песочнице, включены.
         pub(super) static MODEL_CLUSTERS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
@@ -1234,6 +1254,9 @@ pub(crate) mod tests {
             const { std::cell::RefCell::new(None) };
         /// Мусором залиты только картинки с этим именем (8.0).
         pub(super) static POISON_ONLY: std::cell::Cell<Option<&'static str>> =
+            const { std::cell::Cell::new(None) };
+        /// Файл сцены «3D» в кадрах перед снимаемым (редактор правит уровень между кадрами).
+        pub(super) static SPACE_BEFORE: std::cell::Cell<Option<&'static str>> =
             const { std::cell::Cell::new(None) };
         /// Сцена кадра перед снимаемым (редактор переключил сцену между кадрами).
         pub(super) static WARM_SCENE: std::cell::Cell<Option<DemoScene>> =
@@ -2545,10 +2568,9 @@ pub(crate) mod tests {
         let flags = crate::space::shape_flags_lock();
         let forced = reyvec_sdf::brick_lists::force_in_thread(true);
         let img = render_headless(&options, &scene);
-        let frame = reyvec_space::SpaceScene::parse_in(text, Some(&dir))
-            .unwrap()
-            .frame(0.0);
-        let programs = crate::space::field_programs(&frame);
+        let space = reyvec_space::SpaceScene::parse_in(text, Some(&dir)).unwrap();
+        let frame = space.frame(0.0);
+        let programs = crate::space::field_programs(&frame, &space.materials);
         drop(forced);
         drop(flags);
         let img = img.expect("кадр без окна");
@@ -3486,6 +3508,78 @@ pub(crate) mod tests {
         assert!(
             brick_vs_planes * 3 < none_vs_planes,
             "кирпичи бросают ту же тень: {brick_vs_planes} из {none_vs_planes}"
+        );
+        assert_eq!(validation_error_count(), errors, "ошибки валидации");
+    }
+
+    /// Тени моделей картами (Тр.1): сцена только из моделей файлов и пола рисуется с
+    /// тенями лучами по кирпичам, картами по треугольникам и совсем без теней моделей.
+    /// Карты бросают ту же тень (отличие от лучей намного меньше, чем «без теней»), и
+    /// карты в кадре правда есть.
+    #[test]
+    #[ignore = "нужен драйвер Vulkan"]
+    fn model_shadow_maps_match_ray_shadows() {
+        let options = GpuOptions {
+            validation: true,
+            gpu: None,
+        };
+        let errors = validation_error_count();
+        // Без шара SDF: формы в картах не видны, и с ними карты не включаются.
+        let file: String = include_str!("../../../scenes/3d/models.rspace")
+            .lines()
+            .filter(|l| !l.contains("shape: Sphere"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let scene = |text: String| HeadlessScene {
+            width: 320,
+            height: 240,
+            time: 0.0,
+            shader_error: false,
+            scene: DemoScene::Space,
+            msaa: Msaa::X4,
+            perceptual_edges: false,
+            fill: crate::FillMode::default(),
+            zoom: false,
+            files: crate::UserFiles {
+                space: Some(text.into()),
+                space_dir: Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d").into()),
+                ..Default::default()
+            },
+        };
+        let rays = render_headless(&options, &scene(file.clone())).expect("кадр");
+        MODEL_SHADOW_MAPS.set(true);
+        let maps = render_headless(&options, &scene(file.clone()));
+        MODEL_SHADOW_MAPS.set(false);
+        let maps = maps.expect("кадр");
+        let none = render_headless(
+            &options,
+            &scene(file.replace("mesh: ", "shadow: false, mesh: ")),
+        )
+        .expect("кадр");
+        // Проходы видны, если видеокарта умеет замерять время (lavapipe умеет).
+        let passes = |f: &HeadlessImage| {
+            f.gpu_timings
+                .as_ref()
+                .map(|t| t.passes.iter().any(|p| p.name == "карты теней ламп"))
+        };
+        assert_ne!(passes(&rays), Some(true), "без флага карт нет");
+        assert_ne!(passes(&maps), Some(false), "с флагом карты рисуются");
+        let differ = |a: &[u8], b: &[u8]| {
+            a.chunks_exact(4)
+                .zip(b.chunks_exact(4))
+                .filter(|(x, y)| x[..3].iter().zip(&y[..3]).any(|(p, q)| p.abs_diff(*q) > 16))
+                .count()
+        };
+        let maps_vs_rays = differ(&maps.image.rgba, &rays.image.rgba);
+        let none_vs_rays = differ(&none.image.rgba, &rays.image.rgba);
+        eprintln!(
+            "пикселей отличается: карты от лучей {maps_vs_rays}, без теней от лучей \
+             {none_vs_rays}"
+        );
+        assert!(none_vs_rays > 1000, "тени моделей в кадре: {none_vs_rays}");
+        assert!(
+            maps_vs_rays * 3 < none_vs_rays,
+            "карты бросают ту же тень: {maps_vs_rays} из {none_vs_rays}"
         );
         assert_eq!(validation_error_count(), errors, "ошибки валидации");
     }
