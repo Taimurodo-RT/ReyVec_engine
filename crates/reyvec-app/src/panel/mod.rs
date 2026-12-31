@@ -38,7 +38,6 @@ pub(crate) enum PanelAction {
     PerceptualEdges(bool),
     Fill(FillMode),
     Zoom(bool),
-    LightField(bool),
     Glow(bool),
     /// Окно «Эффекты экрана» (Эф.1): открыть или закрыть.
     FxLab,
@@ -51,10 +50,6 @@ pub(crate) enum PanelAction {
     SpaceTriangles(bool),
     /// Счётчики лучей 3D (7.18д2).
     SpaceCounters(bool),
-    /// Длинный шаг в пустоте (7.18д4).
-    SpaceFree(bool),
-    /// Сетка отсева по плотным коробкам предметов (8.8а; выкл — по шарам, как раньше).
-    SpaceBoxes(bool),
     SpaceRt(bool),
     /// Кэш солнца неподвижного (опыт Р2).
     SunCache(bool),
@@ -64,24 +59,14 @@ pub(crate) enum PanelAction {
     TensorBench(bool, usize),
     /// Замер «краёв 3D» по частям (8.1).
     EdgeProbe(EdgeProbe),
-    EdgeCreases(bool),
-    EdgeShadowReuse(bool),
     /// Два луча вместо четырёх на дальних краях (8.11б).
     EdgeFar(bool),
-    /// Тени моделей от кирпичей поля (8.15).
-    BrickShadows(bool),
     /// Тени моделей картами (Тр.1).
     ModelShadowMaps(bool),
-    /// Границы частей внутри моделей (М.1).
-    PartBounds(bool),
     /// Сплошные материалы Matsynth (0028): вкл — по формулам, выкл — простой цвет.
     SolidMaterials(bool),
-    /// Детали тяжёлых моделей — отдельные предметы сетки отсева (склад).
-    SplitParts(bool),
     /// Тяжёлые неподвижные модели — кирпичами со своими списками правок (С.0ж).
     BrickLists(bool),
-    /// Шаг луча отсеивает предметы и по коробке (М.1в).
-    ObjectBoxes(bool),
     /// Кусочки моделей из файлов (Кл.1).
     ModelClusters(bool),
     /// Кусочки моделей только в больших сценах (выключено — всегда).
@@ -226,9 +211,6 @@ pub(crate) struct PanelInfo<'a> {
     pub space_triangles: bool,
     /// Счётчики лучей 3D (7.18д2): включены ли и умеет ли видеокарта.
     pub space_counters: (bool, bool),
-    /// Длинный шаг в пустоте (7.18д4): включён ли.
-    pub space_free: bool,
-    pub space_boxes: bool,
     /// Тени через RT-ядра (опыт Р1): `None` — видеокарта не умеет.
     pub space_rt: Option<bool>,
     /// Кэш солнца (опыт Р2): `None` — не умеет.
@@ -240,26 +222,14 @@ pub(crate) struct PanelInfo<'a> {
     pub tensor_bench: (bool, usize, bool),
     /// Замер «краёв 3D» по частям (8.1).
     pub edge_probe: EdgeProbe,
-    /// Складки без доп. лучей в «краях 3D» (8.2).
-    pub edge_creases: bool,
-    /// Точные тени краёв только у границы тени (8.2б).
-    pub edge_shadow_reuse: bool,
     /// Два луча вместо четырёх на дальних краях (8.11б).
     pub edge_far: bool,
-    /// Тени моделей от кирпичей поля (8.15).
-    pub brick_shadows: bool,
     /// Тени моделей картами (Тр.1).
     pub model_shadow_maps: bool,
-    /// Границы частей внутри моделей (М.1).
-    pub part_bounds: bool,
     /// Сплошные материалы Matsynth (0028).
     pub solid_materials: bool,
-    /// Детали тяжёлых моделей — отдельные предметы сетки отсева.
-    pub split_parts: bool,
     /// Тяжёлые неподвижные модели — кирпичами со списками (С.0ж).
     pub brick_lists: bool,
-    /// Шаг луча отсеивает предметы и по коробке.
-    pub object_boxes: bool,
     /// Кусочки моделей из файлов (Кл.1).
     pub model_clusters: bool,
     /// Кусочки только в больших сценах (сами по числу моделей и треугольников).
@@ -349,12 +319,6 @@ pub(crate) struct PanelInfo<'a> {
     /// Сглаживание сейчас и варианты, которые умеет видеокарта.
     pub msaa_now: Msaa,
     pub msaa_options: &'a [Msaa],
-    /// Видеокарта умеет компактный кадр сцены.
-    pub compact_supported: bool,
-    /// Способ заливки векторных фигур.
-    pub fill_mode: FillMode,
-    /// Линии фона сцены «свет» по полю из картинки (jump flooding).
-    pub light_field: bool,
     /// Свечение и мягкий переход к белому в сцене «лампы и тени».
     pub glow: bool,
     /// Шум против полос при выводе.
@@ -1131,23 +1095,15 @@ mod tests {
             post_aa: false,
             space_triangles: false,
             space_counters: (true, true),
-            space_free: true,
-            space_boxes: true,
             space_rt: None,
             sun_cache: None,
             shadow_reuse: false,
             tensor_bench: (false, 0, false),
             edge_probe: EdgeProbe::Off,
-            edge_creases: true,
-            edge_shadow_reuse: true,
             edge_far: false,
-            brick_shadows: true,
             model_shadow_maps: false,
-            part_bounds: true,
             solid_materials: true,
-            split_parts: true,
             brick_lists: false,
-            object_boxes: true,
             model_clusters: true,
             model_clusters_auto: true,
             model_occlusion: true,
@@ -1310,9 +1266,6 @@ mod tests {
             scene_id: DemoScene::Vector,
             msaa_now: Msaa::X4,
             msaa_options: &[Msaa::Off, Msaa::X2, Msaa::X4, Msaa::X8],
-            compact_supported: true,
-            fill_mode: FillMode::PerShape,
-            light_field: false,
             glow: true,
             dither: true,
         };
@@ -1353,5 +1306,43 @@ mod tests {
         assert_panels_fit(&ctx);
         assert!(atlas, "атлас шрифта загружается");
         assert!(actions.is_empty(), "без нажатий действий нет");
+        // Чистка 2026-12-31: выбор теней моделей и способа 3D виден сразу, в открытом
+        // разделе «3D», а решённые сравнения на панели больше не рисуются.
+        let mut texts = Vec::new();
+        for _ in 0..2 {
+            let mut out = ctx.run_ui(input.clone(), |ui| {
+                show_panels(ui.ctx(), &info, &history, &mut actions);
+            });
+            out.textures_delta.clear();
+            texts.clear();
+            for clipped in &out.shapes {
+                collect_texts(&clipped.shape, &mut texts);
+            }
+        }
+        for want in [
+            "Тени моделей из файлов",
+            "Картами",
+            "Лучами",
+            "Треугольники",
+        ] {
+            assert!(texts.iter().any(|t| t == want), "на панели видно «{want}»");
+        }
+        for gone in [
+            "Длинный шаг в пустоте",
+            "Сетка отсева по коробкам",
+            "Тени моделей: кирпич поля",
+            "Режим «треугольники»",
+        ] {
+            assert!(!texts.iter().any(|t| t == gone), "«{gone}» с панели убрано");
+        }
+    }
+
+    /// Все строки текста в фигурах кадра egui.
+    fn collect_texts(shape: &egui::Shape, texts: &mut Vec<String>) {
+        match shape {
+            egui::Shape::Text(t) => texts.push(t.galley.job.text.clone()),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| collect_texts(s, texts)),
+            _ => {}
+        }
     }
 }
