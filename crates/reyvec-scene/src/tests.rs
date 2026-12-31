@@ -5723,3 +5723,42 @@ fn effects_follow_their_node_and_hide_with_it() {
     assert!(e.contains("костёр") && e.contains("эффект 1"), "{e}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Редактор на паузе отдаёт новый текст сцены (ящик сдвинули): снимок логики сразу
+/// показывает ящик на новом месте, без шага мира.
+#[test]
+fn paused_logic_shows_moved_box_after_replace() {
+    let scene = |x: f32| {
+        minimal(&format!(
+            r##"nodes: [
+                (name: "герой", at: (-0.6, -0.2), player: (size: (0.14, 0.28), speed: 1.6, jump: 0.6, jump_time: 0.36),
+                    shapes: [Rect(at: (0.0, 0.0), size: (0.12, 0.2), color: "#3b5f8a")]),
+                (name: "пол", at: (0.0, -0.45), shapes: [Rect(at: (0.0, 0.0), size: (4.0, 0.1), color: "#4a4e58", solid: true)]),
+                (name: "ящик", at: ({x}, -0.32), shapes: [Rect(at: (0.0, 0.0), size: (0.16, 0.16), color: "#a06030", solid: true)]),
+            ]"##
+        ))
+    };
+    let logic = SceneLogic::start(world(&scene(-1.2)), 0.0);
+    logic.set_paused(true);
+    std::thread::sleep(Duration::from_millis(100));
+    let shot = |x: f32| {
+        let mut w = world(&scene(x));
+        w.update_at(0.0);
+        w.snapshot()
+    };
+    let moved = shot(-0.5);
+    assert_ne!(moved.items, shot(-1.2).items);
+    logic.switch(world(&scene(-0.5)), "");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let got = logic.frame(Instant::now());
+        if got.items == moved.items {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "снимок на паузе не показал сдвинутый ящик"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}

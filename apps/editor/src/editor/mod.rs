@@ -234,6 +234,12 @@ const HIDDEN_SCENE_PX: u32 = 64;
 const HIDDEN_BACKDROP: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 /// Пока тянут ручку, сцена в движке пересобирается не чаще этого.
 const PREVIEW_INTERVAL: Duration = Duration::from_millis(60);
+
+/// Пауза между показами правки уровня 3D, которую тянут, по цене одной правки `cost`:
+/// дешёвая — каждый кадр, дорогая — реже, но не реже [`PREVIEW_INTERVAL`].
+fn preview_interval(cost: Duration) -> Duration {
+    (cost * 2).min(PREVIEW_INTERVAL)
+}
 /// Сколько шагов правки модели помнит отмена.
 const SHAPE_STEPS: usize = 200;
 /// Как часто перечитывать список уровней проекта (их могли создать в проводнике).
@@ -368,7 +374,6 @@ pub fn run_editor(config: EditorConfig) -> Result<EditorExit, AppError> {
         play: PlayState::Edit,
         doc,
         engine_stale: false,
-        engine_sent: Instant::now(),
         clipboard: None,
         hidden: HashSet::new(),
         ejected: false,
@@ -425,6 +430,7 @@ pub fn run_editor(config: EditorConfig) -> Result<EditorExit, AppError> {
         shape_drag: None,
         shape_pending: None,
         shape_written: Instant::now(),
+        shape_cost: Duration::ZERO,
         hero3: None,
         bots: None,
     };
@@ -493,8 +499,6 @@ struct Editor {
     doc: Option<SceneDoc>,
     /// Текст сцены поменялся, а движок его ещё не получил (правку тянут мышью).
     engine_stale: bool,
-    /// Когда движок последний раз получил текст сцены.
-    engine_sent: Instant,
     /// Предмет, скопированный в редакторе (текст из файла сцены).
     clipboard: Option<String>,
     /// Скрытые в редакторе предметы: движку они не отдаются, в файле остаются.
@@ -592,6 +596,9 @@ struct Editor {
     /// Правка модели, которую ещё не записали (пишется не чаще [`PREVIEW_INTERVAL`]).
     shape_pending: Option<String>,
     shape_written: Instant,
+    /// Сколько стоила последняя правка уровня 3D (разбор и передача движку): по ней
+    /// [`Self::shape_interval`] решает, как часто показывать правку, пока её тянут.
+    shape_cost: Duration,
     /// «Тест» уровня 3D с героем (Жн.27): клавиши и мышь ведут героя, а не камеру.
     hero3: Option<Hero3Play>,
     /// «Бот» (Жн.20): забеги идут в фоне, сюда придёт отчёт.
@@ -694,20 +701,20 @@ impl Editor {
     }
 
     /// Отдаёт движку текст сцены из документа: предметы на местах из него. `now: false`
-    /// — правку ещё тянут, движок получит её не чаще [`PREVIEW_INTERVAL`].
+    /// — правку ещё тянут: движок получит её, как только разберёт прошлую (новая правка,
+    /// отданная раньше, отменила бы прошлую, и кадр не увидел бы ни одной).
     fn send_scene(&mut self, now: bool) {
         self.engine_stale = true;
-        if !now && self.engine_sent.elapsed() < PREVIEW_INTERVAL {
-            return;
-        }
         let (Some(r), Some(doc)) = (self.engine.as_mut(), &self.doc) else {
             return;
         };
+        if !now && r.scene_loading() {
+            return;
+        }
         let camera = r.camera();
         r.switch_scene_file(&engine_text(doc.text(), &self.hidden));
         r.set_camera(camera);
         self.engine_stale = false;
-        self.engine_sent = Instant::now();
         self.ui.scene_changed(doc.file());
     }
 
@@ -1161,7 +1168,7 @@ impl Editor {
                     self.shape_drag = Some(current);
                 }
                 self.shape_pending = Some(text);
-                if self.shape_written.elapsed() < PREVIEW_INTERVAL {
+                if self.shape_written.elapsed() < self.shape_interval() {
                     return;
                 }
                 self.shape_pending.take()
@@ -1255,20 +1262,37 @@ impl Editor {
         let (Some(shape), Some(r)) = (self.shape.as_mut(), self.engine.as_mut()) else {
             return;
         };
-        self.shape_written = Instant::now();
+        let started = Instant::now();
+        self.shape_written = started;
         match shape.edit(text) {
-            Some(scene) => r.set_space_file_in(&scene, Some(shape.root.clone())),
+            Some(scene) => match shape.take_parsed(&scene) {
+                // Уровень 3D уже разобран редактором: движок не разбирает его второй раз.
+                Some(parsed) => r.set_space_parsed(&scene, Some(shape.root.clone()), Ok(parsed)),
+                None => r.set_space_file_in(&scene, Some(shape.root.clone())),
+            },
             None => tracing::warn!(
                 "Модель {}: {}",
                 shape.name,
                 shape.error.as_deref().unwrap_or("")
             ),
         }
+        self.shape_cost = started.elapsed();
+    }
+
+    /// Как часто показывать правку модели или уровня 3D, пока её тянут мышью. Модель
+    /// пишется в файл — не чаще [`PREVIEW_INTERVAL`]. Уровень 3D живёт в памяти: правка
+    /// идёт каждый кадр, если обходится дёшево, и реже, только если сам разбор уровня
+    /// дорог (тогда на правки уходит не больше трети времени).
+    fn shape_interval(&self) -> Duration {
+        match &self.shape {
+            Some(s) if s.scene => preview_interval(self.shape_cost),
+            _ => PREVIEW_INTERVAL,
+        }
     }
 
     /// Модель на подставке: перечитать сохранённый файл, повернуть камеру.
     fn update_shape(&mut self) {
-        if self.shape_written.elapsed() >= PREVIEW_INTERVAL
+        if self.shape_written.elapsed() >= self.shape_interval()
             && let Some(t) = self.shape_pending.take()
         {
             self.write_shape(&t);
@@ -3446,6 +3470,18 @@ fn loading_plate(ctx: &egui::Context, viewport: Option<egui::Rect>, done: (usize
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Правку уровня 3D, которую тянут мышью, видно каждый кадр, пока она дешёвая;
+    /// дорогая показывается реже, но не реже раза в [`PREVIEW_INTERVAL`].
+    #[test]
+    fn cheap_level_edits_show_every_frame() {
+        assert!(preview_interval(Duration::from_millis(2)) < Duration::from_millis(5));
+        assert_eq!(
+            preview_interval(Duration::from_millis(20)),
+            Duration::from_millis(40)
+        );
+        assert_eq!(preview_interval(Duration::from_secs(1)), PREVIEW_INTERVAL);
+    }
 
     /// Покой: в правке без касаний и анимаций кадры не идут подряд; любое из дел будит.
     #[test]

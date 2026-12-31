@@ -641,8 +641,10 @@ impl SceneWorld {
     }
 
     /// Мир продолжает уже идущее время сцены: следующий [`SceneWorld::update_at`] шагает
-    /// персонажа от момента `seconds`, а не от начала сцены.
+    /// персонажа от момента `seconds`, а не от начала сцены. Время сцены тоже `seconds`:
+    /// [`SceneWorld::refresh`] на паузе собирает снимок в этот момент, без шага.
     pub fn continue_from(&mut self, seconds: f64) {
+        self.world.resource_mut::<SceneTime>().0 = seconds;
         self.world.resource_mut::<LastStep>().0 = seconds;
     }
 
