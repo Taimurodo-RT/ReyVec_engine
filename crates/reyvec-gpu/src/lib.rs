@@ -60,6 +60,7 @@ mod path_ref;
 mod pipeline;
 mod resources;
 mod rt;
+mod rt_models;
 mod settings;
 pub use reyvec_interior::facade::Mode as InteriorMode;
 pub use settings::{PathSettings, RenderSettings};

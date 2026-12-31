@@ -628,6 +628,7 @@ fn render(
             }
             demo.set_plane_shadows(tests::PLANE_SHADOWS.get());
             demo.set_model_shadow_maps(tests::MODEL_SHADOW_MAPS.get());
+            demo.set_model_rt_shadows(tests::MODEL_RT_SHADOWS.get());
             demo.set_models_per_frame(tests::MODELS_PER_FRAME.get());
             demo.set_model_clusters(tests::MODEL_CLUSTERS.get());
             // Тестовые сцены маленькие: кусочки в них проверяются всегда, а не по порогу.
@@ -902,6 +903,9 @@ pub(crate) mod tests {
     /// Правки уровня 3D в редакторе (перенос предмета, смена сцены).
     mod level_edit;
 
+    /// Тени моделей из файлов картами (Тр.1) и через RT-ядра (Тр.1б).
+    mod model_shadows;
+
     /// Кадр без окна с игрой из `reyvec-scene` (как у хозяина).
     fn render_headless(
         options: &GpuOptions,
@@ -1138,6 +1142,8 @@ pub(crate) mod tests {
         /// Тени моделей от плоскостей граней, как до 8.15 (обычно — от кирпичей поля).
         pub(super) static PLANE_SHADOWS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         pub(super) static MODEL_SHADOW_MAPS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// Тени моделей по треугольникам через RT-ядра (Тр.1б).
+        pub(super) static MODEL_RT_SHADOWS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         pub(super) static MODELS_PER_FRAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         /// Кусочки моделей (Кл.1); по умолчанию, как в песочнице, включены.
         pub(super) static MODEL_CLUSTERS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
@@ -2957,78 +2963,6 @@ pub(crate) mod tests {
         assert!(
             brick_vs_planes * 3 < none_vs_planes,
             "кирпичи бросают ту же тень: {brick_vs_planes} из {none_vs_planes}"
-        );
-        assert_eq!(validation_error_count(), errors, "ошибки валидации");
-    }
-
-    /// Тени моделей картами (Тр.1): сцена только из моделей файлов и пола рисуется с
-    /// тенями лучами по кирпичам, картами по треугольникам и совсем без теней моделей.
-    /// Карты бросают ту же тень (отличие от лучей намного меньше, чем «без теней»), и
-    /// карты в кадре правда есть.
-    #[test]
-    #[ignore = "нужен драйвер Vulkan"]
-    fn model_shadow_maps_match_ray_shadows() {
-        let options = GpuOptions {
-            validation: true,
-            gpu: None,
-        };
-        let errors = validation_error_count();
-        // Без шара SDF: формы в картах не видны, и с ними карты не включаются.
-        let file: String = include_str!("../../../scenes/3d/models.rspace")
-            .lines()
-            .filter(|l| !l.contains("shape: Sphere"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let scene = |text: String| HeadlessScene {
-            width: 320,
-            height: 240,
-            time: 0.0,
-            shader_error: false,
-            scene: DemoScene::Space,
-            msaa: Msaa::X4,
-            perceptual_edges: false,
-            fill: crate::FillMode::default(),
-            zoom: false,
-            files: crate::UserFiles {
-                space: Some(text.into()),
-                space_dir: Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d").into()),
-                ..Default::default()
-            },
-        };
-        let rays = render_headless(&options, &scene(file.clone())).expect("кадр");
-        MODEL_SHADOW_MAPS.set(true);
-        let maps = render_headless(&options, &scene(file.clone()));
-        MODEL_SHADOW_MAPS.set(false);
-        let maps = maps.expect("кадр");
-        let none = render_headless(
-            &options,
-            &scene(file.replace("mesh: ", "shadow: false, mesh: ")),
-        )
-        .expect("кадр");
-        // Проходы видны, если видеокарта умеет замерять время (lavapipe умеет).
-        let passes = |f: &HeadlessImage| {
-            f.gpu_timings
-                .as_ref()
-                .map(|t| t.passes.iter().any(|p| p.name == "карты теней ламп"))
-        };
-        assert_ne!(passes(&rays), Some(true), "без флага карт нет");
-        assert_ne!(passes(&maps), Some(false), "с флагом карты рисуются");
-        let differ = |a: &[u8], b: &[u8]| {
-            a.chunks_exact(4)
-                .zip(b.chunks_exact(4))
-                .filter(|(x, y)| x[..3].iter().zip(&y[..3]).any(|(p, q)| p.abs_diff(*q) > 16))
-                .count()
-        };
-        let maps_vs_rays = differ(&maps.image.rgba, &rays.image.rgba);
-        let none_vs_rays = differ(&none.image.rgba, &rays.image.rgba);
-        eprintln!(
-            "пикселей отличается: карты от лучей {maps_vs_rays}, без теней от лучей \
-             {none_vs_rays}"
-        );
-        assert!(none_vs_rays > 1000, "тени моделей в кадре: {none_vs_rays}");
-        assert!(
-            maps_vs_rays * 3 < none_vs_rays,
-            "карты бросают ту же тень: {maps_vs_rays} из {none_vs_rays}"
         );
         assert_eq!(validation_error_count(), errors, "ошибки валидации");
     }

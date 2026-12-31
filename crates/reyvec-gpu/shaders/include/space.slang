@@ -216,7 +216,10 @@ static const uint MESH_PREV_VIEW_PROJ = MESH_DIRTY + 1;
 // model_cull.slang): где в сцене задания, сколько заданий, сколько окон списка рисования и
 // с какого слова буфера моделей начинаются куски.
 static const uint MESH_MODELS = MESH_PREV_VIEW_PROJ + 17;
-static const uint MESH_HEADER_WORDS = MESH_MODELS + 8;
+// Следом (Тр.1б, как MESH_MODEL_RAYS в space.rs): адрес дерева треугольников моделей для
+// теней через RT-ядра (2 слова; 0 — его нет).
+static const uint MESH_MODEL_RAYS = MESH_MODELS + 8;
+static const uint MESH_HEADER_WORDS = MESH_MODEL_RAYS + 2;
 // Бит номера экземпляра у вызова модели из файла (как MODEL_INSTANCE в space.rs): ниже
 // него — номер места плюс 1.
 static const uint MODEL_INSTANCE = 1u << 19;

@@ -654,7 +654,7 @@ impl App {
                 .map(|p| space_file_name(p))
                 .collect();
             self.space_file_now = self.space_files.iter().position(|p| same_file(p, path));
-            match reyvec_scene::SceneWatcher::with_models(path) {
+            match reyvec_scene::SceneWatcher::with_assets(path, true, self.game.assets()) {
                 Ok(w) => {
                     self.space_file_label = Some(w.path().display().to_string());
                     self.space_watcher = Some(w);
@@ -806,6 +806,13 @@ impl App {
             PanelAction::SpaceRt(on) => {
                 r.settings_mut().space_rt = on;
                 tracing::info!("Тени через RT-ядра: {}", if on { "вкл" } else { "выкл" });
+            }
+            PanelAction::ModelRtShadows(on) => {
+                r.settings_mut().model_rt_shadows = on;
+                tracing::info!(
+                    "Тени моделей через RT-ядра: {}",
+                    if on { "вкл" } else { "выкл" }
+                );
             }
             PanelAction::ShadowReuse(on) => {
                 r.settings_mut().shadow_reuse = on;
@@ -1263,6 +1270,10 @@ impl App {
             }
         }
         if let Some(watcher) = self.space_watcher.as_mut() {
+            // Файлы, которые прочитала сцена (Ар.4г): их правка тоже перечитывает её.
+            if let Some(space) = renderer.space_scene() {
+                watcher.set_files(&space.model_files);
+            }
             match watcher.poll() {
                 Some(Ok(text)) => {
                     tracing::info!("Файл сцены 3D сохранён, читаю заново");
@@ -1626,6 +1637,7 @@ impl App {
                 space_triangles: renderer.space_triangles(),
                 space_counters: renderer.space_counters(),
                 space_rt: renderer.space_rt(),
+                model_rt_shadows: renderer.model_rt_shadows(),
                 sun_cache: renderer.sun_cache(),
                 shadow_reuse: renderer.shadow_reuse(),
                 edge_probe: renderer.edge_probe(),
@@ -2582,7 +2594,7 @@ impl App {
         match std::fs::read_to_string(path) {
             Ok(text) => {
                 tracing::info!("Сцена 3D: файл {}", path.display());
-                match reyvec_scene::SceneWatcher::with_models(path) {
+                match reyvec_scene::SceneWatcher::with_assets(path, true, self.game.assets()) {
                     Ok(w) => {
                         self.space_file_label = Some(w.path().display().to_string());
                         self.space_watcher = Some(w);
@@ -3373,6 +3385,16 @@ impl App {
                         tracing::info!(
                             "Сценарий: тени моделей {}",
                             if on { "картами" } else { "лучами" }
+                        );
+                    }
+                    continue;
+                }
+                Act::ModelRt(on) => {
+                    if let Some(r) = self.renderer.as_mut() {
+                        r.settings_mut().model_rt_shadows = on;
+                        tracing::info!(
+                            "Сценарий: тени моделей через RT-ядра {}",
+                            if on { "вкл" } else { "выкл" }
                         );
                     }
                     continue;

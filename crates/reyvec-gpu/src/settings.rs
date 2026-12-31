@@ -84,6 +84,9 @@ pub struct RenderSettings {
     pub interiors: Option<crate::InteriorMode>,
     /// Лучевые ядра видеокарты для теней (опыт; где их нет — выключено).
     pub space_rt: bool,
+    /// Тени моделей из файлов по их треугольникам через RT-ядра (Тр.1б; где их нет —
+    /// выключено).
+    pub model_rt_shadows: bool,
     /// Тени прошлого кадра там, где ничего не двигалось.
     pub shadow_reuse: bool,
     /// Карта солнца для неподвижного (кэш).
@@ -160,6 +163,7 @@ impl RenderSettings {
             model_shadow_maps: false,
             interiors: None,
             space_rt: false,
+            model_rt_shadows: false,
             shadow_reuse: false,
             sun_cache: false,
             space_counters: false,
@@ -296,6 +300,9 @@ impl crate::demo::Demo {
         }
         if changed!(space_rt) {
             self.set_space_rt(s.space_rt);
+        }
+        if changed!(model_rt_shadows) {
+            self.set_model_rt_shadows(s.model_rt_shadows);
         }
         if changed!(shadow_reuse) {
             self.set_shadow_reuse(s.shadow_reuse);

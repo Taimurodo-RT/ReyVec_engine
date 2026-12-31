@@ -23,8 +23,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, channel};
-use std::time::{Duration, Instant};
 
 use reyvec_vector::kurbo::{self, Shape as _};
 use reyvec_vector::{
@@ -4006,144 +4004,6 @@ fn russian(e: &ron::Error) -> String {
     }
 }
 
-/// Следит за файлом сцены: после сохранения [`SceneWatcher::poll`] отдаёт новый текст.
-///
-/// Следим за папкой, а не за самим файлом: многие редакторы сохраняют через новый файл и
-/// переименование, и слежка за старым файлом при этом теряется. Сохранение часто идёт
-/// несколькими записями подряд, поэтому текст читается, когда записи стихли на
-/// [`SceneWatcher::QUIET`].
-pub struct SceneWatcher {
-    path: PathBuf,
-    _watcher: notify::RecommendedWatcher,
-    events: Receiver<()>,
-    pending: Option<Instant>,
-}
-
-impl SceneWatcher {
-    /// Сколько ждать тишины после последней записи в файл.
-    pub const QUIET: Duration = Duration::from_millis(120);
-
-    pub fn new(path: &Path) -> Result<Self, notify::Error> {
-        Self::watch(path, false)
-    }
-
-    /// То же для файла сцены «3D» (8.14): сохранение модели glTF (`.glb`, `.gltf`,
-    /// `.bin`) или модели форм (`.shape.ron`, М.0) в его папке или вложенных папках тоже
-    /// считается сохранением сцены — сцена перечитывается вместе с моделями. Так же —
-    /// черновик модели, открытой в IsoClay (`.live`, С.3б): правка видна до сохранения.
-    pub fn with_models(path: &Path) -> Result<Self, notify::Error> {
-        Self::watch(path, true)
-    }
-
-    fn watch(path: &Path, models: bool) -> Result<Self, notify::Error> {
-        use notify::Watcher as _;
-
-        let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-        let dir = path
-            .parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| PathBuf::from("."));
-        let name = path.file_name().map(ToOwned::to_owned);
-        let (tx, rx) = channel();
-        let mut watcher =
-            notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-                let Ok(event) = event else { return };
-                // Черновик модели, открытой в IsoClay (С.3б): правка, появление и
-                // удаление (IsoClay сохранил или закрыл модель) — всё перечитывается.
-                let live = |p: &Path| {
-                    models
-                        && p.file_name()
-                            .and_then(|n| n.to_str())
-                            .is_some_and(reyvec_sdf::model_live::is_live_file)
-                };
-                if event.kind.is_remove() && event.paths.iter().any(|p| live(p)) {
-                    let _ = tx.send(());
-                    return;
-                }
-                if !(event.kind.is_modify() || event.kind.is_create()) {
-                    return;
-                }
-                let model = |p: &Path| {
-                    models
-                        && (p.extension().and_then(|e| e.to_str()).is_some_and(|e| {
-                            ["glb", "gltf", "bin"].contains(&e.to_lowercase().as_str())
-                        }) || p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
-                            reyvec_sdf::shape_model::is_model_file(n)
-                                || reyvec_sdf::recipe::is_recipe_file(n)
-                                // Набор блоков (Кб.4): правка правил перестраивает уровень.
-                                || reyvec_space::space_file::is_kit_file(n)
-                                // Кисть мира (Кс.2): правка правил перезаполняет зоны.
-                                || reyvec_space::brush::is_brush_file(n)
-                        }))
-                };
-                // Готовые детали (9.11б) из папки `parts` рядом со сценой.
-                let part = |p: &Path| {
-                    p.extension()
-                        .is_some_and(|e| e == ext::PART || e == ext::OLD)
-                        && p.parent()
-                            .and_then(Path::file_name)
-                            .is_some_and(|d| d == "parts")
-                };
-                // Набор тайлов 2D (Кб.10) — тот же `.rkit`, что у блоков 3D.
-                let kit = |p: &Path| {
-                    p.file_name()
-                        .and_then(|n| n.to_str())
-                        .is_some_and(reyvec_blocks::is_kit_file)
-                };
-                // Файлы поз (9.13а) где угодно рядом со сценой.
-                let anim = |p: &Path| {
-                    p.file_name()
-                        .and_then(|n| n.to_str())
-                        .is_some_and(ext::is_anim_file)
-                };
-                if event.paths.iter().any(|p| {
-                    p.file_name().map(ToOwned::to_owned) == name
-                        || model(p)
-                        || live(p)
-                        || part(p)
-                        || anim(p)
-                        || kit(p)
-                }) {
-                    let _ = tx.send(());
-                }
-            })?;
-        // Вложенные папки — для моделей и для папки деталей `parts`.
-        watcher.watch(&dir, notify::RecursiveMode::Recursive)?;
-        tracing::info!(
-            "Слежу за файлом сцены {}: после сохранения сцена обновится сама",
-            path.display()
-        );
-        Ok(Self {
-            path,
-            _watcher: watcher,
-            events: rx,
-            pending: None,
-        })
-    }
-
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-
-    /// Новый текст файла, если его сохранили и записи стихли. Ошибка чтения тоже
-    /// приходит сюда (её стоит показать человеку).
-    pub fn poll(&mut self) -> Option<Result<String, String>> {
-        let now = Instant::now();
-        while self.events.try_recv().is_ok() {
-            self.pending = Some(now);
-        }
-        let since = self.pending?;
-        if now.duration_since(since) < Self::QUIET {
-            return None;
-        }
-        self.pending = None;
-        Some(
-            std::fs::read_to_string(&self.path)
-                .map_err(|e| format!("не прочитать {}: {e}", self.path.display())),
-        )
-    }
-}
-
 pub mod abilities;
 mod assets;
 pub mod bridge;
@@ -4201,6 +4061,7 @@ mod physics_desc;
 mod prefab;
 /// Редактор сохранений (Пв.4).
 pub mod save_edit;
+mod scene_watch;
 pub use assets::{MorphDesc, MorphTrack, PictureDesc};
 pub use game_view::{
     BossView, GameActionDesc, GameView, SpotView, TalkerView, TargetView, Travel, WorldFrame,
@@ -4213,6 +4074,7 @@ pub use physics_desc::{
 pub use reyvec_assets::Assets;
 use reyvec_motif::MorphFile;
 use reyvec_svg::SvgDrawing;
+pub use scene_watch::SceneWatcher;
 pub mod bots;
 /// Прогон экономики (Иг.5): рынок по таблицам «Данных» без графики.
 /// Документы в мире (Сц.6): ключи памяти открытого документа.

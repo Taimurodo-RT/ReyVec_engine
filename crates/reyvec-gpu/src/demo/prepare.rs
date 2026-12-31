@@ -403,6 +403,7 @@ impl Demo {
         let mut space_shadow_maps = 0;
         let mut space_counters = None;
         let mut space_ray = None;
+        let mut space_model_rays = None;
         let mut space_sun = None;
         let mut space_fx = None;
         let mut space_interiors = None;
@@ -607,6 +608,32 @@ impl Demo {
                 && shape_places.is_empty()
                 && !frame.models.is_empty()
                 && frame.shapes[..solid].iter().all(|s| s.bounds().is_none());
+            // Тени моделей по треугольникам через RT-ядра (Тр.1б): кирпичи-заменители
+            // моделей не нужны, тени даёт дерево треугольников (строится ниже, у буфера
+            // моделей; пока его нет, нет и самих моделей в кадре). Модели, собранные в кадре
+            // (`meshes`), и тени крон в дереве не лежат: их заменители остаются.
+            let model_rays_on = self.space3d.model_rt_shadows
+                && !level
+                && self.space3d.space_shadow_rt != vk::Pipeline::null()
+                && !frame.models.is_empty()
+                && frame.proxy_on_gpu.len() == frame.proxies.len();
+            if model_rays_on {
+                let shapes = frame.shapes.len();
+                let with_still = frame.still.len() == shapes + frame.proxies.len();
+                let on_gpu = std::mem::take(&mut frame.proxy_on_gpu);
+                let mut k = 0;
+                frame.proxies.retain(|_| {
+                    k += 1;
+                    !on_gpu[k - 1]
+                });
+                if with_still {
+                    let mut k = 0;
+                    frame.still.retain(|_| {
+                        k += 1;
+                        k <= shapes || !on_gpu[k - 1 - shapes]
+                    });
+                }
+            }
             // Лист мира с объёмом (С.4) — в кадр объёма, после замен объёма (выдавливания,
             // сетки «треугольников»): кадр листа собирается как у 2.5D-вида, без своей
             // стены и земли, и ставится на место листа. Его материалы — после материалов
@@ -1032,6 +1059,17 @@ impl Demo {
                                 self.space3d.lamp_draws = vec![Vec::new(); lamp_maps.len()];
                             }
                         }
+                        if model_rays_on {
+                            space_model_rays = self.model_rays(
+                                ctx,
+                                res,
+                                &mut packed.words,
+                                slot,
+                                &frame.models,
+                                &index,
+                                (&glass_materials, &cut_materials),
+                            );
+                        }
                         self.space3d.model_draws = draws;
                         self.space3d.model_map_draws = map_draws;
                         self.space3d.glass_draws = glass;
@@ -1047,6 +1085,9 @@ impl Demo {
                         }
                     }
                 }
+            }
+            if space_model_rays.is_none() {
+                self.forget_model_rays(ctx);
             }
             // Текстуры моделей (8.14б2): номера их картинок — в записи материалов.
             if !level {
@@ -1301,6 +1342,7 @@ impl Demo {
             space_edges,
             space_counters,
             space_ray,
+            space_model_rays,
             space_sun,
             space_clusters,
             space_fx,
