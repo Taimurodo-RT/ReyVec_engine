@@ -1266,6 +1266,8 @@ impl UiScreens {
             if let Some(strip) = strip {
                 self.toolbar(ui, strip);
             }
+            // Карточка быстрых настроек у выбранного блока (Роман, 2026-12-28).
+            self.quick_card(ui, free);
             // Форма окна — слева в той же полосе; в узком окне — над холстом.
             match strip.filter(|s| shapes_fit(*s)) {
                 Some(strip) => self.shape_bar(
@@ -1677,6 +1679,9 @@ mod tests {
             modifiers: Modifiers::COMMAND,
         }]);
         assert!(bot.ui.ui_screens().open.as_ref().unwrap().lens.is_plain());
+        // Без выбора: карточка быстрых настроек выбранного блока лежит над холстом.
+        bot.ui.ui_screens_mut().open.as_mut().unwrap().selected = None;
+        bot.settle();
         // Ctrl+колесо над окном — вдвое крупнее, точка под мышью на месте.
         let at = view.center() + vec2(40.0, 20.0);
         bot.frame(vec![Event::PointerMoved(at)]);

@@ -63,7 +63,8 @@ impl UiScreens {
         let kind = block
             .as_ref()
             .map_or_else(|| el.type_name.clone(), |b| b.kind.clone());
-        let presses = el.type_name == "Button" || own.contains("press");
+        let el_is_button = el.type_name == "Button";
+        let presses = el_is_button || own.contains("press");
         let id = el.id.clone();
         let disabled = el.disabled;
         let problems: Vec<String> = self
@@ -88,6 +89,10 @@ impl UiScreens {
             Card::section(ui, "Что делает", |ui| {
                 card.does_rows(ui, &mut o.typing_arg, &path, &kind, &own_mods, &found);
             });
+        }
+        // Ссылка одной строкой (Роман, 2026-12-28): сайт, экран, назад — с проверкой.
+        if el_is_button {
+            Card::section(ui, "Ссылка", |ui| self.link_rows(ui, &path));
         }
         if presses {
             Card::section(ui, "Действия", |ui| {
