@@ -1199,7 +1199,7 @@ impl Demo {
         slot: usize,
         models: &[reyvec_space::space_file::ModelPlace],
         index: &[usize],
-        glass: &[bool],
+        (glass, cutout): (&[bool], &[bool]),
     ) -> Option<usize> {
         let _zone = crate::cpu_zone!("тени моделей RT");
         let buffer = self.space3d.model_buffer.as_ref()?;
@@ -1215,7 +1215,7 @@ impl Demo {
             }
         }
         let rays = self.space3d.model_rays.as_mut()?;
-        // Стекло тени не бросает: у каждой модели буфера части берутся с первой её копии.
+        // У каждой модели буфера части берутся с первой её копии.
         let mut first = vec![usize::MAX; buffer.ranges.len()];
         for (n, &b) in index.iter().enumerate() {
             if let Some(f) = first.get_mut(b)
@@ -1224,19 +1224,18 @@ impl Demo {
                 *f = n;
             }
         }
-        let solid = |b: usize, k: usize| {
-            first.get(b).and_then(|&n| models.get(n)).is_some_and(|m| {
-                m.parts
-                    .get(k)
-                    .is_some_and(|p| glass.get(p.material as usize) != Some(&true))
-            })
+        // Тень части: стекло — нет; вырез по прозрачности — по текстуре (`Some(true)`).
+        let kind = |b: usize, k: usize| {
+            let part = first.get(b).and_then(|&n| models.get(n))?.parts.get(k)?;
+            let m = part.material as usize;
+            (glass.get(m) != Some(&true)).then(|| cutout.get(m) == Some(&true))
         };
         if let Err(e) = rays.prepare(
             ctx,
             buffer.id,
             res.buffer_address(buffer.id),
             &buffer.ranges,
-            solid,
+            kind,
         ) {
             tracing::warn!("Тени моделей через RT-ядра: деревья частей не созданы: {e}");
             rays.forget(ctx);

@@ -35,9 +35,16 @@ struct Part {
     address: vk::DeviceAddress,
     /// Первая вершина в буфере моделей и число вершин (по три на треугольник).
     vertices: (u32, u32),
-    /// Где в памяти постройки его заход начинается и сколько ему нужно.
+    /// Где в памяти постройки его заход начинается.
     scratch: u64,
+    /// Вырез по прозрачности (листья, решётки): попадание проверяет шейдер, номер
+    /// экземпляра — первая вершина части.
+    cutout: bool,
 }
+
+/// Номер экземпляра Vulkan — 24 бита: первая вершина части с вырезом дальше не влезает,
+/// и такая часть заслоняет целиком, как без выреза.
+const MAX_CUSTOM_INDEX: u32 = (1 << 24) - 1;
 
 /// Нижние деревья для одного буфера моделей.
 struct Bottom {
@@ -83,6 +90,7 @@ fn align(x: u64, a: u64) -> u64 {
 fn triangle_geometry<'a>(
     vertices: vk::DeviceAddress,
     count: u32,
+    cutout: bool,
 ) -> vk::AccelerationStructureGeometryKHR<'a> {
     vk::AccelerationStructureGeometryKHR::default()
         .geometry_type(vk::GeometryTypeKHR::TRIANGLES)
@@ -96,8 +104,13 @@ fn triangle_geometry<'a>(
                 .max_vertex(count.saturating_sub(1))
                 .index_type(vk::IndexType::NONE_KHR),
         })
-        // Непрозрачные: первый же треугольник на луче — тень, шейдер его не проверяет.
-        .flags(vk::GeometryFlagsKHR::OPAQUE)
+        // Непрозрачные: первый же треугольник на луче — тень, шейдер его не проверяет. С
+        // вырезом — проверяет прозрачность текстуры (`model_ray_cutout_keeps`).
+        .flags(if cutout {
+            vk::GeometryFlagsKHR::empty()
+        } else {
+            vk::GeometryFlagsKHR::OPAQUE
+        })
 }
 
 fn instance_geometry<'a>(data: vk::DeviceAddress) -> vk::AccelerationStructureGeometryKHR<'a> {
@@ -245,8 +258,9 @@ impl ModelRays {
     }
 
     /// Готовит нижние деревья для буфера моделей `model_buffer` (адрес `vertices`, у каждой
-    /// модели у каждой части первая вершина и число вершин — `ranges`); `solid(модель,
-    /// часть)` — бросает ли часть тень (стекло — нет). Для того же буфера ничего не делает.
+    /// модели у каждой части первая вершина и число вершин — `ranges`); `kind(модель,
+    /// часть)` — бросает ли часть тень (стекло — нет, `None`) и есть ли у неё вырез по
+    /// прозрачности (`Some(true)`). Для того же буфера ничего не делает.
     /// Строятся деревья в первом кадре, который их читает ([`Self::record`]). Ещё стареют
     /// снятые деревья: вызывать каждый кадр.
     pub fn prepare(
@@ -255,7 +269,7 @@ impl ModelRays {
         model_buffer: BufferId,
         vertices: vk::DeviceAddress,
         ranges: &[Vec<(u32, u32)>],
-        solid: impl Fn(usize, usize) -> bool,
+        kind: impl Fn(usize, usize) -> Option<bool>,
     ) -> Result<(), GpuError> {
         self.age(ctx);
         if self.bottom.as_ref().map(|b| b.model_buffer) == Some(model_buffer) {
@@ -264,7 +278,7 @@ impl ModelRays {
         if let Some(old) = self.bottom.take() {
             self.retired.push((RETIRE_FRAMES, old));
         }
-        self.bottom = Some(self.make_bottom(ctx, model_buffer, vertices, ranges, solid)?);
+        self.bottom = Some(self.make_bottom(ctx, model_buffer, vertices, ranges, kind)?);
         Ok(())
     }
 
@@ -294,23 +308,26 @@ impl ModelRays {
         model_buffer: BufferId,
         vertices: vk::DeviceAddress,
         ranges: &[Vec<(u32, u32)>],
-        solid: impl Fn(usize, usize) -> bool,
+        kind: impl Fn(usize, usize) -> Option<bool>,
     ) -> Result<Bottom, GpuError> {
         // Размеры каждого дерева, место в общем буфере и в памяти постройки заходов.
-        let mut sizes: Vec<Vec<Option<(u64, u64, u64)>>> = Vec::with_capacity(ranges.len());
+        // Место в общем буфере, размер, начало в памяти постройки и вырез.
+        type Plan = Option<(u64, u64, u64, bool)>;
+        let mut sizes: Vec<Vec<Plan>> = Vec::with_capacity(ranges.len());
         let mut total = 0u64;
         let mut batches = Vec::new();
         let (mut batch_start, mut batch_used, mut scratch_max) = (0usize, 0u64, 0u64);
         let mut flat = 0usize;
         for (b, parts) in ranges.iter().enumerate() {
             let mut row = Vec::with_capacity(parts.len());
-            for (k, &(_, count)) in parts.iter().enumerate() {
+            for (k, &(first, count)) in parts.iter().enumerate() {
                 let triangles = count / 3;
-                if triangles == 0 || !solid(b, k) {
+                let Some(cutout) = kind(b, k).filter(|_| triangles > 0) else {
                     row.push(None);
                     continue;
-                }
-                let geometry = [triangle_geometry(0, count)];
+                };
+                let cutout = cutout && first <= MAX_CUSTOM_INDEX;
+                let geometry = [triangle_geometry(0, count, cutout)];
                 let info = vk::AccelerationStructureBuildGeometryInfoKHR::default()
                     .ty(vk::AccelerationStructureTypeKHR::BOTTOM_LEVEL)
                     .flags(vk::BuildAccelerationStructureFlagsKHR::PREFER_FAST_TRACE)
@@ -333,7 +350,12 @@ impl ModelRays {
                     batch_start = flat;
                     batch_used = 0;
                 }
-                row.push(Some((total, s.acceleration_structure_size, batch_used)));
+                row.push(Some((
+                    total,
+                    s.acceleration_structure_size,
+                    batch_used,
+                    cutout,
+                )));
                 total += align(s.acceleration_structure_size, 256);
                 batch_used += scratch;
                 flat += 1;
@@ -380,7 +402,7 @@ impl ModelRays {
         for (b, row) in sizes.into_iter().enumerate() {
             let mut parts = Vec::with_capacity(row.len());
             for (k, size) in row.into_iter().enumerate() {
-                let Some((offset, size, scratch)) = size else {
+                let Some((offset, size, scratch, cutout)) = size else {
                     parts.push(None);
                     continue;
                 };
@@ -414,6 +436,7 @@ impl ModelRays {
                     address,
                     vertices: ranges[b][k],
                     scratch,
+                    cutout,
                 }));
             }
             bottom.parts.push(parts);
@@ -459,12 +482,14 @@ impl ModelRays {
             }
             records.push(vk::AccelerationStructureInstanceKHR {
                 transform: vk::TransformMatrixKHR { matrix },
-                instance_custom_index_and_mask: vk::Packed24_8::new(0, 0xff),
+                // Части с вырезом: шейдер по номеру находит вершины попадания.
+                instance_custom_index_and_mask: vk::Packed24_8::new(
+                    if part.cutout { part.vertices.0 } else { 0 },
+                    0xff,
+                ),
                 instance_shader_binding_table_record_offset_and_flags: vk::Packed24_8::new(
                     0,
-                    (vk::GeometryInstanceFlagsKHR::TRIANGLE_FACING_CULL_DISABLE
-                        | vk::GeometryInstanceFlagsKHR::FORCE_OPAQUE)
-                        .as_raw() as u8,
+                    vk::GeometryInstanceFlagsKHR::TRIANGLE_FACING_CULL_DISABLE.as_raw() as u8,
                 ),
                 acceleration_structure_reference: vk::AccelerationStructureReferenceKHR {
                     device_handle: part.address,
@@ -531,6 +556,7 @@ impl ModelRays {
                             bottom.vertices
                                 + p.vertices.0 as u64 * (crate::space::VERTEX_WORDS * 4) as u64,
                             p.vertices.1,
+                            p.cutout,
                         )]
                     })
                     .collect();

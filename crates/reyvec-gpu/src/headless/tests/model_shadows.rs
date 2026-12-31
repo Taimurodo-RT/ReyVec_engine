@@ -167,3 +167,64 @@ fn model_rt_shadows_match_maps() {
     );
     assert_eq!(validation_error_count(), errors, "ошибки валидации");
 }
+
+/// Листья с вырезом по прозрачности (Мк.1) через RT-ядра (Тр.1б): тень куста из листов-
+/// картинок — с дырами, как у карт теней, а не сплошные прямоугольники листов. Стекло из
+/// сцены убрано: у лучей и карт под «бокалом» своя тень, а ядра стекло пропускают.
+#[test]
+#[ignore = "нужен драйвер Vulkan"]
+fn model_rt_shadows_cut_leaves() {
+    let options = GpuOptions {
+        validation: true,
+        gpu: None,
+    };
+    let errors = validation_error_count();
+    let glass = r#"(name: "стекло", at: (0.0, 0.0, 0.0), mesh: Model(file: "models/glass.glb")),"#;
+    let file = include_str!("../../../../../scenes/3d/foliage.rspace");
+    assert!(file.contains(glass), "в foliage.rspace нет стекла");
+    let scene = HeadlessScene {
+        width: 320,
+        height: 240,
+        time: 0.0,
+        shader_error: false,
+        scene: DemoScene::Space,
+        msaa: Msaa::X4,
+        perceptual_edges: false,
+        fill: crate::FillMode::default(),
+        zoom: false,
+        files: crate::UserFiles {
+            space: Some(file.replace(glass, "").into()),
+            space_dir: Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d").into()),
+            ..Default::default()
+        },
+    };
+    let render = |maps: bool, rt: bool| {
+        MODEL_SHADOW_MAPS.set(maps);
+        MODEL_RT_SHADOWS.set(rt);
+        let frame = render_headless(&options, &scene);
+        MODEL_SHADOW_MAPS.set(false);
+        MODEL_RT_SHADOWS.set(false);
+        frame.expect("кадр")
+    };
+    let maps = render(true, false);
+    let rt = render(false, true);
+    let differ = |a: &[u8], b: &[u8]| {
+        a.chunks_exact(4)
+            .zip(b.chunks_exact(4))
+            .filter(|(x, y)| x[..3].iter().zip(&y[..3]).any(|(p, q)| p.abs_diff(*q) > 16))
+            .count()
+    };
+    if let Ok(dir) = std::env::var("REYVEC_DUMP") {
+        for (name, f) in [("maps", &maps), ("rt", &rt)] {
+            std::fs::write(format!("{dir}/leaves-{name}.rgba"), &f.image.rgba).ok();
+        }
+    }
+    let rt_vs_maps = differ(&rt.image.rgba, &maps.image.rgba);
+    eprintln!("пикселей отличается: ядра от карт {rt_vs_maps}");
+    // Листы целиком (без проверки выреза) — 1894 точки, с вырезом — 825 (lavapipe).
+    assert!(
+        rt_vs_maps < 1300,
+        "ядра далеко от карт: {rt_vs_maps} — вырез не работает?"
+    );
+    assert_eq!(validation_error_count(), errors, "ошибки валидации");
+}

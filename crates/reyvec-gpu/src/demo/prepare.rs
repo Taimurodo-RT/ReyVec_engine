@@ -1066,7 +1066,7 @@ impl Demo {
                                 slot,
                                 &frame.models,
                                 &index,
-                                &glass_materials,
+                                (&glass_materials, &cut_materials),
                             );
                         }
                         self.space3d.model_draws = draws;
