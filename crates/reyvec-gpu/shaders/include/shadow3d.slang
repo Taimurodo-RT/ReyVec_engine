@@ -136,6 +136,20 @@ float soft_shadow_rt(float3 from, float3 dir, float far, float k, uint rt)
 // помечены: попадание в них шейдер проверяет сам, по прозрачности текстуры в точке
 // треугольника, как проход карт теней (mesh_shadow.slang). Номер экземпляра у таких частей —
 // первая вершина части в буфере моделей.
+// Число половинной точности из 16 бит битами, без f16tof32: тот требует от устройства
+// shaderFloat16/shaderInt16 (как shadow_half в mesh_shadow.slang).
+float model_ray_half(uint h)
+{
+    float sign = (h & 0x8000u) != 0 ? -1.0 : 1.0;
+    uint e = (h >> 10) & 0x1fu;
+    uint m = h & 0x3ffu;
+    if (e == 0)
+        return sign * float(m) * (1.0 / 16777216.0);
+    if (e == 31)
+        return sign * 65504.0;
+    return sign * asfloat(((e + 112u) << 23) | (m << 13));
+}
+
 bool model_ray_cutout_keeps(uint at, uint first, uint primitive, float2 bary)
 {
     uint2 a = uint2(pc.scene[at + MESH_MODELS], pc.scene[at + MESH_MODELS + 1]);
@@ -155,7 +169,7 @@ bool model_ray_cutout_keeps(uint at, uint first, uint primitive, float2 bary)
     for (uint k = 0; k < 3; k++)
     {
         uint t = models[v + k * MESH_VERTEX_WORDS + 4];
-        uv += w[k] * float2(f16tof32(t & 0xffffu), f16tof32(t >> 16));
+        uv += w[k] * float2(model_ray_half(t & 0xffffu), model_ray_half(t >> 16));
     }
     uint slot = NonUniformResourceIndex(pc.scene[m + 5]);
     float alpha = textures[slot].SampleLevel(field_sampler, uv, 0.0).a;
