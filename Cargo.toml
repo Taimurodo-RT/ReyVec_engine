@@ -35,6 +35,7 @@ reyvec-script = { path = "crates/reyvec-script" }
 reyvec-ui = { path = "crates/reyvec-ui" }
 reyvec-icons = { path = "crates/reyvec-icons" }
 reyvec-ease = { path = "crates/reyvec-ease" }
+reyvec-interior = { path = "crates/reyvec-interior" }
 reyvec-tool-theme = { path = "crates/reyvec-tool-theme" }
 reyvec-story = { path = "crates/reyvec-story" }
 reyvec-data = { path = "crates/reyvec-data" }

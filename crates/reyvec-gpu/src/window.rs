@@ -827,6 +827,12 @@ impl WindowRenderer {
         self.demo.as_ref().is_some_and(|d| d.edge_far())
     }
 
+    /// Фейковые интерьеры (проба): режим (`None` — выключены) и, если снимки уже
+    /// запечены, их байты на видеокарте и секунды запекания.
+    pub fn interiors(&self) -> (Option<crate::InteriorMode>, Option<(usize, f32)>) {
+        self.demo.as_ref().map_or((None, None), |d| d.interiors())
+    }
+
     /// Тени моделей картами (Тр.1): включены ли.
     pub fn model_shadow_maps(&self) -> bool {
         self.demo.as_ref().is_some_and(|d| d.model_shadow_maps())

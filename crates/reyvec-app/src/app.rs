@@ -870,6 +870,10 @@ impl App {
                     .store(on, std::sync::atomic::Ordering::Relaxed);
                 tracing::info!("Материалы Matsynth {}", if on { "вкл" } else { "выкл" });
             }
+            PanelAction::Interiors(mode) => {
+                r.settings_mut().interiors = mode;
+                tracing::info!("Фейковые интерьеры: {mode:?}");
+            }
             PanelAction::ModelShadowMaps(on) => {
                 r.settings_mut().model_shadow_maps = on;
                 tracing::info!("Тени моделей картами {}", if on { "вкл" } else { "выкл" });
@@ -1627,6 +1631,7 @@ impl App {
                 edge_probe: renderer.edge_probe(),
                 edge_far: renderer.edge_far(),
                 model_shadow_maps: renderer.model_shadow_maps(),
+                interiors: renderer.interiors(),
                 solid_materials: reyvec_sdf::solid_material::solid_materials(),
                 brick_lists: reyvec_sdf::brick_lists::brick_lists(),
                 model_clusters: renderer.model_clusters(),
@@ -3352,6 +3357,13 @@ impl App {
                                 "«лучи»"
                             }
                         );
+                    }
+                    continue;
+                }
+                Act::Interiors(mode) => {
+                    if let Some(r) = self.renderer.as_mut() {
+                        r.settings_mut().interiors = mode;
+                        tracing::info!("Сценарий: интерьеры {mode:?}");
                     }
                     continue;
                 }

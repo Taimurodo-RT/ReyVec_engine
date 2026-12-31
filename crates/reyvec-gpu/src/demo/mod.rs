@@ -877,6 +877,9 @@ pub(crate) struct FrameData {
     /// Эффекты прямо в мире (Эф.3): адрес их слов в буфере сцены; `None` — эффектов нет.
     /// Программы — в `space3d.fx_draws`.
     space_fx: Option<vk::DeviceAddress>,
+    /// Фейковые интерьеры (проба): адрес слов окон в буфере сцены и сколько окон;
+    /// `None` — выключены.
+    space_interiors: Option<(vk::DeviceAddress, u32)>,
     /// Тени из прошлого кадра (опыт Р3); `None` — опыт выключен.
     space_reuse: Option<crate::shadow_reuse::ReuseFrame>,
     /// Опыт 7.6м: лучи вычислительным шейдером, он пишет буфер геометрии прямо в
@@ -1263,6 +1266,10 @@ pub(crate) struct Space3dPass {
     /// каждого эффекта этого кадра (по порядку их слов).
     world_fx: crate::world_fx::WorldFx,
     fx_draws: Vec<vk::Pipeline>,
+    /// Фейковые интерьеры за окнами (проба, `interior.rs`) и их конвейер
+    /// (`interior.slang`).
+    interiors: crate::interior::Interiors,
+    space_interior: vk::Pipeline,
     /// Те же вызовы для квадратов карт теней: сначала лампы, потом солнце.
     model_map_draws: Vec<Vec<[u32; 4]>>,
     /// Вызовы частей со стеклом (Мк.3) для прохода «стекло 3D»: в `model_draws`,
@@ -1699,6 +1706,8 @@ impl Demo {
                 model_draws: Vec::new(),
                 world_fx: Default::default(),
                 fx_draws: Vec::new(),
+                interiors: Default::default(),
+                space_interior: vk::Pipeline::null(),
                 model_map_draws: Vec::new(),
                 glass_draws: Vec::new(),
                 space_field: crate::field::SpaceField::new(
@@ -1830,6 +1839,15 @@ impl Demo {
                 demo.space3d.space_glass[slot] =
                     build(ctx, res, shaders, name, SPACE_COLOR_FORMAT, Msaa::Off, None)?;
             }
+            demo.space3d.space_interior = build(
+                ctx,
+                res,
+                shaders,
+                "interior",
+                SPACE_COLOR_FORMAT,
+                Msaa::Off,
+                None,
+            )?;
             demo.space3d.space_mesh_shadow = build(
                 ctx,
                 res,

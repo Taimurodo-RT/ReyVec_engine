@@ -5006,6 +5006,7 @@ dependencies = [
  "raw-window-handle",
  "reyvec-assets",
  "reyvec-frame",
+ "reyvec-interior",
  "reyvec-motif",
  "reyvec-scene",
  "reyvec-sdf",
@@ -5024,6 +5025,14 @@ dependencies = [
 [[package]]
 name = "reyvec-icons"
 version = "0.1.0"
+
+[[package]]
+name = "reyvec-interior"
+version = "0.1.0"
+dependencies = [
+ "glam 0.30.10",
+ "png",
+]
 
 [[package]]
 name = "reyvec-mesh-import"
