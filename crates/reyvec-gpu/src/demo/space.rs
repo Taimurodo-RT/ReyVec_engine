@@ -10,6 +10,11 @@ use super::*;
 const TEXTURE_BUDGET: std::time::Duration = std::time::Duration::from_millis(6);
 
 impl Demo {
+    /// Хранилище файлов игры (Ар.4в): сетки форм сцены «3D» берутся из него.
+    pub fn set_assets(&mut self, assets: std::sync::Arc<reyvec_assets::Assets>) {
+        self.space3d.space_assets = Some(assets);
+    }
+
     /// Новая сцена «3D» для рисования (7.5): её прочёл и принял мир игры
     /// (`reyvec_scene::Game3d::load`, шаг Д.7в), графика её только рисует.
     pub fn set_space(&mut self, space: reyvec_space::SpaceScene) {
@@ -50,12 +55,18 @@ impl Demo {
         // Меняющиеся во времени формы (8.20е) остаются лучам: сетка строится один раз.
         let skip = self.space3d.space.morphing();
         self.space3d.space_meshes = None;
+        let assets = self.space3d.space_assets.clone();
         self.space3d.space_meshes_job = std::thread::Builder::new()
             .name("сетки 3D".into())
             .spawn(move || {
                 let started = std::time::Instant::now();
                 let settings = reyvec_sdf::shape_mesh::MeshSettings::default();
-                let meshes = reyvec_sdf::shape_mesh::mesh_shapes_except(&shapes, &settings, &skip);
+                let meshes = reyvec_sdf::shape_mesh::mesh_shapes_in(
+                    &shapes,
+                    &settings,
+                    &skip,
+                    assets.as_deref(),
+                );
                 tracing::info!(
                     "Сетки 3D: форм {}, с сеткой {}, разных сеток {}, треугольников {} ({:.0} мс)",
                     shapes.len(),

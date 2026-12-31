@@ -769,17 +769,6 @@ impl App {
                 r.set_zoom(on);
                 tracing::info!("Лупа векторной сцены: {}", if on { "×8" } else { "выкл" });
             }
-            PanelAction::LightField(on) => {
-                r.settings_mut().light_field = on;
-                tracing::info!(
-                    "Свет: линии фона по {}",
-                    if on {
-                        "полю из картинки (jump flooding)"
-                    } else {
-                        "точному полю"
-                    }
-                );
-            }
             PanelAction::FxLab => self.rui_demo.fx_lab.toggle(),
             PanelAction::Glow(on) => {
                 r.settings_mut().glow = on;
@@ -814,10 +803,6 @@ impl App {
                     }
                 );
             }
-            PanelAction::SpaceFree(on) => {
-                r.settings_mut().space_free = on;
-                tracing::info!("Длинный шаг в пустоте: {}", if on { "вкл" } else { "выкл" });
-            }
             PanelAction::SpaceRt(on) => {
                 r.settings_mut().space_rt = on;
                 tracing::info!("Тени через RT-ядра: {}", if on { "вкл" } else { "выкл" });
@@ -839,24 +824,6 @@ impl App {
             PanelAction::SunCache(on) => {
                 r.settings_mut().sun_cache = on;
                 tracing::info!("Кэш солнца: {}", if on { "вкл" } else { "выкл" });
-            }
-            PanelAction::SpaceBoxes(on) => {
-                r.settings_mut().space_boxes = on;
-                tracing::info!(
-                    "Сетка отсева 3D: {}",
-                    if on {
-                        "по коробкам"
-                    } else {
-                        "по шарам"
-                    }
-                );
-            }
-            PanelAction::EdgeCreases(on) => {
-                r.settings_mut().edge_creases = on;
-                tracing::info!(
-                    "Края 3D: складки без доп. лучей {}",
-                    if on { "вкл" } else { "выкл" }
-                );
             }
             PanelAction::Reflections(on) => {
                 r.settings_mut().reflections = on;
@@ -924,20 +891,6 @@ impl App {
                 r.settings_mut().model_occlusion = on;
                 tracing::info!("Отсев закрытых моделей {}", if on { "вкл" } else { "выкл" });
             }
-            PanelAction::ObjectBoxes(on) => {
-                r.settings_mut().space_object_boxes = on;
-                tracing::info!(
-                    "Коробки предметов в шаге луча {}",
-                    if on { "вкл" } else { "выкл" }
-                );
-            }
-            PanelAction::SplitParts(on) => {
-                reyvec_sdf::shape3d::SPLIT_PARTS.store(on, std::sync::atomic::Ordering::Relaxed);
-                tracing::info!(
-                    "Детали моделей — отдельные предметы {}",
-                    if on { "вкл" } else { "выкл" }
-                );
-            }
             PanelAction::BrickLists(on) => {
                 reyvec_sdf::brick_lists::BRICK_LISTS
                     .store(on, std::sync::atomic::Ordering::Relaxed);
@@ -951,30 +904,9 @@ impl App {
                     .store(on, std::sync::atomic::Ordering::Relaxed);
                 tracing::info!("Материалы Matsynth {}", if on { "вкл" } else { "выкл" });
             }
-            PanelAction::PartBounds(on) => {
-                reyvec_sdf::shape3d::PART_BOUNDS.store(on, std::sync::atomic::Ordering::Relaxed);
-                tracing::info!(
-                    "Границы частей внутри моделей {}",
-                    if on { "вкл" } else { "выкл" }
-                );
-            }
-            PanelAction::BrickShadows(on) => {
-                r.settings_mut().plane_shadows = !on;
-                tracing::info!(
-                    "Тени моделей: кирпич поля {}",
-                    if on { "вкл" } else { "выкл" }
-                );
-            }
             PanelAction::ModelShadowMaps(on) => {
                 r.settings_mut().model_shadow_maps = on;
                 tracing::info!("Тени моделей картами {}", if on { "вкл" } else { "выкл" });
-            }
-            PanelAction::EdgeShadowReuse(on) => {
-                r.settings_mut().edge_shadow_reuse = on;
-                tracing::info!(
-                    "Края 3D: точные тени только у границы тени {}",
-                    if on { "вкл" } else { "выкл" }
-                );
             }
             PanelAction::EdgeFar(on) => {
                 r.settings_mut().set_edge_far_on(on);
@@ -1730,23 +1662,15 @@ impl App {
                 post_aa: renderer.post_aa(),
                 space_triangles: renderer.space_triangles(),
                 space_counters: renderer.space_counters(),
-                space_free: renderer.space_free(),
-                space_boxes: renderer.space_boxes(),
                 space_rt: renderer.space_rt(),
                 sun_cache: renderer.sun_cache(),
                 shadow_reuse: renderer.shadow_reuse(),
                 tensor_bench: renderer.tensor_bench(),
                 edge_probe: renderer.edge_probe(),
-                edge_creases: renderer.edge_creases(),
-                edge_shadow_reuse: renderer.edge_shadow_reuse(),
                 edge_far: renderer.edge_far(),
-                brick_shadows: renderer.brick_shadows(),
                 model_shadow_maps: renderer.model_shadow_maps(),
-                part_bounds: reyvec_sdf::shape3d::part_bounds(),
                 solid_materials: reyvec_sdf::solid_material::solid_materials(),
-                split_parts: reyvec_sdf::shape3d::split_parts(),
                 brick_lists: reyvec_sdf::brick_lists::brick_lists(),
-                object_boxes: renderer.space_object_boxes(),
                 model_clusters: renderer.model_clusters(),
                 model_clusters_auto: renderer.model_clusters_auto(),
                 model_occlusion: renderer.model_occlusion(),
@@ -1792,9 +1716,6 @@ impl App {
                 scene_id: renderer.scene(),
                 msaa_now: renderer.msaa(),
                 msaa_options: &msaa_options,
-                compact_supported: renderer.compact_scene_supported(),
-                fill_mode: renderer.fill(),
-                light_field: renderer.light_field(),
                 glow: renderer.glow(),
                 dither: renderer.dither(),
             };

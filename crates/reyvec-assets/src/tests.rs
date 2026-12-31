@@ -201,10 +201,147 @@ fn higher_priority_goes_first() {
             priority,
             seq,
             key: (AssetId(seq), TypeId::of::<Text>()),
-            path: PathBuf::new(),
-            run,
+            work: Work::File(PathBuf::new(), run),
         });
     }
     let order: Vec<u64> = std::iter::from_fn(|| heap.pop().map(|t| t.seq)).collect();
     assert_eq!(order, vec![2, 3, 1, 4]);
+}
+
+/// Производная для тестов: квадрат числа; 0 — «результата нет». Считает вызовы.
+#[derive(Default)]
+struct Square {
+    calls: std::sync::atomic::AtomicUsize,
+}
+
+impl Derive for Square {
+    type Input = u32;
+    type Out = u64;
+    fn key(&self, input: &u32) -> u64 {
+        stable_hash_of(&("квадрат", *input))
+    }
+    fn derive(&self, input: &u32) -> Option<u64> {
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        (*input != 0).then(|| u64::from(*input) * u64::from(*input))
+    }
+}
+
+fn calls(d: &Square) -> usize {
+    d.calls.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+#[test]
+fn derive_many_counts_each_distinct_input_once_and_keeps_order() {
+    let assets = Assets::with_workers(0);
+    let d = Square::default();
+    let inputs = [3, 5, 3, 0, 5, 7];
+    let out = assets.derive_many(&d, &inputs);
+    let values: Vec<Option<u64>> = out.iter().map(|o| o.as_deref().copied()).collect();
+    assert_eq!(
+        values,
+        vec![Some(9), Some(25), Some(9), None, Some(25), Some(49)]
+    );
+    assert_eq!(calls(&d), 4, "3, 5, 0, 7 — по разу");
+    assert!(Arc::ptr_eq(
+        out[0].as_ref().unwrap(),
+        out[2].as_ref().unwrap()
+    ));
+    // Второй раз (перезагрузка сцены) — всё готово, ничего не считается.
+    assets.derive_many(&d, &inputs);
+    assert_eq!(calls(&d), 4);
+    assert_eq!(assets.derived_len::<Square>(), 4);
+}
+
+#[test]
+fn forget_unused_drops_only_what_was_not_asked_since_last_time() {
+    let assets = Assets::with_workers(0);
+    let d = Square::default();
+    assets.derive_many(&d, &[1, 2, 3]);
+    assert_eq!(assets.forget_unused::<Square>(), 0, "всё просили");
+    assets.derive_many(&d, &[2, 3, 4]);
+    assert_eq!(assets.forget_unused::<Square>(), 1, "1 больше не нужна");
+    assert!(!assets.has_derived::<Square>(d.key(&1)));
+    assert!(assets.has_derived::<Square>(d.key(&4)));
+}
+
+#[test]
+fn background_derived_respects_cancel_and_reports_by_poll() {
+    let assets = Assets::with_workers(2);
+    let d = Arc::new(Square::default());
+    // Сначала снять, потом поставить — встаёт снова; снять до начала — не считается.
+    let keys: Vec<u64> = (1..=50)
+        .map(|i| assets.request_derived(d.clone(), i, i as Priority))
+        .collect();
+    let late = d.key(&1000);
+    assets.cancel_derived::<Square>(&[late]);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let mut seen = HashSet::new();
+    while seen.len() < keys.len() {
+        seen.extend(assets.poll_derived());
+        assert!(std::time::Instant::now() < deadline, "фон не успел");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    for (i, k) in keys.iter().enumerate() {
+        let n = i as u64 + 1;
+        assert_eq!(
+            assets.derived_by_key::<Square>(*k).as_deref(),
+            Some(&(n * n))
+        );
+    }
+    assert_eq!(calls(&d), 50);
+}
+
+#[test]
+fn cancelled_task_is_skipped() {
+    // Один поток занят долгой задачей, следующая снимается, пока ждёт.
+    #[derive(Default)]
+    struct Slow;
+    impl Derive for Slow {
+        type Input = u32;
+        type Out = u32;
+        fn key(&self, input: &u32) -> u64 {
+            u64::from(*input)
+        }
+        fn derive(&self, input: &u32) -> Option<u32> {
+            if *input == 1 {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+            Some(*input)
+        }
+    }
+    let assets = Assets::with_workers(1);
+    let d = Arc::new(Slow);
+    assets.request_derived(d.clone(), 1, 10);
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    let k2 = assets.request_derived(d.clone(), 2, 0);
+    assets.cancel_derived::<Slow>(&[k2]);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert!(assets.has_derived::<Slow>(1));
+    assert!(
+        !assets.has_derived::<Slow>(k2),
+        "снятая задача не посчитана"
+    );
+}
+
+#[test]
+fn store_with_workers_is_dropped_and_its_threads_end() {
+    let assets = Assets::with_workers(2);
+    let weak = Arc::downgrade(&assets);
+    let dir = Dir::new("drop");
+    let a = dir.write("a.txt", "x");
+    let h = assets.request::<Text>(&a, 0);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while assets.get(&h).is_none() {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    drop(assets);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while weak.upgrade().is_some() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "хранилище держат потоки"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
 }

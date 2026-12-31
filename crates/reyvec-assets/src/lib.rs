@@ -24,7 +24,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::time::SystemTime;
 
+mod derived;
 mod hash;
+
+pub use derived::Derive;
 
 pub use hash::{StableHasher, stable_hash};
 
@@ -195,8 +198,15 @@ struct Task {
     /// Порядок постановки: при равном приоритете раньше поставленная — раньше.
     seq: u64,
     key: Key,
-    path: PathBuf,
-    run: Run,
+    work: Work,
+}
+
+/// Что делает фоновая задача.
+pub(crate) enum Work {
+    /// Прочитать файл своим читателем.
+    File(PathBuf, Run),
+    /// Посчитать производную ([`derived`]): кладёт результат сама.
+    Job(Box<dyn FnOnce(&Assets) + Send>),
 }
 
 impl PartialEq for Task {
@@ -235,6 +245,8 @@ struct Inner {
 /// Хранилище файлов игры. Делится между потоками через `Arc<Assets>`.
 pub struct Assets {
     inner: Mutex<Inner>,
+    /// Производные (Ар.4в): отдельный замок, расчёты не ждут чтения файлов.
+    derived: Mutex<derived::DerivedStore>,
     wake: Condvar,
     /// Сколько потоков пула запускать (0 — фоновой загрузки нет, всё синхронно).
     max_workers: usize,
@@ -286,10 +298,15 @@ impl Assets {
     pub fn with_workers(workers: usize) -> Arc<Self> {
         Arc::new_cyclic(|me| Self {
             inner: Mutex::new(Inner::default()),
+            derived: Mutex::new(derived::DerivedStore::default()),
             wake: Condvar::new(),
             max_workers: workers,
             me: me.clone(),
         })
+    }
+
+    fn derived(&self) -> MutexGuard<'_, derived::DerivedStore> {
+        self.derived.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -364,10 +381,27 @@ impl Assets {
             self.lock().changed.push(id);
             return handle;
         }
+        let fresh = self.lock().entries.get(&key).is_some_and(Entry::fresh);
+        if !fresh {
+            let run: Run = |assets, path| {
+                let id = AssetId::of_path(path);
+                read_with::<L>(assets, path, &[id])
+            };
+            self.push_task(key, priority, Work::File(path.to_owned(), run));
+        }
+        handle
+    }
+
+    /// Поставить задачу в очередь пула (второй раз тот же ключ не встаёт) и, если
+    /// потоков меньше предела, запустить ещё один. Без пула задача делается сразу.
+    pub(crate) fn push_task(&self, key: Key, priority: Priority, work: Work) {
+        if self.max_workers == 0 {
+            self.run_task(key, work);
+            return;
+        }
         let mut inner = self.lock();
-        let fresh = inner.entries.get(&key).is_some_and(Entry::fresh);
-        if fresh || !inner.pending.insert(key) {
-            return handle;
+        if !inner.pending.insert(key) {
+            return;
         }
         inner.next_seq += 1;
         let seq = inner.next_seq;
@@ -375,24 +409,33 @@ impl Assets {
             priority,
             seq,
             key,
-            path: path.to_owned(),
-            run: |assets, path| {
-                let id = AssetId::of_path(path);
-                read_with::<L>(assets, path, &[id])
-            },
+            work,
         });
-        if inner.workers < self.max_workers
-            && let Some(me) = self.me.upgrade()
-        {
+        if inner.workers < self.max_workers {
             inner.workers += 1;
+            let me = self.me.clone();
             std::thread::Builder::new()
                 .name("reyvec-assets".into())
-                .spawn(move || me.work())
+                .spawn(move || Self::work(me))
                 .expect("поток хранилища");
         }
         drop(inner);
         self.wake.notify_one();
-        handle
+    }
+
+    fn run_task(&self, key: Key, work: Work) {
+        match work {
+            Work::File(path, run) => {
+                let result = run(self, &path);
+                let stamps = match &result {
+                    Ok((_, s)) => s.clone(),
+                    Err(_) => vec![(path.clone(), Stamp::of(&path))],
+                };
+                self.store(key, result.map(|(v, _)| v), stamps);
+                self.lock().changed.push(key.0);
+            }
+            Work::Job(job) => job(self),
+        }
     }
 
     /// Готовый результат по ручке: `None`, пока файл в очереди; ошибка чтения —
@@ -462,30 +505,35 @@ impl Assets {
         self.len() == 0
     }
 
-    fn work(self: Arc<Self>) {
+    /// Поток пула. Держит хранилище слабой ссылкой: когда хозяин отпустил
+    /// хранилище, поток заканчивается сам.
+    fn work(me: Weak<Self>) {
         loop {
+            let Some(assets) = me.upgrade() else {
+                return;
+            };
             let task = {
-                let mut inner = self.lock();
-                loop {
-                    if inner.stop {
-                        inner.workers -= 1;
-                        return;
+                let mut inner = assets.lock();
+                if inner.stop {
+                    inner.workers -= 1;
+                    return;
+                }
+                match inner.queue.pop() {
+                    Some(t) => Some(t),
+                    None => {
+                        let (mut inner, _) = assets
+                            .wake
+                            .wait_timeout(inner, std::time::Duration::from_millis(250))
+                            .unwrap_or_else(|e| e.into_inner());
+                        inner.queue.pop()
                     }
-                    if let Some(t) = inner.queue.pop() {
-                        break t;
-                    }
-                    inner = self.wake.wait(inner).unwrap_or_else(|e| e.into_inner());
                 }
             };
-            let result = (task.run)(&self, &task.path);
-            let stamps = match &result {
-                Ok((_, s)) => s.clone(),
-                Err(_) => vec![(task.path.clone(), Stamp::of(&task.path))],
-            };
-            self.store(task.key, result.map(|(v, _)| v), stamps);
-            let mut inner = self.lock();
-            inner.pending.remove(&task.key);
-            inner.changed.push(task.key.0);
+            if let Some(task) = task {
+                let key = task.key;
+                assets.run_task(key, task.work);
+                assets.lock().pending.remove(&key);
+            }
         }
     }
 }

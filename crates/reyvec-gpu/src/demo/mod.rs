@@ -1247,6 +1247,9 @@ pub(crate) struct Space3dPass {
     space_meshes_job: Option<std::thread::JoinHandle<reyvec_sdf::shape_mesh::SceneMeshes>>,
     /// Сцена сменилась, а сетки для неё не строились: построятся при режиме «треугольники».
     space_meshes_stale: bool,
+    /// Хранилище файлов игры (Ар.4в): готовые сетки форм берутся из него, перезагрузка
+    /// сцены не строит их заново. Нет — сетки строятся каждый раз, как раньше.
+    space_assets: Option<std::sync::Arc<reyvec_assets::Assets>>,
     /// Режим «треугольники» для 3D (8.20б, флажок на панели): формы с сетками рисует
     /// проход «полигоны 3D», лучи глаза их не видят (тени — по формам).
     space_triangles: bool,
@@ -1715,6 +1718,7 @@ impl Demo {
                 space_meshes: None,
                 space_meshes_job: None,
                 space_meshes_stale: false,
+                space_assets: None,
                 space_triangles: space_triangles_for_adapter(ctx.adapter.kind),
                 space_meshes_generation: 0,
                 shape_buffer: None,
