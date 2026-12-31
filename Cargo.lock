@@ -4856,6 +4856,9 @@ dependencies = [
 [[package]]
 name = "reyvec-assets"
 version = "0.1.0"
+dependencies = [
+ "notify",
+]
 
 [[package]]
 name = "reyvec-audio"

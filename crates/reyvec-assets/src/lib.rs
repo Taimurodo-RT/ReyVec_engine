@@ -26,6 +26,9 @@ use std::time::SystemTime;
 
 mod derived;
 mod hash;
+mod watch;
+
+pub use watch::Watch;
 
 pub use derived::Derive;
 
@@ -240,6 +243,9 @@ struct Inner {
     next_seq: u64,
     workers: usize,
     stop: bool,
+    /// Файлы, которые поменялись на диске ([`Watch`]), с прошлого
+    /// [`Assets::take_disk_changes`].
+    disk: Vec<PathBuf>,
 }
 
 /// Хранилище файлов игры. Делится между потоками через `Arc<Assets>`.
