@@ -360,6 +360,10 @@ impl<'a> Card<'a> {
     /// Раздел карточки (СП.1): черта, заголовок, поля. Щелчок по заголовку сворачивает
     /// раздел (раунд 10): свёрнутые разделы панель помнит по названию, для всех блоков.
     pub(super) fn section(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
+        let part = card_part(ui.ctx());
+        if part.is_some_and(|motion| motion != (title == MOTION_SECTION)) {
+            return;
+        }
         ui.add_space(GAP_M);
         let w = ui.available_width();
         let (line, _) = ui.allocate_exact_size(vec2(w, 1.0), Sense::hover());
@@ -373,6 +377,8 @@ impl<'a> Card<'a> {
             .ctx()
             .data(|d| d.get_temp::<bool>(egui::Id::unique(SECTIONS_OPEN)))
             .unwrap_or(false);
+        // В «Анимации» раздел один — он открыт сразу.
+        let open_first = open_first || part == Some(true);
         let closed = ui
             .ctx()
             .data(|d| d.get_temp::<bool>(id))
@@ -589,6 +595,9 @@ impl UiScreens {
         };
         let src = open.src.clone();
         let table = open.table;
+        let motion_mode = self.mode == Mode::Motion;
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(egui::Id::unique(CARD_PART), motion_mode));
         let block = reyvec_ui::edit::block_at(&src, el.pos.line, el.pos.column);
         let own: HashSet<String> = if table {
             // Таблица темы (И.14д2): «своё» — что задано в базовом стиле вида блока.
@@ -2240,6 +2249,8 @@ impl UiScreens {
                     .color(MUTED),
             );
         }
+        ui.ctx()
+            .data_mut(|d| d.remove::<bool>(egui::Id::unique(CARD_PART)));
         ui.add_space(GAP_L);
         let pos = el.pos;
         let mut edits = card.edits;
@@ -2415,6 +2426,18 @@ fn insert_at(text: &str, at: Option<usize>, tag: &str) -> String {
 /// Ключ в данных egui: `true` — разделы панели сначала развёрнуты (так их видит робот
 /// тестов), иначе свёрнуты.
 pub(crate) const SECTIONS_OPEN: &str = "ui-card-sections-open";
+
+/// Какие разделы показывает карточка, пока её рисуют (Роман, 2026-12-28): в «Анимации»
+/// — только «Движение» (сразу открыт), в остальных режимах — всё, кроме него.
+const CARD_PART: &str = "ui-card-part";
+/// Раздел, который живёт в режиме «Анимация».
+pub(super) const MOTION_SECTION: &str = "Движение";
+
+/// Карточка в режиме «Анимация»: `Some(true)` — только «Движение», `Some(false)` — без
+/// него, `None` — карточку сейчас не рисуют (другие панели показывают всё).
+fn card_part(ctx: &egui::Context) -> Option<bool> {
+    ctx.data(|d| d.get_temp::<bool>(egui::Id::unique(CARD_PART)))
+}
 
 const LETTER_FX: &[(&str, &str)] = &[
     ("wave", "Волна"),
@@ -3508,6 +3531,10 @@ mod tests {
         let read = || std::fs::read_to_string(&file).unwrap();
         bot.click("Добавить кнопку");
         bot.settle();
+        // «Движение» живёт в режиме «Анимация» (Роман, 2026-12-28), во «Виде» его нет.
+        assert!(bot.all("подпрыгнуть при наведении").is_empty());
+        bot.click("Анимация");
+        bot.settle();
         // Из двух списков «Нет» нижний — «Внимание», он первым.
         bot.choose("Нет", "Пульс");
         bot.settle();
@@ -3518,10 +3545,14 @@ mod tests {
         bot.click("сжаться при нажатии");
         bot.settle();
         bot.find("▶ Показать");
-        // Вид кнопки из темы и подсветка наведения (СП.5).
+        bot.click("подсветка при наведении");
+        bot.settle();
+        // Вид кнопки из темы (СП.5) — снова в «Визуальном».
+        bot.click("Визуальный");
+        bot.settle();
         bot.choose("Как в теме", "Контур");
         bot.settle();
-        bot.click("подсветка при наведении");
+        bot.click("Анимация");
         bot.settle();
         let src = read();
         for want in [

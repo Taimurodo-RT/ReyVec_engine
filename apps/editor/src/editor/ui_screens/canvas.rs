@@ -1,8 +1,6 @@
-//! Удобство холста (И.13и): несколько выбранных блоков (Shift+щелчок), выравнивание,
+//! Удобство холста (И.13и): несколько выбранных блоков (Shift+щелчок),
 //! копирование и вставка между экранами и файлами (Ctrl+C, Ctrl+X, Ctrl+V), расстояния до
 //! соседей с Alt и окно «Все размеры окна».
-
-use reyvec_ui::model::Edge;
 
 use super::*;
 
@@ -187,49 +185,6 @@ pub(super) fn chosen(
     out
 }
 
-/// Слово `.align(…)` для места по горизонтали `h` и по вертикали `v`.
-pub(super) fn align_word(h: Edge, v: Edge) -> &'static str {
-    let side = |e: Edge| match e {
-        Edge::Start => 0,
-        Edge::End => 2,
-        Edge::Center | Edge::Stretch => 1,
-    };
-    match (side(h), side(v)) {
-        (0, 0) => "top_left",
-        (1, 0) => "top",
-        (2, 0) => "top_right",
-        (0, 1) => "left",
-        (2, 1) => "right",
-        (0, _) => "bottom_left",
-        (1, 2) => "bottom",
-        (2, _) => "bottom_right",
-        _ => "center",
-    }
-}
-
-/// Кнопки выравнивания: подпись, по горизонтали ли, к какому краю.
-pub(super) const ALIGN_BUTTONS: [(&str, bool, Edge); 6] = [
-    ("Выровнять влево", true, Edge::Start),
-    ("Выровнять по центру", true, Edge::Center),
-    ("Выровнять вправо", true, Edge::End),
-    ("Выровнять вверх", false, Edge::Start),
-    ("Выровнять по середине", false, Edge::Center),
-    ("Выровнять вниз", false, Edge::End),
-];
-
-/// Значок выравнивания из Lucide (И.14в): черта края и полоски, прижатые к ней.
-pub(super) fn paint_align(p: &egui::Painter, c: egui::Pos2, h: bool, edge: Edge, col: Color32) {
-    let name = match (h, edge) {
-        (true, Edge::Start) => "align-start-vertical",
-        (true, Edge::End) => "align-end-vertical",
-        (true, _) => "align-center-vertical",
-        (false, Edge::Start) => "align-start-horizontal",
-        (false, Edge::End) => "align-end-horizontal",
-        (false, _) => "align-center-horizontal",
-    };
-    crate::editor::icons::paint(p, c, name, col);
-}
-
 /// Отрезки расстояний от блока `a` до блока `b` (прямоугольники в пикселях окна): если
 /// `b` вокруг `a` — от середин сторон `a` до краёв `b`, иначе — промежутки между ними по
 /// горизонтали и по вертикали. Каждый отрезок — начало и конец.
@@ -354,30 +309,6 @@ impl UiScreens {
                 reyvec_ui::edit::duplicate_block(s, l, c).map(|p| p.text)
             });
         }
-    }
-
-    /// Выровнять выбранные блоки у родителя: по горизонтали (`h`) или по вертикали к
-    /// краю `edge`; место по другой оси у каждого блока остаётся своим.
-    pub(super) fn align_chosen(&mut self, h: bool, edge: Edge) {
-        let Some(screen) = self.open.as_ref().and_then(|o| o.screen.as_ref()) else {
-            return;
-        };
-        let items: Vec<_> = self
-            .chosen_now()
-            .into_iter()
-            .filter_map(|(p, at)| {
-                let (oh, ov) = screen.element(&p)?.placement.align;
-                let (nh, nv) = if h {
-                    (edge, ov.unwrap_or(Edge::Center))
-                } else {
-                    (oh.unwrap_or(Edge::Center), edge)
-                };
-                Some((at, align_word(nh, nv).to_owned()))
-            })
-            .collect();
-        self.batch("выравнивание", items, true, |s, l, c, w| {
-            reyvec_ui::edit::set_modifier(s, l, c, "align", w)
-        });
     }
 
     /// Ctrl+C: тексты выбранных блоков — в буфер редактора и в буфер Windows. `cut` —
@@ -786,10 +717,6 @@ mod tests {
 
     #[test]
     fn align_words_and_distances() {
-        assert_eq!(align_word(Edge::Start, Edge::Center), "left");
-        assert_eq!(align_word(Edge::End, Edge::End), "bottom_right");
-        assert_eq!(align_word(Edge::Center, Edge::Start), "top");
-        assert_eq!(align_word(Edge::Stretch, Edge::Center), "center");
         // `.align(right)` в столбце прижимает блок к правому краю столбца.
         let src = "screen Main {\n    Column {\n        Text(\"А\").align(right)\n        Text(\"Б\")\n    }\n    .width(600)\n}\n";
         let mut s = UiScreen::parse(src).unwrap();
@@ -1156,7 +1083,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// И.13и мышкой: Shift-выбор в дереве, выравнивание обоих, копия в другой файл
+    /// И.13и мышкой: Shift-выбор в дереве, место обоих из панели справа, копия в другой файл
     /// (Ctrl+C, Ctrl+V), удаление обоих одним шагом и отмена.
     #[test]
     fn many_blocks_align_copy_and_paste_with_the_mouse() {
@@ -1199,7 +1126,7 @@ mod tests {
         let open = bot.ui.ui_screens().open.as_ref().unwrap();
         assert_eq!(open.selected, Some(vec![0, 0]));
         assert_eq!(open.also, [vec![0, 2]]);
-        bot.click("Выровнять вправо");
+        bot.click("Место: справа");
         let after = read(&a);
         assert_eq!(after.matches(".align(right)").count(), 2, "{after}");
         assert!(!after.contains("Text(\"Два\")\n        .align"), "{after}");
