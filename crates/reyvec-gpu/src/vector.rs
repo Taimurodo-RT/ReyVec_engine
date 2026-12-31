@@ -489,7 +489,7 @@ fn compaction_target(
     let used = old.used().max(1);
     let live = used - old.garbage.min(used);
     let mut arenas = [Arena {
-        id: BufferId(u32::MAX),
+        id: BufferId::NONE,
         capacity: 0,
         used: 0,
     }; 6];
@@ -1026,7 +1026,7 @@ impl VectorRenderer {
         // Новые буферы с запасом: старые (если были и не переписываются заново)
         // копируются в начало.
         let mut arenas = [Arena {
-            id: BufferId(u32::MAX),
+            id: BufferId::NONE,
             capacity: 0,
             used: 0,
         }; 6];
@@ -1450,7 +1450,7 @@ impl VectorRenderer {
             let slot = match cache.loaded.get_mut(&b.key) {
                 Some((texture, seen)) => {
                     *seen = cache.calls;
-                    texture.map(|t| t.0)
+                    texture.map(|t| t.index())
                 }
                 None => {
                     let levels = image_levels(b.width, b.height, &b.rgba);
@@ -1478,7 +1478,7 @@ impl VectorRenderer {
                         }
                     };
                     cache.loaded.insert(b.key, (texture, cache.calls));
-                    texture.map(|t| t.0)
+                    texture.map(|t| t.index())
                 }
             };
             cache.slots.push(slot);
@@ -1549,7 +1549,7 @@ impl VectorRenderer {
                 .text
                 .as_ref()
                 .map_or(0, |t| res.buffer_address(t.glyphs)),
-            atlas: self.text.as_ref().map_or(0, |t| t.atlas.0),
+            atlas: self.text.as_ref().map_or(0, |t| t.atlas.index()),
             atlas_size: self.text.as_ref().map_or([1.0; 2], |t| t.atlas_size),
             slot,
             aspect,
@@ -3070,7 +3070,7 @@ mod tests {
     #[test]
     fn removed_shapes_become_garbage_until_compaction() {
         let arena = |used| Arena {
-            id: BufferId(0),
+            id: BufferId::NONE,
             capacity: 0,
             used,
         };

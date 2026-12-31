@@ -174,7 +174,7 @@ impl UiRenderer {
                 first_index: indices.len() as u32,
                 index_count: mesh.indices.len() as u32,
                 base_vertex: (vertices.len() / VERTEX_WORDS) as u32,
-                texture: texture.id.0,
+                texture: texture.id.index(),
                 sampler: texture.sampler as u32,
             });
             indices.extend_from_slice(&mesh.indices);

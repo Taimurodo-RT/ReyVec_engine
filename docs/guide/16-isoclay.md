@@ -83,7 +83,7 @@ flowchart LR
 
 ## Связанные решения
 
-- [0027. IsoClay: редактор моделей](../decisions/0027-isoclay.md)
+- [0029. IsoClay: редактор моделей](../decisions/0029-isoclay.md)
 - [0018. Объёмные формы данными](../decisions/0018-sdf-shapes-3d.md)
 
 ## Заметки Романа

@@ -61,5 +61,6 @@
 | Готовые решения графики: FSR 1 и другие (Гр) | [roadmap/gotovye-resheniya.md](roadmap/gotovye-resheniya.md) |
 | Больше треугольников: формы как SDF, рисуются треугольниками (Тр) | [roadmap/treugolniki.md](roadmap/treugolniki.md) |
 | Библиотека шейдерных эффектов (Эф) | [roadmap/effekty.md](roadmap/effekty.md) |
+| Укрепление архитектуры (Ар): карта, номерки, хранилище ресурсов, один мир | [roadmap/arhitektura.md](roadmap/arhitektura.md) |
 
 Новое направление — новый файл в `docs/roadmap/` и строка здесь. Этот файл правится только при смене статуса этапа в таблице выше.
