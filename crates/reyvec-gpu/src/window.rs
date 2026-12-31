@@ -522,6 +522,14 @@ impl WindowRenderer {
         }
     }
 
+    /// Хранилище файлов игры (Ар.4в): сетки форм сцены «3D» для режима «треугольники»
+    /// берутся из него, так что перезагрузка сцены не строит их заново.
+    pub fn set_assets(&mut self, assets: std::sync::Arc<reyvec_assets::Assets>) {
+        if let Some(demo) = self.demo.as_mut() {
+            demo.set_assets(assets);
+        }
+    }
+
     /// Новая сцена «3D» для рисования: её прочёл и принял мир игры
     /// (`reyvec_scene::Game3d::load`).
     pub fn set_space(&mut self, space: reyvec_space::SpaceScene) {

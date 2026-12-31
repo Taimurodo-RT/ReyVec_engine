@@ -22,6 +22,7 @@ glam.workspace = true
 # Кусочки моделей (Кл.1): нарезка частей на куски по 64 вершины (MIT OR Apache-2.0).
 meshopt.workspace = true
 reyvec-frame.workspace = true
+reyvec-assets.workspace = true
 ash.workspace = true
 ash-window.workspace = true
 gpu-allocator.workspace = true

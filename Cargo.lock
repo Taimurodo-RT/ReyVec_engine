@@ -5001,6 +5001,7 @@ dependencies = [
  "meshopt",
  "notify",
  "raw-window-handle",
+ "reyvec-assets",
  "reyvec-frame",
  "reyvec-motif",
  "reyvec-scene",

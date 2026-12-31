@@ -60,3 +60,40 @@ fn model_is_parsed_once_for_many_scenes_and_again_after_an_edit() {
     assert_eq!(plain, edited);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Сетки форм как производные хранилища (Ар.4в): те же сетки, что без хранилища,
+/// одинаковые формы — одна сетка, вторая постройка берёт готовое.
+#[test]
+fn scene_meshes_come_from_the_store_and_are_built_once() {
+    use reyvec_sdf::shape_mesh::{
+        MeshSettings, ShapeMeshDerive, mesh_shapes_except, mesh_shapes_in,
+    };
+    let shape = |text: &str| -> Shape3 { ron::from_str(text).unwrap() };
+    let shapes = vec![
+        shape("Sphere(radius: 0.3)"),
+        shape("Move(by: (2.0, 0.0, 0.0), shape: Sphere(radius: 0.3))"),
+        shape("Box(size: (0.4, 0.2, 0.3), round: 0.02)"),
+    ];
+    let settings = MeshSettings {
+        max_cell: 0.05,
+        min_cells: 12,
+        ..MeshSettings::default()
+    };
+    let plain = mesh_shapes_except(&shapes, &settings, &[]);
+    let assets = Assets::with_workers(0);
+    let first = mesh_shapes_in(&shapes, &settings, &[], Some(&assets));
+    assert_eq!(first.unique, plain.unique);
+    assert_eq!(first.unique, 2, "сдвинутый шар — та же сетка");
+    assert_eq!(first.triangles, plain.triangles);
+    assert_eq!(assets.derived_len::<ShapeMeshDerive>(), 2);
+    let second = mesh_shapes_in(&shapes, &settings, &[], Some(&assets));
+    for (a, b) in first.meshes.iter().zip(&second.meshes) {
+        assert!(
+            std::sync::Arc::ptr_eq(a, b),
+            "вторая постройка — готовые сетки"
+        );
+    }
+    // Другая сцена: сетки прежней, которых она не просила, забываются.
+    mesh_shapes_in(&shapes[2..], &settings, &[], Some(&assets));
+    assert_eq!(assets.derived_len::<ShapeMeshDerive>(), 1);
+}

@@ -104,6 +104,7 @@ impl GameHost {
     }
 
     fn start_with(&mut self, renderer: &mut WindowRenderer, background: bool) {
+        renderer.set_assets(self.space.assets());
         let files = renderer.files().clone();
         let (text, dir) = files.scene_text(example());
         self.load_scene(renderer, text, dir, false);
