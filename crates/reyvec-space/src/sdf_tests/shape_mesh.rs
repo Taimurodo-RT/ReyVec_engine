@@ -299,3 +299,53 @@ fn factory_shapes_mesh() {
         );
     }
 }
+
+/// Постройка на всех ядрах даёт ровно те же сетки и номера, что постройка по одной
+/// ([`MeshCache`]): разные формы, повторы, пропуски и бесконечный пол.
+#[test]
+fn parallel_meshes_match_one_by_one() {
+    let shapes = vec![
+        Shape3::Sphere { radius: 0.5 },
+        Shape3::Plane {
+            normal: [0.0, 1.0, 0.0],
+            offset: 0.0,
+        },
+        Shape3::Cylinder {
+            height: 0.9,
+            radius: 0.28,
+            round: 0.03,
+        }
+        .at([1.0, 0.0, 0.0]),
+        Shape3::Sphere { radius: 0.5 }.at([3.0, 0.0, 0.0]),
+        Shape3::Sphere { radius: 0.3 }.at([0.0, 2.0, 0.0]),
+        Shape3::Cylinder {
+            height: 0.9,
+            radius: 0.28,
+            round: 0.03,
+        }
+        .placed([-2.0, 0.0, 0.0], [0.0, 45.0, 0.0]),
+    ];
+    let skip = [false, false, false, false, true, false];
+    let settings = MeshSettings::default();
+    let together = mesh_shapes_except(&shapes, &settings, &skip);
+    let mut cache = MeshCache::new(settings);
+    let alone: Vec<_> = shapes
+        .iter()
+        .zip(skip)
+        .map(|(s, skip)| if skip { None } else { cache.get(s).unwrap() })
+        .collect();
+    assert_eq!(together.unique, cache.len());
+    assert_eq!(together.triangles, cache.triangle_count());
+    for (a, b) in together.instances.iter().zip(&alone) {
+        match (a, b) {
+            (None, None) => {}
+            (Some(a), Some(b)) => {
+                assert_eq!(a.index, b.index);
+                assert_eq!(a.mesh.positions, b.mesh.positions);
+                assert_eq!(a.mesh.indices, b.mesh.indices);
+                assert_eq!(a.place.apply(Vec3::ONE), b.place.apply(Vec3::ONE));
+            }
+            _ => panic!("сетка есть только в одной постройке"),
+        }
+    }
+}
