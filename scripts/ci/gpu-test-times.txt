@@ -226,3 +226,5 @@
 0 window::tests::prefers_srgb_format
 0 window::tests::present_modes
 0 window::tests::view_rect_is_clipped_to_the_window
+70 headless::tests::model_shadows::model_rt_shadows_match_maps
+50 headless::tests::model_shadows::model_shadow_maps_match_ray_shadows
