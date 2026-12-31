@@ -527,22 +527,89 @@ pub fn mesh_shapes_except(
     settings: &MeshSettings,
     skip: &[bool],
 ) -> SceneMeshes {
-    let mut cache = MeshCache::new(*settings);
-    let instances = shapes
+    // Сначала формы сводятся к разным программам (по порядку первого появления), потом
+    // разные сетки строятся сразу на всех ядрах: в больших сценах их сотни, и по одной
+    // постройка шла минутами. Порядок и номера сеток те же, что при постройке по одной.
+    let mut keys: HashMap<Vec<u32>, usize> = HashMap::new();
+    let mut programs: Vec<Program> = Vec::new();
+    let placed: Vec<Option<(Rigid, usize)>> = shapes
         .iter()
         .enumerate()
         .map(|(i, s)| {
             if skip.get(i).copied().unwrap_or(false) {
-                None
-            } else {
-                cache.get(s).ok().flatten()
+                return None;
             }
+            let (place, local) = split_rigid(s);
+            let program = compile(&local).ok()?;
+            let next = programs.len();
+            let slot = *keys.entry(program.words.clone()).or_insert(next);
+            if slot == next {
+                programs.push(program);
+            }
+            Some((place, slot))
+        })
+        .collect();
+    let built = mesh_programs(&programs, settings);
+    let mut index_of = vec![None; built.len()];
+    let mut meshes = Vec::new();
+    for (slot, mesh) in built.into_iter().enumerate() {
+        if let Some(mesh) = mesh {
+            index_of[slot] = Some(meshes.len());
+            meshes.push(Arc::new(mesh));
+        }
+    }
+    let instances = placed
+        .into_iter()
+        .map(|p| {
+            let (place, slot) = p?;
+            let index = index_of[slot]?;
+            Some(MeshInstance {
+                mesh: meshes[index].clone(),
+                index,
+                place,
+            })
         })
         .collect();
     SceneMeshes {
         instances,
-        unique: cache.len(),
-        triangles: cache.triangle_count(),
-        meshes: cache.list,
+        unique: meshes.len(),
+        triangles: meshes.iter().map(|m| m.triangle_count()).sum(),
+        meshes,
     }
+}
+
+/// Сетки программ `programs` на всех ядрах процессора: каждый поток берёт следующую
+/// непостроенную. Результат — по порядку `programs`.
+fn mesh_programs(programs: &[Program], settings: &MeshSettings) -> Vec<Option<ShapeMesh>> {
+    let threads = std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .clamp(1, 16)
+        .min(programs.len().max(1));
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let mut out: Vec<Option<ShapeMesh>> = (0..programs.len()).map(|_| None).collect();
+    let done: Vec<Vec<(usize, Option<ShapeMesh>)>> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut mine = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(program) = programs.get(i) else {
+                            break;
+                        };
+                        mine.push((i, mesh_program(program, settings)));
+                    }
+                    mine
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .map(|w| w.join().expect("поток сеток упал"))
+            .collect()
+    });
+    for (i, mesh) in done.into_iter().flatten() {
+        out[i] = mesh;
+    }
+    out
 }
