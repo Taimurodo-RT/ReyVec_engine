@@ -30,7 +30,8 @@
 //!                            вперёд, поворачивая на 90°, и мерить, как «замер»
 //! режим треугольники         режим 3D «треугольники» (или «режим лучи»)
 //! ждать сетки                пока сетки форм режима «треугольники» не построятся
-//! тени картами              тени моделей из файлов картами (Тр.1; или «тени лучами»)
+//! тени картами              тени моделей из файлов картами (Тр.1; «тени ядрами» — по
+//!                           треугольникам через RT-ядра, Тр.1б; «тени лучами» — как обычно)
 //! ```
 //!
 //! Клавиши зовутся, как в меню управления; ещё есть Esc, F1 (панель счётчиков, при сценарии
@@ -143,6 +144,8 @@ pub(crate) enum Act {
     Triangles(bool),
     /// Включить или выключить тени моделей картами (Тр.1).
     ModelMaps(bool),
+    /// Включить или выключить тени моделей через RT-ядра (Тр.1б).
+    ModelRt(bool),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -189,7 +192,11 @@ enum Cmd {
         name: String,
     },
     Mode(bool),
-    ModelMaps(bool),
+    /// Тени моделей: картами (Тр.1), через RT-ядра (Тр.1б) или лучами по кирпичам.
+    ModelShadows {
+        maps: bool,
+        rt: bool,
+    },
     Meshes,
 }
 
@@ -405,9 +412,21 @@ fn command(text: &str) -> Result<Cmd, String> {
             _ => Err(format!("«{rest}»: режим бывает «треугольники» или «лучи»")),
         },
         "тени" => match rest {
-            "картами" => Ok(Cmd::ModelMaps(true)),
-            "лучами" => Ok(Cmd::ModelMaps(false)),
-            _ => Err(format!("«{rest}»: тени бывают «картами» или «лучами»")),
+            "картами" => Ok(Cmd::ModelShadows {
+                maps: true,
+                rt: false,
+            }),
+            "лучами" => Ok(Cmd::ModelShadows {
+                maps: false,
+                rt: false,
+            }),
+            "ядрами" => Ok(Cmd::ModelShadows {
+                maps: false,
+                rt: true,
+            }),
+            _ => Err(format!(
+                "«{rest}»: тени бывают «картами», «ядрами» или «лучами»"
+            )),
         },
         _ => Err(format!("не знаю шага «{word}»")),
     }
@@ -776,8 +795,9 @@ impl Scenario {
                 self.queue.push_back(vec![Act::Triangles(*on)]);
                 Outcome::Done
             }
-            Cmd::ModelMaps(on) => {
-                self.queue.push_back(vec![Act::ModelMaps(*on)]);
+            Cmd::ModelShadows { maps, rt } => {
+                self.queue
+                    .push_back(vec![Act::ModelMaps(*maps), Act::ModelRt(*rt)]);
                 Outcome::Done
             }
             Cmd::Meshes if seen.meshes_ready => Outcome::Done,
@@ -1205,8 +1225,9 @@ mod tests {
         let mut cams = Vec::new();
         let mut modes = Vec::new();
         let mut maps = Vec::new();
+        let mut rts = Vec::new();
         let s = run(
-            "камера 1,2,3 90 -10\nрежим треугольники\nждать сетки\nтени картами\nкамера дом\n\
+            "камера 1,2,3 90 -10\nрежим треугольники\nждать сетки\nтени картами\nтени ядрами\nкамера дом\n\
              полёт 1 вперёд 10 поворот 90 облёт",
             &dir,
             seen,
@@ -1221,12 +1242,14 @@ mod tests {
                     seen.meshes_ready = true;
                 }
                 Act::ModelMaps(on) => maps.push(*on),
+                Act::ModelRt(on) => rts.push(*on),
                 _ => {}
             },
         );
         assert_eq!(s.finished(), Some(true), "{:?}", s.error);
         assert_eq!(modes, [true]);
-        assert_eq!(maps, [true]);
+        assert_eq!(maps, [true, false]);
+        assert_eq!(rts, [false, true]);
         let first = cams[0];
         assert_eq!(first.eye, [1.0, 2.0, 3.0]);
         assert!((first.yaw - std::f32::consts::FRAC_PI_2).abs() < 1e-6);

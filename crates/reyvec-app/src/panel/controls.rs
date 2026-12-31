@@ -423,6 +423,24 @@ fn space_experiments(ui: &mut egui::Ui, info: &PanelInfo, actions: &mut Vec<Pane
     {
         actions.push(PanelAction::SpaceRt(rt));
     }
+    let mut model_rt = info.model_rt_shadows.unwrap_or(false);
+    if ui
+        .add_enabled(
+            info.model_rt_shadows.is_some(),
+            egui::Checkbox::new(&mut model_rt, "Тени моделей через RT-ядра (опыт)"),
+        )
+        .on_hover_text(
+            "Тр.1б: тень модели из файла бросают её треугольники — RT-ядра видеокарты \
+         ищут, есть ли треугольник на луче до солнца или лампы. Кирпичи-заменители не \
+         нужны, поэтому тень есть и у открытых кусков (стены фасадов, крыши в один \
+         слой). Тень резкая. Сравните вид и время «теней 3D» (вместе с «моделями RT») \
+         с выключенной галочкой и с тенями моделей «Картами» (раздел «3D»)",
+        )
+        .on_disabled_hover_text("Видеокарта не умеет ray query (RT-ядра из шейдера)")
+        .changed()
+    {
+        actions.push(PanelAction::ModelRtShadows(model_rt));
+    }
     let mut sun = info.sun_cache.unwrap_or(false);
     if ui
         .add_enabled(

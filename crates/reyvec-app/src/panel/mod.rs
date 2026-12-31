@@ -51,6 +51,8 @@ pub(crate) enum PanelAction {
     /// Счётчики лучей 3D (7.18д2).
     SpaceCounters(bool),
     SpaceRt(bool),
+    /// Тени моделей по треугольникам через RT-ядра (Тр.1б).
+    ModelRtShadows(bool),
     /// Кэш солнца неподвижного (опыт Р2).
     SunCache(bool),
     /// Тени из прошлого кадра, пока камера стоит (опыт Р3).
@@ -197,6 +199,8 @@ pub(crate) struct PanelInfo<'a> {
     pub space_counters: (bool, bool),
     /// Тени через RT-ядра (опыт Р1): `None` — видеокарта не умеет.
     pub space_rt: Option<bool>,
+    /// Тени моделей по треугольникам через RT-ядра (Тр.1б): `None` — видеокарта не умеет.
+    pub model_rt_shadows: Option<bool>,
     /// Кэш солнца (опыт Р2): `None` — не умеет.
     pub sun_cache: Option<bool>,
     /// Тени из прошлого кадра, пока камера стоит (опыт Р3).
@@ -1062,6 +1066,7 @@ mod tests {
             space_triangles: false,
             space_counters: (true, true),
             space_rt: None,
+            model_rt_shadows: None,
             sun_cache: None,
             shadow_reuse: false,
             edge_probe: EdgeProbe::Off,

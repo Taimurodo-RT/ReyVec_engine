@@ -847,6 +847,12 @@ impl WindowRenderer {
         self.demo.as_ref().and_then(|d| d.space_rt())
     }
 
+    /// Тени моделей по треугольникам через RT-ядра (Тр.1б): `None` — видеокарта не
+    /// умеет, иначе включены ли.
+    pub fn model_rt_shadows(&self) -> Option<bool> {
+        self.demo.as_ref().and_then(|d| d.model_rt_shadows())
+    }
+
     /// Тени из прошлого кадра, пока камера стоит (опыт Р3): включены ли.
     pub fn shadow_reuse(&self) -> bool {
         self.demo.as_ref().is_some_and(|d| d.shadow_reuse())
