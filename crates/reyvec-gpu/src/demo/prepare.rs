@@ -61,7 +61,7 @@ impl Demo {
             size: [0.7, 0.7],
             tint: [1.0, 1.0, 1.0, 1.0],
             rotation: -time * 0.3,
-            texture: self.basic.checker.0,
+            texture: self.basic.checker.index(),
             sampler: SamplerKind::Nearest as u32,
             pad: 0,
         });
@@ -71,7 +71,7 @@ impl Demo {
             size: [0.7 * pulse, 0.7 * pulse],
             tint: [1.0, 0.75, 0.2, 1.0],
             rotation: 0.0,
-            texture: self.basic.disk.0,
+            texture: self.basic.disk.index(),
             sampler: SamplerKind::Linear as u32,
             pad: 0,
         });
@@ -84,7 +84,7 @@ impl Demo {
                 size: [0.12, 0.12],
                 tint: [r, g, b, 0.9],
                 rotation: 0.0,
-                texture: self.basic.disk.0,
+                texture: self.basic.disk.index(),
                 sampler: SamplerKind::Linear as u32,
                 pad: 0,
             });

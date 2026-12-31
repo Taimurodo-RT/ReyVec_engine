@@ -131,8 +131,8 @@ impl Demo {
         });
         match ids {
             Ok([a, m]) => {
-                field.set_texture(a.0);
-                field.set_material_texture(m.0);
+                field.set_texture(a.index());
+                field.set_material_texture(m.index());
                 let field = reyvec_sdf::shape3d::FieldRef(std::sync::Arc::new(field));
                 let ms = took.as_secs_f64() * 1000.0;
                 if self.level25d.level.install_field(ticket, field, stats, ms) {

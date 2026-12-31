@@ -16,13 +16,37 @@ use crate::context::GpuContext;
 use crate::pipeline::{color_range, full_range, image_barrier};
 use crate::{GpuError, VkResultExt};
 
-/// Номер текстуры. Это же номер в общем списке текстур, по которому шейдер её читает.
+/// Номерок текстуры: место в таблице и поколение этого места (шаг Ар.2, `ARCHITECTURE.md`).
+/// Место — это же номер в общем списке текстур, по которому шейдер её читает
+/// ([`Self::index`]). Поколение растёт при каждом удалении: старый номерок удалённой
+/// текстуры больше ничего не находит, даже когда её место занято новой.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct TextureId(pub u32);
+pub struct TextureId {
+    index: u32,
+    generation: u32,
+}
 
-/// Номер буфера.
+impl TextureId {
+    /// Номер в общем списке текстур (bindless): его читают шейдеры.
+    pub fn index(self) -> u32 {
+        self.index
+    }
+}
+
+/// Номерок буфера: место в таблице и поколение места, как у [`TextureId`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct BufferId(pub u32);
+pub struct BufferId {
+    index: u32,
+    generation: u32,
+}
+
+impl BufferId {
+    /// Номерок, которому не соответствует ни один буфер (заготовка до создания).
+    pub const NONE: BufferId = BufferId {
+        index: u32::MAX,
+        generation: u32::MAX,
+    };
+}
 
 /// Где живёт буфер.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,10 +112,12 @@ impl<T> DeletionQueue<T> {
     }
 }
 
-/// Таблица с переиспользованием номеров. Номер возвращается в оборот только после
-/// настоящего удаления ресурса, поэтому старый номер не укажет на новый ресурс раньше времени.
+/// Таблица с переиспользованием мест и поколениями (шаг Ар.2). Место возвращается в
+/// оборот только после настоящего удаления ресурса; поколение места растёт, как только
+/// ресурс из него забрали, поэтому старый номерок не найдёт ни уходящий, ни новый ресурс.
 struct Slots<T> {
     items: Vec<Option<T>>,
+    generations: Vec<u32>,
     free: Vec<u32>,
 }
 
@@ -99,29 +125,52 @@ impl<T> Slots<T> {
     fn new() -> Self {
         Self {
             items: Vec::new(),
+            generations: Vec::new(),
             free: Vec::new(),
         }
     }
 
-    fn insert(&mut self, value: T) -> u32 {
+    /// Кладёт ресурс; место и его поколение.
+    fn insert(&mut self, value: T) -> (u32, u32) {
         match self.free.pop() {
             Some(i) => {
                 self.items[i as usize] = Some(value);
-                i
+                (i, self.generations[i as usize])
             }
             None => {
                 self.items.push(Some(value));
-                (self.items.len() - 1) as u32
+                self.generations.push(0);
+                ((self.items.len() - 1) as u32, 0)
             }
         }
     }
 
-    fn get(&self, i: u32) -> Option<&T> {
+    fn live(&self, i: u32, generation: u32) -> bool {
+        self.generations.get(i as usize) == Some(&generation)
+    }
+
+    fn get(&self, i: u32, generation: u32) -> Option<&T> {
+        if !self.live(i, generation) {
+            return None;
+        }
         self.items.get(i as usize).and_then(Option::as_ref)
     }
 
-    fn take(&mut self, i: u32) -> Option<T> {
-        self.items.get_mut(i as usize).and_then(Option::take)
+    fn get_mut(&mut self, i: u32, generation: u32) -> Option<&mut T> {
+        if !self.live(i, generation) {
+            return None;
+        }
+        self.items.get_mut(i as usize).and_then(Option::as_mut)
+    }
+
+    /// Забирает ресурс и сразу делает все номерки этого места устаревшими.
+    fn take(&mut self, i: u32, generation: u32) -> Option<T> {
+        if !self.live(i, generation) {
+            return None;
+        }
+        let value = self.items.get_mut(i as usize).and_then(Option::take)?;
+        self.generations[i as usize] = generation.wrapping_add(1);
+        Some(value)
     }
 
     fn release(&mut self, i: u32) {
@@ -130,6 +179,7 @@ impl<T> Slots<T> {
 
     fn drain(&mut self) -> Vec<T> {
         self.free.clear();
+        self.generations.clear();
         self.items.drain(..).flatten().collect()
     }
 }
@@ -218,22 +268,20 @@ impl GpuResources {
         name: &str,
     ) -> Result<BufferId, GpuError> {
         let buffer = create_buffer(ctx, size, usage, memory, name)?;
-        Ok(BufferId(self.buffers.insert(buffer)))
+        let (index, generation) = self.buffers.insert(buffer);
+        Ok(BufferId { index, generation })
     }
 
     /// Адрес буфера в памяти видеокарты: шейдер читает буфер по этому адресу.
     pub fn buffer_address(&self, id: BufferId) -> vk::DeviceAddress {
-        self.buffers.get(id.0).map_or(0, |b| b.address)
+        self.buffers
+            .get(id.index, id.generation)
+            .map_or(0, |b| b.address)
     }
 
     /// Пишет байты в буфер [`BufferMemory::CpuToGpu`] со смещением `offset`.
     pub fn write_buffer(&mut self, id: BufferId, offset: usize, bytes: &[u8]) {
-        let Some(buffer) = self
-            .buffers
-            .items
-            .get_mut(id.0 as usize)
-            .and_then(Option::as_mut)
-        else {
+        let Some(buffer) = self.buffers.get_mut(id.index, id.generation) else {
             return;
         };
         let Some(slice) = buffer
@@ -253,12 +301,7 @@ impl GpuResources {
     /// То же для слов: пишет их прямо в отображённую память, без промежуточного списка
     /// байт (у сцены «3D» на тысячу предметов это пол-миллиона слов каждый кадр, 8.8б).
     pub fn write_words(&mut self, id: BufferId, offset: usize, words: &[u32]) {
-        let Some(buffer) = self
-            .buffers
-            .items
-            .get_mut(id.0 as usize)
-            .and_then(Option::as_mut)
-        else {
+        let Some(buffer) = self.buffers.get_mut(id.index, id.generation) else {
             return;
         };
         let Some(slice) = buffer
@@ -280,7 +323,7 @@ impl GpuResources {
     /// Читает первые `len` байт буфера, доступного процессору ([`BufferMemory::GpuToCpu`]).
     /// Видеокарта должна закончить запись в него (кадр с записью закончен).
     pub fn read_buffer(&self, id: BufferId, len: usize) -> Option<Vec<u8>> {
-        let buffer = self.buffers.get(id.0)?;
+        let buffer = self.buffers.get(id.index, id.generation)?;
         // gpu-allocator всегда даёт такой памяти HOST_COHERENT: записи видеокарты видны
         // процессору после ожидания забора, без vkInvalidateMappedMemoryRanges.
         let slice = buffer.allocation.as_ref()?.mapped_slice()?;
@@ -327,7 +370,11 @@ impl GpuResources {
         offset: u64,
         bytes: &[u8],
     ) -> Result<(), GpuError> {
-        let Some((dst, size)) = self.buffers.get(id.0).map(|b| (b.raw, b.size)) else {
+        let Some((dst, size)) = self
+            .buffers
+            .get(id.index, id.generation)
+            .map(|b| (b.raw, b.size))
+        else {
             return Ok(());
         };
         if offset + bytes.len() as u64 > size {
@@ -441,9 +488,12 @@ impl GpuResources {
             return Err(e);
         }
         let view = texture.view;
-        let slot = self.textures.insert(texture);
+        let (slot, generation) = self.textures.insert(texture);
         if slot >= crate::graph::FIRST_TRANSIENT_SLOT {
-            let t = self.textures.take(slot).expect("только что вставлена");
+            let t = self
+                .textures
+                .take(slot, generation)
+                .expect("только что вставлена");
             self.textures.release(slot);
             destroy_texture(ctx, t);
             return Err(GpuError::Memory(format!(
@@ -452,7 +502,10 @@ impl GpuResources {
             )));
         }
         self.bindless.write_texture(ctx, slot, view);
-        Ok(TextureId(slot))
+        Ok(TextureId {
+            index: slot,
+            generation,
+        })
     }
 
     /// Загружает в только что созданную пустую текстуру `id` (раскладка UNDEFINED)
@@ -468,7 +521,7 @@ impl GpuResources {
     ) -> Result<(), GpuError> {
         let image = self
             .texture_image(id)
-            .ok_or_else(|| GpuError::Memory(format!("текстуры {} нет", id.0)))?;
+            .ok_or_else(|| GpuError::Memory(format!("текстуры {id:?} нет")))?;
         let staging = self.staging(ctx, bytes)?;
         let result = self.immediate(ctx, |d, cmd| {
             // SAFETY: картинка и временный буфер живы до конца немедленной отправки.
@@ -546,10 +599,13 @@ impl GpuResources {
             name,
         )?;
         let view = texture.view;
-        let slot = self.textures.insert(texture);
+        let (slot, generation) = self.textures.insert(texture);
         // Ячейки в конце общего списка отданы временным картинкам графа кадра.
         if slot >= crate::graph::FIRST_TRANSIENT_SLOT {
-            let t = self.textures.take(slot).expect("только что вставлена");
+            let t = self
+                .textures
+                .take(slot, generation)
+                .expect("только что вставлена");
             self.textures.release(slot);
             destroy_texture(ctx, t);
             return Err(GpuError::Memory(format!(
@@ -558,7 +614,10 @@ impl GpuResources {
             )));
         }
         self.bindless.write_texture(ctx, slot, view);
-        Ok(TextureId(slot))
+        Ok(TextureId {
+            index: slot,
+            generation,
+        })
     }
 
     /// Слои запечённого поля: `levels` объёмных картинок R16F `size`³, положенных в
@@ -599,31 +658,32 @@ impl GpuResources {
 
     /// Картинка Vulkan текстуры `id` (для записи команд загрузки).
     pub fn texture_image(&self, id: TextureId) -> Option<vk::Image> {
-        self.textures.get(id.0).map(|t| t.image)
+        self.textures.get(id.index, id.generation).map(|t| t.image)
     }
 
     /// Вид картинки текстуры с номером `id` (для подключения к графу кадра).
     pub fn texture_view(&self, id: TextureId) -> Option<vk::ImageView> {
-        self.textures.get(id.0).map(|t| t.view)
+        self.textures.get(id.index, id.generation).map(|t| t.view)
     }
 
     /// Буфер Vulkan с номером `id` (для команд копирования).
     pub fn buffer_raw(&self, id: BufferId) -> Option<vk::Buffer> {
-        self.buffers.get(id.0).map(|b| b.raw)
+        self.buffers.get(id.index, id.generation).map(|b| b.raw)
     }
 
     /// Убирает текстуру. Настоящее удаление случится, когда видеокарта закончит текущий кадр.
     pub fn destroy_texture(&mut self, id: TextureId) {
-        if let Some(t) = self.textures.take(id.0) {
-            self.deletion.push(self.frame, Garbage::Texture(t, id.0));
+        if let Some(t) = self.textures.take(id.index, id.generation) {
+            self.deletion
+                .push(self.frame, Garbage::Texture(t, id.index));
         }
     }
 
     /// Убирает буфер. Настоящее удаление случится, когда видеокарта закончит текущий кадр.
     #[allow(dead_code)]
     pub fn destroy_buffer(&mut self, id: BufferId) {
-        if let Some(b) = self.buffers.take(id.0) {
-            self.deletion.push(self.frame, Garbage::Buffer(b, id.0));
+        if let Some(b) = self.buffers.take(id.index, id.generation) {
+            self.deletion.push(self.frame, Garbage::Buffer(b, id.index));
         }
     }
 
@@ -1236,13 +1296,33 @@ mod tests {
         let mut s = Slots::new();
         let a = s.insert('a');
         let b = s.insert('b');
-        assert_eq!((a, b), (0, 1));
-        assert_eq!(s.take(a), Some('a'));
-        // Номер ещё не отпущен (ресурс ждёт удаления): новый получает следующий номер.
-        assert_eq!(s.insert('c'), 2);
-        s.release(a);
-        assert_eq!(s.insert('d'), 0);
-        assert_eq!(s.get(0), Some(&'d'));
+        assert_eq!((a.0, b.0), (0, 1));
+        assert_eq!(s.take(a.0, a.1), Some('a'));
+        // Место ещё не отпущено (ресурс ждёт удаления): новый получает следующее место.
+        assert_eq!(s.insert('c').0, 2);
+        s.release(a.0);
+        let d = s.insert('d');
+        assert_eq!(d.0, 0);
+        assert_eq!(s.get(d.0, d.1), Some(&'d'));
+    }
+
+    /// Ар.2: старый номерок удалённого ресурса ничего не находит — ни пока ресурс ждёт
+    /// удаления, ни когда его место занял новый.
+    #[test]
+    fn stale_handle_finds_nothing() {
+        let mut s = Slots::new();
+        let (i, old) = s.insert('a');
+        assert_eq!(s.take(i, old), Some('a'));
+        assert_eq!(s.get(i, old), None);
+        assert_eq!(s.take(i, old), None);
+        s.release(i);
+        let (j, new) = s.insert('b');
+        assert_eq!(j, i);
+        assert_ne!(new, old);
+        assert_eq!(s.get(i, old), None);
+        assert_eq!(s.get_mut(i, old), None);
+        assert_eq!(s.take(i, old), None);
+        assert_eq!(s.get(j, new), Some(&'b'));
     }
 
     /// Области кусков идут подряд с границы 16 байт, плотными строками.
