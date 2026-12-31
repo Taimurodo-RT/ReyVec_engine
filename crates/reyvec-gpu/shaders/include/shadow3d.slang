@@ -726,7 +726,15 @@ float shadow_part_forms(float3 surface, float3 n, float t, uint part)
         uint square = sun ? min(pc.scene[mesh_at + 1], SHADOW_LAMPS) : part - 2;
         by_map = map_shadow(p, n, square, sun, inside);
         if (inside && (sun || (pc.scene[11] & SCENE_LAMP_MAPS_DOWN) != 0))
+        {
+#ifdef SPACE_RAY_QUERY
+            // В карте — только сетки форм: модели под RT-ядрами (Тр.1б) в неё не попали,
+            // и без этой проверки вблизи камеры (16 и 80 м карт солнца) их тени пропадали.
+            if (by_map > 0.0 && model_rays_blocked(p, dir, far))
+                return 0.0;
+#endif
             return by_map;
+        }
         if (by_map <= 0.0)
             return 0.0;
     }

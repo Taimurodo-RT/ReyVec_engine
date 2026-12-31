@@ -127,6 +127,11 @@ fn model_rt_shadows_match_maps() {
     );
     let sphere_rays = render(&file, false, false);
     let sphere_rt = render(&file, false, true);
+    // «Треугольники» 3D: шар — сеткой, у солнца карты (16 и 80 м), и внутри них свет решает
+    // карта. Модели в неё не попали — тень им дают ядра и там.
+    TRIANGLES.set(true);
+    let tri_rt = render(&file, false, true);
+    TRIANGLES.set(false);
     let passes = |f: &HeadlessImage| {
         f.gpu_timings
             .as_ref()
@@ -142,9 +147,11 @@ fn model_rt_shadows_match_maps() {
     let rt_vs_rays = differ(&rt.image.rgba, &rays.image.rgba);
     let none_vs_rays = differ(&none.image.rgba, &rays.image.rgba);
     let sphere = differ(&sphere_rt.image.rgba, &sphere_rays.image.rgba);
+    let triangles = differ(&tri_rt.image.rgba, &sphere_rt.image.rgba);
     eprintln!(
         "пикселей отличается: ядра от карт {rt_vs_maps}, ядра от лучей {rt_vs_rays}, \
-         без теней от лучей {none_vs_rays}; с шаром ядра от лучей {sphere}"
+         без теней от лучей {none_vs_rays}; с шаром ядра от лучей {sphere}, \
+         «треугольники» от лучей с ядрами {triangles}"
     );
     assert_ne!(passes(&rays), Some(true), "без флага дерева нет");
     // lavapipe умеет и ray query, и замер времени проходов.
@@ -164,6 +171,10 @@ fn model_rt_shadows_match_maps() {
     assert!(
         sphere < none_vs_rays + rt_vs_rays,
         "с шаром: {sphere}, без теней {none_vs_rays}"
+    );
+    assert!(
+        triangles * 3 < none_vs_rays,
+        "«треугольники»: тени моделей внутри карт солнца пропали? {triangles}"
     );
     assert_eq!(validation_error_count(), errors, "ошибки валидации");
 }
