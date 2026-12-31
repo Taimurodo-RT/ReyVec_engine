@@ -203,6 +203,52 @@ bool model_rays_blocked(float3 from, float3 dir, float far)
     }
     return q.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
 }
+
+// Доля света от моделей под RT-ядрами с мягким краем (Тр.1в), как у тени по полю: там
+// свет — сколько луч не дотянул до формы по углу, в долях 1/k (полутень снаружи
+// настоящей тени, внутри — полная тень). Здесь угол ищется кольцами лучей вокруг
+// направления на свет: наружное кольцо на 1/k, внутреннее на 1/(2k), по четыре луча.
+// Свободно наружное — свет целиком (пять лучей на открытом месте); закрыто что-то —
+// проверяется и внутреннее. Поворот колец — от точки в мире, а не от пикселя и не от
+// кадра: узор стоит на месте и при движении камеры, прошлые кадры не нужны.
+float model_rays_light(float3 from, float3 dir, float far, float k)
+{
+    if (model_rays_blocked(from, dir, far))
+        return 0.0;
+    // Два направления поперёк луча (как в ambient_occlusion).
+    float s = dir.z >= 0.0 ? 1.0 : -1.0;
+    float a = -1.0 / (s + dir.z);
+    float b = dir.x * dir.y * a;
+    float3 t1 = float3(1.0 + s * dir.x * dir.x * a, s * b, -s * dir.x);
+    float3 t2 = float3(b, s + dir.y * dir.y * a, -dir.y);
+    int3 cell = int3(floor(from * 50.0));
+    uint h = uint(cell.x) * 73856093u ^ uint(cell.y) * 19349663u ^ uint(cell.z) * 83492791u;
+    h ^= h >> 13;
+    h *= 0x5bd1e995u;
+    h ^= h >> 15;
+    float turn = float(h & 0xffffu) * (6.2831853 / 65536.0);
+    float outer = 0.0;
+    float inner = 0.0;
+    for (uint i = 0; i < 4; i++)
+    {
+        float angle = turn + float(i) * 1.5707963;
+        float3 side = cos(angle) * t1 + sin(angle) * t2;
+        outer += model_rays_blocked(from, normalize(dir + side / k), far) ? 1.0 : 0.0;
+    }
+    if (outer == 0.0)
+        return 1.0;
+    for (uint i = 0; i < 4; i++)
+    {
+        // Внутреннее кольцо — между лучами наружного.
+        float angle = turn + (float(i) + 0.5) * 1.5707963;
+        float3 side = cos(angle) * t1 + sin(angle) * t2;
+        inner += model_rays_blocked(from, normalize(dir + side / (2.0 * k)), far) ? 1.0 : 0.0;
+    }
+    // От 1 (закрыт один наружный луч) к 0 (закрыто всё): внутреннее кольцо весит вдвое —
+    // оно ближе к тени.
+    return saturate(1.0 - (outer + 2.0 * inner) / 12.0);
+}
+
 #endif
 
 // Доля света от источника по направлению `dir` с расстояния `far`: 1 — свет виден
@@ -211,11 +257,15 @@ float soft_shadow(float3 from, float3 dir, float far, float k)
 {
     float light = 1.0;
 #ifdef SPACE_RAY_QUERY
-    if (model_rays_blocked(from, dir, far))
+    float models = model_rays_light(from, dir, far, k);
+    if (models <= 0.0)
         return 0.0;
+    models = models * models * (3.0 - 2.0 * models);
     uint rt = ray_section();
     if (rt != 0)
-        return soft_shadow_rt(from, dir, far, k, rt);
+        return models * soft_shadow_rt(from, dir, far, k, rt);
+#else
+    float models = 1.0;
 #endif
     float t = 0.02;
     float last = 1e9;
@@ -284,7 +334,7 @@ float soft_shadow(float3 from, float3 dir, float far, float k)
         t += (k * h > 2.0 * t) ? h : clamp(h, 0.02, 0.6);
     }
     light = saturate(light);
-    return light * light * (3.0 - 2.0 * light);
+    return models * light * light * (3.0 - 2.0 * light);
 }
 
 // Как view3d::AO_REACH в crates/reyvec-sdf.
@@ -730,8 +780,11 @@ float shadow_part_forms(float3 surface, float3 n, float t, uint part)
 #ifdef SPACE_RAY_QUERY
             // В карте — только сетки форм: модели под RT-ядрами (Тр.1б) в неё не попали,
             // и без этой проверки вблизи камеры (16 и 80 м карт солнца) их тени пропадали.
-            if (by_map > 0.0 && model_rays_blocked(p, dir, far))
-                return 0.0;
+            if (by_map > 0.0)
+            {
+                float models = model_rays_light(p, dir, far, k_hard);
+                by_map *= models * models * (3.0 - 2.0 * models);
+            }
 #endif
             return by_map;
         }
