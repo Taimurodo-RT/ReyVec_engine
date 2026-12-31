@@ -79,6 +79,9 @@ pub struct RenderSettings {
     pub space_rcas: bool,
     /// Тени моделей от плоскостей граней, а не от кирпичей поля.
     pub plane_shadows: bool,
+    /// Тени моделей картами (Тр.1): в сцене только из моделей файлов — карты теней
+    /// солнца и ламп по треугольникам вместо лучей по кирпичам.
+    pub model_shadow_maps: bool,
     /// Лучевые ядра видеокарты для теней (опыт; где их нет — выключено).
     pub space_rt: bool,
     /// Тени прошлого кадра там, где ничего не двигалось.
@@ -169,6 +172,7 @@ impl RenderSettings {
             space_fsr1: false,
             space_rcas: true,
             plane_shadows: false,
+            model_shadow_maps: false,
             space_rt: false,
             shadow_reuse: false,
             sun_cache: false,
@@ -301,6 +305,9 @@ impl crate::demo::Demo {
         }
         if changed!(plane_shadows) {
             self.set_plane_shadows(s.plane_shadows);
+        }
+        if changed!(model_shadow_maps) {
+            self.set_model_shadow_maps(s.model_shadow_maps);
         }
         if changed!(space_rt) {
             self.set_space_rt(s.space_rt);

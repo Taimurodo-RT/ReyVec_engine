@@ -70,6 +70,8 @@ pub(crate) enum PanelAction {
     EdgeFar(bool),
     /// Тени моделей от кирпичей поля (8.15).
     BrickShadows(bool),
+    /// Тени моделей картами (Тр.1).
+    ModelShadowMaps(bool),
     /// Границы частей внутри моделей (М.1).
     PartBounds(bool),
     /// Сплошные материалы Matsynth (0028): вкл — по формулам, выкл — простой цвет.
@@ -246,6 +248,8 @@ pub(crate) struct PanelInfo<'a> {
     pub edge_far: bool,
     /// Тени моделей от кирпичей поля (8.15).
     pub brick_shadows: bool,
+    /// Тени моделей картами (Тр.1).
+    pub model_shadow_maps: bool,
     /// Границы частей внутри моделей (М.1).
     pub part_bounds: bool,
     /// Сплошные материалы Matsynth (0028).
@@ -1138,6 +1142,7 @@ mod tests {
             edge_shadow_reuse: true,
             edge_far: false,
             brick_shadows: true,
+            model_shadow_maps: false,
             part_bounds: true,
             solid_materials: true,
             split_parts: true,

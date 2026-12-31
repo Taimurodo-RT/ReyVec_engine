@@ -30,6 +30,7 @@
 //!                            вперёд, поворачивая на 90°, и мерить, как «замер»
 //! режим треугольники         режим 3D «треугольники» (или «режим лучи»)
 //! ждать сетки                пока сетки форм режима «треугольники» не построятся
+//! тени картами              тени моделей из файлов картами (Тр.1; или «тени лучами»)
 //! ```
 //!
 //! Клавиши зовутся, как в меню управления; ещё есть Esc, F1 (панель счётчиков, при сценарии
@@ -140,6 +141,8 @@ pub(crate) enum Act {
     CameraHome,
     /// Включить (`true`) или выключить режим 3D «треугольники».
     Triangles(bool),
+    /// Включить или выключить тени моделей картами (Тр.1).
+    ModelMaps(bool),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -186,6 +189,7 @@ enum Cmd {
         name: String,
     },
     Mode(bool),
+    ModelMaps(bool),
     Meshes,
 }
 
@@ -399,6 +403,11 @@ fn command(text: &str) -> Result<Cmd, String> {
             "треугольники" => Ok(Cmd::Mode(true)),
             "лучи" => Ok(Cmd::Mode(false)),
             _ => Err(format!("«{rest}»: режим бывает «треугольники» или «лучи»")),
+        },
+        "тени" => match rest {
+            "картами" => Ok(Cmd::ModelMaps(true)),
+            "лучами" => Ok(Cmd::ModelMaps(false)),
+            _ => Err(format!("«{rest}»: тени бывают «картами» или «лучами»")),
         },
         _ => Err(format!("не знаю шага «{word}»")),
     }
@@ -765,6 +774,10 @@ impl Scenario {
             }
             Cmd::Mode(on) => {
                 self.queue.push_back(vec![Act::Triangles(*on)]);
+                Outcome::Done
+            }
+            Cmd::ModelMaps(on) => {
+                self.queue.push_back(vec![Act::ModelMaps(*on)]);
                 Outcome::Done
             }
             Cmd::Meshes if seen.meshes_ready => Outcome::Done,
@@ -1191,8 +1204,9 @@ mod tests {
         };
         let mut cams = Vec::new();
         let mut modes = Vec::new();
+        let mut maps = Vec::new();
         let s = run(
-            "камера 1,2,3 90 -10\nрежим треугольники\nждать сетки\nкамера дом\n\
+            "камера 1,2,3 90 -10\nрежим треугольники\nждать сетки\nтени картами\nкамера дом\n\
              полёт 1 вперёд 10 поворот 90 облёт",
             &dir,
             seen,
@@ -1206,11 +1220,13 @@ mod tests {
                     modes.push(*on);
                     seen.meshes_ready = true;
                 }
+                Act::ModelMaps(on) => maps.push(*on),
                 _ => {}
             },
         );
         assert_eq!(s.finished(), Some(true), "{:?}", s.error);
         assert_eq!(modes, [true]);
+        assert_eq!(maps, [true]);
         let first = cams[0];
         assert_eq!(first.eye, [1.0, 2.0, 3.0]);
         assert!((first.yaw - std::f32::consts::FRAC_PI_2).abs() < 1e-6);
@@ -1235,6 +1251,7 @@ mod tests {
             "полёт 0 вперёд 5 x",
             "полёт 3 вперёд",
             "режим ракеты",
+            "тени пятнами",
         ] {
             assert!(parse(bad).is_err(), "{bad}");
         }

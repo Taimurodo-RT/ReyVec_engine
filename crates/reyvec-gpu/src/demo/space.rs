@@ -471,6 +471,16 @@ impl Demo {
         self.space3d.space_plane_shadows = on;
     }
 
+    /// Тени моделей картами (Тр.1): включены ли.
+    pub fn model_shadow_maps(&self) -> bool {
+        self.space3d.model_shadow_maps
+    }
+
+    /// Включает тени моделей картами (Тр.1) со следующего кадра.
+    pub fn set_model_shadow_maps(&mut self, on: bool) {
+        self.space3d.model_shadow_maps = on;
+    }
+
     /// Модели из файлов собираются в кадре треугольниками, как до С.9е (сравнение).
     #[cfg(test)]
     pub fn set_models_per_frame(&mut self, on: bool) {
