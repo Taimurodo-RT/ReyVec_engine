@@ -339,7 +339,6 @@ impl Demo {
     }
 
     /// Ждёт фоновую постройку сеток (тесты: кадр снимается сразу после чтения файла).
-    #[cfg(test)]
     pub(crate) fn wait_space_meshes(&mut self) {
         self.start_space_meshes();
         if let Some(job) = self.space3d.space_meshes_job.take()
@@ -517,7 +516,6 @@ impl Demo {
     }
 
     /// Модели из файлов собираются в кадре треугольниками, как до С.9е (сравнение).
-    #[cfg(test)]
     pub fn set_models_per_frame(&mut self, on: bool) {
         self.space3d.space_models_per_frame = on;
     }
@@ -1139,7 +1137,6 @@ impl Demo {
     }
 
     /// Поле уровня до перебора объектов (7.18д3) или, для сравнения, в общем переборе.
-    #[cfg(test)]
     pub(crate) fn set_level_field_apart(&mut self, on: bool) {
         self.level25d.level_field_apart = on;
     }
@@ -1287,12 +1284,13 @@ impl Demo {
     /// у выключенного картинка и буферы освобождаются).
     pub fn set_sun_cache(&mut self, on: bool) {
         self.space3d.sun_cache.enabled = on && self.space3d.space_sun_bake != vk::Pipeline::null();
-        // Тесты рисуют один кадр: карта меньше и печётся в нём целиком.
-        #[cfg(test)]
-        {
-            self.space3d.sun_cache.side = 2048;
-            self.space3d.sun_cache.per_frame = 16;
-        }
+    }
+
+    /// Проверки рисуют один кадр (Ар.5а): карта кэша солнца меньше и печётся в нём
+    /// целиком.
+    pub(crate) fn set_sun_cache_one_frame(&mut self) {
+        self.space3d.sun_cache.side = 2048;
+        self.space3d.sun_cache.per_frame = 16;
     }
 
     /// Замер «краёв 3D» по частям (8.1).
@@ -1347,37 +1345,31 @@ impl Demo {
     }
 
     /// Нормаль всегда по всей сцене (7.18д5) — для сравнения с обычной.
-    #[cfg(test)]
     pub(crate) fn set_full_normal(&mut self, on: bool) {
         self.space3d.full_normal = on;
     }
 
     /// Кадр треугольниками без карт теней ламп (7.18е) — где они дают тень.
-    #[cfg(test)]
     pub(crate) fn set_no_shadow_maps(&mut self, on: bool) {
         self.space3d.no_shadow_maps = on;
     }
 
     /// Ближняя проба затенения в углах по формам и треугольниками (8.20г) — для сравнения.
-    #[cfg(test)]
     pub(crate) fn set_exact_near_ao(&mut self, on: bool) {
         self.space3d.exact_near_ao = on;
     }
 
     /// Картинка полигонов без образцов MSAA (7.18е2) — для сравнения.
-    #[cfg(test)]
     pub(crate) fn set_no_mesh_msaa(&mut self, on: bool) {
         self.space3d.no_mesh_msaa = on;
     }
 
     /// Кадр «3D» через картинку сцены, как до 7.20а, — для сравнения.
-    #[cfg(test)]
     pub(crate) fn set_no_direct(&mut self, on: bool) {
         self.space3d.no_direct = on;
     }
 
     /// Образцы картинки полигонов, которые видеокарта умеет (7.18е2).
-    #[cfg(test)]
     pub(crate) fn mesh_counts(&self) -> vk::SampleCountFlags {
         self.space3d.mesh_counts
     }

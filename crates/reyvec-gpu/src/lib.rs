@@ -48,6 +48,7 @@ pub use game_ui::WorldUi;
 mod game_ui_fx;
 mod graph;
 mod headless;
+mod headless_lab;
 mod hiz;
 mod interior;
 mod lab;
@@ -69,8 +70,6 @@ mod shadow_reuse;
 mod slangc;
 mod space;
 mod sun_cache;
-#[cfg(test)]
-mod test_game;
 mod timing;
 mod ui;
 mod vector;
@@ -92,8 +91,22 @@ pub use demo_vector::LIGHT_VECTOR_TOP;
 pub use graph::GraphReport;
 pub use headless::{
     FieldSnapshot, FrameImage, HeadlessImage, HeadlessPlay, HeadlessScene, PlayInput,
-    render_headless, render_headless_play,
+    render_headless, render_headless_lab, render_headless_play,
 };
+pub use headless_lab::LabKnobs;
+
+/// Внутренности для проверок графики в `reyvec-gpu-lab` (Ар.5а): числа и разборы, которые
+/// проверки сверяют с кадром. Не для программ.
+#[doc(hidden)]
+pub mod for_lab {
+    pub use crate::counters::{
+        PASS_AO, PASS_CONE, PASS_EDGE_SHADOWS, PASS_EDGES, PASS_MARCH, PASS_SHADOWS, RAY_PASS_NAMES,
+    };
+    pub use crate::demo::EDGE_FAR_METERS;
+    pub use crate::graph::Poison;
+    pub use crate::path_ref::PATH_BOUNCES;
+    pub use crate::space::field_programs;
+}
 pub use level3d::{LevelFieldStatus, LevelRender};
 pub use particles::ParticleStats;
 pub use pipeline::CLEAR_COLOR;

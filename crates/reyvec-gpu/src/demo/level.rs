@@ -292,7 +292,6 @@ impl Demo {
     }
 
     /// Правка снимка мира перед каждым кадром 2.5D-вида (тесты перепекания поля).
-    #[cfg(test)]
     pub(crate) fn set_level_edit(&mut self, edit: Option<fn(&mut reyvec_frame::Scene)>) {
         self.level25d.level_edit = edit;
     }

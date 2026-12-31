@@ -15,7 +15,7 @@ fn model_shadow_maps_match_ray_shadows() {
     };
     let errors = validation_error_count();
     // Без шара SDF: формы в картах не видны, и с ними карты не включаются.
-    let file: String = include_str!("../../../../../scenes/3d/models.rspace")
+    let file: String = include_str!("../../../../scenes/3d/models.rspace")
         .lines()
         .filter(|l| !l.contains("shape: Sphere"))
         .collect::<Vec<_>>()
@@ -28,9 +28,9 @@ fn model_shadow_maps_match_ray_shadows() {
         scene: DemoScene::Space,
         msaa: Msaa::X4,
         perceptual_edges: false,
-        fill: crate::FillMode::default(),
+        fill: reyvec_gpu::FillMode::default(),
         zoom: false,
-        files: crate::UserFiles {
+        files: reyvec_gpu::UserFiles {
             space: Some(text.into()),
             space_dir: Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d").into()),
             ..Default::default()
@@ -86,7 +86,7 @@ fn model_rt_shadows_match_maps() {
         gpu: None,
     };
     let errors = validation_error_count();
-    let file = include_str!("../../../../../scenes/3d/models.rspace").to_owned();
+    let file = include_str!("../../../../scenes/3d/models.rspace").to_owned();
     // Карты — без шара SDF: с формами они не включаются.
     let no_sphere: String = file
         .lines()
@@ -101,9 +101,9 @@ fn model_rt_shadows_match_maps() {
         scene: DemoScene::Space,
         msaa: Msaa::X4,
         perceptual_edges: false,
-        fill: crate::FillMode::default(),
+        fill: reyvec_gpu::FillMode::default(),
         zoom: false,
-        files: crate::UserFiles {
+        files: reyvec_gpu::UserFiles {
             space: Some(text.into()),
             space_dir: Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d").into()),
             ..Default::default()
@@ -191,7 +191,7 @@ fn model_rt_shadows_cut_leaves() {
     };
     let errors = validation_error_count();
     let glass = r#"(name: "стекло", at: (0.0, 0.0, 0.0), mesh: Model(file: "models/glass.glb")),"#;
-    let file = include_str!("../../../../../scenes/3d/foliage.rspace");
+    let file = include_str!("../../../../scenes/3d/foliage.rspace");
     assert!(file.contains(glass), "в foliage.rspace нет стекла");
     let scene = HeadlessScene {
         width: 320,
@@ -201,9 +201,9 @@ fn model_rt_shadows_cut_leaves() {
         scene: DemoScene::Space,
         msaa: Msaa::X4,
         perceptual_edges: false,
-        fill: crate::FillMode::default(),
+        fill: reyvec_gpu::FillMode::default(),
         zoom: false,
-        files: crate::UserFiles {
+        files: reyvec_gpu::UserFiles {
             space: Some(file.replace(glass, "").into()),
             space_dir: Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d").into()),
             ..Default::default()

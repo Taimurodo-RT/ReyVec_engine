@@ -12,7 +12,6 @@ impl Demo {
     /// освещённую картинку «3D» прямо в окно, при 100 % «освещение 3D» красит окно само.
     /// Сглаживать MSAA в таком кадре нечего — один треугольник на весь экран.
     pub(super) fn direct_space(&self, frame: FrameData) -> bool {
-        #[cfg(test)]
         if self.space3d.no_direct {
             return false;
         }
@@ -238,9 +237,6 @@ impl Demo {
         // С образцами MSAA (7.18е2) по числу лучей краёв: каждый луч края берёт свой
         // образец, и край призмы получает столько же ступеней, сколько край формы SDF.
         let pairs = ext != frame.extent;
-        #[cfg(not(test))]
-        let mesh_counts = self.space3d.mesh_counts;
-        #[cfg(test)]
         let mesh_counts = if self.space3d.no_mesh_msaa {
             vk::SampleCountFlags::empty()
         } else {

@@ -17,7 +17,7 @@ fn edited_level_frame_matches_fresh() {
     let fresh = render_headless(&options, &scene).expect("кадр с новым файлом");
     let before: [&'static str; 2] = [
         cube_level_text(-1.2, 0.08).leak(),
-        include_str!("../../../../../scenes/3d/space.rspace"),
+        include_str!("../../../../scenes/3d/space.rspace"),
     ];
     for (k, text) in before.into_iter().enumerate() {
         SPACE_BEFORE.set(Some(text));
@@ -86,9 +86,9 @@ fn cube_level(text: String) -> HeadlessScene {
         scene: DemoScene::Space,
         msaa: Msaa::Off,
         perceptual_edges: false,
-        fill: crate::FillMode::default(),
+        fill: reyvec_gpu::FillMode::default(),
         zoom: false,
-        files: crate::UserFiles {
+        files: reyvec_gpu::UserFiles {
             space: Some(text.into()),
             ..Default::default()
         },

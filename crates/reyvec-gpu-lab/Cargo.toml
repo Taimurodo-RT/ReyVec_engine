@@ -1,0 +1,26 @@
+[package]
+name = "reyvec-gpu-lab"
+description = "ReyVec: проверки графики на настоящих сценах из файлов (кадры без окна). Только тесты."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[dev-dependencies]
+reyvec-gpu.workspace = true
+reyvec-frame.workspace = true
+reyvec-scene.workspace = true
+reyvec-sdf.workspace = true
+reyvec-space.workspace = true
+reyvec-terrain.workspace = true
+reyvec-ui.workspace = true
+reyvec-vector.workspace = true
+glam.workspace = true
+
+[lints]
+workspace = true

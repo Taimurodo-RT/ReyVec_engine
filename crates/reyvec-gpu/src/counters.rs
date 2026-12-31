@@ -23,17 +23,11 @@ pub const RAY_PASS_NAMES: [&str; RAY_PASSES] = [
     "края: тени",
 ];
 /// Номера проходов (как PASS_* в `include/counters.slang`).
-#[cfg_attr(not(test), allow(dead_code))]
 pub const PASS_CONE: usize = 0;
-#[cfg_attr(not(test), allow(dead_code))]
 pub const PASS_MARCH: usize = 1;
-#[cfg_attr(not(test), allow(dead_code))]
 pub const PASS_SHADOWS: usize = 2;
-#[cfg_attr(not(test), allow(dead_code))]
 pub const PASS_AO: usize = 3;
-#[cfg_attr(not(test), allow(dead_code))]
 pub const PASS_EDGES: usize = 4;
-#[cfg_attr(not(test), allow(dead_code))]
 pub const PASS_EDGE_SHADOWS: usize = 5;
 /// Счётчиков у прохода (поля [`RayCounts`] по порядку).
 const COUNTERS: usize = 9;

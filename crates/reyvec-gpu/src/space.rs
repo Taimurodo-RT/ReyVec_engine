@@ -95,7 +95,6 @@ const SCENE_VIEW_SHIFT: u32 = 6;
 /// Как SCENE_SUN_STATIC в `space.slang`.
 const SCENE_SUN_STATIC: u32 = 32;
 /// Бит 2 слова 11: нормаль по всей сцене (как SCENE_FULL_NORMAL в `include/march.slang`).
-#[cfg(test)]
 const SCENE_FULL_NORMAL: u32 = 4;
 /// Слов на вершину: место (3 числа), слово материала ([`vertex_word`]) и точка текстуры
 /// (8.14б2: два числа половинной точности, [`uv_word`]; 0 — без текстуры).
@@ -740,7 +739,7 @@ fn is_bulb(shape: &Shape3, materials: &[Material3]) -> bool {
 
 /// Формы для запечённого поля (7.10б): все предметы и заменители кадра, до отсева по
 /// взгляду. Светящихся без теней в поле нет: поле читают только тени и углы.
-pub(crate) fn field_programs(frame: &SpaceFrame, materials: &[Material3]) -> Vec<Program> {
+pub fn field_programs(frame: &SpaceFrame, materials: &[Material3]) -> Vec<Program> {
     programs_lit(frame, materials)
         .into_iter()
         .filter(|p| !p.no_shadow)
@@ -1400,7 +1399,6 @@ pub(crate) fn set_no_sun(words: &mut [u32]) {
 
 /// Нормаль всегда по всей сцене, без счёта одного ближайшего объекта (7.18д5; только для
 /// сравнения в тестах).
-#[cfg(test)]
 pub(crate) fn set_full_normal(words: &mut [u32]) {
     words[11] |= SCENE_FULL_NORMAL;
 }

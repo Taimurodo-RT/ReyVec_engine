@@ -468,7 +468,6 @@ impl Demo {
                     self.vector2d.camera.zoom,
                     self.level25d.level_orbit,
                 );
-                #[cfg(test)]
                 if let Some(edit) = self.level25d.level_edit {
                     edit(std::sync::Arc::make_mut(&mut self.scene));
                 }
@@ -642,7 +641,6 @@ impl Demo {
             if let Some(sheet) = &world_sheet {
                 let _zone = crate::cpu_zone!("лист в объёме");
                 let center = [self.vector2d.camera.center.x, self.vector2d.camera.center.y];
-                #[cfg(test)]
                 if let Some(edit) = self.level25d.level_edit {
                     edit(std::sync::Arc::make_mut(&mut self.scene));
                 }
@@ -815,9 +813,6 @@ impl Demo {
             self.space3d.lamp_draws.clear();
             // Карта теней солнца (8.20в): в режиме «треугольники» тени солнца вблизи — по
             // сеткам, растеризацией.
-            #[cfg(not(test))]
-            let sun_on = true;
-            #[cfg(test)]
             let sun_on = !self.space3d.no_shadow_maps;
             // Карты по кускам взгляда: ближняя подробная, дальняя грубая.
             let sun_maps: Vec<glam::Mat4> = if !level
@@ -893,9 +888,6 @@ impl Demo {
                     self.space3d.shape_draws = draws;
                     // Затенение в углах без расчёта форм (8.20г): формы видны сетками, и
                     // ближняя проба тоже берётся из поля.
-                    #[cfg(not(test))]
-                    let field_ao = true;
-                    #[cfg(test)]
                     let field_ao = !self.space3d.exact_near_ao;
                     if field_ao {
                         crate::space::set_ao_field_only(&mut packed.words);
@@ -1112,9 +1104,6 @@ impl Demo {
             if level {
                 crate::space::set_no_sun(&mut packed.words);
                 // Треугольники (7.9б): карты теней двух первых ламп, если есть чем рисовать.
-                #[cfg(not(test))]
-                let maps_on = true;
-                #[cfg(test)]
                 let maps_on = !self.space3d.no_shadow_maps;
                 if maps_on
                     && space_vertices > 0
@@ -1130,7 +1119,6 @@ impl Demo {
                     space_shadow_maps = maps.len() as u32;
                 }
             }
-            #[cfg(test)]
             if self.space3d.full_normal {
                 crate::space::set_full_normal(&mut packed.words);
             }
@@ -1375,7 +1363,6 @@ impl Demo {
     }
 
     /// Есть ли в этом кадре копирования новых фигур (для тестов).
-    #[cfg(test)]
     pub(crate) fn has_uploads(&self) -> bool {
         !self.uploads.is_empty()
     }
