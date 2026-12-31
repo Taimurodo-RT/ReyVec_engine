@@ -67,7 +67,6 @@ mod shadow_reuse;
 mod slangc;
 mod space;
 mod sun_cache;
-mod tensor_bench;
 #[cfg(test)]
 mod test_game;
 mod timing;
@@ -98,7 +97,6 @@ pub use particles::ParticleStats;
 pub use pipeline::CLEAR_COLOR;
 pub use resources::{BufferId, BufferMemory, TextureId};
 pub use space::GridStats;
-pub use tensor_bench::BENCH_SIZES;
 pub use timing::{GpuFrameTimings, GpuTimingAverage, PassTiming};
 pub use ui::UiFrame;
 pub use vector::{FillMode, MeshMemory};

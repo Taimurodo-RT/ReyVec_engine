@@ -100,8 +100,6 @@ pub struct HeadlessImage {
     /// Счётчики сцены «3D» или 2.5D-вида этого кадра (7.18б): объекты и слова сцены,
     /// время процессора, пиксели края (прочитаны после кадра). `None` — кадр плоский.
     pub space_stats: Option<crate::SpaceStats>,
-    /// Сколько фигур сцены «3D» нарисовано через поле слоя (опыт 7.18б).
-    pub field_shapes: usize,
     /// Поле уровня 2.5D-вида (7.18в).
     pub level_field: crate::LevelFieldStatus,
 }
@@ -227,7 +225,6 @@ pub fn render_headless_play(
         particles: frame.particles,
         field: frame.field,
         space_stats: frame.space_stats,
-        field_shapes: frame.field_shapes,
         level_field: frame.level_field,
     })
 }
@@ -240,7 +237,6 @@ struct Rendered {
     particles: crate::ParticleStats,
     field: Option<FieldSnapshot>,
     space_stats: Option<crate::SpaceStats>,
-    field_shapes: usize,
     level_field: crate::LevelFieldStatus,
 }
 
@@ -272,44 +268,6 @@ fn read_field(
             .map(|c| u16::from_ne_bytes([c[0], c[1]]))
             .collect(),
     }))
-}
-
-/// Ответы замера фильтра (опыт Р4) после законченного кадра: обычные ядра, тензорные
-/// ядра и размер картинки.
-#[cfg(test)]
-type BenchAnswers = (Vec<f32>, Option<Vec<f32>>, (u32, u32));
-
-#[cfg(test)]
-fn read_bench(
-    ctx: &GpuContext,
-    gpu: &mut GpuResources,
-    demo: &Demo,
-) -> Result<Option<BenchAnswers>, GpuError> {
-    let Some((plain, tensor, (w, h))) = demo.tensor_bench_answers() else {
-        return Ok(None);
-    };
-    let bytes = u64::from(w) * u64::from(h) * 4;
-    let mut out = Vec::new();
-    for id in [plain, tensor] {
-        let read = gpu.create_buffer(
-            ctx,
-            bytes,
-            vk::BufferUsageFlags::TRANSFER_DST,
-            crate::BufferMemory::GpuToCpu,
-            "чтение замера фильтра",
-        )?;
-        gpu.copy_buffer(ctx, id, read, bytes)?;
-        let data = gpu.read_buffer(read, bytes as usize).unwrap_or_default();
-        gpu.destroy_buffer(read);
-        out.push(
-            data.chunks_exact(4)
-                .map(|c| f32::from_ne_bytes([c[0], c[1], c[2], c[3]]))
-                .collect::<Vec<f32>>(),
-        );
-    }
-    let tensor = out.pop().filter(|_| demo.tensor_bench().2);
-    let plain = out.pop().unwrap_or_default();
-    Ok(Some((plain, tensor, (w, h))))
 }
 
 /// Мир к кадру без окна: здесь хозяин — сама проверка, она и спрашивает игру (как
@@ -481,9 +439,6 @@ fn render(
             demo.set_space_field(!tests::FIELD_OFF.get());
             #[cfg(test)]
             demo.set_space_ao_field(tests::AO_FROM_FIELD.get());
-            // Опыт 7.18б: выдавленные фигуры через поле слоя.
-            #[cfg(test)]
-            demo.set_space_extrude_field(tests::EXTRUDE_FIELD.get());
             // Эталоны — в полном разрешении 3D на любой видеокарте; тесты 7.14 уменьшают.
             demo.set_space_scale(crate::SpaceScale::Full);
             #[cfg(test)]
@@ -682,7 +637,6 @@ fn render(
             demo.set_space_rt(tests::SPACE_RT.get());
             demo.set_sun_cache(tests::SUN_CACHE.get());
             demo.set_shadow_reuse(tests::SHADOW_REUSE.get());
-            demo.set_tensor_bench(tests::TENSOR_BENCH.get(), 0);
             demo.set_reflections(tests::REFLECTIONS.get());
             // Тесты 3D сверяют кадры пиксель в пиксель, а ореол разносит любое отличие
             // по соседям: в 3D свечение включает только свой тест.
@@ -691,12 +645,6 @@ fn render(
             }
             demo.set_glossy(tests::GLOSSY.get());
             demo.set_path_ref(tests::PATH_FRAMES.get() > 0);
-            demo.set_path_live(tests::LIVE_FRAMES.get() > 0);
-            demo.set_path_restir(tests::PATH_RESTIR.get());
-            demo.set_path_denoise(tests::PATH_DENOISE.get());
-            demo.set_path_gi(tests::PATH_GI.get());
-            demo.set_path_cache(tests::PATH_CACHE.get());
-            demo.set_path_gi_quarter(tests::PATH_GI_QUARTER.get());
             demo.set_path_bounces(tests::PATH_BOUNCES.get());
         }
         r.timer = GpuTimer::new(ctx, 1)?;
@@ -728,7 +676,6 @@ fn render(
         } else {
             tests::PATH_FRAMES
                 .get()
-                .max(tests::LIVE_FRAMES.get())
                 .max(tests::FRAMES.get())
                 .saturating_sub(1)
         };
@@ -914,13 +861,6 @@ fn render(
             }
             _ => None,
         };
-        // Ответы замера фильтра (опыт Р4).
-        #[cfg(test)]
-        if let (Some(gpu), Some(demo)) = (r.gpu.as_mut(), r.demo.as_ref())
-            && let Some(answers) = read_bench(ctx, gpu, demo)?
-        {
-            tests::BENCH_OUT.set(Some(answers));
-        }
         // Счётчики кадра (7.18б): число краёв читается теперь, когда кадр закончен (в
         // окне его читает подготовка следующего кадра той же ячейки).
         let space_stats = match (r.gpu.as_ref(), r.demo.as_ref()) {
@@ -937,7 +877,6 @@ fn render(
             }),
             _ => None,
         };
-        let field_shapes = r.demo.as_ref().map_or(0, Demo::field_shapes);
         let level_field = r
             .demo
             .as_ref()
@@ -950,7 +889,6 @@ fn render(
             particles,
             field,
             space_stats,
-            field_shapes,
             level_field,
         })
     }
@@ -1170,10 +1108,6 @@ pub(crate) mod tests {
         /// Как рисуется 2.5D-вид (7.9б).
         pub(super) static LEVEL_RENDER: std::cell::Cell<crate::LevelRender> =
             const { std::cell::Cell::new(crate::LevelRender::Sdf) };
-        /// Выдавленные фигуры сцены «3D» через поле слоя (опыт 7.18б).
-        pub(super) static EXTRUDE_FIELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-        /// …и поле без прямоугольника фигуры, бесконечное, как у поля уровня 7.18в.
-        pub(crate) static FIELD_NO_RECT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         /// Правка снимка мира в 2.5D-виде (7.18г)…
         pub(super) static LEVEL_EDIT: std::cell::Cell<Option<fn(&mut reyvec_frame::Scene)>> =
             const { std::cell::Cell::new(None) };
@@ -1233,31 +1167,14 @@ pub(crate) mod tests {
         pub(super) static REFLECTIONS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
         /// Эталон 3D: сколько кадров копить (снимается последний); 0 — эталон выключен.
         pub(super) static PATH_FRAMES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-        /// Режим «качество»: сколько кадров снимать (снимается последний); 0 — выключен.
-        pub(super) static LIVE_FRAMES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
         /// Сколько кадров рисовать подряд и снять последний (0 и 1 — один; Кл.2: второму
         /// кадру есть пирамида глубины прошлого).
         pub(super) static FRAMES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-        /// Отскоки путей эталона и режима «качество».
+        /// Отскоки путей эталона.
         pub(super) static PATH_BOUNCES: std::cell::Cell<u32> =
             const { std::cell::Cell::new(crate::path_ref::PATH_BOUNCES) };
-        /// Шумодав режима «качество».
-        pub(super) static PATH_DENOISE: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
-        /// ReSTIR GI в режиме «качество».
-        pub(super) static PATH_GI: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
-        /// ReSTIR GI: новый отскок у одного пикселя из 4.
-        pub(super) static PATH_GI_QUARTER: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
-        /// Кэш света в режиме «качество».
-        pub(super) static PATH_CACHE: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
-        /// ReSTIR DI в режиме «качество».
-        pub(super) static PATH_RESTIR: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
         /// Размытые отражения шероховатых материалов (Л2).
         pub(super) static GLOSSY: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
-        /// Замер фильтра на тензорных ядрах (опыт Р4), картинка 1920×1088.
-        pub(super) static TENSOR_BENCH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-        /// Ответы замера фильтра последнего кадра.
-        pub(super) static BENCH_OUT: std::cell::RefCell<Option<super::BenchAnswers>> =
-            const { std::cell::RefCell::new(None) };
         /// Мусором залиты только картинки с этим именем (8.0).
         pub(super) static POISON_ONLY: std::cell::Cell<Option<&'static str>> =
             const { std::cell::Cell::new(None) };
@@ -2021,32 +1938,9 @@ pub(crate) mod tests {
             PATH_FRAMES.set(0);
             shots.push(shot.expect("кадр эталона"));
         }
-        // Режим «качество»: без ReSTIR (один кадр) и с ним (восьмой кадр — запасы
-        // прошлых кадров уже есть).
-        PATH_DENOISE.set(false);
-        LIVE_FRAMES.set(1);
-        PATH_RESTIR.set(false);
-        let live = render_headless(&options, &scene);
-        PATH_RESTIR.set(true);
-        LIVE_FRAMES.set(8);
-        let restir = render_headless(&options, &scene);
-        // Шумодав (шаг 5): восьмой кадр с памятью и размытием.
-        PATH_DENOISE.set(true);
-        let clean = render_headless(&options, &scene);
-        LIVE_FRAMES.set(0);
-        let live = live.expect("кадр режима «качество»");
-        let restir = restir.expect("кадр режима «качество» с ReSTIR");
-        let clean = clean.expect("кадр режима «качество» с шумодавом");
         assert_eq!(validation_error_count(), errors, "ошибки валидации");
         if let Ok(dir) = std::env::var("REYVEC_PATH_DUMP") {
-            let named = [
-                ("fast", &fast),
-                ("p4", &shots[0]),
-                ("p64", &shots[2]),
-                ("live", &live),
-                ("restir", &restir),
-                ("clean", &clean),
-            ];
+            let named = [("fast", &fast), ("p4", &shots[0]), ("p64", &shots[2])];
             for (name, image) in named {
                 let _ = std::fs::write(format!("{dir}/{name}.rgba"), &image.image.rgba);
             }
@@ -2066,404 +1960,11 @@ pub(crate) mod tests {
             (b_ref / b_fast - 1.0).abs() < 0.35,
             "эталон и быстрый режим слишком разные по яркости: {b_ref} и {b_fast}"
         );
-        // Режим «качество» (шаг 2): один путь на пиксель — шумно, но в среднем тот же свет.
-        let b_live = brightness(&live.image);
-        eprintln!("яркость режима «качество»: {b_live:.1}");
-        assert!(
-            (b_live / b_ref - 1.0).abs() < 0.15,
-            "режим «качество» и эталон разные по яркости: {b_live} и {b_ref}"
-        );
-        // ReSTIR DI (шаг 3): яркость та же (смещение небольшое). Шум — в зале с лампами
-        // (restir_lamps_hall): здесь ламп две, и луч к каждой дешевле выбора.
-        let b_restir = brightness(&restir.image);
-        eprintln!("ReSTIR: яркость {b_restir:.1}");
-        assert!(
-            (b_restir / b_ref - 1.0).abs() < 0.15,
-            "ReSTIR и эталон разные по яркости: {b_restir} и {b_ref}"
-        );
-        // Шумодав: яркость та же, а до эталона — в полтора раза ближе, чем шумный кадр.
-        let b_clean = brightness(&clean.image);
-        let (_, _, noisy) = image_diff(&restir.image, &shots[2].image);
-        let (_, _, denoised) = image_diff(&clean.image, &shots[2].image);
-        eprintln!(
-            "шумодав: яркость {b_clean:.1}; отличие от эталона без него {noisy:.2}, с ним {denoised:.2}"
-        );
-        assert!(
-            (b_clean / b_ref - 1.0).abs() < 0.1,
-            "шумодав меняет яркость: {b_clean} и {b_ref}"
-        );
-        // Порог по отношению 1,3: с ReSTIR GI и шумный кадр уже заметно чище, а с R5д
-        // (зеркала со своим запасом GI) шумный кадр чище ещё (7,1 → 6,6), так что
-        // отношение падает, хотя кадр шумодава лучше (5,0 → 4,8). Поэтому ещё и сам кадр
-        // шумодава: не дальше 5 от эталона (так было до R5д).
-        assert!(
-            denoised * 1.3 < noisy && denoised < 5.0,
-            "шумодав почти не убирает шум: {noisy} и {denoised}"
-        );
         // Шум: от 4 кадров к 16 картинка меняется сильнее, чем от 16 к 64.
         let (_, _, early) = image_diff(&shots[0].image, &shots[2].image);
         let (_, _, late) = image_diff(&shots[1].image, &shots[2].image);
         eprintln!("шум: 4 кадра против 64 — {early:.2}, 16 против 64 — {late:.2}");
         assert!(late < early, "накопление не убирает шум: {early} и {late}");
-    }
-
-    /// Кэш солнца в пути (R5е): в солнечной сцене «зеркала» кадр режима «качество» с кэшем
-    /// тот же, что без него (карта решает только то, что знает точно), а в закрытом зале с
-    /// лампами, где солнце везде за крышей, кадр тоже тот же, а лучей к солнцу нет.
-    #[test]
-    #[ignore = "нужен драйвер Vulkan"]
-    fn path_sun_cache_keeps_picture() {
-        let options = GpuOptions {
-            validation: true,
-            gpu: None,
-        };
-        let errors = validation_error_count();
-        let scene = |space: &'static str| HeadlessScene {
-            width: 160,
-            height: 120,
-            time: 1.0,
-            shader_error: false,
-            scene: DemoScene::Space,
-            msaa: Msaa::X4,
-            perceptual_edges: false,
-            fill: crate::FillMode::default(),
-            zoom: false,
-            files: crate::UserFiles {
-                space: Some(space.into()),
-                ..Default::default()
-            },
-        };
-        let mirrors = scene(include_str!("../../../scenes/3d/mirrors.rspace"));
-        let hall = scene(include_str!("../../../scenes/3d/lamps.rspace"));
-        LIVE_FRAMES.set(8);
-        let mut shots = Vec::new();
-        for cache in [false, true] {
-            SUN_CACHE.set(cache);
-            shots.push((
-                render_headless(&options, &mirrors),
-                render_headless(&options, &hall),
-            ));
-        }
-        SUN_CACHE.set(false);
-        LIVE_FRAMES.set(0);
-        assert_eq!(validation_error_count(), errors, "ошибки валидации");
-        let mut shots = shots
-            .into_iter()
-            .map(|(m, h)| (m.expect("кадр «зеркал»"), h.expect("кадр зала")));
-        let (plain, cached) = (shots.next().unwrap(), shots.next().unwrap());
-        if let Ok(dir) = std::env::var("REYVEC_PATH_DUMP") {
-            let _ = std::fs::write(format!("{dir}/sun-plain.rgba"), &plain.0.image.rgba);
-            let _ = std::fs::write(format!("{dir}/sun-cached.rgba"), &cached.0.image.rgba);
-        }
-        let (changed, worst, mean) = image_diff(&plain.0.image, &cached.0.image);
-        let path_ms = |image: &HeadlessImage| {
-            image
-                .gpu_timings
-                .as_ref()
-                .and_then(|t| t.passes.iter().find(|p| p.name == "путь 3D").map(|p| p.ms))
-        };
-        let (_, _, hall_mean) = image_diff(&plain.1.image, &cached.1.image);
-        eprintln!(
-            "кэш солнца в пути: «зеркала» — точек другого цвета {changed}, сильнее всего {worst}, в среднем {mean:.3}; зал — в среднем {hall_mean:.3}, путь {:?} → {:?} мс",
-            path_ms(&plain.1),
-            path_ms(&cached.1)
-        );
-        assert!(mean < 0.5, "кэш солнца меняет кадр «зеркал»: {mean}");
-        assert!(hall_mean < 0.5, "кэш солнца меняет кадр зала: {hall_mean}");
-        // Время только печатается: на lavapipe под нагрузкой соседних тестов оно скачет
-        // (зал 160×120 один: 23,8 → 18,4 мс), а ускорение мерит 5080.
-    }
-
-    #[test]
-    #[ignore = "нужен драйвер Vulkan"]
-    fn wall_seams_have_no_bright_dots() {
-        // Замечание Романа после R5в: «на стыках стен мерцание, белые точки». Низ стены у
-        // пола брал нормаль с полом вместе (наклон поля с плоскостью), смотрел вверх и
-        // светился под лампами, как пол, но цветом стены — по светлой точке на каждой
-        // ступеньке стыка, в режиме «качество» (в быстром их прятали лучи краёв). Угол зала
-        // с ламп, только прямой свет ко всем лампам без ReSTIR — кадр без шума: светлых
-        // точек ярче соседей быть не должно.
-        let options = GpuOptions {
-            validation: true,
-            gpu: None,
-        };
-        let errors = validation_error_count();
-        let (width, height) = (320usize, 240usize);
-        let scene = HeadlessScene {
-            width: width as u32,
-            height: height as u32,
-            time: 1.0,
-            shader_error: false,
-            scene: DemoScene::Space,
-            msaa: Msaa::X4,
-            perceptual_edges: false,
-            fill: crate::FillMode::default(),
-            zoom: false,
-            files: crate::UserFiles {
-                space: Some(
-                    include_str!("../../../scenes/3d/lamps.rspace")
-                        .replace(
-                            "camera: Some((eye: (6.0, 2.2, 4.5), look_at: (-2.0, 1.0, -2.0))),",
-                            "camera: Some((eye: (3.5, 1.4, 1.5), look_at: (8.15, 1.6, 6.15))),",
-                        )
-                        .into(),
-                ),
-                ..Default::default()
-            },
-        };
-        PATH_BOUNCES.set(0);
-        PATH_RESTIR.set(false);
-        PATH_GI.set(false);
-        PATH_CACHE.set(false);
-        PATH_DENOISE.set(false);
-        LIVE_FRAMES.set(1);
-        let shot = render_headless(&options, &scene);
-        LIVE_FRAMES.set(0);
-        PATH_DENOISE.set(true);
-        PATH_CACHE.set(true);
-        PATH_GI.set(true);
-        PATH_RESTIR.set(true);
-        PATH_BOUNCES.set(crate::path_ref::PATH_BOUNCES);
-        let shot = shot.expect("кадр режима «качество»");
-        assert_eq!(validation_error_count(), errors, "ошибки валидации");
-        if let Ok(dir) = std::env::var("REYVEC_PATH_DUMP") {
-            let _ = std::fs::write(format!("{dir}/seams.rgba"), &shot.image.rgba);
-        }
-        let lum = |x: usize, y: usize| {
-            let p = &shot.image.rgba[(y * width + x) * 4..];
-            (u32::from(p[0]) + u32::from(p[1]) + u32::from(p[2])) / 3
-        };
-        // Светлее срединного из квадрата 5×5 вокруг больше чем на 12 ступеней.
-        let mut dots = Vec::new();
-        // Верх кадра с лампами (их шары ярче всего вокруг) не смотрим: стыки внизу.
-        for y in height / 3..height - 2 {
-            for x in 2..width - 2 {
-                let mut around: Vec<u32> =
-                    (0..25).map(|k| lum(x + k % 5 - 2, y + k / 5 - 2)).collect();
-                around.sort_unstable();
-                if lum(x, y) > around[12] + 12 {
-                    dots.push((x, y));
-                }
-            }
-        }
-        println!(
-            "светлых точек: {} {:?}",
-            dots.len(),
-            &dots[..dots.len().min(12)]
-        );
-        assert!(dots.is_empty(), "светлые точки на стыках: {dots:?}");
-    }
-
-    /// ReSTIR DI (путь ReSTIR, шаг 3) в зале с 48 лампами, только прямой свет (без
-    /// отскоков: их шум заслонил бы разницу): запасы прошлых кадров убирают шум (восьмой
-    /// кадр ближе к эталону, чем первый), потемнения нет, ошибок валидации нет.
-    #[test]
-    #[ignore = "нужен драйвер Vulkan"]
-    fn restir_lamps_hall() {
-        let options = GpuOptions {
-            validation: true,
-            gpu: None,
-        };
-        let errors = validation_error_count();
-        let scene = HeadlessScene {
-            width: 160,
-            height: 120,
-            time: 1.0,
-            shader_error: false,
-            scene: DemoScene::Space,
-            msaa: Msaa::X4,
-            perceptual_edges: false,
-            fill: crate::FillMode::default(),
-            zoom: false,
-            files: crate::UserFiles {
-                space: Some(include_str!("../../../scenes/3d/lamps.rspace").into()),
-                ..Default::default()
-            },
-        };
-        PATH_BOUNCES.set(0);
-        PATH_DENOISE.set(false);
-        PATH_FRAMES.set(32);
-        let reference = render_headless(&options, &scene);
-        PATH_FRAMES.set(0);
-        let mut shots = Vec::new();
-        for (frames, restir) in [(1, false), (1, true), (8, true)] {
-            LIVE_FRAMES.set(frames);
-            PATH_RESTIR.set(restir);
-            shots.push(render_headless(&options, &scene));
-        }
-        LIVE_FRAMES.set(0);
-        PATH_RESTIR.set(true);
-        PATH_DENOISE.set(true);
-        PATH_BOUNCES.set(crate::path_ref::PATH_BOUNCES);
-        let reference = reference.expect("кадр эталона");
-        let shots: Vec<_> = shots
-            .into_iter()
-            .map(|s| s.expect("кадр режима «качество»"))
-            .collect();
-        assert_eq!(validation_error_count(), errors, "ошибки валидации");
-        if let Ok(dir) = std::env::var("REYVEC_PATH_DUMP") {
-            let named = [
-                ("hall-ref", &reference),
-                ("hall-plain", &shots[0]),
-                ("hall-restir1", &shots[1]),
-                ("hall-restir8", &shots[2]),
-            ];
-            for (name, image) in named {
-                let _ = std::fs::write(format!("{dir}/{name}.rgba"), &image.image.rgba);
-            }
-        }
-        let brightness = |image: &FrameImage| {
-            let sum: u64 = image
-                .rgba
-                .chunks(4)
-                .map(|p| u64::from(p[0]) + u64::from(p[1]) + u64::from(p[2]))
-                .sum();
-            sum as f64 / (image.rgba.len() / 4 * 3) as f64
-        };
-        let b_ref = brightness(&reference.image);
-        let noise: Vec<f64> = shots
-            .iter()
-            .map(|s| image_diff(&s.image, &reference.image).2)
-            .collect();
-        let bright: Vec<f64> = shots.iter().map(|s| brightness(&s.image)).collect();
-        eprintln!(
-            "зал: яркость эталона {b_ref:.1}; без ReSTIR {:.1} (отличие {:.2}), ReSTIR кадр 1 {:.1} ({:.2}), кадр 8 {:.1} ({:.2})",
-            bright[0], noise[0], bright[1], noise[1], bright[2], noise[2]
-        );
-        assert!(b_ref > 10.0, "зал чёрный: {b_ref}");
-        assert!(
-            (bright[0] / b_ref - 1.0).abs() < 0.1,
-            "кадр без ReSTIR и эталон разные по яркости: {} и {b_ref}",
-            bright[0]
-        );
-        // Шумный кадр ReSTIR чуть темнее: яркие точки обрезаются при выводе (выбор света
-        // без смещения — проверено накоплением). Заметно темнее — смещение запасов.
-        assert!(
-            bright[2] > b_ref * 0.85,
-            "ReSTIR темнеет: {} при эталоне {b_ref}",
-            bright[2]
-        );
-        assert!(
-            noise[2] < noise[1],
-            "запасы прошлых кадров не убирают шум: {} и {}",
-            noise[1],
-            noise[2]
-        );
-        // Весь свет (с отскоками) с ReSTIR и шумодавом: яркость как у эталона.
-        PATH_FRAMES.set(32);
-        let full = render_headless(&options, &scene);
-        PATH_FRAMES.set(0);
-        LIVE_FRAMES.set(16);
-        let clean = render_headless(&options, &scene);
-        LIVE_FRAMES.set(0);
-        let (full, clean) = (
-            full.expect("кадр эталона"),
-            clean.expect("кадр с шумодавом"),
-        );
-        assert_eq!(validation_error_count(), errors, "ошибки валидации");
-        if let Ok(dir) = std::env::var("REYVEC_PATH_DUMP") {
-            for (name, image) in [("hall-full", &full), ("hall-clean", &clean)] {
-                let _ = std::fs::write(format!("{dir}/{name}.rgba"), &image.image.rgba);
-            }
-        }
-        let (b_full, b_clean) = (brightness(&full.image), brightness(&clean.image));
-        let (_, _, off) = image_diff(&clean.image, &full.image);
-        eprintln!("зал целиком: эталон {b_full:.1}, шумодав {b_clean:.1}, отличие {off:.2}");
-        assert!(
-            (b_clean / b_full - 1.0).abs() < 0.15,
-            "шумодав в зале меняет яркость: {b_clean} и {b_full}"
-        );
-        // ReSTIR GI (шаг 4): без шумодава, восьмой кадр — отражённый свет из запасов ближе к
-        // эталону, чем один путь на пиксель, и не темнее.
-        PATH_DENOISE.set(false);
-        LIVE_FRAMES.set(8);
-        PATH_GI.set(false);
-        let plain = render_headless(&options, &scene);
-        PATH_GI.set(true);
-        let gi = render_headless(&options, &scene);
-        LIVE_FRAMES.set(0);
-        PATH_DENOISE.set(true);
-        let (plain, gi) = (
-            plain.expect("кадр без ReSTIR GI"),
-            gi.expect("кадр с ReSTIR GI"),
-        );
-        assert_eq!(validation_error_count(), errors, "ошибки валидации");
-        if let Ok(dir) = std::env::var("REYVEC_PATH_DUMP") {
-            for (name, image) in [("hall-nogi", &plain), ("hall-gi", &gi)] {
-                let _ = std::fs::write(format!("{dir}/{name}.rgba"), &image.image.rgba);
-            }
-        }
-        let (b_plain, b_gi) = (brightness(&plain.image), brightness(&gi.image));
-        let (_, _, off_plain) = image_diff(&plain.image, &full.image);
-        let (_, _, off_gi) = image_diff(&gi.image, &full.image);
-        eprintln!(
-            "ReSTIR GI: яркость без него {b_plain:.1} (отличие {off_plain:.2}), с ним {b_gi:.1} ({off_gi:.2})"
-        );
-        assert!(
-            b_gi > b_full * 0.85 && b_gi < b_full * 1.15,
-            "ReSTIR GI меняет яркость: {b_gi} при эталоне {b_full}"
-        );
-        assert!(
-            off_gi < off_plain,
-            "ReSTIR GI не убирает шум: {off_plain} и {off_gi}"
-        );
-        // Кэш света (шаг 5б): с шумодавом, 16-й кадр — яркость как у эталона, а путь
-        // дешевле (время прохода «путь 3D» печатается, если видеокарта его замеряет).
-        LIVE_FRAMES.set(16);
-        PATH_CACHE.set(false);
-        let uncached = render_headless(&options, &scene);
-        PATH_CACHE.set(true);
-        LIVE_FRAMES.set(0);
-        let uncached = uncached.expect("кадр без кэша света");
-        assert_eq!(validation_error_count(), errors, "ошибки валидации");
-        if let Ok(dir) = std::env::var("REYVEC_PATH_DUMP") {
-            let _ = std::fs::write(format!("{dir}/hall-nocache.rgba"), &uncached.image.rgba);
-        }
-        let path_ms = |image: &HeadlessImage| {
-            image
-                .gpu_timings
-                .as_ref()
-                .and_then(|t| t.passes.iter().find(|p| p.name == "путь 3D").map(|p| p.ms))
-        };
-        let b_uncached = brightness(&uncached.image);
-        let (_, _, off_uncached) = image_diff(&uncached.image, &full.image);
-        eprintln!(
-            "кэш света: без него {b_uncached:.1} (отличие {off_uncached:.2}, путь {:?} мс), с ним {b_clean:.1} ({off:.2}, путь {:?} мс)",
-            path_ms(&uncached),
-            path_ms(&clean)
-        );
-        assert!(
-            (b_uncached / b_full - 1.0).abs() < 0.15,
-            "без кэша света другая яркость: {b_uncached} и {b_full}"
-        );
-        // Время прохода только печатается: на lavapipe в CI тесты идут рядом на тех же
-        // ядрах, и замер по часам скачет сильнее самой разницы (бывало 72 мс с кэшем против 67 без него).
-        // Ускорение мерит 5080 (docs/roadmap/etap-8-masshtab.md, R5б).
-        // Отскок ReSTIR GI у одного пикселя из 4: яркость та же, путь дешевле.
-        LIVE_FRAMES.set(16);
-        PATH_GI_QUARTER.set(false);
-        let every = render_headless(&options, &scene);
-        PATH_GI_QUARTER.set(true);
-        LIVE_FRAMES.set(0);
-        let every = every.expect("кадр с отскоком у каждого пикселя");
-        assert_eq!(validation_error_count(), errors, "ошибки валидации");
-        if let Ok(dir) = std::env::var("REYVEC_PATH_DUMP") {
-            let _ = std::fs::write(format!("{dir}/hall-gi-every.rgba"), &every.image.rgba);
-        }
-        let b_every = brightness(&every.image);
-        let (_, _, off_every) = image_diff(&every.image, &full.image);
-        eprintln!(
-            "отскок GI у каждого: {b_every:.1} (отличие {off_every:.2}, путь {:?} мс); у 1 из 4: {b_clean:.1} ({off:.2}, путь {:?} мс)",
-            path_ms(&every),
-            path_ms(&clean)
-        );
-        assert!(
-            (b_clean / b_every - 1.0).abs() < 0.05,
-            "отскок у 1 из 4 меняет яркость: {b_clean} и {b_every}"
-        );
-        // Время прохода только печатается: на lavapipe в CI тесты идут рядом на тех же
-        // ядрах, и замер по часам скачет сильнее самой разницы (бывало и наоборот).
-        // Ускорение мерит 5080 (docs/roadmap/etap-8-masshtab.md, R5в).
     }
 
     /// Модели стенда IsoClay кирпичами со своими списками (С.0ж) рисуются так же, как
@@ -2994,58 +2495,6 @@ pub(crate) mod tests {
         let (dirty, all) = tiles.expect("тени не взяты из прошлого кадра");
         assert!(dirty < all, "пересчитаны все квадраты");
         assert_eq!(changed, 0, "картинка отличается от посчитанной целиком");
-    }
-
-    /// Замер фильтра (опыт Р4): обычные и тензорные ядра размывают шум так же, как
-    /// процессор (тензорные — с точностью половинных чисел); без ошибок Vulkan.
-    #[test]
-    #[ignore = "нужен драйвер Vulkan"]
-    fn tensor_bench_matches_cpu_blur() {
-        let options = GpuOptions {
-            validation: true,
-            gpu: None,
-        };
-        let errors = validation_error_count();
-        let scene = HeadlessScene {
-            width: 320,
-            height: 180,
-            time: 1.0,
-            shader_error: false,
-            scene: DemoScene::Space,
-            msaa: Msaa::Off,
-            perceptual_edges: false,
-            fill: crate::FillMode::default(),
-            zoom: false,
-            files: crate::UserFiles::default(),
-        };
-        TENSOR_BENCH.set(true);
-        BENCH_OUT.set(None);
-        let frame = render_headless(&options, &scene);
-        TENSOR_BENCH.set(false);
-        let frame = frame.expect("кадр");
-        assert_eq!(validation_error_count(), errors, "ошибки валидации Vulkan");
-        let (plain, tensor, (w, h)) = BENCH_OUT.take().expect("замер не включился");
-        let want = crate::tensor_bench::blur_cpu(&crate::tensor_bench::noise(w, h), w, h);
-        let worst = |got: &[f32]| {
-            assert_eq!(got.len(), want.len());
-            got.iter()
-                .zip(&want)
-                .map(|(a, b)| (a - b).abs())
-                .fold(0.0f32, f32::max)
-        };
-        let plain_err = worst(&plain);
-        if let Some(t) = &frame.gpu_timings {
-            eprintln!("замер фильтра {w}×{h}: {}", t.describe());
-        }
-        eprintln!("обычные ядра: расхождение с процессором до {plain_err}");
-        assert!(plain_err < 1e-4, "обычные ядра считают не то");
-        let Some(tensor) = tensor else {
-            eprintln!("тензорных ядер нет: их ответ не проверен");
-            return;
-        };
-        let tensor_err = worst(&tensor);
-        eprintln!("тензорные ядра: расхождение с процессором до {tensor_err}");
-        assert!(tensor_err < 1e-3, "тензорные ядра считают не то");
     }
 
     /// Кусочки моделей (Кл.1) и отсев закрытых (Кл.2): с ними кадр тот же до пикселя, что
@@ -3661,132 +3110,6 @@ pub(crate) mod tests {
         }
         assert_eq!(validation_error_count(), errors, "ошибки валидации");
         assert!(failed.is_empty(), "читают незаполненную память: {failed:?}");
-    }
-
-    /// Сцена «3D» для опыта 7.18б: пол, две лампы и две выдавленные фигуры верхнего
-    /// уровня, как сердце и облако в scenes/3d/vector.rspace (со скруглением рёбер и без).
-    fn extruded_scene() -> HeadlessScene {
-        const SPACE: &str = r#"(
-    format: "reyvec-space",
-    version: 1,
-    camera: Some((eye: (0.4, 2.3, 6.0), look_at: (0.0, 0.8, 0.0))),
-    materials: [
-        (name: "пол", color: (0.18, 0.19, 0.21), grid: true),
-        (name: "красный", color: (0.85, 0.15, 0.20)),
-        (name: "облако", color: (0.85, 0.88, 0.95)),
-    ],
-    lamps: [
-        (at: (-1.0, 2.4, 2.0), color: (1.0, 0.65, 0.35), power: 7.0, range: 7.0, bulb: 0.08),
-        (at: (2.4, 2.2, 0.5), color: (0.40, 0.65, 1.0), power: 5.0, range: 6.0, bulb: 0.08),
-    ],
-    objects: [
-        (name: "пол", material: "пол", shape: Plane(normal: (0.0, 1.0, 0.0), offset: 0.0)),
-        (name: "сердце", material: "красный", at: (-0.6, 1.2, 0.8), turn: (0.0, -15.0, 0.0),
-            shape: Extrude(
-                profile: "M 0 -0.6 C -0.2 -0.4 -0.7 -0.1 -0.7 0.25 C -0.7 0.55 -0.45 0.7 -0.25 0.7 C -0.1 0.7 0 0.6 0 0.5 C 0 0.6 0.1 0.7 0.25 0.7 C 0.45 0.7 0.7 0.55 0.7 0.25 C 0.7 -0.1 0.2 -0.4 0 -0.6 Z",
-                depth: 0.35, round: 0.1)),
-        (name: "облако", material: "облако", at: (0.0, 2.4, -3.0),
-            shape: Extrude(
-                profile: "M -1.0 0 A 0.35 0.35 0 0 0 -0.5 0.3 A 0.45 0.45 0 0 0 0.3 0.45 A 0.4 0.4 0 0 0 0.9 0.2 A 0.25 0.25 0 0 0 1.0 0 Z",
-                depth: 0.03)),
-    ],
-)"#;
-        HeadlessScene {
-            width: 640,
-            height: 360,
-            time: 1.0,
-            shader_error: false,
-            scene: DemoScene::Space,
-            msaa: Msaa::Off,
-            perceptual_edges: false,
-            fill: crate::FillMode::default(),
-            zoom: false,
-            files: crate::UserFiles {
-                space: Some(SPACE.into()),
-                ..Default::default()
-            },
-        }
-    }
-
-    /// Выдавленная фигура через поле слоя (7.18б) и через слова программы — одна
-    /// картинка: условие 0020 — изменившихся точек не больше 0,5 %, худшая не больше
-    /// 16/255. Поле 7.10 при этом выключено: сравнивается сам примитив. Поле без
-    /// прямоугольника фигуры — бесконечный путь поля уровня 7.18в: без шара-границы, в
-    /// списке бесконечных объектов, за сеткой только правило края. За маленькой сеткой
-    /// профиля оно занижает расстояние, полутени рядом чуть темнее (на lavapipe
-    /// 558 точек, худшая 15/255), поэтому худшая точка у него — до 48/255, как у поля 7.10;
-    /// у поля уровня сетка накрывает весь уровень. Последний кадр — с
-    /// полем 7.10, которое печёт кубики и по примитиву «поле слоя» (field_bake.slang
-    /// читает картинку): картинка с полем отличается от кадра без поля так же мало, как у
-    /// обычных форм.
-    #[test]
-    #[ignore = "нужен драйвер Vulkan"]
-    fn extrude_through_a_layer_field_draws_the_same_picture() {
-        let options = GpuOptions {
-            validation: true,
-            gpu: None,
-        };
-        let errors = validation_error_count();
-        FIELD_OFF.set(true);
-        let plain = render_headless(&options, &extruded_scene());
-        EXTRUDE_FIELD.set(true);
-        let field = render_headless(&options, &extruded_scene());
-        FIELD_NO_RECT.set(true);
-        let unbounded = render_headless(&options, &extruded_scene());
-        FIELD_NO_RECT.set(false);
-        FIELD_OFF.set(false);
-        let baked = render_headless(&options, &extruded_scene());
-        EXTRUDE_FIELD.set(false);
-        let plain = plain.expect("кадр выдавливанием");
-        let field = field.expect("кадр через поле слоя");
-        let unbounded = unbounded.expect("кадр через поле слоя без прямоугольника");
-        let baked = baked.expect("кадр через поле слоя с полем 7.10");
-        assert_eq!(validation_error_count(), errors, "ошибки проверки Vulkan");
-        assert_eq!(plain.field_shapes, 0);
-        assert_eq!(field.field_shapes, 2, "сердце и облако через поле слоя");
-        assert_eq!(unbounded.field_shapes, 2);
-        assert_eq!(baked.field_shapes, 2);
-        assert!(baked.field.is_some(), "поле 7.10 считалось");
-        let total = plain.image.rgba.len() / 4;
-        for (what, other, limit) in [("", &field, 16), (" без прямоугольника", &unbounded, 47)]
-        {
-            let (changed, worst, mean) = image_diff(&plain.image, &other.image);
-            eprintln!(
-                "поле слоя{what} против выдавливания: {changed} пикселей, наибольшая {worst}, \
-                 средняя {mean:.3}"
-            );
-            assert!(
-                changed * 200 <= total,
-                "поле слоя{what}: отличаются {changed} пикселей из {total}"
-            );
-            assert!(
-                worst <= limit,
-                "поле слоя{what}: наибольшая разница канала {worst}"
-            );
-        }
-        if let Ok(dir) = std::env::var("PPM_DIR") {
-            for (kind, f) in [
-                ("extrude", &plain),
-                ("layer-field", &field),
-                ("unbounded", &unbounded),
-                ("baked", &baked),
-            ] {
-                let mut out = format!("P6 {} {} 255\n", f.image.width, f.image.height).into_bytes();
-                for px in f.image.rgba.chunks(4) {
-                    out.extend_from_slice(&px[..3]);
-                }
-                std::fs::write(format!("{dir}/extrude-{kind}.ppm"), out).expect("ppm");
-            }
-        }
-        let (changed, worst, mean) = image_diff(&field.image, &baked.image);
-        eprintln!(
-            "поле слоя с полем 7.10 и без: {changed} пикселей, наибольшая {worst}, средняя {mean:.3}"
-        );
-        assert!(
-            changed * 200 < total,
-            "с полем 7.10 отличаются {changed} пикселей из {total}"
-        );
-        assert!(worst < 48, "с полем 7.10 наибольшая разница канала {worst}");
     }
 
     /// Вид на полую коробку сбоку (как эталон space-hollow-side-2s).

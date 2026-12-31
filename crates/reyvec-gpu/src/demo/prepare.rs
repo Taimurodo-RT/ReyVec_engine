@@ -408,11 +408,6 @@ impl Demo {
         let mut space_fx = None;
         let mut space_reuse = None;
         let mut space_clusters = None;
-        let space_bench = if scene == DemoScene::Space {
-            self.space3d.tensor_bench.prepare(ctx, res)
-        } else {
-            None
-        };
         let space_compute = (level || self.space3d.space.compute)
             && self.space3d.space_march_compute != vk::Pipeline::null();
         if scene == DemoScene::Space {
@@ -574,11 +569,6 @@ impl Demo {
                 };
                 (frame, None)
             };
-            if level {
-                self.space3d.field_shapes = (0, 0);
-            } else {
-                self.swap_extrudes(ctx, res, &mut frame);
-            }
             // Режим «треугольники» (8.20б): формы с сетками глаз не видит, их места —
             // для прохода «полигоны 3D».
             let mut shape_places = Vec::new();
@@ -794,32 +784,14 @@ impl Demo {
                     self.edge_list(ctx, res, slot, self.space3d.space_scale.apply(extent), true);
             }
             // Эталон 3D сверяет сцену по словам до адресов кадра (они у ячеек кадров разные).
-            let mut restir_prev = None;
             if path_on {
-                self.space3d.path_ref.forget_live(res);
                 space_path =
                     self.space3d
                         .path_ref
                         .prepare(ctx, res, view_proj, ray_extent, &packed.words);
             } else {
                 self.space3d.path_ref.forget(res);
-                if self.space3d.path_ref.live
-                    && !level
-                    && !world
-                    && self.space3d.space_restir != vk::Pipeline::null()
-                    && self.space3d.space_denoise != vk::Pipeline::null()
-                {
-                    let (frame, prev) = self
-                        .space3d
-                        .path_ref
-                        .live_frame(ctx, res, view_proj, ray_extent);
-                    space_path = Some(frame);
-                    restir_prev = prev;
-                } else {
-                    self.space3d.path_ref.forget_live(res);
-                }
             }
-            crate::space::set_prev_view_proj(&mut packed.words, restir_prev);
             crate::space::set_view_proj(&mut packed.words, view_proj);
             if !level {
                 crate::space::set_haze(&mut packed.words, self.space3d.space.haze);
@@ -1322,7 +1294,6 @@ impl Demo {
             self.space3d.space_field.skip();
             self.space3d.space_stats = None;
             self.space3d.path_ref.forget(res);
-            self.space3d.path_ref.forget_live(res);
         }
         if let Some(counted) = self.space3d.space_counted_slots.get_mut(slot) {
             *counted = space_counters.is_some();
@@ -1358,7 +1329,6 @@ impl Demo {
             space_clusters,
             space_fx,
             space_reuse,
-            space_bench,
             space_field,
             lights_address: res.buffer_address(light_buffer),
             light_count: light_count as u32,

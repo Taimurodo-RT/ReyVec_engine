@@ -814,13 +814,6 @@ impl App {
                     if on { "вкл" } else { "выкл" }
                 );
             }
-            PanelAction::TensorBench(on, size) => {
-                r.settings_mut().tensor_bench = (on, size);
-                tracing::info!(
-                    "Замер фильтра: {}, размер {size}",
-                    if on { "вкл" } else { "выкл" }
-                );
-            }
             PanelAction::ShadowReuse(on) => {
                 r.settings_mut().shadow_reuse = on;
                 tracing::info!(
@@ -839,33 +832,6 @@ impl App {
             PanelAction::Glossy(on) => {
                 r.settings_mut().glossy = on;
                 tracing::info!("Размытые отражения 3D {}", if on { "вкл" } else { "выкл" });
-            }
-            PanelAction::PathLive(on) => {
-                r.settings_mut().path.live = on;
-                tracing::info!("Качество 3D {}", if on { "вкл" } else { "выкл" });
-            }
-            PanelAction::PathDenoise(on) => {
-                r.settings_mut().path.denoise = on;
-                tracing::info!("Шумодав 3D {}", if on { "вкл" } else { "выкл" });
-            }
-            PanelAction::PathGi(on) => {
-                r.settings_mut().path.gi = on;
-                tracing::info!("ReSTIR GI {}", if on { "вкл" } else { "выкл" });
-            }
-            PanelAction::PathGiQuarter(on) => {
-                r.settings_mut().path.gi_quarter = on;
-                tracing::info!(
-                    "ReSTIR GI: отскок у 1 из 4 {}",
-                    if on { "вкл" } else { "выкл" }
-                );
-            }
-            PanelAction::PathCache(on) => {
-                r.settings_mut().path.cache = on;
-                tracing::info!("Кэш света {}", if on { "вкл" } else { "выкл" });
-            }
-            PanelAction::PathRestir(on) => {
-                r.settings_mut().path.restir = on;
-                tracing::info!("ReSTIR DI {}", if on { "вкл" } else { "выкл" });
             }
             PanelAction::PathRef(on) => {
                 r.settings_mut().path.enabled = on;
@@ -957,13 +923,6 @@ impl App {
             PanelAction::SpaceAoField(on) => {
                 r.settings_mut().space_ao_field = on;
                 tracing::info!("Углы из поля 3D: {}", if on { "вкл" } else { "выкл" });
-            }
-            PanelAction::SpaceExtrudeField(on) => {
-                r.settings_mut().space_extrude_field = on;
-                tracing::info!(
-                    "Выдавливание через поле слоя (опыт): {}",
-                    if on { "вкл" } else { "выкл" }
-                );
             }
             PanelAction::Dither(on) => {
                 r.settings_mut().dither = on;
@@ -1673,7 +1632,6 @@ impl App {
                 model_rt_shadows: renderer.model_rt_shadows(),
                 sun_cache: renderer.sun_cache(),
                 shadow_reuse: renderer.shadow_reuse(),
-                tensor_bench: renderer.tensor_bench(),
                 edge_probe: renderer.edge_probe(),
                 edge_far: renderer.edge_far(),
                 model_shadow_maps: renderer.model_shadow_maps(),
@@ -1687,12 +1645,6 @@ impl App {
                 reflections: renderer.reflections(),
                 glossy: renderer.glossy(),
                 path_ref: renderer.path_ref(),
-                path_live: renderer.path_live(),
-                path_restir: renderer.path_restir(),
-                path_denoise: renderer.path_denoise(),
-                path_gi: renderer.path_gi(),
-                path_cache: renderer.path_cache(),
-                path_gi_quarter: renderer.path_gi_quarter(),
                 path_samples: renderer.path_samples(),
                 space_scale: renderer.space_scale(),
                 level_view: renderer.scene() == DemoScene::File && renderer.level_view(),
@@ -1700,7 +1652,6 @@ impl App {
                 level_field: renderer.level_field(),
                 space_field: renderer.space_field(),
                 space_ao_field: renderer.space_ao_field(),
-                space_extrude_field: renderer.space_extrude_field(),
                 field_bench: field_bench_text.as_deref(),
                 field_bench_running: self.lab.as_ref().is_none_or(|l| l.bench_running()),
                 gamepad: self.gamepads.name(),

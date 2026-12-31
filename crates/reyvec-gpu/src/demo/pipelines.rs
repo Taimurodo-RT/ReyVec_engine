@@ -285,8 +285,6 @@ impl Demo {
                 .destroy_pipeline(self.space3d.space_hiz_build, None);
             ctx.device
                 .destroy_pipeline(self.space3d.space_sun_envelope, None);
-            ctx.device.destroy_pipeline(self.space3d.bench_plain, None);
-            ctx.device.destroy_pipeline(self.space3d.bench_tensor, None);
             ctx.device.destroy_pipeline(self.space3d.space_shade, None);
             ctx.device
                 .destroy_pipeline(self.space3d.space_shade_small, None);
@@ -299,9 +297,6 @@ impl Demo {
             ctx.device
                 .destroy_pipeline(self.space3d.space_reflect_blur, None);
             ctx.device.destroy_pipeline(self.space3d.space_path, None);
-            ctx.device.destroy_pipeline(self.space3d.space_restir, None);
-            ctx.device
-                .destroy_pipeline(self.space3d.space_denoise, None);
             ctx.device
                 .destroy_pipeline(self.space3d.space_upscale, None);
             ctx.device
@@ -349,16 +344,12 @@ impl Demo {
         self.space3d.space_model_cull = vk::Pipeline::null();
         self.space3d.space_hiz_build = vk::Pipeline::null();
         self.space3d.space_sun_envelope = vk::Pipeline::null();
-        self.space3d.bench_plain = vk::Pipeline::null();
-        self.space3d.bench_tensor = vk::Pipeline::null();
         self.space3d.space_shade = vk::Pipeline::null();
         self.space3d.space_shade_small = vk::Pipeline::null();
         self.space3d.space_post_aa = vk::Pipeline::null();
         self.space3d.space_reflect = vk::Pipeline::null();
         self.space3d.space_reflect_blur = vk::Pipeline::null();
         self.space3d.space_path = vk::Pipeline::null();
-        self.space3d.space_restir = vk::Pipeline::null();
-        self.space3d.space_denoise = vk::Pipeline::null();
         self.space3d.space_upscale = vk::Pipeline::null();
         self.space3d.space_present = vk::Pipeline::null();
         self.space3d.space_shade_present = vk::Pipeline::null();

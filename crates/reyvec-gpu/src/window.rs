@@ -853,14 +853,6 @@ impl WindowRenderer {
         self.demo.as_ref().and_then(|d| d.model_rt_shadows())
     }
 
-    /// Замер фильтра на тензорных ядрах (опыт Р4): включён ли, размер картинки (номер в
-    /// [`crate::BENCH_SIZES`]) и есть ли тензорные ядра.
-    pub fn tensor_bench(&self) -> (bool, usize, bool) {
-        self.demo
-            .as_ref()
-            .map_or((false, 0, false), |d| d.tensor_bench())
-    }
-
     /// Тени из прошлого кадра, пока камера стоит (опыт Р3): включены ли.
     pub fn shadow_reuse(&self) -> bool {
         self.demo.as_ref().is_some_and(|d| d.shadow_reuse())
@@ -884,36 +876,6 @@ impl WindowRenderer {
     /// Эталон 3D (трассировка путей с накоплением): включён ли.
     pub fn path_ref(&self) -> bool {
         self.demo.as_ref().is_some_and(|d| d.path_ref())
-    }
-
-    /// Режим «качество» (трассировка путей каждый кадр): включён ли.
-    pub fn path_live(&self) -> bool {
-        self.demo.as_ref().is_some_and(|d| d.path_live())
-    }
-
-    /// ReSTIR GI режима «качество»: включён ли.
-    pub fn path_gi(&self) -> bool {
-        self.demo.as_ref().is_none_or(|d| d.path_gi())
-    }
-
-    /// ReSTIR GI: новый отскок у одного пикселя из 4 за кадр.
-    pub fn path_gi_quarter(&self) -> bool {
-        self.demo.as_ref().is_none_or(|d| d.path_gi_quarter())
-    }
-
-    /// Кэш света режима «качество»: включён ли.
-    pub fn path_cache(&self) -> bool {
-        self.demo.as_ref().is_none_or(|d| d.path_cache())
-    }
-
-    /// Шумодав режима «качество»: включён ли.
-    pub fn path_denoise(&self) -> bool {
-        self.demo.as_ref().is_none_or(|d| d.path_denoise())
-    }
-
-    /// ReSTIR DI в режиме «качество»: включён ли.
-    pub fn path_restir(&self) -> bool {
-        self.demo.as_ref().is_none_or(|d| d.path_restir())
     }
 
     /// Сколько кадров накопил эталон 3D; `None` — выключен.
@@ -954,14 +916,6 @@ impl WindowRenderer {
     /// Шаг луча отсеивает предметы и по коробке (М.1в): включено ли.
     pub fn space_object_boxes(&self) -> bool {
         self.demo.as_ref().is_none_or(|d| d.space_object_boxes())
-    }
-
-    /// Выдавливание через поле слоя в сцене «3D» (опыт 7.18б): включено ли и есть ли в
-    /// кадре фигуры, которые подменяются.
-    pub fn space_extrude_field(&self) -> (bool, bool) {
-        self.demo
-            .as_ref()
-            .map_or((false, false), Demo::space_extrude_field)
     }
 
     /// 2.5D-вид уровня из файла (7.9): включён ли.

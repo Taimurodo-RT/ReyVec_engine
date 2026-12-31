@@ -57,8 +57,6 @@ pub struct RenderSettings {
     pub space_field: bool,
     /// Мягкие углы из поля, а не лучами.
     pub space_ao_field: bool,
-    /// Выдавленные фигуры через поле слоя (опыт 7.18б).
-    pub space_extrude_field: bool,
     /// Длинный шаг в пустоте (7.18д4).
     pub space_free: bool,
     /// Коробки отсева для лучей.
@@ -106,8 +104,6 @@ pub struct RenderSettings {
 
     // --- 3D: эталон путей (опыт «качество») ---
     pub path: PathSettings,
-    /// Замер тензорных ядер: включён ли и номер размера.
-    pub tensor_bench: (bool, usize),
 
     // --- 2.5D-вид уровня ---
     /// Уровень из файла рисуется объёмом (F2).
@@ -116,30 +112,18 @@ pub struct RenderSettings {
     pub level_render: LevelRender,
 }
 
-/// Эталон путей лучей и всё к нему (опыт «качество», за переключателем).
+/// Эталон 3D: трассировка путей с накоплением (за переключателем).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PathSettings {
     pub enabled: bool,
-    pub live: bool,
     pub bounces: u32,
-    pub denoise: bool,
-    pub restir: bool,
-    pub gi: bool,
-    pub gi_quarter: bool,
-    pub cache: bool,
 }
 
 impl Default for PathSettings {
     fn default() -> Self {
         Self {
             enabled: false,
-            live: false,
             bounces: crate::path_ref::PATH_BOUNCES,
-            denoise: true,
-            restir: true,
-            gi: true,
-            gi_quarter: true,
-            cache: true,
         }
     }
 }
@@ -165,7 +149,6 @@ impl RenderSettings {
             space_view: SpaceView::Lit,
             space_field: false,
             space_ao_field: true,
-            space_extrude_field: false,
             space_free: true,
             space_boxes: true,
             space_object_boxes: true,
@@ -186,7 +169,6 @@ impl RenderSettings {
             edge_shadow_reuse: true,
             edge_far: 0.0,
             path: PathSettings::default(),
-            tensor_bench: (false, 0),
             level_view: false,
             level_render: LevelRender::for_adapter(kind),
         }
@@ -280,9 +262,6 @@ impl crate::demo::Demo {
         if changed!(space_ao_field) {
             self.set_space_ao_field(s.space_ao_field);
         }
-        if changed!(space_extrude_field) {
-            self.set_space_extrude_field(s.space_extrude_field);
-        }
         if changed!(space_free) {
             self.set_space_free(s.space_free);
         }
@@ -348,29 +327,8 @@ impl crate::demo::Demo {
         if changed!(path.enabled) {
             self.set_path_ref(p.enabled);
         }
-        if changed!(path.live) {
-            self.set_path_live(p.live);
-        }
         if changed!(path.bounces) {
             self.set_path_bounces(p.bounces);
-        }
-        if changed!(path.denoise) {
-            self.set_path_denoise(p.denoise);
-        }
-        if changed!(path.restir) {
-            self.set_path_restir(p.restir);
-        }
-        if changed!(path.gi) {
-            self.set_path_gi(p.gi);
-        }
-        if changed!(path.gi_quarter) {
-            self.set_path_gi_quarter(p.gi_quarter);
-        }
-        if changed!(path.cache) {
-            self.set_path_cache(p.cache);
-        }
-        if changed!(tensor_bench) {
-            self.set_tensor_bench(s.tensor_bench.0, s.tensor_bench.1);
         }
         // 2.5D-вид: способ рисования раньше включения.
         if changed!(level_render) {

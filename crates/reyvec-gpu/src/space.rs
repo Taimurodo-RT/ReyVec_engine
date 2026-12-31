@@ -62,8 +62,8 @@ const MESH_RAY: usize = 57 + 16 * SUN_CASCADES;
 /// Где в разделе моделей начало раздела изменившихся квадратов «теней 3D» (опыт Р3,
 /// пишет [`set_dirty_tiles`]; 0 — его нет, считаются все точки).
 const MESH_DIRTY: usize = MESH_RAY + 1;
-/// Где в разделе моделей матрица камеры прошлого кадра (путь ReSTIR, шаги 3 и 5), за ней
-/// слово «что из прошлого кадра годится» (биты `path_ref::PREV_*`).
+/// 17 слов раздела моделей, свободных с 2026-12-31 (были матрица прошлого кадра и слово
+/// «что годится» для убранного режима «качество» с ReSTIR); раскладка дальше не сдвинута.
 const MESH_PREV_VIEW_PROJ: usize = MESH_DIRTY + 1;
 /// Сторона квадрата «теней 3D» (точек половинного размера), который пересчитывается или
 /// берётся из прошлого кадра целиком (опыт Р3). Как DIRTY_TILE в `raymarch_shadow.slang`.
@@ -1051,18 +1051,6 @@ pub(crate) fn set_ray_boxes(
 pub(crate) fn set_view_proj(words: &mut [u32], view_proj: glam::Mat4) {
     if let Some(at) = mesh_section(words) {
         write_matrix(words, at + MESH_VIEW_PROJ, view_proj);
-    }
-}
-
-/// Камера прошлого кадра режима «качество» и что из прошлого кадра годится (биты
-/// `path_ref::PREV_*`); `None` — прошлого кадра нет.
-pub(crate) fn set_prev_view_proj(words: &mut [u32], prev: Option<(glam::Mat4, u32)>) {
-    if let Some(at) = mesh_section(words) {
-        let (matrix, valid) = prev.unwrap_or((glam::Mat4::IDENTITY, 0));
-        write_matrix(words, at + MESH_PREV_VIEW_PROJ, matrix);
-        if let Some(w) = words.get_mut(at + MESH_PREV_VIEW_PROJ + 16) {
-            *w = valid;
-        }
     }
 }
 
