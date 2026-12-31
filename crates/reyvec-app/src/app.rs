@@ -654,7 +654,7 @@ impl App {
                 .map(|p| space_file_name(p))
                 .collect();
             self.space_file_now = self.space_files.iter().position(|p| same_file(p, path));
-            match reyvec_scene::SceneWatcher::with_models(path) {
+            match reyvec_scene::SceneWatcher::with_assets(path, true, self.game.assets()) {
                 Ok(w) => {
                     self.space_file_label = Some(w.path().display().to_string());
                     self.space_watcher = Some(w);
@@ -1259,6 +1259,10 @@ impl App {
             }
         }
         if let Some(watcher) = self.space_watcher.as_mut() {
+            // Файлы, которые прочитала сцена (Ар.4г): их правка тоже перечитывает её.
+            if let Some(space) = renderer.space_scene() {
+                watcher.set_files(&space.model_files);
+            }
             match watcher.poll() {
                 Some(Ok(text)) => {
                     tracing::info!("Файл сцены 3D сохранён, читаю заново");
@@ -2577,7 +2581,7 @@ impl App {
         match std::fs::read_to_string(path) {
             Ok(text) => {
                 tracing::info!("Сцена 3D: файл {}", path.display());
-                match reyvec_scene::SceneWatcher::with_models(path) {
+                match reyvec_scene::SceneWatcher::with_assets(path, true, self.game.assets()) {
                     Ok(w) => {
                         self.space_file_label = Some(w.path().display().to_string());
                         self.space_watcher = Some(w);

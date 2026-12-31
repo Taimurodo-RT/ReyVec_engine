@@ -216,6 +216,12 @@ impl GameHost {
         self.world.enter_sheet(k)
     }
 
+    /// Хранилище файлов игры (Ар.4): модели сцен 3D, производные от них; слежка за
+    /// файлом сцены идёт через него же.
+    pub fn assets(&mut self) -> std::sync::Arc<reyvec_scene::Assets> {
+        self.space.assets()
+    }
+
     /// Новый текст файла сцены «3D» (после сохранения файла). Ошибка — в
     /// [`Self::space_error`], рисуется прошлая сцена.
     pub fn set_space_file(&mut self, renderer: &mut WindowRenderer, text: &str) {
