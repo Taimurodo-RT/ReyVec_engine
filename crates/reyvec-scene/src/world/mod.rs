@@ -622,7 +622,7 @@ impl SceneWorld {
     }
 
     /// Снимок для рисования после последнего [`SceneWorld::update`].
-    pub fn snapshot(&self) -> Scene {
+    pub fn snapshot(&self) -> crate::WorldFrame {
         let mut scene = self.world.resource::<Snapshot>().0.clone();
         scene.entities = self.entities;
         scene.generation = self.generation;
@@ -691,7 +691,7 @@ impl SceneWorld {
 
     /// Просьба перейти на другой уровень (Пр.2), если герой коснулся выхода или скрипт
     /// позвал `scene.travel`.
-    pub fn travel(&self) -> Option<Arc<reyvec_frame::Travel>> {
+    pub fn travel(&self) -> Option<Arc<crate::Travel>> {
         self.world.resource::<signals::TravelWish>().0.clone()
     }
 

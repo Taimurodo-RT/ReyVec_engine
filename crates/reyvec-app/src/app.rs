@@ -410,7 +410,7 @@ struct App {
     /// Итог пройденных уровней этой игры (Дм.8х): титры показывают его.
     game_total: crate::rui_demo::GameTotal,
     /// Герой дошёл до финиша уровня: переход ждёт «Дальше» (`game.next_level()`).
-    level_done: Option<std::sync::Arc<reyvec_frame::Travel>>,
+    level_done: Option<std::sync::Arc<reyvec_scene::Travel>>,
     level_go: bool,
     /// Герой повержен в игре с проектом (Дм.5): мир стоит до «С флажка» или «В меню».
     hero_dead: bool,
@@ -457,10 +457,10 @@ struct App {
     scene_watcher: Option<reyvec_scene::SceneWatcher>,
     /// Идущий переход между уровнями (Пр.2): куда, с какого момента и открыт ли уже
     /// новый уровень (до него экран темнеет, после — светлеет).
-    travel: Option<(std::sync::Arc<reyvec_frame::Travel>, Instant, bool)>,
+    travel: Option<(std::sync::Arc<reyvec_scene::Travel>, Instant, bool)>,
     /// Последняя выполненная просьба перехода: если уровень не открылся, она остаётся в
     /// старом мире, и повторять её каждый кадр не нужно.
-    travel_done: Option<std::sync::Arc<reyvec_frame::Travel>>,
+    travel_done: Option<std::sync::Arc<reyvec_scene::Travel>>,
     /// «Новая игра» главного меню (Пр.4) нажата: первую сцену откроет начало кадра.
     new_game: bool,
     /// «Выбор главы» (Нв.5): новая игра сразу с этого диалога.
@@ -1412,7 +1412,7 @@ impl App {
         };
         self.audio.set_acoustics(crate::sound::acoustics(acoustics));
         // Скрипт мира попросил главное меню (`scene.menu`, Нв.2): новый мир считает с нуля.
-        let menu = self.game.flat.scene().game.menu;
+        let menu = self.game.view().menu;
         if menu > self.menu_seen {
             self.rui_demo.open_main_menu();
         }
@@ -1541,10 +1541,7 @@ impl App {
             ));
         }
         // Свои действия игры (9.13в): сменилась сцена — клавиши назначаются заново.
-        let own = renderer
-            .file_game()
-            .map(|g| g.actions.clone())
-            .unwrap_or_default();
+        let own = self.game.view().actions.clone();
         if !std::sync::Arc::ptr_eq(&own, &self.own_actions) && *own != *self.own_actions {
             let list: Vec<(String, Vec<String>)> = own
                 .iter()
@@ -1890,7 +1887,7 @@ impl App {
                             .pause_command(crate::game_ui::PauseCommand::Resume);
                         self.rui_demo.set_curtain(true);
                         self.travel = Some((
-                            std::sync::Arc::new(reyvec_frame::Travel {
+                            std::sync::Arc::new(reyvec_scene::Travel {
                                 level,
                                 point,
                                 finish: false,
@@ -1932,9 +1929,9 @@ impl App {
         let picture = [ui_size[0] as f32, ui_size[1] as f32];
         let plates: Vec<crate::rui_demo::Plate> = if in_game {
             let aspect = picture[0] / picture[1].max(1.0);
-            renderer
-                .file_game()
-                .map_or(&[][..], |g| g.targets.as_slice())
+            self.game
+                .view()
+                .targets
                 .iter()
                 .map(|t| crate::rui_demo::Plate {
                     at: t
@@ -1953,9 +1950,9 @@ impl App {
         // Подписи над «Местами» (Жн.5): Пробел у героя по щелчку.
         let spots = if in_game {
             let aspect = picture[0] / picture[1].max(1.0);
-            renderer
-                .file_game()
-                .map_or(&[][..], |g| g.spots.as_slice())
+            self.game
+                .view()
+                .spots
                 .iter()
                 .map(|s| {
                     let at = renderer
@@ -1969,7 +1966,7 @@ impl App {
         };
         self.rui_demo.set_spots(spots);
         // Рука над «Местом» (Жн.14): курсор окна меняется, только когда надо.
-        let hand = in_game && renderer.file_game().is_some_and(|g| g.cursor_on_spot);
+        let hand = in_game && self.game.view().cursor_on_spot;
         if hand != self.hand_cursor {
             self.hand_cursor = hand;
             window.set_cursor(if hand {
@@ -1983,13 +1980,7 @@ impl App {
             .game_ui
             .story_speaker()
             .filter(|_| in_game)
-            .and_then(|s| {
-                s.point(
-                    renderer
-                        .file_game()
-                        .map_or(&[][..], |g| g.talkers.as_slice()),
-                )
-            })
+            .and_then(|s| s.point(&self.game.view().talkers))
             .and_then(|at| renderer.level_point(at, picture[0] / picture[1].max(1.0)))
             .and_then(|p| plate_point(p, picture));
         self.rui_demo.set_speaker(speaker);
@@ -2017,7 +2008,7 @@ impl App {
             .set_story(in_game.then(|| self.game_ui.story_slots()).flatten());
         // Монеты уровня (Дм.8): если в уровне есть предметы-монеты, счёт ведёт мир
         // (верен и после загрузки с флажка), иначе — подобранные с входа на уровень.
-        let [coins_taken, coins_total] = renderer.file_game().map_or([0, 0], |g| g.coins);
+        let [coins_taken, coins_total] = self.game.view().coins;
         let coins = if coins_total > 0 {
             coins_taken
         } else {
@@ -2045,9 +2036,10 @@ impl App {
                     None => crate::fly::HERO_HINT.to_owned(),
                 })
             } else {
-                renderer
-                    .file_game()
-                    .and_then(|g| g.hint.as_deref())
+                self.game
+                    .view()
+                    .hint
+                    .as_deref()
                     .filter(|_| in_game)
                     .map(|h| self.game_ui.controls().with_keys(h))
             },
@@ -2084,7 +2076,7 @@ impl App {
             } else {
                 crate::rui_demo::MapView::default()
             },
-            boss: boss_data(renderer.file_game().and_then(|g| g.boss.as_ref()), |at| {
+            boss: boss_data(self.game.view().boss.as_ref(), |at| {
                 renderer
                     .level_point(at, picture[0] / picture[1].max(1.0))
                     .and_then(|p| plate_point(p, picture))
@@ -2275,7 +2267,7 @@ const ZOOM_STEP: f64 = 1.2;
 /// Хозяин уровня для экранов (Дм.8): полоска видна, пока он цел и его середина на
 /// экране или рядом (`seen` — точка на картинке, как у плашек).
 fn boss_data(
-    boss: Option<&reyvec_frame::BossView>,
+    boss: Option<&reyvec_scene::BossView>,
     seen: impl FnOnce([f32; 2]) -> Option<[f32; 2]>,
 ) -> Option<crate::rui_demo::BossData> {
     let b = boss?;

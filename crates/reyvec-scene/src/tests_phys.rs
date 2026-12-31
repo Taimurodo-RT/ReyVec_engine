@@ -581,7 +581,7 @@ fn scripts_stress_scene_runs_200_scripts() {
     run(&mut w, 0.0, 2.0);
     let started = std::time::Instant::now();
     run(&mut w, 2.0, 6.0);
-    let info = w.snapshot().scripts;
+    let info = w.snapshot().draw.scripts;
     eprintln!(
         "скрипты: предметов {}, шаг {:.3} мс; 360 шагов логики по {:.3} мс",
         info.actors,

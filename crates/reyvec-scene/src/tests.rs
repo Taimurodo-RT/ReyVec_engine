@@ -238,7 +238,7 @@ fn pictures_and_morphs_come_from_files_next_to_the_scene() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-fn build(text: &str) -> Scene {
+fn build(text: &str) -> crate::WorldFrame {
     SceneFile::parse(text)
         .unwrap()
         .build(&mut library(), &mut ShapeCache::new())
@@ -1707,7 +1707,7 @@ fn game_events_for_particles_come_once_with_their_step() {
     let mut seen = 0u64;
     let mut all = Vec::new();
     let mut take = |w: &SceneWorld, all: &mut Vec<GameEvent>| {
-        for (step, e) in w.snapshot().events {
+        for (step, e) in w.snapshot().draw.events {
             if step > seen {
                 all.push(e);
             }
@@ -2193,7 +2193,7 @@ fn scripts_drive_an_enemy_and_a_coin_and_pick_up_edits() {
             .unwrap();
     let mut w = script_level(&dir, &beetle);
     let mut t = steps(&mut w, 0, 30);
-    let info = w.snapshot().scripts;
+    let info = w.snapshot().draw.scripts;
     assert_eq!((info.files, info.actors), (2, 2), "{info:?}");
     assert!(info.errors.is_empty(), "{info:?}");
     // Жук гуляет у своего места (герой далеко).
@@ -2217,7 +2217,7 @@ fn scripts_drive_an_enemy_and_a_coin_and_pick_up_edits() {
     let mut chased = false;
     for _ in 0..70 {
         t = steps(&mut w, t, 1);
-        for (s, e) in w.snapshot().events {
+        for (s, e) in w.snapshot().draw.events {
             if s > seen && matches!(e, GameEvent::Pickup { .. }) {
                 pickups += 1;
             }
@@ -2243,7 +2243,7 @@ fn scripts_drive_an_enemy_and_a_coin_and_pick_up_edits() {
     };
     touch("function update(me)\n  me.move = = 0\nend", 5);
     t = steps(&mut w, t, 20);
-    let info = w.snapshot().scripts;
+    let info = w.snapshot().draw.scripts;
     assert!(info.errors[0].starts_with("beetle.luau:2"), "{info:?}");
     touch("function update(me) me.move = 0 end", 10);
     w.set_input(InputFrame::new(&[], &[]));
@@ -2251,7 +2251,7 @@ fn scripts_drive_an_enemy_and_a_coin_and_pick_up_edits() {
     let a = w.dummies()[0].body.pos[0];
     steps(&mut w, t, 30);
     let b = w.dummies()[0].body.pos[0];
-    let info = w.snapshot().scripts;
+    let info = w.snapshot().draw.scripts;
     assert!(info.errors.is_empty() && info.reloads == 2, "{info:?}");
     assert!((a - b).abs() < 1e-6, "после правки стоит: {a} → {b}");
     let _ = std::fs::remove_dir_all(&dir);
@@ -2276,7 +2276,7 @@ fn script_errors_are_in_russian() {
     let file = SceneFile::parse(&text).unwrap();
     let mut w = SceneWorld::new(&file, &mut library(), &mut ShapeCache::new()).unwrap();
     w.update_at(0.0);
-    let info = w.snapshot().scripts;
+    let info = w.snapshot().draw.scripts;
     assert!(info.errors[0].contains("не прочитать файл"), "{info:?}");
 }
 
@@ -2496,7 +2496,7 @@ fn hero_hits_show_damage_numbers_with_hp_left() {
 
 /// События, которых ещё не было (после шага `seen`).
 fn fresh(w: &SceneWorld, seen: &mut u64) -> Vec<GameEvent> {
-    let events = w.snapshot().events;
+    let events = w.snapshot().draw.events;
     let out = events
         .iter()
         .filter(|(s, _)| *s > *seen)
@@ -3417,7 +3417,7 @@ fn coin_is_taken_once_and_stays_taken_after_load() {
     let (mut pickups, mut seen) = (0, 0);
     for _ in 0..60 {
         t = steps(&mut w, t, 1);
-        for (s, e) in w.snapshot().events {
+        for (s, e) in w.snapshot().draw.events {
             if s > seen && matches!(e, GameEvent::Pickup { .. }) {
                 pickups += 1;
             }
@@ -4196,7 +4196,7 @@ fn demo_details_make_sounds() {
     for _ in 0..120 {
         t = steps(&mut w, t, 1);
         let before = seen;
-        for (s, e) in w.snapshot().events {
+        for (s, e) in w.snapshot().draw.events {
             if s > before
                 && let GameEvent::Cue {
                     cue: crate::Cue::Wood,

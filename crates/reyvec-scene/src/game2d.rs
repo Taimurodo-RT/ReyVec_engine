@@ -42,6 +42,8 @@ struct PlayState {
 pub struct Game2d {
     /// Последний снимок: его рисует графика.
     scene: Arc<Scene>,
+    /// Состояние игры того же шага (Ар.3б): его читает хозяин окна, не графика.
+    game: crate::GameView,
     /// Готовые формы фигур сцены: одна форма режется один раз.
     shapes: ShapeCache,
     /// Ошибка последнего сохранения файла (рисуется прошлая сцена).
@@ -394,7 +396,9 @@ impl Game2d {
                     tracing::warn!("Логика сцены не успела за кадром ведомых часов");
                 }
             }
-            self.scene = Arc::new(logic.frame(Instant::now()));
+            let frame = logic.frame(Instant::now());
+            self.scene = Arc::new(frame.draw);
+            self.game = frame.game;
             // Первый снимок, где логика уже взяла нажатие: замер задержки.
             let stamp = self.scene.input_stamp;
             if stamp != 0 && stamp != self.seen_press {
@@ -412,7 +416,9 @@ impl Game2d {
             if let Some(world) = self.world.as_mut() {
                 world.update_at(f64::from(time));
                 world.exchange_shapes(library);
-                self.scene = Arc::new(world.snapshot());
+                let frame = world.snapshot();
+                self.scene = Arc::new(frame.draw);
+                self.game = frame.game;
             }
             Vec::new()
         }
@@ -455,13 +461,26 @@ impl Game2d {
                 player: world.player_body().map(|b| b.pos),
             });
         }
-        self.scene = Arc::new(world.snapshot());
+        let frame = world.snapshot();
+        self.scene = Arc::new(frame.draw);
+        self.game = frame.game;
         steps
     }
 
     /// Последний снимок: его рисует графика.
     pub fn scene(&self) -> &Scene {
         &self.scene
+    }
+
+    /// Состояние игры последнего шага (Ар.3б): плашки, подсказка, монеты, переход,
+    /// меню, свои действия. Графика его не видит, его берёт хозяин окна.
+    pub fn game(&self) -> &crate::GameView {
+        &self.game
+    }
+
+    /// Состояние игры для проверок, которые правят его перед кадром.
+    pub fn game_mut(&mut self) -> &mut crate::GameView {
+        &mut self.game
     }
 
     /// Последний снимок без копирования: графика держит его до следующего кадра.
@@ -515,7 +534,7 @@ impl Game2d {
 
     /// Свои действия игры из файла, который рисуется сейчас (9.13в).
     pub fn actions(&self) -> std::sync::Arc<Vec<GameActionDesc>> {
-        self.scene.game.actions.clone()
+        self.game.actions.clone()
     }
 
     /// Забыть просьбу о переходе (Пр.6): хозяин, который не меняет уровни («Симуляция»
@@ -699,10 +718,7 @@ mod tests {
         game.update(0.5, &mut lib);
         let hero = game.scene().player.as_ref().expect("герой").at;
         assert!((hero[0] + 2.4).abs() < 0.05, "{hero:?}");
-        assert!(
-            game.scene().game.travel.is_none(),
-            "стоит в двери — не уходит"
-        );
+        assert!(game.game().travel.is_none(), "стоит в двери — не уходит");
     }
 
     /// Пр.3: на новый уровень герой приходит с тем здоровьем, что было; при смене файла

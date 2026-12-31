@@ -250,7 +250,7 @@ fn burning_wood_shows_flames_and_hurts_the_hero() {
     let mut seen = 0;
     for _ in 0..60 * 5 {
         t = run(&mut w, t, 1.0 / 60.0);
-        let events = w.snapshot().events;
+        let events = w.snapshot().draw.events;
         for (s, e) in events.iter() {
             if *s > seen
                 && let GameEvent::Matter { fx, .. } = e

@@ -636,12 +636,6 @@ impl WindowRenderer {
         self.demo.as_ref()?.level_point(at, aspect)
     }
 
-    /// Состояние игры сцены из файла в рисуемом кадре (Ар.3а): плашки над целями,
-    /// подсказка, монеты, переходы, меню, свои действия. Без сцены — `None`.
-    pub fn file_game(&self) -> Option<&reyvec_frame::GameView> {
-        self.demo.as_ref().map(Demo::file_game)
-    }
-
     /// Файлы звука сцены из файла (Зв.1).
     pub fn file_sounds(&self) -> std::sync::Arc<Vec<String>> {
         self.demo

@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use reyvec_game::{Action, InputReader, InputShared};
 
-use crate::{DebugCommand, Pointer, Scene, SceneDebug, SceneWorld};
+use crate::{DebugCommand, Pointer, SceneDebug, SceneWorld};
 
 /// Шаг логики: 60 раз в секунду (решение 0004).
 pub const STEP: Duration = Duration::from_nanos(1_000_000_000 / 60);
@@ -81,8 +81,8 @@ enum Command {
 pub const TIME_SCALE: (f64, f64) = (0.05, 4.0);
 
 struct Frames {
-    prev: Scene,
-    cur: Scene,
+    prev: crate::WorldFrame,
+    cur: crate::WorldFrame,
     /// Когда положен `cur`.
     cur_at: Instant,
 }
@@ -309,7 +309,7 @@ impl SceneLogic {
 
     /// Снимок для кадра в момент `now`: между двумя последними шагами логики. С
     /// ведомыми часами — по ним, а не по `now`: доля шага, которую поток ещё не прошагал.
-    pub fn frame(&self, now: Instant) -> Scene {
+    pub fn frame(&self, now: Instant) -> crate::WorldFrame {
         let interval = STEP.as_secs_f64() / self.time_scale();
         let driven = {
             let d = self.shared.driven.lock().expect("ведомые часы");
@@ -319,7 +319,7 @@ impl SceneLogic {
         let since =
             driven.unwrap_or_else(|| now.saturating_duration_since(frames.cur_at).as_secs_f64());
         let alpha = (since / interval).clamp(0.0, 1.0);
-        Scene::lerp(&frames.prev, &frames.cur, alpha as f32)
+        crate::WorldFrame::lerp(&frames.prev, &frames.cur, alpha as f32)
     }
 
     /// Ведомые часы (Бп.1): `true` — поток шагает только по [`Self::advance`], настенные

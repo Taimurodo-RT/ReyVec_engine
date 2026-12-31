@@ -2601,7 +2601,7 @@ mod tests {
         // запекания и без кусков.
         let other = reyvec_frame::Scene {
             generation: scene.generation + 1,
-            ..scene.clone()
+            ..scene.draw.clone()
         };
         let again = level.frame(&other, &library, LevelRender::Field);
         assert_eq!(again.frame.shapes.len(), made.frame.shapes.len());

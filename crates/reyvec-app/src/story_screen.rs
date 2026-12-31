@@ -88,7 +88,7 @@ pub(crate) struct Speaker {
 impl Speaker {
     /// Точка над говорящим среди предметов сцены с разговором: предмет с именем
     /// персонажа, иначе (если говорит хозяин диалога) предмет, чей это диалог.
-    pub(crate) fn point(&self, talkers: &[reyvec_frame::TalkerView]) -> Option<[f32; 2]> {
+    pub(crate) fn point(&self, talkers: &[reyvec_scene::TalkerView]) -> Option<[f32; 2]> {
         talkers
             .iter()
             .find(|t| t.name == self.who)
@@ -497,7 +497,7 @@ mod tests {
     /// предметом, с которого диалог начался; герою встать негде.
     #[test]
     fn speaker_point_is_found_among_scene_talkers() {
-        let talker = |name: &str, dialog: &str, x: f32| reyvec_frame::TalkerView {
+        let talker = |name: &str, dialog: &str, x: f32| reyvec_scene::TalkerView {
             name: name.into(),
             dialog: dialog.into(),
             at: [x, 1.0],

@@ -257,12 +257,6 @@ impl Demo {
         Some([sx / aspect.max(1e-6), sy])
     }
 
-    /// Состояние игры сцены из файла в рисуемом кадре (Ар.3а): плашки, подсказка,
-    /// монеты, переходы, меню, действия. Рисованию оно не нужно, только хозяину.
-    pub fn file_game(&self) -> &reyvec_frame::GameView {
-        &self.scene.game
-    }
-
     /// Файлы звука сцены из файла (Зв.1): на них ссылаются события `Sound`.
     pub fn file_sounds(&self) -> std::sync::Arc<Vec<String>> {
         self.scene.sounds.clone()

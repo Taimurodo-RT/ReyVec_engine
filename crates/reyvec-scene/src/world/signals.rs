@@ -178,7 +178,7 @@ pub struct Checkpoint {
 #[derive(Component, Clone, Debug)]
 pub struct Exit {
     pub(super) half: [f64; 2],
-    pub(super) to: Arc<reyvec_frame::Travel>,
+    pub(super) to: Arc<crate::Travel>,
     /// Был ли герой внутри на прошлом шаге (`None` — ещё не смотрели).
     pub(super) inside: Option<bool>,
 }
@@ -193,7 +193,7 @@ pub struct Speaker {
 /// Просьба перейти на другой уровень (Пр.2): её ставит выход или скрипт
 /// (`scene.travel`), хозяин видит её в снимке. Одна на мир: первая и остаётся.
 #[derive(Resource, Default)]
-pub struct TravelWish(pub Option<Arc<reyvec_frame::Travel>>);
+pub struct TravelWish(pub Option<Arc<crate::Travel>>);
 
 /// Сколько раз скрипты просили главное меню (`scene.menu`, Нв.2): хозяин открывает меню,
 /// когда число в снимке выросло.

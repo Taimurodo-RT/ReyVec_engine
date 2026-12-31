@@ -20,9 +20,14 @@ https://claude.ai/artifact/JjoMc1mVXzJ8rCoNjr47nU. Карта устройств
   - [x] **Ар.3а** Эти поля собираются в одну часть снимка `GameView`; графика отдаёт хозяину её целиком
     одним вызовом вместо десятка. Поведение не меняется. Сделано: `Scene::game`, `WindowRenderer::file_game()`
     вместо восьми `file_*`.
-  - [ ] **Ар.3б** Хозяин берёт `GameView` прямо у игры (`GameHost`), а не через графику; тип переезжает в
+  - [x] **Ар.3б** Хозяин берёт `GameView` прямо у игры (`GameHost`), а не через графику; тип переезжает в
     `reyvec-scene`, в договоре остаётся только то, что нужно для рисования. Тест запрещённых игровых имён
-    в `reyvec-frame`.
+    в `reyvec-frame`. Сделано: мир отдаёт `WorldFrame { draw: Scene, game: GameView }`, `Game2d` держит
+    кадр для графики и `game()` отдельно, окно берёт `GameHost::view()`; `file_game()` у графики убран.
+    Типы `GameView`, `BossView`, `TargetView`, `TalkerView`, `SpotView`, `Travel`, `GameActionDesc` теперь в
+    `reyvec-scene`. Тест `crates/reyvec-frame/tests/draw_only.rs`. Осталось в договоре: слова логики
+    (`Signal`, `WireAction`, `Behaviour`, `ButtonMode`, `StoryLink`, `Prop`) — они общие для файлов 2D и 3D
+    (С.0) и уйдут вместе с одним миром (Ар.6).
 - [ ] **Ар.4** Хранилище ресурсов `reyvec-assets`: постоянный номер файла, один вход загрузки, кэш, перезагрузка
   на лету, зависимости, сборка игры. Сначала `.rshape` и `.rmodel`; сюда ложится схема «источник формы →
   представления» плана треугольников (`treugolniki.md`, Тр.2). Новые виды файлов — только через хранилище.
