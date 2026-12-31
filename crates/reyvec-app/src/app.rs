@@ -1412,7 +1412,7 @@ impl App {
         };
         self.audio.set_acoustics(crate::sound::acoustics(acoustics));
         // Скрипт мира попросил главное меню (`scene.menu`, Нв.2): новый мир считает с нуля.
-        let menu = self.game.flat.scene().menu;
+        let menu = self.game.flat.scene().game.menu;
         if menu > self.menu_seen {
             self.rui_demo.open_main_menu();
         }
@@ -1541,7 +1541,10 @@ impl App {
             ));
         }
         // Свои действия игры (9.13в): сменилась сцена — клавиши назначаются заново.
-        let own = renderer.file_actions();
+        let own = renderer
+            .file_game()
+            .map(|g| g.actions.clone())
+            .unwrap_or_default();
         if !std::sync::Arc::ptr_eq(&own, &self.own_actions) && *own != *self.own_actions {
             let list: Vec<(String, Vec<String>)> = own
                 .iter()
@@ -1930,7 +1933,8 @@ impl App {
         let plates: Vec<crate::rui_demo::Plate> = if in_game {
             let aspect = picture[0] / picture[1].max(1.0);
             renderer
-                .file_targets()
+                .file_game()
+                .map_or(&[][..], |g| g.targets.as_slice())
                 .iter()
                 .map(|t| crate::rui_demo::Plate {
                     at: t
@@ -1950,7 +1954,8 @@ impl App {
         let spots = if in_game {
             let aspect = picture[0] / picture[1].max(1.0);
             renderer
-                .file_spots()
+                .file_game()
+                .map_or(&[][..], |g| g.spots.as_slice())
                 .iter()
                 .map(|s| {
                     let at = renderer
@@ -1964,7 +1969,7 @@ impl App {
         };
         self.rui_demo.set_spots(spots);
         // Рука над «Местом» (Жн.14): курсор окна меняется, только когда надо.
-        let hand = in_game && renderer.cursor_on_spot();
+        let hand = in_game && renderer.file_game().is_some_and(|g| g.cursor_on_spot);
         if hand != self.hand_cursor {
             self.hand_cursor = hand;
             window.set_cursor(if hand {
@@ -1978,7 +1983,13 @@ impl App {
             .game_ui
             .story_speaker()
             .filter(|_| in_game)
-            .and_then(|s| s.point(renderer.file_talkers()))
+            .and_then(|s| {
+                s.point(
+                    renderer
+                        .file_game()
+                        .map_or(&[][..], |g| g.talkers.as_slice()),
+                )
+            })
             .and_then(|at| renderer.level_point(at, picture[0] / picture[1].max(1.0)))
             .and_then(|p| plate_point(p, picture));
         self.rui_demo.set_speaker(speaker);
@@ -2006,7 +2017,7 @@ impl App {
             .set_story(in_game.then(|| self.game_ui.story_slots()).flatten());
         // Монеты уровня (Дм.8): если в уровне есть предметы-монеты, счёт ведёт мир
         // (верен и после загрузки с флажка), иначе — подобранные с входа на уровень.
-        let [coins_taken, coins_total] = renderer.file_coins();
+        let [coins_taken, coins_total] = renderer.file_game().map_or([0, 0], |g| g.coins);
         let coins = if coins_total > 0 {
             coins_taken
         } else {
@@ -2035,7 +2046,8 @@ impl App {
                 })
             } else {
                 renderer
-                    .file_hint()
+                    .file_game()
+                    .and_then(|g| g.hint.as_deref())
                     .filter(|_| in_game)
                     .map(|h| self.game_ui.controls().with_keys(h))
             },
@@ -2072,7 +2084,7 @@ impl App {
             } else {
                 crate::rui_demo::MapView::default()
             },
-            boss: boss_data(renderer.file_boss(), |at| {
+            boss: boss_data(renderer.file_game().and_then(|g| g.boss.as_ref()), |at| {
                 renderer
                     .level_point(at, picture[0] / picture[1].max(1.0))
                     .and_then(|p| plate_point(p, picture))

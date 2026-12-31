@@ -285,89 +285,95 @@ pub(super) fn collect(
                 keys: p.keys,
             }),
         camera: camera.0.clone(),
-        targets: targets.iter().map(|(t, _)| target_view(t)).collect(),
-        boss: targets
-            .iter()
-            .find(|(t, _)| t.boss && t.dummy.alive())
-            .map(|(t, name)| reyvec_frame::BossView {
-                name: name.map_or("", |n| n.as_str()).to_owned(),
-                target: target_view(t),
-            }),
-        talkers: talkers
-            .iter()
-            .map(|(name, talker, area, g)| {
-                let b = super::props::area_in(g, area.0, area.1);
-                reyvec_frame::TalkerView {
+        game: reyvec_frame::GameView {
+            targets: targets.iter().map(|(t, _)| target_view(t)).collect(),
+            boss: targets
+                .iter()
+                .find(|(t, _)| t.boss && t.dummy.alive())
+                .map(|(t, name)| reyvec_frame::BossView {
                     name: name.map_or("", |n| n.as_str()).to_owned(),
-                    dialog: talker.0.clone(),
-                    at: [((b.min[0] + b.max[0]) * 0.5) as f32, b.max[1] as f32],
-                }
-            })
-            .collect(),
-        // Герой по щелчку (Жн.14): курсор над готовым «Местом» — окно покажет руку.
-        cursor_on_spot: players
-            .iter()
-            .any(|p| p.controlled && p.view == crate::HeroView::Click)
-            && input.0.aim().is_some_and(|at| {
-                hints.iter().any(|(_, area, g, spot)| {
+                    target: target_view(t),
+                }),
+            talkers: talkers
+                .iter()
+                .map(|(name, talker, area, g)| {
                     let b = super::props::area_in(g, area.0, area.1);
-                    spot.is_some_and(|s| s.ready())
-                        && (b.min[0]..=b.max[0]).contains(&at[0])
-                        && (b.min[1]..=b.max[1]).contains(&at[1])
+                    reyvec_frame::TalkerView {
+                        name: name.map_or("", |n| n.as_str()).to_owned(),
+                        dialog: talker.0.clone(),
+                        at: [((b.min[0] + b.max[0]) * 0.5) as f32, b.max[1] as f32],
+                    }
                 })
-            }),
-        // Герой по щелчку (Жн.5): пока зажат Пробел, над всеми «Местами» — подписи.
-        spots: players
-            .iter()
-            .find(|p| {
-                p.controlled
-                    && p.view == crate::HeroView::Click
-                    && input.0.held(reyvec_game::Action::Jump)
-            })
-            .map(|_| {
-                hints
-                    .iter()
-                    .filter_map(|(_, area, g, spot)| {
-                        let s = spot.filter(|s| s.ready())?;
+                .collect(),
+            // Герой по щелчку (Жн.14): курсор над готовым «Местом» — окно покажет руку.
+            cursor_on_spot: players
+                .iter()
+                .any(|p| p.controlled && p.view == crate::HeroView::Click)
+                && input.0.aim().is_some_and(|at| {
+                    hints.iter().any(|(_, area, g, spot)| {
                         let b = super::props::area_in(g, area.0, area.1);
-                        Some(reyvec_frame::SpotView {
-                            text: s.label(),
-                            at: [((b.min[0] + b.max[0]) * 0.5) as f32, b.max[1] as f32],
-                        })
+                        spot.is_some_and(|s| s.ready())
+                            && (b.min[0]..=b.max[0]).contains(&at[0])
+                            && (b.min[1]..=b.max[1]).contains(&at[1])
                     })
-                    .collect()
-            })
-            .unwrap_or_default(),
-        hint: players.iter().max_by_key(|p| p.controlled).and_then(|p| {
-            let body = p.body.bounds(&p.tuning);
-            let near = hints.iter().find_map(|(h, area, g, spot)| {
-                if !super::props::area_in(g, area.0, area.1).overlaps(&body) {
-                    return None;
+                }),
+            // Герой по щелчку (Жн.5): пока зажат Пробел, над всеми «Местами» — подписи.
+            spots: players
+                .iter()
+                .find(|p| {
+                    p.controlled
+                        && p.view == crate::HeroView::Click
+                        && input.0.held(reyvec_game::Action::Jump)
+                })
+                .map(|_| {
+                    hints
+                        .iter()
+                        .filter_map(|(_, area, g, spot)| {
+                            let s = spot.filter(|s| s.ready())?;
+                            let b = super::props::area_in(g, area.0, area.1);
+                            Some(reyvec_frame::SpotView {
+                                text: s.label(),
+                                at: [((b.min[0] + b.max[0]) * 0.5) as f32, b.max[1] as f32],
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+            hint: players.iter().max_by_key(|p| p.controlled).and_then(|p| {
+                let body = p.body.bounds(&p.tuning);
+                let near = hints.iter().find_map(|(h, area, g, spot)| {
+                    if !super::props::area_in(g, area.0, area.1).overlaps(&body) {
+                        return None;
+                    }
+                    match spot {
+                        Some(s) => s.text(time.0),
+                        None => Some(h.0.clone()),
+                    }
+                });
+                if near.is_some() || !p.controlled || p.view != crate::HeroView::Click {
+                    return near;
                 }
-                match spot {
-                    Some(s) => s.text(time.0),
-                    None => Some(h.0.clone()),
-                }
-            });
-            if near.is_some() || !p.controlled || p.view != crate::HeroView::Click {
-                return near;
-            }
-            // Герой по щелчку (Жн.14): курсор над «Местом» — что сделает щелчок.
-            let at = input.0.aim()?;
-            hints.iter().find_map(|(_, area, g, spot)| {
-                let s = spot?;
-                let b = super::props::area_in(g, area.0, area.1);
-                ((b.min[0]..=b.max[0]).contains(&at[0]) && (b.min[1]..=b.max[1]).contains(&at[1]))
+                // Герой по щелчку (Жн.14): курсор над «Местом» — что сделает щелчок.
+                let at = input.0.aim()?;
+                hints.iter().find_map(|(_, area, g, spot)| {
+                    let s = spot?;
+                    let b = super::props::area_in(g, area.0, area.1);
+                    ((b.min[0]..=b.max[0]).contains(&at[0])
+                        && (b.min[1]..=b.max[1]).contains(&at[1]))
                     .then(|| s.hover_text(time.0))
                     .flatten()
-            })
-        }),
-        coins: coins
-            .iter()
-            .filter(|(k, _)| k.coin)
-            .fold([0, 0], |[taken, all], (_, hidden)| {
-                [taken + u32::from(hidden), all + 1]
+                })
             }),
+            coins: coins
+                .iter()
+                .filter(|(k, _)| k.coin)
+                .fold([0, 0], |[taken, all], (_, hidden)| {
+                    [taken + u32::from(hidden), all + 1]
+                }),
+            actions: settings.actions.clone(),
+            travel: travel.0.clone(),
+            menu: menu.0,
+        },
         input_stamp: press.0,
         shake: if combat.shake_time > 0.0 {
             (combat.shake * combat.shake_left / combat.shake_time) as f32
@@ -395,13 +401,10 @@ pub(super) fn collect(
         physics: phys.extra.stats,
         water: water.info(),
         earth: earth.info(),
-        actions: settings.actions.clone(),
         sounds: sounds.list.clone(),
         images: images.0.clone(),
         music: music.0.clone(),
         acoustics: acoustics.here,
-        travel: travel.0.clone(),
-        menu: menu.0,
     };
 }
 

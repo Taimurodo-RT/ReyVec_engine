@@ -515,7 +515,7 @@ impl Game2d {
 
     /// Свои действия игры из файла, который рисуется сейчас (9.13в).
     pub fn actions(&self) -> std::sync::Arc<Vec<GameActionDesc>> {
-        self.scene.actions.clone()
+        self.scene.game.actions.clone()
     }
 
     /// Забыть просьбу о переходе (Пр.6): хозяин, который не меняет уровни («Симуляция»
@@ -699,7 +699,10 @@ mod tests {
         game.update(0.5, &mut lib);
         let hero = game.scene().player.as_ref().expect("герой").at;
         assert!((hero[0] + 2.4).abs() < 0.05, "{hero:?}");
-        assert!(game.scene().travel.is_none(), "стоит в двери — не уходит");
+        assert!(
+            game.scene().game.travel.is_none(),
+            "стоит в двери — не уходит"
+        );
     }
 
     /// Пр.3: на новый уровень герой приходит с тем здоровьем, что было; при смене файла

@@ -77,11 +77,6 @@ impl Demo {
         }
     }
 
-    /// Свои действия игры сцены из файла, которая рисуется сейчас (9.13в).
-    pub fn file_actions(&self) -> std::sync::Arc<Vec<reyvec_frame::GameActionDesc>> {
-        self.scene.actions.clone()
-    }
-
     /// Физика сцены из файла для панели (6.13), если в сцене есть тела.
     pub fn physics_stats(&self) -> Option<reyvec_frame::PhysicsStats> {
         self.scene.physics
@@ -262,44 +257,15 @@ impl Demo {
         Some([sx / aspect.max(1e-6), sy])
     }
 
-    /// Цели и враги сцены из файла в рисуемом кадре (И.9): плашки над ними.
-    pub fn file_targets(&self) -> &[reyvec_frame::TargetView] {
-        &self.scene.targets
-    }
-
-    /// Хозяин уровня сцены из файла (Дм.8), если он цел.
-    pub fn file_boss(&self) -> Option<&reyvec_frame::BossView> {
-        self.scene.boss.as_ref()
-    }
-
-    /// Подсказка сцены из файла (Дм.8с): текст у предмета, рядом с которым герой.
-    pub fn file_hint(&self) -> Option<&str> {
-        self.scene.hint.as_deref()
-    }
-
-    /// Монеты уровня сцены из файла (Дм.8): взято и всего.
-    pub fn file_coins(&self) -> [u32; 2] {
-        self.scene.coins
+    /// Состояние игры сцены из файла в рисуемом кадре (Ар.3а): плашки, подсказка,
+    /// монеты, переходы, меню, действия. Рисованию оно не нужно, только хозяину.
+    pub fn file_game(&self) -> &reyvec_frame::GameView {
+        &self.scene.game
     }
 
     /// Файлы звука сцены из файла (Зв.1): на них ссылаются события `Sound`.
     pub fn file_sounds(&self) -> std::sync::Arc<Vec<String>> {
         self.scene.sounds.clone()
-    }
-
-    /// Предметы с разговором в рисуемом кадре (МС.4): пузырь реплики над ними.
-    pub fn file_talkers(&self) -> &[reyvec_frame::TalkerView] {
-        &self.scene.talkers
-    }
-
-    /// «Места» с подписями в рисуемом кадре (Жн.5).
-    pub fn file_spots(&self) -> &[reyvec_frame::SpotView] {
-        &self.scene.spots
-    }
-
-    /// Курсор над «Местом» (Жн.14).
-    pub fn cursor_on_spot(&self) -> bool {
-        self.scene.cursor_on_spot
     }
 
     /// Снимок сцены из файла, который рисуется сейчас.

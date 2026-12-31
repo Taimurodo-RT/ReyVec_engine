@@ -557,7 +557,7 @@ mod tests {
         logic.set_level("scenes/level-yard.rscene");
         logic.set_action(Action::Right, true);
         let deadline = Instant::now() + Duration::from_secs(20);
-        while logic.frame(Instant::now()).travel.is_none() {
+        while logic.frame(Instant::now()).game.travel.is_none() {
             assert!(Instant::now() < deadline, "герой не дошёл до двери");
             std::thread::sleep(Duration::from_millis(5));
         }

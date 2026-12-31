@@ -35,9 +35,9 @@ pub use place::{Bend, Place3, SECTION_IDS, SHEET_SCALE, Sheet, SheetPart};
 pub use play::{Accepted, PlayInput, PlayScript, PlayStep, SceneLoadTime};
 pub use scene::{
     Background, BossView, Cue, EarthInfo, EffectArg, FlatEffect, FlatEffectFile, GameActionDesc,
-    GameEvent, LightKind, Material, MatterFx, PlayerView, SOUND_EXTENSIONS, Scene, SceneLight,
-    SceneObject, ScenePart, ScriptInfo, SpotView, TalkerView, TargetView, Travel, WaterInfo,
-    is_sound_file,
+    GameEvent, GameView, LightKind, Material, MatterFx, PlayerView, SOUND_EXTENSIONS, Scene,
+    SceneLight, SceneObject, ScenePart, ScriptInfo, SpotView, TalkerView, TargetView, Travel,
+    WaterInfo, is_sound_file,
 };
 pub use sound::{ACOUSTICS_PRESETS, Acoustics, AcousticsDesc, AcousticsFields};
 pub use stats::PhysicsStats;

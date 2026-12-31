@@ -3036,7 +3036,7 @@ fn enemy_turns_at_the_edge_of_a_platform() {
         t = steps(&mut w, t, 1);
         let snap = w.snapshot();
         assert!(snap.scripts.errors.is_empty(), "{:?}", snap.scripts);
-        let at = snap.targets[0].at;
+        let at = snap.game.targets[0].at;
         assert!(at[1] > 0.0, "жук упал с полки: {at:?} на шаге {t}");
         lo = lo.min(at[0]);
         hi = hi.max(at[0]);
@@ -3080,9 +3080,9 @@ fn enemy_walks_over_a_box_to_the_place() {
             t = steps(&mut w, t, 1);
             let snap = w.snapshot();
             assert!(snap.scripts.errors.is_empty(), "{:?}", snap.scripts);
-            top = top.max(snap.targets[0].at[1]);
+            top = top.max(snap.game.targets[0].at[1]);
         }
-        (w.snapshot().targets[0].at, top)
+        (w.snapshot().game.targets[0].at, top)
     };
     let (at, top) = run(&level(2.5, -0.8), 600);
     assert!((at[0] - 2.5).abs() < 0.06, "дошёл до {at:?}");
@@ -3112,19 +3112,20 @@ fn exit_without_level_is_the_end_of_the_game() {
     let mut lib = library();
     let mut w = SceneWorld::new(&file, &mut lib, &mut ShapeCache::new()).unwrap();
     let mut t = steps(&mut w, 0, 30);
-    assert!(w.snapshot().travel.is_none());
+    assert!(w.snapshot().game.travel.is_none());
     w.set_input(reyvec_game::InputFrame::new(
         &[reyvec_game::Action::Right],
         &[],
     ));
     for _ in 0..120 {
         t = steps(&mut w, t, 1);
-        if w.snapshot().travel.is_some() {
+        if w.snapshot().game.travel.is_some() {
             break;
         }
     }
     let travel = w
         .snapshot()
+        .game
         .travel
         .expect("герой дошёл до выхода — просьба");
     assert!(travel.finish && travel.level.is_empty(), "{travel:?}");
@@ -3248,11 +3249,11 @@ fn script_hurts_the_hero_and_flyer_keeps_in_the_air() {
     assert!(snap.scripts.errors.is_empty(), "{:?}", snap.scripts);
     assert_eq!(hurts, vec![(1, 1.0)], "один раз, отброс вправо от мыши");
     assert_eq!(snap.player.unwrap().hp, 2);
-    let y = snap.targets[0].at[1];
+    let y = snap.game.targets[0].at[1];
     assert!((y - 0.2).abs() < 1e-4, "мышь висит: {y}");
     t = steps(&mut w, t, 60);
     let _ = t;
-    let y = w.snapshot().targets[0].at[1];
+    let y = w.snapshot().game.targets[0].at[1];
     assert!(y > 0.4, "мышь поднялась: {y}");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -3289,7 +3290,7 @@ fn demo_enemies_live_in_their_levels() {
         let mut w = SceneWorld::new(&file, &mut lib, &mut ShapeCache::new()).unwrap();
         let start: Vec<[f32; 2]> = {
             steps(&mut w, 0, 1);
-            w.snapshot().targets.iter().map(|t| t.at).collect()
+            w.snapshot().game.targets.iter().map(|t| t.at).collect()
         };
         assert!(!start.is_empty(), "{name}: нет врагов");
         let mut far = vec![0.0f32; start.len()];
@@ -3298,7 +3299,7 @@ fn demo_enemies_live_in_their_levels() {
             t = steps(&mut w, t, 1);
             let snap = w.snapshot();
             assert!(snap.scripts.errors.is_empty(), "{name}: {:?}", snap.scripts);
-            for (i, e) in snap.targets.iter().enumerate() {
+            for (i, e) in snap.game.targets.iter().enumerate() {
                 assert!(
                     e.at[0] > lo + 0.1 && e.at[0] < hi - 0.1 && e.at[1] > -1.1 && e.at[1] < 2.6,
                     "{name}: враг {i} ушёл из уровня: {:?}",
@@ -3408,7 +3409,7 @@ fn coin_is_taken_once_and_stays_taken_after_load() {
     let mut w = world(&text);
     let mut t = steps(&mut w, 0, 20);
     assert_eq!(
-        w.snapshot().coins,
+        w.snapshot().game.coins,
         [0, 1],
         "на уровне одна монета, не взята"
     );
@@ -3424,7 +3425,7 @@ fn coin_is_taken_once_and_stays_taken_after_load() {
         }
     }
     assert_eq!(pickups, 1, "монета подобрана один раз");
-    assert_eq!(w.snapshot().coins, [1, 1], "счёт монет уровня");
+    assert_eq!(w.snapshot().game.coins, [1, 1], "счёт монет уровня");
     let coin = w.find("монета").unwrap();
     assert!(w.world_mut().get::<crate::world::Hidden>(coin).is_some());
     // Сохранение и загрузка в новый мир того же уровня: монета так и спрятана.
@@ -3439,7 +3440,7 @@ fn coin_is_taken_once_and_stays_taken_after_load() {
     // Монета — не ключ; счёт монет уровня пережил загрузку.
     steps(&mut w2, 0, 1);
     assert_eq!(w2.snapshot().player.unwrap().keys, 0);
-    assert_eq!(w2.snapshot().coins, [1, 1]);
+    assert_eq!(w2.snapshot().game.coins, [1, 1]);
 }
 
 /// Дм.4: падающая платформа дрожит под героем, падает вместе с ним и потом
@@ -4119,7 +4120,7 @@ fn demo_forge_boss_wakes_fights_and_opens_the_grate() {
         "хозяин ни разу не ранил героя"
     );
     // Хозяин уровня в снимке (Дм.8): имя и здоровье для большой полоски.
-    let view = w.snapshot().boss.expect("хозяина нет в снимке");
+    let view = w.snapshot().game.boss.expect("хозяина нет в снимке");
     assert_eq!(view.name, "Хозяин горна");
     assert_eq!(view.target.max_hp, 8);
     // Разбит — решётка поднимается.
@@ -4133,7 +4134,7 @@ fn demo_forge_boss_wakes_fights_and_opens_the_grate() {
     put_hero(&mut w, home - 4.2);
     t = steps(&mut w, t, 120);
     assert!(grate_y(&mut w) > closed + 1.0, "решётка не открылась");
-    assert!(w.snapshot().boss.is_none(), "разбитый хозяин в снимке");
+    assert!(w.snapshot().game.boss.is_none(), "разбитый хозяин в снимке");
     // И не появляется снова (обычные враги демо — через 60 с).
     steps(&mut w, t, 70 * 60);
     let alive = w
@@ -4280,14 +4281,14 @@ fn hint_shows_while_the_hero_stands_at_the_sign() {
     );
     let mut w = world(&text);
     let t = steps(&mut w, 0, 5);
-    assert_eq!(w.snapshot().hint.as_deref(), Some("{прыжок} — прыжок"));
+    assert_eq!(w.snapshot().game.hint.as_deref(), Some("{прыжок} — прыжок"));
     let hero = w.find("герой").unwrap();
     w.world_mut()
         .get_mut::<crate::world::Player>(hero)
         .unwrap()
         .body = reyvec_game::Body::new([2.0, -0.7]);
     steps(&mut w, t, 5);
-    assert_eq!(w.snapshot().hint, None, "отошёл — подсказки нет");
+    assert_eq!(w.snapshot().game.hint, None, "отошёл — подсказки нет");
     // Пустая подсказка — ошибка файла.
     let bad = text.replace("\"{прыжок} — прыжок\"", "\" \"");
     assert!(SceneFile::parse(&bad).is_err());
@@ -4322,7 +4323,7 @@ fn heart_heals_only_a_hurt_hero() {
     assert!(w.world_mut().get::<crate::world::Hidden>(heart).is_some());
     assert_eq!(w.snapshot().player.unwrap().hp, 4);
     // Монетой сердце не считается.
-    assert_eq!(w.snapshot().coins, [0, 0]);
+    assert_eq!(w.snapshot().game.coins, [0, 0]);
     let bad = text.replace("heal: 2,", "heal: 2, coin: true,");
     assert!(SceneFile::parse(&bad).is_err());
 }
@@ -4376,7 +4377,7 @@ fn demo_spring_reaches_the_high_branch() {
         .body = reyvec_game::Body::new([pad.at.0, pad.at.1 + 0.4]);
     let coins_before = {
         steps(&mut w, 0, 1);
-        w.snapshot().coins[0]
+        w.snapshot().game.coins[0]
     };
     // Взлёт без кнопок; в полёте вверх — вправо, на ветку.
     let mut t = steps(&mut w, 1, 22);
@@ -4386,9 +4387,9 @@ fn demo_spring_reaches_the_high_branch() {
     steps(&mut w, t, 60);
     let snap = w.snapshot();
     assert!(
-        snap.coins[0] >= coins_before + 2,
+        snap.game.coins[0] >= coins_before + 2,
         "монеты на ветке не взяты: {:?}, герой у {:?}",
-        snap.coins,
+        snap.game.coins,
         snap.player.unwrap().at
     );
 }
@@ -4860,15 +4861,15 @@ fn spot_shows_a_prompt_and_acts_by_the_take_key() {
     };
     let t = steps(&mut w, 0, 5);
     assert_eq!(
-        w.snapshot().hint.as_deref(),
+        w.snapshot().game.hint.as_deref(),
         Some("{взять} — открыть сундук")
     );
     let t = press(&mut w, t);
     assert!(!hidden(&mut w, "монетка"), "провод Used показал монетку");
-    assert_eq!(w.snapshot().hint.as_deref(), Some("Внутри монетка"));
+    assert_eq!(w.snapshot().game.hint.as_deref(), Some("Внутри монетка"));
     let t = steps(&mut w, t, 300);
     assert_eq!(
-        w.snapshot().hint,
+        w.snapshot().game.hint,
         None,
         "сундук один раз: подсказки больше нет"
     );
@@ -4882,7 +4883,7 @@ fn spot_shows_a_prompt_and_acts_by_the_take_key() {
     let t = steps(&mut w, t, 10);
     assert!(!hidden(&mut w, "орех"), "касанием не взят");
     assert_eq!(
-        w.snapshot().hint.as_deref(),
+        w.snapshot().game.hint.as_deref(),
         Some("{взять} — осмотреть орех")
     );
     press(&mut w, t);
@@ -4945,7 +4946,7 @@ fn spot_uses_only_the_right_item_from_the_hand() {
     let t = steps(&mut w, 0, 5);
     let t = press(&mut w, t);
     assert_eq!(
-        w.snapshot().hint.as_deref(),
+        w.snapshot().game.hint.as_deref(),
         Some("Заперто"),
         "в руке пусто"
     );
@@ -4953,10 +4954,10 @@ fn spot_uses_only_the_right_item_from_the_hand() {
     set("item.klyuch", Value::Int(1));
     set("hand", Value::Text("yabloko".into()));
     let t = press(&mut w, t);
-    assert_eq!(w.snapshot().hint.as_deref(), Some("Не подходит"));
+    assert_eq!(w.snapshot().game.hint.as_deref(), Some("Не подходит"));
     set("hand", Value::Text("klyuch".into()));
     let t = press(&mut w, t);
-    assert_eq!(w.snapshot().hint.as_deref(), Some("Открыто"));
+    assert_eq!(w.snapshot().game.hint.as_deref(), Some("Открыто"));
     {
         let m = reyvec_script::lock_progress(&memory);
         assert_eq!(m.game.get("item.klyuch"), None, "ключ потрачен");
@@ -5226,11 +5227,17 @@ fn showcase_click_hero_walks_around_the_table_and_opens_the_chest() {
     // Пробел зажат (Жн.5) — над «Местами» подписи; отпущен — нет.
     w.set_input(InputFrame::new(&[Action::Jump], &[]));
     t = steps(&mut w, t, 1);
-    let spots: Vec<String> = w.snapshot().spots.iter().map(|s| s.text.clone()).collect();
+    let spots: Vec<String> = w
+        .snapshot()
+        .game
+        .spots
+        .iter()
+        .map(|s| s.text.clone())
+        .collect();
     assert!(spots.iter().any(|s| s == "открыть сундук"), "{spots:?}");
     w.set_input(InputFrame::new(&[], &[]));
     t = steps(&mut w, t, 1);
-    assert!(w.snapshot().spots.is_empty());
+    assert!(w.snapshot().game.spots.is_empty());
     let start = w.player_body().unwrap().pos;
     // Правая кнопка над сундуком (Жн.5) — «смотреть»: описание, герой стоит.
     let chest = w.find("сундук").unwrap();
@@ -5245,14 +5252,14 @@ fn showcase_click_hero_walks_around_the_table_and_opens_the_chest() {
     w.set_input(InputFrame::new(&[], &[]).with_aim([c.x, c.y], &[]));
     t = steps(&mut w, t, 20);
     assert_eq!(
-        w.snapshot().hint.as_deref(),
+        w.snapshot().game.hint.as_deref(),
         Some("Старый сундук, крышка в пыли")
     );
     // Курсор над местом (Жн.14) — окно покажет руку; мимо — нет.
-    assert!(w.snapshot().cursor_on_spot);
+    assert!(w.snapshot().game.cursor_on_spot);
     w.set_input(InputFrame::new(&[], &[]).with_aim([c.x + 1.5, c.y], &[]));
     t = steps(&mut w, t, 1);
-    assert!(!w.snapshot().cursor_on_spot);
+    assert!(!w.snapshot().game.cursor_on_spot);
     let p = w.player_body().unwrap().pos;
     assert!(
         (p[0] - start[0]).abs() < 1e-3,
@@ -5286,14 +5293,14 @@ fn showcase_click_hero_walks_around_the_table_and_opens_the_chest() {
     // Курсор над сундуком: подсказка, что сделает щелчок; мимо — подсказки нет.
     w.set_input(InputFrame::new(&[], &[]).with_aim([-1.0, -0.38], &[]));
     t = steps(&mut w, t, 1);
-    let hint = w.snapshot().hint.clone().unwrap_or_default();
+    let hint = w.snapshot().game.hint.clone().unwrap_or_default();
     assert!(
         hint.starts_with("Щелчок — ") && hint.contains("сундук"),
         "{hint:?}"
     );
     w.set_input(InputFrame::new(&[], &[]).with_aim([0.9, 0.9], &[]));
     t = steps(&mut w, t, 1);
-    assert_eq!(w.snapshot().hint, None, "курсор не над местом");
+    assert_eq!(w.snapshot().game.hint, None, "курсор не над местом");
     // Щелчок по сундуку: подошёл и открыл (сказал, что внутри).
     t = click(&mut w, t, [-1.0, -0.38]);
     steps(&mut w, t, 400);

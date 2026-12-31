@@ -189,7 +189,7 @@ impl GameHost {
 
     /// Герой просит перейти на другой уровень (Пр.2): выход или `scene.travel` скрипта.
     pub fn travel(&self) -> Option<std::sync::Arc<reyvec_frame::Travel>> {
-        self.flat.scene().travel.clone()
+        self.flat.scene().game.travel.clone()
     }
 
     /// Забыть просьбу о переходе (Пр.6): «Симуляция» редактора уровни не меняет — она

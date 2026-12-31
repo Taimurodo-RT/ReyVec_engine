@@ -558,11 +558,15 @@ fn script_asks_for_the_main_menu_once() {
             "#,
         )],
     );
-    assert_eq!(w.snapshot().menu, 0);
+    assert_eq!(w.snapshot().game.menu, 0);
     let t = run(&mut w, 0.0, 0.2);
-    assert_eq!(w.snapshot().menu, 1, "скрипт попросил меню");
+    assert_eq!(w.snapshot().game.menu, 1, "скрипт попросил меню");
     run(&mut w, t, 0.3);
-    assert_eq!(w.snapshot().menu, 1, "просьба одна, скрипт помнит своё");
+    assert_eq!(
+        w.snapshot().game.menu,
+        1,
+        "просьба одна, скрипт помнит своё"
+    );
     let errors = w.snapshot().scripts.errors;
     assert!(errors.is_empty(), "{errors:?}");
     let _ = std::fs::remove_dir_all(&dir);
@@ -1946,8 +1950,8 @@ fn own_game_action_reaches_scripts() {
     use reyvec_game::InputFrame;
     let mut w = two_heroes();
     let mut t = run(&mut w, 0.0, 0.3);
-    assert_eq!(w.snapshot().actions.len(), 1);
-    assert_eq!(w.snapshot().actions[0].name, "фара");
+    assert_eq!(w.snapshot().game.actions.len(), 1);
+    assert_eq!(w.snapshot().game.actions[0].name, "фара");
     assert_eq!(w.is_hidden("свет фары"), Some(true));
     // F — фара загорелась, ещё раз — погасла; держать не нужно.
     for want in [false, true] {
@@ -2057,7 +2061,7 @@ fn npc_talks_by_key_nearby_and_by_wire_from_a_zone() {
     assert!(!talking(&w));
     // МС.4: предмет с разговором виден в снимке — над ним встанет пузырь реплики
     // (середина верхнего края области касания).
-    let talkers = w.snapshot().talkers;
+    let talkers = w.snapshot().game.talkers;
     assert_eq!(talkers.len(), 1);
     assert_eq!(talkers[0].name, "кузнец");
     assert_eq!(talkers[0].dialog, "test.privet");
