@@ -70,6 +70,7 @@ mod layers_card;
 mod lens;
 mod live;
 mod logic;
+mod motion;
 mod panels;
 mod screen_card;
 mod script_help;
@@ -78,6 +79,7 @@ mod script_help;
 pub(crate) mod preview;
 mod quick;
 pub(crate) use quick::thumb as quick_thumb;
+mod quick_card;
 mod quick_more;
 mod sample;
 #[cfg(test)]
@@ -347,6 +349,9 @@ enum Edit {
     Unwrap(usize),
     /// Новое условие или повтор номер N: что после слова до `{`.
     WrapHead(usize, String),
+    /// Другой вид раскладки (Ир.7): `Column` → `Row`, `Grid`, `Stack`; лишнее для
+    /// нового вида в скобках уходит, сетке нужное ставится.
+    Kind(&'static str),
 }
 
 /// Правки кадра: что поменять и записать ли сразу (а не когда отпустят ползунок).
@@ -491,6 +496,11 @@ struct Open {
     lens: lens::Lens,
     lens_to: Option<lens::Lens>,
     lens_for: Option<Instant>,
+    /// Режим только что сменили (Роман, 2026-12-28): окно холста стало другим, и
+    /// приближенный выбранный блок встаёт посередине нового окна. Сколько кадров ещё
+    /// ждать, пока экран разложится под новое окно, и где блок был в прошлом кадре.
+    refocus: u8,
+    refocus_at: Option<[f32; 4]>,
     ppp: f32,
     /// Свободный блок тянут мышью (круг 6): какой, его `.free` в начале и сдвиг мыши
     /// (пиксели экрана) в прошлом кадре.
@@ -517,6 +527,8 @@ pub(crate) enum Mode {
     Visual,
     /// Файл текстом, рядом экран.
     Text,
+    /// Движение экрана (Роман, 2026-12-28): справа «Движение» блока и темы.
+    Motion,
 }
 
 /// Ручка рамки: угол или середина стороны (`-1, 0, 1` по x и y) или поворот.
@@ -579,6 +591,8 @@ pub(crate) struct UiScreens {
     live: Option<String>,
     /// Строки для «Консоли»: что сделали нажатые в симуляции кнопки.
     said: Vec<(Color32, String)>,
+    /// Карточка быстрых настроек у блока на холсте свёрнута (Роман, 2026-12-28).
+    quick_folded: bool,
     /// «Симуляция» перешла в другие файлы экранов (`open("x.rui")`): откуда пришли,
     /// по порядку; `back()` с первого экрана возвращает в последний.
     live_trail: Vec<PathBuf>,

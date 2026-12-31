@@ -115,6 +115,7 @@ pub(super) fn edit_label(edit: &Edit) -> String {
         Edit::Wrap(head) => format!("блок в {head}"),
         Edit::Unwrap(_) => "без условия вокруг блока".to_owned(),
         Edit::WrapHead(_, head) => format!("условие {head}"),
+        Edit::Kind(to) => format!("раскладка {to}"),
     }
 }
 

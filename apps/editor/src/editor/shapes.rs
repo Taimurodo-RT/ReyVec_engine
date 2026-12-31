@@ -208,6 +208,10 @@ pub(crate) struct ShapeView {
     stand: f32,
     /// Земля уровня 3D (Ур.10): по ней водит кисть, мазки сразу правят и её.
     pub terrain: Option<reyvec_space::HeightMap>,
+    /// Уровень 3D, уже разобранный последним [`Self::rebuild`], вместе с текстом, который
+    /// уйдёт движку: движок берёт его готовым и не разбирает второй раз
+    /// ([`Self::take_parsed`]).
+    parsed: Option<(String, SpaceScene)>,
 }
 
 impl ShapeView {
@@ -266,6 +270,7 @@ impl ShapeView {
             scene,
             stand: 0.15,
             terrain: None,
+            parsed: None,
         })
     }
 
@@ -353,7 +358,20 @@ impl ShapeView {
             }
         };
         remember_models(&self.text, &self.root);
-        self.place_scene(&scene)
+        let stand = self.place_scene(&scene);
+        // Движку уходит тот же текст (ничего не спрятано): разобранное пригодится ему.
+        self.parsed = stand
+            .as_ref()
+            .filter(|t| **t == self.text)
+            .map(|t| (t.clone(), scene));
+        stand
+    }
+
+    /// Разобранная сцена для движка, если её текст — `stand` (ответ последнего
+    /// [`Self::rebuild`] уровня 3D). Отдаётся один раз.
+    pub(crate) fn take_parsed(&mut self, stand: &str) -> Option<SpaceScene> {
+        let (text, scene) = self.parsed.take()?;
+        (text == stand).then_some(scene)
     }
 
     /// Как [`Self::load`] (`from_file`) или [`Self::rebuild`] у уровня 3D, но долгое —

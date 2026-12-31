@@ -240,6 +240,8 @@ impl UiScreens {
             lens: lens::Lens::default(),
             lens_to: None,
             lens_for: None,
+            refocus: 0,
+            refocus_at: None,
             ppp: 1.0,
             free_drag: None,
         });
@@ -412,7 +414,7 @@ impl UiScreens {
         }
         // Инструменты стоят под холстом, а не поверх: иначе не видно низ экрана игры.
         self.tools = None;
-        if self.mode == Mode::Visual
+        if matches!(self.mode, Mode::Visual | Mode::Motion)
             && self.live.is_none()
             && self.open.as_ref().is_some_and(|o| o.screen.is_some())
         {

@@ -121,6 +121,11 @@ impl EditorEngine {
         self.game.set_lockstep(on);
     }
 
+    /// Файл 2D-сцены ещё разбирается в фоне (прошлая правка не дошла до кадра).
+    pub(crate) fn scene_loading(&self) -> bool {
+        self.game.flat.loading()
+    }
+
     /// Всё отпущено (окно потеряло фокус).
     pub(crate) fn release_game_input(&mut self) {
         self.game.flat.release_all()
