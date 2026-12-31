@@ -370,7 +370,7 @@ impl GameUiRenderer {
         for img in &draw.images {
             if let Some(stream) = img.stream {
                 streams.insert(stream);
-                textures.push(self.stream_texture(ctx, res, stream, img)?.0);
+                textures.push(self.stream_texture(ctx, res, stream, img)?.index());
                 continue;
             }
             used.insert(img.key);
@@ -390,7 +390,7 @@ impl GameUiRenderer {
                     id
                 }
             };
-            textures.push(id.0);
+            textures.push(id.index());
         }
         // Живые фоны: новые собираются (ждёт slangc — только при правке файла).
         let mut programs = Vec::with_capacity(draw.effects.len());
@@ -539,7 +539,7 @@ impl GameUiRenderer {
         self.world
             .iter()
             .filter(|w| (w.rendered || w.dirty) && w.format == self.format)
-            .map(|w| (w.name.clone(), w.mips.map_or(w.texture, |(m, _)| m).0))
+            .map(|w| (w.name.clone(), w.mips.map_or(w.texture, |(m, _)| m).index()))
             .collect()
     }
 
@@ -590,7 +590,7 @@ impl GameUiRenderer {
             let w = &mut self.world[i];
             res.write_buffer(buffer, offset, &w.bytes);
             let (atlas, atlas_size) = w.atlas.as_ref().map_or((0, [1.0, 1.0]), |a| {
-                (a.id.0, [a.size[0] as f32, a.size[1] as f32])
+                (a.id.index(), [a.size[0] as f32, a.size[1] as f32])
             });
             let (Some(image), Some(view)) =
                 (res.texture_image(w.texture), res.texture_view(w.texture))
@@ -632,7 +632,7 @@ impl GameUiRenderer {
             .map(|l| {
                 let (atlas, atlas_size) =
                     self.atlases[l.atlas].as_ref().map_or((0, [1.0, 1.0]), |a| {
-                        (a.id.0, [a.size[0] as f32, a.size[1] as f32])
+                        (a.id.index(), [a.size[0] as f32, a.size[1] as f32])
                     });
                 LayerData {
                     address: base + l.offset as vk::DeviceAddress,

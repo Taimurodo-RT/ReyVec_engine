@@ -390,7 +390,7 @@ impl Demo {
             .space3d
             .space_textures
             .iter()
-            .map(|(_, id)| id.map(|id| id.0))
+            .map(|(_, id)| id.map(|id| id.index()))
             .collect();
         slots.resize(self.space3d.space.textures.len(), None);
         slots
@@ -449,7 +449,7 @@ impl Demo {
                 });
             let id = match made {
                 Ok(id) => {
-                    b.set_texture(id.0);
+                    b.set_texture(id.index());
                     Some(id)
                 }
                 Err(e) => {
@@ -1161,7 +1161,7 @@ impl Demo {
             );
         match made {
             Ok(id) => {
-                field.set_texture(id.0);
+                field.set_texture(id.index());
                 let field = FieldRef(std::sync::Arc::new(field));
                 self.space3d.field_textures.insert(key, (id, field.clone()));
                 Some(field)

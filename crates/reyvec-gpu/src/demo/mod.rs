@@ -3245,7 +3245,7 @@ fn error_frame(aspect: f32, white: TextureId, out: &mut Vec<Sprite>) {
             size,
             tint: red,
             rotation: 0.0,
-            texture: white.0,
+            texture: white.index(),
             sampler: SamplerKind::Nearest as u32,
             pad: 0,
         });

@@ -52,6 +52,8 @@ $scenarioFile = Join-Path $dir "scenariy.txt"
 [System.IO.File]::WriteAllText($scenarioFile, $steps, (New-Object System.Text.UTF8Encoding($true)))
 
 $files = @()
+# Через -File список «a,b» приходит одной строкой: делим по запятым сами.
+$Scenes = @($Scenes | ForEach-Object { $_ -split "," } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 foreach ($s in $Scenes) {
     $files += Join-Path $Root "scenes\3d\$s.rspace"
 }

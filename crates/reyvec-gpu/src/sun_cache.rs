@@ -213,7 +213,7 @@ impl SunCache {
         Some(SunFrame {
             scene: res.buffer_address(scene),
             matrix,
-            slot: texture.0,
+            slot: texture.index(),
             ready: self.done == total,
             image: res.texture_image(texture)?,
             depth: res.buffer_raw(work[0])?,
