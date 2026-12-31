@@ -819,6 +819,11 @@ impl WindowRenderer {
         self.demo.as_ref().is_some_and(|d| d.edge_far())
     }
 
+    /// Тени моделей картами (Тр.1): включены ли.
+    pub fn model_shadow_maps(&self) -> bool {
+        self.demo.as_ref().is_some_and(|d| d.model_shadow_maps())
+    }
+
     /// Тени моделей от кирпичей поля (8.15): включено ли.
     pub fn brick_shadows(&self) -> bool {
         self.demo.as_ref().is_none_or(|d| !d.plane_shadows())

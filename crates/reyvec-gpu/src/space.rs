@@ -442,7 +442,7 @@ pub(crate) fn pack_cached(
             ..PackCache::default()
         };
     }
-    let mut programs = programs_cached(frame, Some(&mut cache.programs));
+    let mut programs = programs_cached(frame, Some(&mut cache.programs), materials);
     // Шейдер читает не больше MAX_OBJECTS объектов и молча пропускает остальные:
     // обрезаем список здесь, чтобы зеркало на процессоре (сетка отсева) видело то же.
     let dropped = programs.len().saturating_sub(MAX_OBJECTS);
@@ -541,7 +541,12 @@ pub(crate) fn pack_cached(
 /// Программы форм кадра: предметы, потом невидимые заменители моделей (7.6ж). Форма,
 /// которую не вышло превратить в программу, пропускается с записью в журнал.
 pub(crate) fn programs(frame: &SpaceFrame) -> Vec<Program> {
-    programs_cached(frame, None)
+    programs_cached(frame, None, &[])
+}
+
+/// То же, с материалами кадра: шарики ламп (материал `bulb`) теней не дают.
+pub(crate) fn programs_lit(frame: &SpaceFrame, materials: &[Material3]) -> Vec<Program> {
+    programs_cached(frame, None, materials)
 }
 
 /// Запомненные программы формы (8.8б): форма и что из неё вышло (программы её деталей,
@@ -569,6 +574,7 @@ pub(crate) struct ProgramCache {
 pub(crate) fn programs_cached(
     frame: &SpaceFrame,
     mut cache: Option<&mut ProgramCache>,
+    materials: &[Material3],
 ) -> Vec<Program> {
     let fresh = |found: &[Found]| found.iter().filter(|f| f.is_some()).count();
     if reyvec_sdf::shape3d::split_parts() {
@@ -577,19 +583,19 @@ pub(crate) fn programs_cached(
             c.compiled += fresh(&found);
         }
         if count(&found, cache.as_ref().map(|c| &c.split)) <= MAX_OBJECTS {
-            return emit(frame, found, cache.as_ref().map(|c| &c.split));
+            return emit(frame, found, cache.as_ref().map(|c| &c.split), materials);
         }
     }
     let found = resolve(frame, cache.as_mut().map(|c| &mut c.whole), false);
     if let Some(c) = cache.as_mut() {
         c.compiled += fresh(&found);
     }
-    emit(frame, found, cache.as_ref().map(|c| &c.whole))
+    emit(frame, found, cache.as_ref().map(|c| &c.whole), materials)
 }
 
 #[cfg(test)]
 fn programs_with(frame: &SpaceFrame, split: bool) -> Vec<Program> {
-    emit(frame, resolve(frame, None, split), None)
+    emit(frame, resolve(frame, None, split), None, &[])
 }
 
 /// Программы одной формы кадра: готовые в запомненном (`None`) или собранные сейчас.
@@ -688,18 +694,26 @@ fn count(found: &[Found], cache: Option<&Vec<CachedProgram>>) -> usize {
 
 /// Программы кадра из собранного: с флагами заменителей, светящихся и неподвижности.
 /// Форма, которую не вышло превратить в программу, пропускается с записью в журнал.
-fn emit(frame: &SpaceFrame, found: Vec<Found>, cache: Option<&Vec<CachedProgram>>) -> Vec<Program> {
+fn emit(
+    frame: &SpaceFrame,
+    found: Vec<Found>,
+    cache: Option<&Vec<CachedProgram>>,
+    materials: &[Material3],
+) -> Vec<Program> {
     // Флаги неподвижности (8.8б): по одному на предмет, потом на заменитель.
     let still = |n: usize| frame.still.get(n).copied().unwrap_or(false);
     let (shapes, proxies) = (frame.shapes.len(), frame.proxies.len());
     let mut out = Vec::with_capacity(found.len());
     for (n, f) in found.into_iter().enumerate() {
         let shadow_only = n >= shapes && n < shapes + proxies;
-        let no_shadow = n >= shapes + proxies;
+        let glow = n >= shapes + proxies;
+        // Шарик лампы светится сам: от неба и других ламп он ронял тёмное пятно на пол
+        // посреди комнаты, и казалось, что это тень предмета, которого там уже нет.
+        let no_shadow = glow || (n < shapes && is_bulb(&frame.shapes[n], materials));
         let mut push = |mut p: Program| {
             p.shadow_only = shadow_only;
             p.no_shadow = no_shadow;
-            p.still = !no_shadow && still(n);
+            p.still = !glow && still(n);
             out.push(p);
         };
         match f {
@@ -715,10 +729,16 @@ fn emit(frame: &SpaceFrame, found: Vec<Found>, cache: Option<&Vec<CachedProgram>
     out
 }
 
+/// Форма — шарик лампы: покрашена материалом с `bulb`.
+fn is_bulb(shape: &Shape3, materials: &[Material3]) -> bool {
+    matches!(shape, Shape3::Paint { material, .. }
+        if materials.get(*material as usize).is_some_and(|m| m.bulb))
+}
+
 /// Формы для запечённого поля (7.10б): все предметы и заменители кадра, до отсева по
 /// взгляду. Светящихся без теней в поле нет: поле читают только тени и углы.
-pub(crate) fn field_programs(frame: &SpaceFrame) -> Vec<Program> {
-    programs(frame)
+pub(crate) fn field_programs(frame: &SpaceFrame, materials: &[Material3]) -> Vec<Program> {
+    programs_lit(frame, materials)
         .into_iter()
         .filter(|p| !p.no_shadow)
         .collect()
@@ -1818,6 +1838,86 @@ mod tests {
                 cache.recycle(cached.words);
             }
         }
+    }
+
+    /// Редактор открыл уровень после примера «3D» (или перенёс предмет): упаковка с
+    /// готовым от прошлой сцены даёт те же слова, что и с нуля. Иначе тень и затенение
+    /// прошлой сцены оставались на полу (жалоба Романа 2026-12-28).
+    #[test]
+    fn cached_pack_forgets_previous_scene() {
+        let _flags = shape_flags_lock();
+        let level = |x: f32| {
+            format!(
+                "(format: \"reyvec-space\", version: 1,
+                  materials: [(name: \"пол\", color: (0.18, 0.19, 0.21)), (name: \"глина\", color: (0.75, 0.55, 0.42))],
+                  lamps: [(at: (1.5, 2.5, 2.0), color: (1.0, 0.9, 0.75), power: 6.0, range: 8.0, bulb: 0.08)],
+                  objects: [
+                    (name: \"пол\", material: \"пол\", at: (0.0, -0.05, 0.0), shape: Box(size: (8.0, 0.1, 8.0))),
+                    (name: \"куб\", material: \"глина\", at: ({x}, 0.4, 0.0), shape: Box(size: (0.8, 0.8, 0.8))),
+                  ])"
+            )
+        };
+        let parse = |t: &str| reyvec_space::SpaceScene::parse_in(t, None).unwrap();
+        let after = parse(&level(2.0));
+        for (name, before) in [
+            (
+                "пример",
+                parse(include_str!("../../../scenes/3d/space.rspace")),
+            ),
+            ("куб в середине", parse(&level(0.0))),
+        ] {
+            let mut cache = PackCache::default();
+            for k in 0..3 {
+                let frame = before.frame(1.0 + k as f32 / 60.0);
+                let packed = pack_cached(
+                    &frame,
+                    &before.materials,
+                    true,
+                    false,
+                    GridOptions::default(),
+                    &mut cache,
+                );
+                cache.recycle(packed.words);
+            }
+            for k in 0..3 {
+                let frame = after.frame(1.1 + k as f32 / 60.0);
+                let cached = pack_cached(
+                    &frame,
+                    &after.materials,
+                    true,
+                    false,
+                    GridOptions::default(),
+                    &mut cache,
+                );
+                let fresh = pack_with(
+                    &frame,
+                    &after.materials,
+                    true,
+                    false,
+                    GridOptions::default(),
+                );
+                assert!(cached.words == fresh.words, "после «{name}», кадр {k}");
+                cache.recycle(cached.words);
+            }
+        }
+    }
+
+    /// Шарик лампы светится сам и теней не даёт ни от неба, ни от ламп; предметы — дают.
+    #[test]
+    fn lamp_bulb_is_shadowless() {
+        let scene = reyvec_space::SpaceScene::parse(
+            "(format: \"reyvec-space\", version: 1,
+              materials: [(name: \"глина\", color: (0.75, 0.55, 0.42))],
+              lamps: [(at: (1.5, 2.5, 2.0), color: (1.0, 0.9, 0.75), power: 6.0, range: 8.0, bulb: 0.08)],
+              objects: [(name: \"куб\", material: \"глина\", at: (0.0, 0.4, 0.0), shape: Box(size: (0.8, 0.8, 0.8)))])",
+        )
+        .unwrap();
+        let frame = scene.frame(0.0);
+        let shadows: Vec<bool> = programs_lit(&frame, &scene.materials)
+            .iter()
+            .map(|p| !p.no_shadow)
+            .collect();
+        assert_eq!(shadows, [true, false], "куб с тенью, шарик без");
     }
 
     /// Тяжёлые модели делятся на детали-предметы, а все сцены 3D всё равно помещаются в
