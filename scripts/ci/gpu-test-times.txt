@@ -5,14 +5,12 @@
 300 headless::tests::level_view_draws_volume
 289 headless::tests::level_field_apart_same_picture
 221 headless::tests::no_pass_reads_unwritten_memory
-193 headless::tests::restir_lamps_hall
 191 headless::tests::level_view_free_step
 164 headless::tests::path_reference_converges
 149 headless::tests::post_aa_is_closer_to_ray_edges
 138 headless::tests::edge_shadow_reuse_matches_exact_shadows
 125 headless::tests::triangles_boxes_have_no_black_wedges
 122 headless::tests::factory_edges_by_reason
-119 headless::tests::path_sun_cache_keeps_picture
 109 headless::tests::level_view_map_shadows
 105 headless::tests::level_view_triangle_edges
 99 headless::tests::model_texture_colors_crate
@@ -49,12 +47,10 @@
 31 headless::tests::game_ui_rotates_blocks
 29 headless::tests::game_ui_scroll_clips_its_content
 20 headless::tests::no_dark_dots_under_boxes
-20 headless::tests::tensor_bench_matches_cpu_blur
 19 headless::tests::showroom_scene_renders
 18 headless::tests::no_black_wedge_under_box
 17 headless::tests::hills_terrain_renders
 15 headless::tests::space_frame_after_2d_frame_does_not_repeat_uploads
-15 headless::tests::wall_seams_have_no_bright_dots
 14 headless::tests::triangle_is_drawn
 11 space::tests::bad_numbers_in_a_scene_do_not_panic
 4 level3d::tests::edited_scene_file_is_patched_in_place
@@ -196,7 +192,6 @@
 0 sun_cache::tests::envelope_reaches_the_tallest_penumbra
 0 sun_cache::tests::push_layout_matches_space_push
 0 sun_cache::tests::tiles_cover_the_map
-0 tensor_bench::tests::taps_sum_to_one_and_sizes_fit_tiles
 0 timing::tests::average_keeps_pass_order
 0 timing::tests::describe_lists_passes
 0 ui::tests::scissor_is_clamped_to_window

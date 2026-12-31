@@ -225,12 +225,6 @@ pub(super) fn zoom_text(zoom: f64) -> String {
     }
 }
 
-/// Подпись размера картинки замера фильтра (опыт Р4).
-pub(super) fn bench_size(k: usize) -> String {
-    let (w, h) = reyvec_gpu::BENCH_SIZES[k.min(reyvec_gpu::BENCH_SIZES.len() - 1)];
-    format!("{w}×{h}")
-}
-
 /// Строка сетки отсева и отсева по взгляду объёмного кадра (сцена «3D» и 2.5D-вид).
 pub(super) fn grid_text(info: &PanelInfo) -> String {
     let grid = match (info.space_culling, info.space_grid) {

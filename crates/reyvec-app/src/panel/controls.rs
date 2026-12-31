@@ -529,28 +529,6 @@ fn space_experiments(ui: &mut egui::Ui, info: &PanelInfo, actions: &mut Vec<Pane
     {
         actions.push(PanelAction::ModelOcclusion(occlusion));
     }
-    if info.scene_id == DemoScene::Space {
-        let (mut via_field, can) = info.space_extrude_field;
-        if ui
-            .add_enabled(
-                can,
-                egui::Checkbox::new(&mut via_field, "Выдавливание через поле (опыт)"),
-            )
-            .on_hover_text(
-                "Выдавленные фигуры верхнего уровня (в vector.rspace — сердце и облако) \
-         рисуются через примитив «поле слоя» (7.18б): их поле лежит в картинке, а \
-         не в словах сцены. Картинка та же, время не хуже. Звезда и указатель \
-         остаются формами: их выдавливание внутри вырезания и объединения",
-            )
-            .on_disabled_hover_text(
-                "В кадре нет выдавленных фигур верхнего уровня (есть в \
-         --space-file scenes\\3d\\vector.rspace)",
-            )
-            .changed()
-        {
-            actions.push(PanelAction::SpaceExtrudeField(via_field));
-        }
-    }
     let mut path_ref = info.path_ref;
     if ui
         .checkbox(&mut path_ref, "Эталон 3D: трассировка путей")
@@ -566,106 +544,6 @@ fn space_experiments(ui: &mut egui::Ui, info: &PanelInfo, actions: &mut Vec<Pane
         .changed()
     {
         actions.push(PanelAction::PathRef(path_ref));
-    }
-    let mut path_live = info.path_live;
-    if ui
-        .checkbox(&mut path_live, "Качество 3D: трассировка путей")
-        .on_hover_text(
-            "Путь ReSTIR, шаг 2: тот же честный свет, что у эталона, но каждый кадр \
-         заново — по одному пути света на пиксель, без накопления. Края и первая \
-         точка — как у быстрого режима, дальше путь: свет солнца и ламп с мягкими \
-         тенями, отражения, отражённый свет. Пока картинка шумит: шум уберут \
-         следующие шаги (ReSTIR и шумодав). Смотрите на время прохода «путь 3D»",
-        )
-        .changed()
-    {
-        actions.push(PanelAction::PathLive(path_live));
-    }
-    if info.path_live {
-        let mut path_restir = info.path_restir;
-        if ui
-            .add_enabled(
-                info.path_live,
-                egui::Checkbox::new(&mut path_restir, "ReSTIR DI (свет ламп и солнца)"),
-            )
-            .on_hover_text(
-                "Путь ReSTIR, шаг 3: прямой свет первой точки выбирается умно. Каждый \
-             пиксель пробует 8 случайных точек ламп и солнца, берёт лучшее из своего \
-             места в прошлом кадре и у 4 соседей — и проверяет лучом тени только одну. \
-             Ламп может быть много, а лучей тени — один на пиксель. Выключите, чтобы \
-             сравнить шум: тогда к каждой лампе свой луч",
-            )
-            .changed()
-        {
-            actions.push(PanelAction::PathRestir(path_restir));
-        }
-        let mut path_gi = info.path_gi;
-        if ui
-            .add_enabled(
-                info.path_live,
-                egui::Checkbox::new(&mut path_gi, "ReSTIR GI (отражённый свет)"),
-            )
-            .on_hover_text(
-                "Путь ReSTIR, шаг 4: свет, отражённый от других поверхностей, тоже \
-             выбирается умно. Путь каждого пикселя после первого отскока находит \
-             точку и её свет; пиксель берёт лучшую точку из своей, своего места в \
-             прошлом кадре и 3 соседей и проверяет её одним лучом. Выключите, чтобы \
-             сравнить шум отражённого света",
-            )
-            .changed()
-        {
-            actions.push(PanelAction::PathGi(path_gi));
-        }
-        let mut path_cache = info.path_cache;
-        if ui
-            .add_enabled(
-                info.path_live,
-                egui::Checkbox::new(&mut path_cache, "Кэш света (быстрее)"),
-            )
-            .on_hover_text(
-                "Путь ReSTIR, шаг 5б: свет, отражённый точками мира, копится в \
-             клетках (ближе к камере — мельче). Путь после первого отскока берёт \
-             свет из клетки и обрывается — лучей втрое-вчетверо меньше. Клетки \
-             наполняет каждый 16-й пиксель, свет догоняет за десятые доли секунды. \
-             Выключите, чтобы сравнить скорость и вид",
-            )
-            .changed()
-        {
-            actions.push(PanelAction::PathCache(path_cache));
-        }
-        let mut path_gi_quarter = info.path_gi_quarter;
-        if ui
-            .add_enabled(
-                info.path_live && info.path_gi,
-                egui::Checkbox::new(&mut path_gi_quarter, "Отражённый свет: отскок у 1 из 4"),
-            )
-            .on_hover_text(
-                "Новый отскок для отражённого света в каждом кадре ведёт один пиксель \
-             квадрата 2×2 (по очереди), остальные берут свет из своего прошлого и у \
-             соседей. Отскоков вчетверо меньше; после резкого поворота камеры свет \
-             новых мест чуть шумнее первые кадры. Выключите, чтобы сравнить",
-            )
-            .changed()
-        {
-            actions.push(PanelAction::PathGiQuarter(path_gi_quarter));
-        }
-        let mut path_denoise = info.path_denoise;
-        if ui
-            .add_enabled(
-                info.path_live,
-                egui::Checkbox::new(&mut path_denoise, "Шумодав (память света + SVGF)"),
-            )
-            .on_hover_text(
-                "Путь ReSTIR, шаг 5: свет каждой точки смешивается с этим же местом в \
-             прошлых кадрах (до 24), потом размывается с оглядкой на края — тем \
-             сильнее, чем больше шум. Чистится только свет: цвет поверхностей, сетка \
-             пола и края остаются резкими, памяти у них нет. Зеркала не размываются. \
-             Выключите, чтобы увидеть шум как есть",
-            )
-            .changed()
-        {
-            actions.push(PanelAction::PathDenoise(path_denoise));
-        }
     }
     if let Some(n) = info.path_samples {
         ui.label(format!("Эталон: накоплено кадров {n}"));
@@ -707,33 +585,6 @@ fn space_measures(ui: &mut egui::Ui, info: &PanelInfo, actions: &mut Vec<PanelAc
                 }
             }
         });
-    }
-    let (mut bench, mut size, tensor) = info.tensor_bench;
-    let before = (bench, size);
-    ui.checkbox(&mut bench, "Замер фильтра на тензорных ядрах (опыт)")
-        .on_hover_text(
-            "Опыт Р4: одно и то же размытие картинки шума (радиус 16 точек, по \
-             строкам и столбцам) считают обычные ядра и тензорные, умножением матриц. \
-             Картинку кадра это не меняет. Сравните время проходов «фильтр: обычные \
-             ядра» и «фильтр: тензорные ядра»",
-        );
-    if bench {
-        ui.horizontal(|ui| {
-            ui.label("Картинка замера");
-            egui::ComboBox::from_id_salt("tensor_bench_size")
-                .selected_text(bench_size(size))
-                .show_ui(ui, |ui| {
-                    for k in 0..reyvec_gpu::BENCH_SIZES.len() {
-                        ui.selectable_value(&mut size, k, bench_size(k));
-                    }
-                });
-        });
-    }
-    if bench && !tensor {
-        ui.label("Тензорных ядер нет: замер только обычных");
-    }
-    if (bench, size) != before {
-        actions.push(PanelAction::TensorBench(bench, size));
     }
     if info.scene_id == DemoScene::Space {
         let (mut field, can) = info.space_field;

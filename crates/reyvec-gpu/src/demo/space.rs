@@ -29,7 +29,6 @@ impl Demo {
         self.space3d.space_meshes = None;
         self.space3d.space_meshes_job = None;
         self.space3d.space_meshes_stale = true;
-        self.space3d.field_textures_stale = true;
     }
 
     /// Сцена «3D», которая рисуется.
@@ -1052,139 +1051,6 @@ impl Demo {
         )
     }
 
-    /// Выдавливание через поле слоя в сцене «3D» (опыт 7.18б): включено ли и есть ли в
-    /// кадре выдавленные фигуры верхнего уровня, которые подменяются.
-    pub fn space_extrude_field(&self) -> (bool, bool) {
-        (
-            self.space3d.space_extrude_field,
-            self.space3d.field_shapes.1 > 0,
-        )
-    }
-
-    /// Включает или выключает выдавливание через поле слоя со следующего кадра.
-    pub fn set_space_extrude_field(&mut self, on: bool) {
-        self.space3d.space_extrude_field = on;
-    }
-
-    /// Сколько фигур последнего кадра сцены «3D» нарисовано через поле слоя (7.18б).
-    pub fn field_shapes(&self) -> usize {
-        self.space3d.field_shapes.0
-    }
-
-    /// Опыт 7.18б: выдавленные фигуры верхнего уровня сцены «3D» (`Paint{Move{Extrude}}`,
-    /// как их отдаёт файл сцены) рисуются через примитив «поле слоя» с полем на сетке
-    /// самого профиля — картинка та же, путь другой: поле читается из картинки, а не из
-    /// слов сцены. Шар-граница у поля та же, что у выдавливания (по прямоугольнику
-    /// профиля), так что отсев и пересчёт поля 7.10 не меняются. Выдавливания внутри
-    /// объединений и вырезаний не трогаются: опыту хватает верхнего уровня, а
-    /// материал-оценка поля в выборе ближайшей части не проверена.
-    pub(super) fn swap_extrudes(
-        &mut self,
-        ctx: &GpuContext,
-        res: &mut GpuResources,
-        frame: &mut reyvec_space::SpaceFrame,
-    ) {
-        use reyvec_sdf::Shape3;
-        if self.space3d.field_textures_stale || !self.space3d.space_extrude_field {
-            for (id, _) in self.space3d.field_textures.drain().map(|(_, v)| v) {
-                res.destroy_texture(id);
-            }
-            self.space3d.field_textures_stale = false;
-        }
-        let (mut swapped, mut candidates) = (0, 0);
-        for shape in &mut frame.shapes {
-            let Shape3::Paint { shape: moved, .. } = shape else {
-                continue;
-            };
-            let Shape3::Move { shape: inner, .. } = moved.as_mut() else {
-                continue;
-            };
-            let Shape3::Extrude {
-                profile,
-                depth,
-                round,
-            } = inner.as_ref()
-            else {
-                continue;
-            };
-            candidates += 1;
-            if !self.space3d.space_extrude_field {
-                continue;
-            }
-            let (depth, round) = (*depth, *round);
-            let Some(field) = self.field_for(ctx, res, profile) else {
-                break;
-            };
-            **inner = Shape3::Field {
-                field,
-                depth,
-                round,
-            };
-            swapped += 1;
-        }
-        self.space3d.field_shapes = (swapped, candidates);
-    }
-
-    /// Поле слоя для профиля (7.18б): из кэша или новая картинка R16G16_SFLOAT на сетке
-    /// профиля. Если видеокарта картинку не дала, опыт выключается с записью в журнал.
-    pub(super) fn field_for(
-        &mut self,
-        ctx: &GpuContext,
-        res: &mut GpuResources,
-        profile: &reyvec_sdf::profile2d::Profile,
-    ) -> Option<reyvec_sdf::shape3d::FieldRef> {
-        use reyvec_sdf::layer_field::LayerField;
-        use reyvec_sdf::shape3d::FieldRef;
-        // Один контур с другой клеткой — другие слова: в ключе и контур, и шаг.
-        let key = (profile.path().to_owned(), profile.words()[2]);
-        if let Some((_, field)) = self.space3d.field_textures.get(&key) {
-            return Some(field.clone());
-        }
-        let mut field = LayerField::from_profile(profile, EXTRUDE_FIELD_BAND);
-        // Тест 7.18б проверяет и бесконечный путь поля уровня 7.18в: поле без
-        // прямоугольника фигуры, без шара-границы.
-        #[cfg(test)]
-        if crate::headless::tests::FIELD_NO_RECT.get() {
-            field = field.without_rect();
-        }
-        let (nx, ny) = field.size();
-        let extent = vk::Extent2D {
-            width: nx,
-            height: ny,
-        };
-        let made = res
-            .create_texture_format(
-                ctx,
-                nx,
-                ny,
-                vk::Format::R16G16_SFLOAT,
-                vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST,
-                &format!("поле слоя {nx}×{ny}"),
-            )
-            .and_then(
-                |id| match res.upload_texture_bytes(ctx, id, extent, field.bytes()) {
-                    Ok(()) => Ok(id),
-                    Err(e) => {
-                        res.destroy_texture(id);
-                        Err(e)
-                    }
-                },
-            );
-        match made {
-            Ok(id) => {
-                field.set_texture(id.index());
-                let field = FieldRef(std::sync::Arc::new(field));
-                self.space3d.field_textures.insert(key, (id, field.clone()));
-                Some(field)
-            }
-            Err(e) => {
-                tracing::warn!("поле слоя не создано, выдавливание через поле выключено: {e}");
-                self.space3d.space_extrude_field = false;
-                None
-            }
-        }
-    }
-
     /// Включает или выключает сглаживание краёв форм сцены «3D».
     pub fn set_space_smooth(&mut self, on: bool) {
         self.space3d.space_smooth = on;
@@ -1230,69 +1096,9 @@ impl Demo {
         self.space3d.path_ref.enabled = on && self.space3d.space_path != vk::Pipeline::null();
     }
 
-    /// Режим «качество» (трассировка путей каждый кадр) включён.
-    pub fn path_live(&self) -> bool {
-        self.space3d.path_ref.live
-    }
-
-    /// Включает и выключает режим «качество».
-    pub fn set_path_live(&mut self, on: bool) {
-        self.space3d.path_ref.live = on && self.space3d.space_path != vk::Pipeline::null();
-    }
-
-    /// Сколько отскоков у путей эталона и режима «качество» (тесты: 0 — только прямой свет).
+    /// Сколько отскоков у путей эталона (тесты: 0 — только прямой свет).
     pub fn set_path_bounces(&mut self, bounces: u32) {
         self.space3d.path_ref.bounces = bounces;
-    }
-
-    /// Шумодав режима «качество» включён.
-    pub fn path_denoise(&self) -> bool {
-        self.space3d.path_ref.denoise
-    }
-
-    /// Включает и выключает шумодав режима «качество».
-    pub fn set_path_denoise(&mut self, on: bool) {
-        self.space3d.path_ref.denoise = on;
-    }
-
-    /// ReSTIR DI в режиме «качество» включён.
-    pub fn path_restir(&self) -> bool {
-        self.space3d.path_ref.restir
-    }
-
-    /// Включает и выключает ReSTIR DI.
-    pub fn set_path_restir(&mut self, on: bool) {
-        self.space3d.path_ref.restir = on;
-    }
-
-    /// ReSTIR GI в режиме «качество» включён.
-    pub fn path_gi(&self) -> bool {
-        self.space3d.path_ref.gi
-    }
-
-    /// Включает и выключает ReSTIR GI.
-    pub fn set_path_gi(&mut self, on: bool) {
-        self.space3d.path_ref.gi = on;
-    }
-
-    /// ReSTIR GI: новый отскок у одного пикселя из 4 за кадр.
-    pub fn path_gi_quarter(&self) -> bool {
-        self.space3d.path_ref.gi_quarter
-    }
-
-    /// Включает и выключает отскок ReSTIR GI у одного пикселя из 4.
-    pub fn set_path_gi_quarter(&mut self, on: bool) {
-        self.space3d.path_ref.gi_quarter = on;
-    }
-
-    /// Кэш света в режиме «качество» включён.
-    pub fn path_cache(&self) -> bool {
-        self.space3d.path_ref.cache
-    }
-
-    /// Включает и выключает кэш света.
-    pub fn set_path_cache(&mut self, on: bool) {
-        self.space3d.path_ref.cache = on;
     }
 
     /// Сколько кадров эталон 3D уже накопил; `None` — он выключен.
@@ -1356,34 +1162,6 @@ impl Demo {
 
     pub(super) fn rt_ready(&self) -> bool {
         self.space3d.ray_boxes.is_some() && self.space3d.space_shadow_rt != vk::Pipeline::null()
-    }
-
-    /// Замер фильтра на тензорных ядрах (опыт Р4): включён ли, какой размер картинки
-    /// (номер в [`crate::tensor_bench::BENCH_SIZES`]) и есть ли тензорные ядра.
-    pub fn tensor_bench(&self) -> (bool, usize, bool) {
-        (
-            self.space3d.tensor_bench.enabled,
-            self.space3d.tensor_bench.size,
-            self.space3d.bench_tensor != vk::Pipeline::null(),
-        )
-    }
-
-    /// Включает или выключает замер фильтра и выбирает размер картинки.
-    pub fn set_tensor_bench(&mut self, on: bool, size: usize) {
-        self.space3d.tensor_bench.enabled = on && self.space3d.bench_plain != vk::Pipeline::null();
-        self.space3d.tensor_bench.size = size.min(crate::tensor_bench::BENCH_SIZES.len() - 1);
-    }
-
-    /// Буферы ответов замера фильтра (обычные и тензорные ядра) и размер (для теста).
-    #[cfg(test)]
-    pub(crate) fn tensor_bench_answers(
-        &self,
-    ) -> Option<(
-        crate::resources::BufferId,
-        crate::resources::BufferId,
-        (u32, u32),
-    )> {
-        self.space3d.tensor_bench.answers()
     }
 
     /// Тени из прошлого кадра, пока камера стоит (опыт Р3): включены ли.

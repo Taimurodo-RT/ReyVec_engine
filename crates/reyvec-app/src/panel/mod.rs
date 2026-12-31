@@ -55,8 +55,6 @@ pub(crate) enum PanelAction {
     SunCache(bool),
     /// Тени из прошлого кадра, пока камера стоит (опыт Р3).
     ShadowReuse(bool),
-    /// Замер фильтра на тензорных ядрах (опыт Р4): включён ли и размер картинки.
-    TensorBench(bool, usize),
     /// Замер «краёв 3D» по частям (8.1).
     EdgeProbe(EdgeProbe),
     /// Два луча вместо четырёх на дальних краях (8.11б).
@@ -83,18 +81,6 @@ pub(crate) enum PanelAction {
     Glossy(bool),
     /// Эталон 3D: трассировка путей с накоплением (путь ReSTIR, шаг 1).
     PathRef(bool),
-    /// Режим «качество»: трассировка путей каждый кадр (путь ReSTIR, шаг 2).
-    PathLive(bool),
-    /// ReSTIR DI в режиме «качество» (путь ReSTIR, шаг 3).
-    PathRestir(bool),
-    /// ReSTIR GI в режиме «качество» (путь ReSTIR, шаг 4).
-    PathGi(bool),
-    /// Кэш света режима «качество» (путь ReSTIR, шаг 5б).
-    PathCache(bool),
-    /// ReSTIR GI: новый отскок у одного пикселя из 4 за кадр.
-    PathGiQuarter(bool),
-    /// Шумодав режима «качество» (путь ReSTIR, шаг 5).
-    PathDenoise(bool),
     /// Разрешение сцены «3D» (7.14).
     SpaceScale(SpaceScale),
     /// 2.5D-вид уровня из файла (7.9).
@@ -105,8 +91,6 @@ pub(crate) enum PanelAction {
     SpaceField(bool),
     /// Затенение в углах из поля (7.10г).
     SpaceAoField(bool),
-    /// Выдавливание через поле слоя в сцене «3D» (опыт 7.18б).
-    SpaceExtrudeField(bool),
     /// Сравнить время кадра без поля, с полем и с «углами из поля» (7.10).
     FieldBench,
     /// Фонтан частиц для замера (6.6).
@@ -217,9 +201,6 @@ pub(crate) struct PanelInfo<'a> {
     pub sun_cache: Option<bool>,
     /// Тени из прошлого кадра, пока камера стоит (опыт Р3).
     pub shadow_reuse: bool,
-    /// Замер фильтра на тензорных ядрах (опыт Р4): включён ли, размер картинки (номер в
-    /// `reyvec_gpu::BENCH_SIZES`) и есть ли тензорные ядра.
-    pub tensor_bench: (bool, usize, bool),
     /// Замер «краёв 3D» по частям (8.1).
     pub edge_probe: EdgeProbe,
     /// Два луча вместо четырёх на дальних краях (8.11б).
@@ -246,18 +227,6 @@ pub(crate) struct PanelInfo<'a> {
     pub glossy: bool,
     /// Эталон 3D включён.
     pub path_ref: bool,
-    /// Режим «качество» включён.
-    pub path_live: bool,
-    /// ReSTIR DI в режиме «качество» включён.
-    pub path_restir: bool,
-    /// Шумодав режима «качество» включён.
-    pub path_denoise: bool,
-    /// ReSTIR GI режима «качество» включён.
-    pub path_gi: bool,
-    /// Кэш света режима «качество» включён.
-    pub path_cache: bool,
-    /// ReSTIR GI: новый отскок у одного пикселя из 4 за кадр.
-    pub path_gi_quarter: bool,
     /// Сколько кадров он накопил.
     pub path_samples: Option<u32>,
     /// Разрешение сцены «3D» (7.14).
@@ -272,9 +241,6 @@ pub(crate) struct PanelInfo<'a> {
     pub space_field: (bool, bool),
     /// Затенение в углах из поля: включено ли и можно ли (поле включено).
     pub space_ao_field: (bool, bool),
-    /// Выдавливание через поле слоя (опыт 7.18б): включено ли и есть ли в кадре
-    /// выдавленные фигуры верхнего уровня, которые подменяются.
-    pub space_extrude_field: (bool, bool),
     /// Сравнение поля: что идёт сейчас или отчёт последнего.
     pub field_bench: Option<&'a str>,
     /// Сравнение поля идёт (кнопка недоступна).
@@ -1098,7 +1064,6 @@ mod tests {
             space_rt: None,
             sun_cache: None,
             shadow_reuse: false,
-            tensor_bench: (false, 0, false),
             edge_probe: EdgeProbe::Off,
             edge_far: false,
             model_shadow_maps: false,
@@ -1112,12 +1077,6 @@ mod tests {
             reflections: true,
             glossy: true,
             path_ref: false,
-            path_live: false,
-            path_restir: true,
-            path_denoise: true,
-            path_gi: true,
-            path_cache: true,
-            path_gi_quarter: true,
             path_samples: None,
             space_scale: SpaceScale::Full,
             level_view: false,
@@ -1125,7 +1084,6 @@ mod tests {
             level_field: LevelFieldStatus::Off,
             space_field: (true, true),
             space_ao_field: (true, true),
-            space_extrude_field: (false, true),
             field_bench: Some("Сравнение поля (среднее за 240 кадров):\nбез поля: тени 0.722"),
             field_bench_running: false,
             logic: Some((600, 0.012)),
