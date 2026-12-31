@@ -248,48 +248,12 @@ pub(super) fn collect(
     });
     let effects = fx.into_iter().map(|(f, g)| flat_effect(f, g)).collect();
 
-    snapshot.0 = Scene {
-        effects,
-        // Ставит `SceneWorld::snapshot`.
-        generation: 0,
-        background: settings.background,
-        ambient: settings.ambient,
-        shapes: shape_count,
-        items,
-        lights: lit.into_iter().map(|(_, l)| l).collect(),
-        objects: sdf.into_iter().map(|(_, o)| o).chain(jellies).collect(),
-        entities: 0,
-        // Управляемый герой (9.13б): за ним камера, его здоровье на экране.
-        player: players
-            .iter()
-            .max_by_key(|p| p.controlled)
-            .map(|p| PlayerView {
-                at: [p.body.pos[0] as f32, p.body.pos[1] as f32],
-                vel: [p.body.vel[0] as f32, p.body.vel[1] as f32],
-                on_ground: p.body.on_ground,
-                hanging: p.body.on_ledge(),
-                solids: solids.0.len(),
-                striking: p.fighter.striking(),
-                swings: p.fighter.swings,
-                hits: p.hits,
-                anim: if p.anim.attacking() {
-                    "бьёт"
-                } else {
-                    p.anim.clip().label()
-                },
-                hp: p.health.hp,
-                max_hp: p.health.max,
-                invulnerable: p.health.invulnerable > 0.0,
-                size: [p.tuning.size[0] as f32, p.tuning.size[1] as f32],
-                god: p.god,
-                keys: p.keys,
-            }),
-        camera: camera.0.clone(),
+    let game = crate::GameView {
         targets: targets.iter().map(|(t, _)| target_view(t)).collect(),
         boss: targets
             .iter()
             .find(|(t, _)| t.boss && t.dummy.alive())
-            .map(|(t, name)| reyvec_frame::BossView {
+            .map(|(t, name)| crate::BossView {
                 name: name.map_or("", |n| n.as_str()).to_owned(),
                 target: target_view(t),
             }),
@@ -297,7 +261,7 @@ pub(super) fn collect(
             .iter()
             .map(|(name, talker, area, g)| {
                 let b = super::props::area_in(g, area.0, area.1);
-                reyvec_frame::TalkerView {
+                crate::TalkerView {
                     name: name.map_or("", |n| n.as_str()).to_owned(),
                     dialog: talker.0.clone(),
                     at: [((b.min[0] + b.max[0]) * 0.5) as f32, b.max[1] as f32],
@@ -330,7 +294,7 @@ pub(super) fn collect(
                     .filter_map(|(_, area, g, spot)| {
                         let s = spot.filter(|s| s.ready())?;
                         let b = super::props::area_in(g, area.0, area.1);
-                        Some(reyvec_frame::SpotView {
+                        Some(crate::SpotView {
                             text: s.label(),
                             at: [((b.min[0] + b.max[0]) * 0.5) as f32, b.max[1] as f32],
                         })
@@ -368,40 +332,81 @@ pub(super) fn collect(
             .fold([0, 0], |[taken, all], (_, hidden)| {
                 [taken + u32::from(hidden), all + 1]
             }),
-        input_stamp: press.0,
-        shake: if combat.shake_time > 0.0 {
-            (combat.shake * combat.shake_left / combat.shake_time) as f32
-        } else {
-            0.0
-        },
-        events: events.list.iter().copied().collect(),
-        solids: solids.0.clone(),
-        solids_dynamic: solids.1.clone(),
-        obstacles: {
-            let mut out = Vec::new();
-            for s in solids.2.iter().chain(&phys.surfaces) {
-                reyvec_game::obstacle::obstacles(s, phys.step_dt, &mut out);
-            }
-            out
-        },
-        scripts: crate::ScriptInfo {
-            files: scripts.scripts.len(),
-            actors: scripted.iter().count(),
-            reloads: scripts.scripts.reloads,
-            errors: scripts.scripts.errors(),
-            memory: scripts.scripts.memory(),
-            step_ms: scripts.step_ms,
-        },
-        physics: phys.extra.stats,
-        water: water.info(),
-        earth: earth.info(),
         actions: settings.actions.clone(),
-        sounds: sounds.list.clone(),
-        images: images.0.clone(),
-        music: music.0.clone(),
-        acoustics: acoustics.here,
         travel: travel.0.clone(),
         menu: menu.0,
+    };
+    snapshot.0 = crate::WorldFrame {
+        draw: Scene {
+            effects,
+            // Ставит `SceneWorld::snapshot`.
+            generation: 0,
+            background: settings.background,
+            ambient: settings.ambient,
+            shapes: shape_count,
+            items,
+            lights: lit.into_iter().map(|(_, l)| l).collect(),
+            objects: sdf.into_iter().map(|(_, o)| o).chain(jellies).collect(),
+            entities: 0,
+            // Управляемый герой (9.13б): за ним камера, его здоровье на экране.
+            player: players
+                .iter()
+                .max_by_key(|p| p.controlled)
+                .map(|p| PlayerView {
+                    at: [p.body.pos[0] as f32, p.body.pos[1] as f32],
+                    vel: [p.body.vel[0] as f32, p.body.vel[1] as f32],
+                    on_ground: p.body.on_ground,
+                    hanging: p.body.on_ledge(),
+                    solids: solids.0.len(),
+                    striking: p.fighter.striking(),
+                    swings: p.fighter.swings,
+                    hits: p.hits,
+                    anim: if p.anim.attacking() {
+                        "бьёт"
+                    } else {
+                        p.anim.clip().label()
+                    },
+                    hp: p.health.hp,
+                    max_hp: p.health.max,
+                    invulnerable: p.health.invulnerable > 0.0,
+                    size: [p.tuning.size[0] as f32, p.tuning.size[1] as f32],
+                    god: p.god,
+                    keys: p.keys,
+                }),
+            camera: camera.0.clone(),
+            input_stamp: press.0,
+            shake: if combat.shake_time > 0.0 {
+                (combat.shake * combat.shake_left / combat.shake_time) as f32
+            } else {
+                0.0
+            },
+            events: events.list.iter().copied().collect(),
+            solids: solids.0.clone(),
+            solids_dynamic: solids.1.clone(),
+            obstacles: {
+                let mut out = Vec::new();
+                for s in solids.2.iter().chain(&phys.surfaces) {
+                    reyvec_game::obstacle::obstacles(s, phys.step_dt, &mut out);
+                }
+                out
+            },
+            scripts: crate::ScriptInfo {
+                files: scripts.scripts.len(),
+                actors: scripted.iter().count(),
+                reloads: scripts.scripts.reloads,
+                errors: scripts.scripts.errors(),
+                memory: scripts.scripts.memory(),
+                step_ms: scripts.step_ms,
+            },
+            physics: phys.extra.stats,
+            water: water.info(),
+            earth: earth.info(),
+            sounds: sounds.list.clone(),
+            images: images.0.clone(),
+            music: music.0.clone(),
+            acoustics: acoustics.here,
+        },
+        game,
     };
 }
 

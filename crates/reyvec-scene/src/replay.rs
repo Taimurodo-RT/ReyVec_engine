@@ -79,7 +79,7 @@ pub struct Outcome {
     pub alive: bool,
 }
 
-/// Куда герой ушёл (как [`reyvec_frame::Travel`]).
+/// Куда герой ушёл (как [`crate::Travel`]).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Exit {
     /// Файл уровня; пусто — выход без уровня, конец игры (Дм.5б).
@@ -91,7 +91,7 @@ pub struct Exit {
 }
 
 impl Exit {
-    fn of(t: &reyvec_frame::Travel) -> Self {
+    fn of(t: &crate::Travel) -> Self {
         Self {
             level: t.level.clone(),
             point: t.point.clone(),
@@ -557,7 +557,7 @@ mod tests {
         logic.set_level("scenes/level-yard.rscene");
         logic.set_action(Action::Right, true);
         let deadline = Instant::now() + Duration::from_secs(20);
-        while logic.frame(Instant::now()).travel.is_none() {
+        while logic.frame(Instant::now()).game.travel.is_none() {
             assert!(Instant::now() < deadline, "герой не дошёл до двери");
             std::thread::sleep(Duration::from_millis(5));
         }

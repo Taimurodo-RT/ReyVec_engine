@@ -602,14 +602,6 @@ impl WindowRenderer {
         }
     }
 
-    /// Свои действия игры сцены из файла (9.13в); без сцены — пусто.
-    pub fn file_actions(&self) -> std::sync::Arc<Vec<reyvec_frame::GameActionDesc>> {
-        self.demo
-            .as_ref()
-            .map(|d| d.file_actions())
-            .unwrap_or_default()
-    }
-
     /// Камера идёт за персонажем игрока.
     pub fn follow(&self) -> bool {
         self.demo.as_ref().is_some_and(Demo::follow)
@@ -644,47 +636,12 @@ impl WindowRenderer {
         self.demo.as_ref()?.level_point(at, aspect)
     }
 
-    /// Цели и враги сцены из файла в рисуемом кадре (И.9).
-    pub fn file_targets(&self) -> &[reyvec_frame::TargetView] {
-        self.demo.as_ref().map_or(&[], Demo::file_targets)
-    }
-
-    /// Хозяин уровня сцены из файла (Дм.8), если он цел.
-    pub fn file_boss(&self) -> Option<&reyvec_frame::BossView> {
-        self.demo.as_ref().and_then(Demo::file_boss)
-    }
-
-    /// Подсказка сцены из файла (Дм.8с).
-    pub fn file_hint(&self) -> Option<&str> {
-        self.demo.as_ref().and_then(Demo::file_hint)
-    }
-
-    /// Монеты уровня сцены из файла (Дм.8): взято и всего.
-    pub fn file_coins(&self) -> [u32; 2] {
-        self.demo.as_ref().map_or([0, 0], Demo::file_coins)
-    }
-
     /// Файлы звука сцены из файла (Зв.1).
     pub fn file_sounds(&self) -> std::sync::Arc<Vec<String>> {
         self.demo
             .as_ref()
             .map(|d| d.file_sounds())
             .unwrap_or_default()
-    }
-
-    /// Предметы с разговором в рисуемом кадре (МС.4).
-    pub fn file_talkers(&self) -> &[reyvec_frame::TalkerView] {
-        self.demo.as_ref().map_or(&[], Demo::file_talkers)
-    }
-
-    /// «Места» с подписями в рисуемом кадре (Жн.5).
-    pub fn file_spots(&self) -> &[reyvec_frame::SpotView] {
-        self.demo.as_ref().map_or(&[], Demo::file_spots)
-    }
-
-    /// Курсор над «Местом» у героя по щелчку (Жн.14): показать руку.
-    pub fn cursor_on_spot(&self) -> bool {
-        self.demo.as_ref().is_some_and(Demo::cursor_on_spot)
     }
 
     /// Скрипты сцены из файла (6.9).

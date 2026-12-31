@@ -81,7 +81,7 @@ impl EditorEngine {
 
     /// Свои действия игры сцены из файла (9.13в); без сцены — пусто.
     pub(crate) fn file_actions(&self) -> std::sync::Arc<Vec<reyvec_scene::GameActionDesc>> {
-        self.renderer.file_actions()
+        self.game.view().actions.clone()
     }
 
     /// Действие игрока нажато или отпущено (6.1, сцена «из файла»).

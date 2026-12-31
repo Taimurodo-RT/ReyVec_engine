@@ -740,4 +740,4 @@ pub(super) struct Settings {
 
 /// Последний снимок для рисования.
 #[derive(Resource, Default)]
-pub(super) struct Snapshot(pub(super) Scene);
+pub(super) struct Snapshot(pub(super) crate::WorldFrame);

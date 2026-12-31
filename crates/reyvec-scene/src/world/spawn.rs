@@ -634,7 +634,7 @@ impl Spawner<'_> {
         } else if let Some(x) = &n.exit {
             self.world.entity_mut(me).insert(super::signals::Exit {
                 half: [x.size.0 * 0.5, x.size.1 * 0.5],
-                to: Arc::new(reyvec_frame::Travel {
+                to: Arc::new(crate::Travel {
                     level: x.to.trim().to_owned(),
                     point: x.point.trim().to_owned(),
                     finish: x.finish,

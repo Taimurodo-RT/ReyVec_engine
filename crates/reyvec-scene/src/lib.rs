@@ -338,8 +338,7 @@ fn default_water_depth() -> f64 {
 }
 
 pub use reyvec_frame::{
-    ACOUSTICS_PRESETS, Acoustics, AcousticsDesc, AcousticsFields, EarthInfo, GameActionDesc,
-    WaterInfo,
+    ACOUSTICS_PRESETS, Acoustics, AcousticsDesc, AcousticsFields, EarthInfo, WaterInfo,
 };
 
 fn default_ambient() -> Hex {
@@ -2900,7 +2899,6 @@ pub enum PartDesc {
 
 pub use reyvec_frame::{
     Cue, GameEvent, LightKind, PlayerView, Scene, SceneLight, SceneObject, ScenePart, ScriptInfo,
-    TalkerView, TargetView,
 };
 
 /// Готовые формы фигур: одна форма нарезается на треугольники один раз за работу
@@ -3400,7 +3398,7 @@ impl SceneFile {
         &self,
         library: &mut ShapeLibrary,
         cache: &mut ShapeCache,
-    ) -> Result<Scene, SceneError> {
+    ) -> Result<WorldFrame, SceneError> {
         let mut world = SceneWorld::new(self, library, cache)?;
         world.update();
         Ok(world.snapshot())
@@ -4195,6 +4193,7 @@ pub mod ext {
 mod game2d;
 mod game3d;
 mod game_save;
+mod game_view;
 mod level_game;
 mod loader;
 mod logic;
@@ -4203,6 +4202,9 @@ mod prefab;
 /// Редактор сохранений (Пв.4).
 pub mod save_edit;
 pub use assets::{MorphDesc, MorphTrack, PictureDesc};
+pub use game_view::{
+    BossView, GameActionDesc, GameView, SpotView, TalkerView, TargetView, Travel, WorldFrame,
+};
 pub use physics_desc::{
     JointKindDesc, JointOn, JointSpec, JointTo, LineDesc, MotorDesc, PinDesc, RepeatDesc,
     SoftShapeDesc, SoftSpec, SpawnDesc,

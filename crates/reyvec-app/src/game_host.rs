@@ -187,9 +187,16 @@ impl GameHost {
         renderer.accept_world(accepted);
     }
 
+    /// Состояние игры последнего шага (Ар.3б): плашки над целями, хозяин уровня,
+    /// говорящие, «Места», подсказка, монеты, переход, меню, свои действия. Окно берёт
+    /// его здесь, у игры: графика его не видит.
+    pub fn view(&self) -> &reyvec_scene::GameView {
+        self.flat.game()
+    }
+
     /// Герой просит перейти на другой уровень (Пр.2): выход или `scene.travel` скрипта.
-    pub fn travel(&self) -> Option<std::sync::Arc<reyvec_frame::Travel>> {
-        self.flat.scene().travel.clone()
+    pub fn travel(&self) -> Option<std::sync::Arc<reyvec_scene::Travel>> {
+        self.flat.game().travel.clone()
     }
 
     /// Забыть просьбу о переходе (Пр.6): «Симуляция» редактора уровни не меняет — она

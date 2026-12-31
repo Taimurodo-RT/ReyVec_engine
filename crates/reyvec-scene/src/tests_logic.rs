@@ -423,7 +423,7 @@ fn trap_springs_after_a_delay_and_hides_again() {
 fn trap_made_of_nodes_springs_and_hides_too() {
     let mut w = room();
     let mut t = run(&mut w, 0.0, 0.2);
-    let errors = w.snapshot().scripts.errors;
+    let errors = w.snapshot().draw.scripts.errors;
     assert!(errors.is_empty(), "{errors:?}");
     assert_eq!(w.is_hidden("шипы ловушки"), Some(true));
     stand(&mut w, 0.6, 1.0);
@@ -462,7 +462,7 @@ fn trap_made_of_nodes_reports_fired_nodes() {
     w.set_node_trace(false);
     run(&mut w, t, 0.2);
     assert!(w.debug_view().nodes.is_empty());
-    let errors = w.snapshot().scripts.errors;
+    let errors = w.snapshot().draw.scripts.errors;
     assert!(errors.is_empty(), "{errors:?}");
 }
 
@@ -535,7 +535,7 @@ fn script_drives_the_scene_through_scene_table() {
     // Вышел из зоны — дверь закрывается.
     run(&mut w, t, 0.3);
     assert!(!w.door("дверь").unwrap().want);
-    let errors = w.snapshot().scripts.errors;
+    let errors = w.snapshot().draw.scripts.errors;
     assert!(errors.is_empty(), "{errors:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -558,12 +558,16 @@ fn script_asks_for_the_main_menu_once() {
             "#,
         )],
     );
-    assert_eq!(w.snapshot().menu, 0);
+    assert_eq!(w.snapshot().game.menu, 0);
     let t = run(&mut w, 0.0, 0.2);
-    assert_eq!(w.snapshot().menu, 1, "скрипт попросил меню");
+    assert_eq!(w.snapshot().game.menu, 1, "скрипт попросил меню");
     run(&mut w, t, 0.3);
-    assert_eq!(w.snapshot().menu, 1, "просьба одна, скрипт помнит своё");
-    let errors = w.snapshot().scripts.errors;
+    assert_eq!(
+        w.snapshot().game.menu,
+        1,
+        "просьба одна, скрипт помнит своё"
+    );
+    let errors = w.snapshot().draw.scripts.errors;
     assert!(errors.is_empty(), "{errors:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -682,7 +686,7 @@ fn trap_rings_sparks_and_shakes() {
         t = run(&mut w, t, 1.0 / 60.0);
         let s = w.snapshot();
         shook |= s.shake > 0.0;
-        for (_, e) in s.events {
+        for (_, e) in s.draw.events {
             if let GameEvent::Cue {
                 cue, sound, burst, ..
             } = e
@@ -850,7 +854,7 @@ fn a_script_starts_and_stops_a_path_platform() {
         (place(&mut w, "плот").at[0] - stopped).abs() < 0.03,
         "после scene.halt стоит"
     );
-    let errors = w.snapshot().scripts.errors;
+    let errors = w.snapshot().draw.scripts.errors;
     assert!(
         errors.iter().any(|e| e.contains("не ездит по пути")),
         "{errors:?}"
@@ -1946,8 +1950,8 @@ fn own_game_action_reaches_scripts() {
     use reyvec_game::InputFrame;
     let mut w = two_heroes();
     let mut t = run(&mut w, 0.0, 0.3);
-    assert_eq!(w.snapshot().actions.len(), 1);
-    assert_eq!(w.snapshot().actions[0].name, "фара");
+    assert_eq!(w.snapshot().game.actions.len(), 1);
+    assert_eq!(w.snapshot().game.actions[0].name, "фара");
     assert_eq!(w.is_hidden("свет фары"), Some(true));
     // F — фара загорелась, ещё раз — погасла; держать не нужно.
     for want in [false, true] {
@@ -1988,7 +1992,7 @@ fn scripts_read_built_in_actions_and_name_mistakes() {
     w.set_input(InputFrame::new(&[Action::Jump], &[]));
     t = run(&mut w, t, 0.1);
     assert_eq!(place(&mut w, "знак").at[0], 1.0);
-    let errors = w.snapshot().scripts.errors;
+    let errors = w.snapshot().draw.scripts.errors;
     assert!(
         errors
             .iter()
@@ -2057,7 +2061,7 @@ fn npc_talks_by_key_nearby_and_by_wire_from_a_zone() {
     assert!(!talking(&w));
     // МС.4: предмет с разговором виден в снимке — над ним встанет пузырь реплики
     // (середина верхнего края области касания).
-    let talkers = w.snapshot().talkers;
+    let talkers = w.snapshot().game.talkers;
     assert_eq!(talkers.len(), 1);
     assert_eq!(talkers[0].name, "кузнец");
     assert_eq!(talkers[0].dialog, "test.privet");
@@ -2247,7 +2251,7 @@ fn part_knobs_set_behaviour_params_per_copy() {
             behaviours: [(file: "step.luau")])"##;
     let mut w = scene_in(&dir, nodes, &scripts);
     run(&mut w, 0.0, 0.1);
-    let errors = w.snapshot().scripts.errors;
+    let errors = w.snapshot().draw.scripts.errors;
     assert!(errors.is_empty(), "{errors:?}");
     let state = w.save();
     let got = |name: &str| {
@@ -2323,7 +2327,7 @@ fn behaviours_run_together_with_params_and_save_apart() {
     ];
     let mut w = scene_in(&dir, nodes, &scripts);
     run(&mut w, 0.0, 0.1);
-    let errors = w.snapshot().scripts.errors;
+    let errors = w.snapshot().draw.scripts.errors;
     assert!(errors.is_empty(), "{errors:?}");
     let state = w.save();
     let item = state.items.iter().find(|i| i.name == "ловушка").unwrap();
@@ -2354,7 +2358,7 @@ fn behaviours_run_together_with_params_and_save_apart() {
         r##"(name: "ловушка", behaviours: [(file: "tick.luau", params: {"step": "много"})])"##;
     let mut w = scene_in(&dir, bad, &scripts);
     run(&mut w, 0.0, 0.05);
-    let errors = w.snapshot().scripts.errors;
+    let errors = w.snapshot().draw.scripts.errors;
     assert!(
         errors
             .iter()
