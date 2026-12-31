@@ -106,7 +106,9 @@ impl UiScreens {
             .id_salt("ui-props")
             .auto_shrink(false)
             .show(ui, |ui| {
-                if table {
+                if self.mode == Mode::Motion {
+                    self.motion_props(ui);
+                } else if table {
                     self.theme_props(ui);
                 } else {
                     self.block_props(ui);

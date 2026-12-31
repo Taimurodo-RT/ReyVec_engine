@@ -117,6 +117,16 @@ impl Lens {
         }
     }
 
+    /// Та же лупа, сдвинутая так, что блок `block` (пиксели экрана без лупы) — посередине
+    /// окна `view`; масштаб не меняется (смена режима, Роман 2026-12-28).
+    pub(super) fn center_on(&self, view: Rect, ppp: f32, block: [f32; 4]) -> Self {
+        let center = Vec2::new(block[0] + block[2], block[1] + block[3]) * 0.5 / ppp;
+        Self {
+            scale: self.scale,
+            pan: view.size() * 0.5 - center * self.scale,
+        }
+    }
+
     /// Шаг плавного перехода к `to` (за несколько кадров). `true` — дошли.
     pub(super) fn ease_to(&mut self, to: Self) -> bool {
         let near =
