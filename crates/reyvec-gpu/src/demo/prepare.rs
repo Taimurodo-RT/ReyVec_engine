@@ -675,7 +675,10 @@ impl Demo {
                 // Выключенному полю (7.12) формы не нужны: раньше они всё равно собирались
                 // каждый кадр (в городе — 2–3 мс процессора впустую).
                 let programs = if self.space3d.space_field.enabled {
-                    crate::space::field_programs(&frame)
+                    let materials = world_materials
+                        .as_deref()
+                        .unwrap_or(&self.space3d.space.materials);
+                    crate::space::field_programs(&frame, materials)
                 } else {
                     Vec::new()
                 };

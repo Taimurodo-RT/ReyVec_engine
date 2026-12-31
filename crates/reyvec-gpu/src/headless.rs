@@ -348,6 +348,8 @@ fn render(
         game_ui: None,
     };
     let extent = vk::Extent2D { width, height };
+    #[cfg(test)]
+    let mut space_after: Option<reyvec_space::SpaceScene> = None;
     let size = u64::from(width) * u64::from(height) * 4;
     let no_memory = GpuError::Vulkan {
         what: "подходящий тип памяти",
@@ -447,6 +449,15 @@ fn render(
             let (text, dir) = scene.files.space_text();
             if let Some(space) = game.space_load(text, dir) {
                 demo.set_space(space);
+            }
+            // Правка уровня в редакторе (перенос предмета): кадры до снимаемого рисуют
+            // прежний файл, снимаемый — новый.
+            #[cfg(test)]
+            if let Some(before) = tests::SPACE_BEFORE.get() {
+                space_after = Some(demo.space_scene().clone());
+                demo.set_space(
+                    reyvec_space::SpaceScene::parse_in(before, None).expect("прежний файл 3D"),
+                );
             }
             // Мир с объёмом и листом (С.4): лист — в кадре объёма.
             demo.set_world_sheet(game.sheet());
@@ -708,7 +719,9 @@ fn render(
         // Тени из прошлого кадра (опыт Р3): сначала кадр на 1/20 секунды раньше с той же
         // камерой, снимается второй. Эталон 3D: снимается последний из PATH_FRAMES кадров.
         #[cfg(test)]
-        let pre_frames = if tests::SHADOW_REUSE.get() || tests::WARM_SCENE.get().is_some() {
+        let pre_frames = if tests::SPACE_BEFORE.get().is_some() {
+            2
+        } else if tests::SHADOW_REUSE.get() || tests::WARM_SCENE.get().is_some() {
             1
         } else {
             tests::PATH_FRAMES
@@ -758,6 +771,10 @@ fn render(
             d.reset_fences(&[r.fence]).ctx("забор")?;
             d.reset_command_pool(r.pool, vk::CommandPoolResetFlags::empty())
                 .ctx("командный пул")?;
+        }
+        #[cfg(test)]
+        if let (Some(space), Some(demo)) = (space_after.take(), r.demo.as_mut()) {
+            demo.set_space(space);
         }
         d.begin_command_buffer(
             cmd,
@@ -1012,10 +1029,9 @@ pub(crate) mod tests {
         let img = render_headless(&options, &scene).expect("кадр без окна");
         assert_eq!(validation_error_count(), errors, "ошибки проверки Vulkan");
         let field = img.field.expect("поле считалось");
-        let frame = reyvec_space::SpaceScene::parse(reyvec_space::space_file::EXAMPLE)
-            .unwrap()
-            .frame(time);
-        let programs = crate::space::field_programs(&frame);
+        let space = reyvec_space::SpaceScene::parse(reyvec_space::space_file::EXAMPLE).unwrap();
+        let frame = space.frame(time);
+        let programs = crate::space::field_programs(&frame, &space.materials);
         let size = field.window.size;
         let mut seed = 99u32;
         let mut rnd = |n: i32| {
@@ -1080,10 +1096,9 @@ pub(crate) mod tests {
         let img = render_headless(&options, &scene).expect("кадр без окна");
         assert_eq!(validation_error_count(), errors, "ошибки проверки Vulkan");
         let field = img.field.expect("поле считалось");
-        let frame = reyvec_space::SpaceScene::parse_in(text, Some(&dir))
-            .unwrap()
-            .frame(0.0);
-        let programs = crate::space::field_programs(&frame);
+        let space = reyvec_space::SpaceScene::parse_in(text, Some(&dir)).unwrap();
+        let frame = space.frame(0.0);
+        let programs = crate::space::field_programs(&frame, &space.materials);
         assert!(
             programs.len() > 8,
             "деревце делится на детали: {}",
@@ -1234,6 +1249,9 @@ pub(crate) mod tests {
             const { std::cell::RefCell::new(None) };
         /// Мусором залиты только картинки с этим именем (8.0).
         pub(super) static POISON_ONLY: std::cell::Cell<Option<&'static str>> =
+            const { std::cell::Cell::new(None) };
+        /// Файл сцены «3D» в кадрах перед снимаемым (редактор правит уровень между кадрами).
+        pub(super) static SPACE_BEFORE: std::cell::Cell<Option<&'static str>> =
             const { std::cell::Cell::new(None) };
         /// Сцена кадра перед снимаемым (редактор переключил сцену между кадрами).
         pub(super) static WARM_SCENE: std::cell::Cell<Option<DemoScene>> =
@@ -2545,10 +2563,9 @@ pub(crate) mod tests {
         let flags = crate::space::shape_flags_lock();
         let forced = reyvec_sdf::brick_lists::force_in_thread(true);
         let img = render_headless(&options, &scene);
-        let frame = reyvec_space::SpaceScene::parse_in(text, Some(&dir))
-            .unwrap()
-            .frame(0.0);
-        let programs = crate::space::field_programs(&frame);
+        let space = reyvec_space::SpaceScene::parse_in(text, Some(&dir)).unwrap();
+        let frame = space.frame(0.0);
+        let programs = crate::space::field_programs(&frame, &space.materials);
         drop(forced);
         drop(flags);
         let img = img.expect("кадр без окна");
@@ -3780,6 +3797,101 @@ pub(crate) mod tests {
             zoom: false,
             files: crate::UserFiles {
                 space: Some(space.into()),
+                ..Default::default()
+            },
+        }
+    }
+
+    /// Перенос куба в редакторе уровня 3D (жалоба Романа 2026-12-28): кадр после правки
+    /// файла (и после смены сцены) тот же, что у свежего окна с новым файлом: от прошлой
+    /// сцены на видеокарте ничего не остаётся.
+    #[test]
+    #[ignore = "нужен драйвер Vulkan"]
+    fn edited_level_frame_matches_fresh() {
+        let options = GpuOptions {
+            validation: true,
+            gpu: None,
+        };
+        let scene = cube_level(cube_level_text(1.2, 0.08));
+        let errors = validation_error_count();
+        let fresh = render_headless(&options, &scene).expect("кадр с новым файлом");
+        let before: [&'static str; 2] = [
+            cube_level_text(-1.2, 0.08).leak(),
+            include_str!("../../../scenes/3d/space.rspace"),
+        ];
+        for (k, text) in before.into_iter().enumerate() {
+            SPACE_BEFORE.set(Some(text));
+            let edited = render_headless(&options, &scene);
+            SPACE_BEFORE.set(None);
+            let edited = edited.expect("кадр после правки");
+            let (changed, worst, _) = image_diff(&fresh.image, &edited.image);
+            assert_eq!(
+                changed, 0,
+                "правка {k}: отличаются {changed} пикселей (до {worst})"
+            );
+        }
+        assert_eq!(validation_error_count(), errors, "ошибки валидации");
+    }
+
+    /// Шарик лампы не роняет тень от неба (найдено при разборе той же жалобы): пол вокруг
+    /// начала координат с шариком и без него одинаковый. Раньше там лежало тёмное пятно,
+    /// похожее на тень куба, который оттуда унесли.
+    #[test]
+    #[ignore = "нужен драйвер Vulkan"]
+    fn lamp_bulb_casts_no_shadow() {
+        let options = GpuOptions {
+            validation: true,
+            gpu: None,
+        };
+        let errors = validation_error_count();
+        let with =
+            render_headless(&options, &cube_level(cube_level_text(1.2, 0.08))).expect("кадр");
+        let without =
+            render_headless(&options, &cube_level(cube_level_text(1.2, 0.0))).expect("кадр");
+        // Пол у начала координат (там пятно и было), далеко от шарика и его ореола.
+        let mut worst = 0u8;
+        for y in 95..125 {
+            for x in 115..165 {
+                let (a, b) = (with.image.pixel(x, y), without.image.pixel(x, y));
+                for c in 0..3 {
+                    worst = worst.max(a[c].abs_diff(b[c]));
+                }
+            }
+        }
+        assert!(worst <= 2, "шарик лампы затеняет пол: разница {worst}");
+        assert_eq!(validation_error_count(), errors, "ошибки валидации");
+    }
+
+    /// Уровень, как «новая сцена 3D» редактора: пол, куб в `x`, лампа с шариком `bulb`.
+    fn cube_level_text(x: f32, bulb: f32) -> String {
+        format!(
+            "(format: \"reyvec-space\", version: 1,
+              camera: Some((eye: (3.0, 2.2, 4.0), look_at: (0.0, 0.5, 0.0))),
+              materials: [
+                (name: \"пол\", color: (0.18, 0.19, 0.21), grid: true),
+                (name: \"глина\", color: (0.75, 0.55, 0.42)),
+              ],
+              lamps: [(at: (1.5, 2.5, 2.0), color: (1.0, 0.9, 0.75), power: 6.0, range: 8.0, bulb: {bulb})],
+              objects: [
+                (name: \"пол\", material: \"пол\", at: (0.0, -0.05, 0.0), shape: Box(size: (8.0, 0.1, 8.0))),
+                (name: \"куб\", material: \"глина\", at: ({x}, 0.4, 0.0), shape: Box(size: (0.8, 0.8, 0.8))),
+              ])"
+        )
+    }
+
+    fn cube_level(text: String) -> HeadlessScene {
+        HeadlessScene {
+            width: 320,
+            height: 180,
+            time: 1.0,
+            shader_error: false,
+            scene: DemoScene::Space,
+            msaa: Msaa::Off,
+            perceptual_edges: false,
+            fill: crate::FillMode::default(),
+            zoom: false,
+            files: crate::UserFiles {
+                space: Some(text.into()),
                 ..Default::default()
             },
         }
