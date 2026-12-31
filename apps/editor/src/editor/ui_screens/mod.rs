@@ -79,6 +79,7 @@ mod script_help;
 pub(crate) mod preview;
 mod quick;
 pub(crate) use quick::thumb as quick_thumb;
+mod quick_card;
 mod quick_more;
 mod sample;
 #[cfg(test)]
@@ -587,6 +588,8 @@ pub(crate) struct UiScreens {
     live: Option<String>,
     /// Строки для «Консоли»: что сделали нажатые в симуляции кнопки.
     said: Vec<(Color32, String)>,
+    /// Карточка быстрых настроек у блока на холсте свёрнута (Роман, 2026-12-28).
+    quick_folded: bool,
     /// «Симуляция» перешла в другие файлы экранов (`open("x.rui")`): откуда пришли,
     /// по порядку; `back()` с первого экрана возвращает в последний.
     live_trail: Vec<PathBuf>,

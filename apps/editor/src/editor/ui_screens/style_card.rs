@@ -153,6 +153,67 @@ fn rgba_of(c: Color) -> [u8; 4] {
         .map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)
 }
 
+/// Свой фон блока под мышью (`.hover { .background(#…) }`), если записан цветом.
+pub(super) fn hover_background(src: &str, el: &Element) -> Option<[u8; 4]> {
+    reyvec_ui::edit::state_modifiers(src, el.pos.line, el.pos.column, "hover")
+        .iter()
+        .rev()
+        .find(|(n, _)| n == "background")
+        .and_then(|(_, a)| super::styles::parse_hex(a.trim()))
+}
+
+/// Код цвета для поля: без прозрачности — шесть знаков.
+fn short_hex(c: [u8; 4]) -> String {
+    if c[3] == 255 {
+        format!("#{:02X}{:02X}{:02X}", c[0], c[1], c[2])
+    } else {
+        reyvec_ui::edit::hex(c)
+    }
+}
+
+/// Кружок образца и поле кода цвета (см. [`Card::color_field`]). `now` — `None`, когда
+/// своего цвета нет: кружок пустой, в поле подсказка.
+pub(super) fn hex_field(ui: &mut Ui, now: Option<[u8; 4]>) -> Option<String> {
+    let mut out = None;
+    let rgba = now.unwrap_or([0, 0, 0, 0]);
+    let mut c = Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], rgba[3]);
+    if egui::color_picker::color_edit_button_srgba(ui, &mut c, egui::color_picker::Alpha::OnlyBlend)
+        .changed()
+    {
+        out = Some(reyvec_ui::edit::hex(c.to_srgba_unmultiplied()));
+    }
+    let id = ui.next_auto_id().with("ui-hex-field");
+    let shown = now.map(short_hex).unwrap_or_default();
+    let mut text: String = ui
+        .data(|d| d.get_temp::<String>(id))
+        .unwrap_or_else(|| shown.clone());
+    let r = ui.add(
+        crate::editor::widgets::line(&mut text)
+            .id(id)
+            .desired_width(78.0)
+            .font(egui::TextStyle::Monospace)
+            .hint_text("#RRGGBB"),
+    );
+    let typed = text.trim().to_uppercase();
+    let typed = if typed.starts_with('#') {
+        typed
+    } else {
+        format!("#{typed}")
+    };
+    if r.has_focus() {
+        ui.data_mut(|d| d.insert_temp(id, text.clone()));
+    } else {
+        ui.data_mut(|d| d.remove::<String>(id));
+    }
+    if r.lost_focus()
+        && let Some(v) = super::styles::parse_hex(&typed)
+        && Some(v) != now
+    {
+        out = Some(reyvec_ui::edit::hex(v));
+    }
+    out
+}
+
 pub(super) fn num(v: f32) -> String {
     reyvec_ui::edit::number(v)
 }
@@ -308,6 +369,13 @@ impl<'a> Card<'a> {
         .then(|| reyvec_ui::edit::hex(c.to_srgba_unmultiplied()))
     }
 
+    /// Цвет строкой (Роман, 2026-12-28): кружок образца (щелчок — выбор цвета) и код
+    /// `#RRGGBB` полем — вписать или вставить, Enter или щелчок мимо записывает. Код без
+    /// прозрачности короче: `#B009DB`. `Some` — новый цвет.
+    pub(super) fn color_field(ui: &mut Ui, now: Option<Color>) -> Option<String> {
+        hex_field(ui, now.map(rgba_of))
+    }
+
     /// Поле числа; `Some((число, записать сразу))` — поменяли.
     pub(super) fn number(
         ui: &mut Ui,
@@ -331,7 +399,7 @@ impl<'a> Card<'a> {
     fn color_row(&mut self, ui: &mut Ui, label: &str, name: &'static str, now: Option<Color>) {
         ui.horizontal(|ui| {
             Self::label(ui, label);
-            if let Some(hex) = Self::color_button(ui, now) {
+            if let Some(hex) = Self::color_field(ui, now) {
                 self.edits.push((Edit::Set(name, hex), false));
             }
             self.chip(ui, name);
@@ -1741,10 +1809,38 @@ impl UiScreens {
                 Fill::Color => {
                     ui.horizontal(|ui| {
                         Card::label(ui, "Цвет");
-                        if let Some(hex) = Card::color_button(ui, look.background) {
+                        if let Some(hex) = Card::color_field(ui, look.background) {
                             card.edits.push((Edit::Set("background", hex), false));
                         }
                     });
+                    // Фон под мышью (Роман, 2026-12-28: «Hover bg»): `.hover { .background }`.
+                    if el.interactive && !table {
+                        let now = hover_background(&src, el);
+                        ui.horizontal(|ui| {
+                            Card::label_tip(
+                                ui,
+                                "Под мышью",
+                                "Фон, когда мышь над блоком (.hover { .background(…) })",
+                            );
+                            if let Some(hex) = hex_field(ui, now) {
+                                card.edits.push((
+                                    Edit::StateSet("hover".into(), "background", hex),
+                                    false,
+                                ));
+                            }
+                            if now.is_some()
+                                && crate::editor::widgets::cross(
+                                    ui,
+                                    true,
+                                    "Убрать свой фон под мышью: будет как в теме",
+                                )
+                                .clicked()
+                            {
+                                card.edits
+                                    .push((Edit::StateRemove("hover".into(), "background"), true));
+                            }
+                        });
+                    }
                 }
                 Fill::Gradient => {
                     let (to_color, angle) = look
