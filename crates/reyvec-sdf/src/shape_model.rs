@@ -244,6 +244,26 @@ impl ModelFile {
     }
 }
 
+/// Читатель `.rshape` для хранилища файлов (Ар.4а): разобранный и проверенный
+/// [`ModelFile`]. Хранилище держит его, пока файл не поменялся на диске, так что
+/// одна модель на много сцен и перезагрузок разбирается один раз.
+#[derive(Default)]
+pub struct ModelLoader;
+
+impl reyvec_assets::Loader for ModelLoader {
+    type Out = ModelFile;
+
+    fn load(
+        &self,
+        bytes: &[u8],
+        cx: &mut reyvec_assets::LoadCx<'_>,
+    ) -> Result<ModelFile, reyvec_assets::LoadError> {
+        let text = std::str::from_utf8(bytes)
+            .map_err(|e| reyvec_assets::LoadError::new(cx.path(), e.to_string()))?;
+        ModelFile::parse(text).map_err(|e| reyvec_assets::LoadError::new(cx.path(), e))
+    }
+}
+
 /// Путь к файлу модели `name` для сцены из папки `dir`.
 pub fn model_path(dir: &Path, name: &str) -> Result<PathBuf, String> {
     let rel = Path::new(name);
@@ -298,6 +318,8 @@ pub struct Resolver<'a> {
     charred: HashMap<(u32, u8), u32>,
     /// Файлы прочитанных моделей и глины (для слежки за сохранением).
     pub files: Vec<PathBuf>,
+    /// Хранилище файлов (Ар.4а): модели берутся из него, а не читаются заново.
+    assets: Option<&'a reyvec_assets::Assets>,
     /// Сетки и формы для тени, которые построили рецепты (Фб.2в), по той же паре
     /// «имя, ручки», что и готовые деревья; номера материалов — уже в списке сцены.
     extras: HashMap<(String, Vec<(String, u32)>), RecipeExtras>,
@@ -339,7 +361,15 @@ impl<'a> Resolver<'a> {
             sockets: HashMap::new(),
             recipe_sockets: HashMap::new(),
             charred: HashMap::new(),
+            assets: None,
         }
+    }
+
+    /// Брать файлы моделей из хранилища (Ар.4а): модель, которая не менялась на
+    /// диске, не разбирается заново ни в этой сцене, ни в следующей.
+    pub fn with_assets(mut self, assets: &'a reyvec_assets::Assets) -> Self {
+        self.assets = Some(assets);
+        self
     }
 
     /// Точки крепления модели `model` (Фб.4), если она уже прочитана ([`Self::resolve`]
@@ -551,9 +581,34 @@ impl<'a> Resolver<'a> {
                 self.read.insert(name.to_string(), source);
                 return Ok(&self.read[name]);
             }
-            let text = crate::model_live::read_model_text(&path)
-                .map_err(|e| format!("модель «{name}»: не прочитать {}: {e}", path.display()))?;
-            let file = ModelFile::parse(&text).map_err(|e| format!("модель «{name}»: {e}"))?;
+            // Модель, которую правят в IsoClay, — живой черновик мимо хранилища (С.3а).
+            let live = crate::model_live::read_live(&path);
+            let file = match (self.assets, live) {
+                (Some(assets), None) => assets
+                    .load_now::<ModelLoader>(&path)
+                    .map_err(|e| {
+                        if path.is_file() {
+                            format!("модель «{name}»: {}", e.message)
+                        } else {
+                            format!(
+                                "модель «{name}»: не прочитать {}: {}",
+                                path.display(),
+                                e.message
+                            )
+                        }
+                    })?
+                    .as_ref()
+                    .clone(),
+                (_, live) => {
+                    let text = match live {
+                        Some(text) => text,
+                        None => std::fs::read_to_string(&path).map_err(|e| {
+                            format!("модель «{name}»: не прочитать {}: {e}", path.display())
+                        })?,
+                    };
+                    ModelFile::parse(&text).map_err(|e| format!("модель «{name}»: {e}"))?
+                }
+            };
             self.files.push(path);
             let base = self.materials.len() as u32;
             for m in &file.materials {

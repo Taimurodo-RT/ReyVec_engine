@@ -4854,6 +4854,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "reyvec-assets"
+version = "0.1.0"
+
+[[package]]
 name = "reyvec-audio"
 version = "0.1.0"
 dependencies = [
@@ -5073,6 +5077,7 @@ dependencies = [
  "glam 0.30.10",
  "notify",
  "png",
+ "reyvec-assets",
  "reyvec-blocks",
  "reyvec-data",
  "reyvec-dialog",
@@ -5124,6 +5129,7 @@ dependencies = [
  "image",
  "kurbo",
  "matsynth",
+ "reyvec-assets",
  "ron",
  "serde",
  "thiserror 2.0.21",
@@ -5145,6 +5151,7 @@ version = "0.1.0"
 dependencies = [
  "glam 0.30.10",
  "image",
+ "reyvec-assets",
  "reyvec-blocks",
  "reyvec-files",
  "reyvec-frame",
