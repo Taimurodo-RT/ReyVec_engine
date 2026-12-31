@@ -24,6 +24,7 @@ reyvec-dialog.workspace = true
 # Таблицы данных игры (Д.3) для `data.*` в скриптах.
 reyvec-data.workspace = true
 reyvec-sdf.workspace = true
+reyvec-assets.workspace = true
 reyvec-space.workspace = true
 # Правила подстановки для тайлов 2D (Кб.10): тот же набор `.rkit`, что у блоков 3D.
 reyvec-blocks.workspace = true

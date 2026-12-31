@@ -109,7 +109,7 @@ impl GameHost {
         self.load_scene(renderer, text, dir, false);
         let (text, dir) = files.space_text();
         if background {
-            self.pending_space = read_in_background(text, dir);
+            self.pending_space = read_in_background(text, dir, self.space.assets());
         }
         if self.pending_space.is_none()
             && let Some(space) = self.space.load(text, dir)
@@ -487,6 +487,7 @@ pub fn render_headless_world(
 fn read_in_background(
     text: &str,
     dir: Option<&Path>,
+    assets: std::sync::Arc<reyvec_scene::Assets>,
 ) -> Option<std::sync::mpsc::Receiver<Result<SpaceScene, String>>> {
     let (text, dir) = (text.to_owned(), dir.map(Path::to_path_buf));
     let (tx, rx) = std::sync::mpsc::channel();
@@ -494,7 +495,7 @@ fn read_in_background(
         .name("загрузка сцены 3D".into())
         .spawn(move || {
             let t = std::time::Instant::now();
-            let parsed = SpaceScene::parse_in(&text, dir.as_deref());
+            let parsed = SpaceScene::parse_with(&text, dir.as_deref(), Some(&assets));
             tracing::info!("Сцена 3D прочитана за {:.1} с", t.elapsed().as_secs_f32());
             let _ = tx.send(parsed);
         });

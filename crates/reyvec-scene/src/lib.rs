@@ -4209,6 +4209,8 @@ pub use physics_desc::{
     JointKindDesc, JointOn, JointSpec, JointTo, LineDesc, MotorDesc, PinDesc, RepeatDesc,
     SoftShapeDesc, SoftSpec, SpawnDesc,
 };
+/// Хранилище файлов игры (Ар.4а): хозяин передаёт его фоновому чтению сцены.
+pub use reyvec_assets::Assets;
 use reyvec_motif::MorphFile;
 use reyvec_svg::SvgDrawing;
 pub mod bots;
