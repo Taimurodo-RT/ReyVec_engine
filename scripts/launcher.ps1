@@ -95,6 +95,7 @@ $Actions = @(
     @{ Group = "zamer"; Title = "2D на RTX 5080"; Hint = "Три сцены по 20 секунд"; Bat = "tools\zamer.bat"; Args = "-Gpu 5080"; Needs = "reyvec-sandbox.exe"; Lock = $true },
     @{ Group = "zamer"; Title = "Демо на Radeon"; Hint = "Четыре уровня демо"; Bat = "tools\zamer.bat"; Args = "-Demo"; Needs = "reyvec-sandbox.exe"; Lock = $true },
     @{ Group = "zamer"; Title = "Демо на RTX 5080"; Hint = "Четыре уровня демо"; Bat = "tools\zamer.bat"; Args = "-Demo -Gpu 5080"; Needs = "reyvec-sandbox.exe"; Lock = $true },
+    @{ Group = "zamer"; Title = "3D на RTX 5080"; Hint = "Лучи и треугольники, 10 сцен, около 10 минут"; Bat = "tools\zamer-3d.bat"; Args = ""; Needs = "reyvec-sandbox.exe"; Lock = $true },
     @{ Group = "zamer"; Title = "IsoClay на RTX 5080"; Hint = "Стенд моделей, 5–15 минут"; Bat = "tools\zamer-isoclay.bat"; Args = ""; Needs = "reyvec-sandbox.exe"; Lock = $true },
     @{ Group = "zamer"; Title = "IsoClay на Radeon"; Hint = "Стенд моделей, 5–15 минут"; Bat = "tools\zamer-isoclay.bat"; Args = "-Gpu radeon"; Needs = "reyvec-sandbox.exe"; Lock = $true },
 

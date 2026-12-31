@@ -3308,7 +3308,7 @@ impl App {
 
     /// Шаг сценария: он смотрит на экран и нажимает вместо человека.
     fn play_scenario(&mut self, event_loop: &ActiveEventLoop) {
-        use crate::scenario::{Act, Hero, Label, Seen};
+        use crate::scenario::{Act, Cam3, Hero, Label, Seen};
         let Some(mut scenario) = self.scenario.take() else {
             return;
         };
@@ -3323,6 +3323,18 @@ impl App {
                     c.zoom,
                     [f64::from(size.width), f64::from(size.height)],
                 ));
+            }
+            seen.passes = r.gpu_timings().map_or_else(Vec::new, |t| {
+                t.passes.iter().map(|p| (p.name.to_owned(), p.ms)).collect()
+            });
+            if r.scene() == DemoScene::Space {
+                let c = r.space_camera();
+                seen.space_camera = Some(Cam3 {
+                    eye: c.eye.to_array(),
+                    yaw: c.yaw,
+                    pitch: c.pitch,
+                });
+                seen.meshes_ready = !r.space_triangles() || r.space_meshes_ready();
             }
             seen.hero = r.file_player().map(|p| Hero {
                 at: p.at,
@@ -3429,6 +3441,36 @@ impl App {
                 Act::Shot => {
                     if !self.renderer.as_mut().is_some_and(|r| r.request_snapshot()) {
                         scenario.shot_done(Err("видеокарта не умеет копировать окно".into()));
+                    }
+                    continue;
+                }
+                Act::Camera(c) => {
+                    if let Some(r) = self.renderer.as_mut() {
+                        let mut camera = r.space_camera();
+                        camera.eye = glam::Vec3::from(c.eye);
+                        camera.yaw = c.yaw;
+                        camera.pitch = c.pitch;
+                        r.set_space_camera(camera);
+                    }
+                    continue;
+                }
+                Act::CameraHome => {
+                    if let Some(r) = self.renderer.as_mut() {
+                        r.set_space_camera(r.space_home_camera());
+                    }
+                    continue;
+                }
+                Act::Triangles(on) => {
+                    if let Some(r) = self.renderer.as_mut() {
+                        r.settings_mut().space_triangles = on;
+                        tracing::info!(
+                            "Сценарий: режим 3D {}",
+                            if on {
+                                "«треугольники»"
+                            } else {
+                                "«лучи»"
+                            }
+                        );
                     }
                     continue;
                 }

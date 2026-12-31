@@ -23,7 +23,13 @@
 //! герой x > 4                проверка героя: x, y, жизни, монеты, ключи; > < =
 //! снимок прыжок              прыжок.png
 //! осмотр прыжок              прыжок.txt: герой и все надписи на экране
-//! замер 5 бег                скорость кадра за 5 секунд
+//! замер 5 бег                скорость кадра за 5 секунд и время проходов видеокарты
+//! камера 1.5,2,10 30 -10     сцена «3D»: глаз x,y,z, поворот и наклон в градусах
+//! камера дом                 камера сцены «3D» из файла
+//! полёт 8 вперёд 12 поворот 90 облёт   8 секунд лететь от нынешней точки на 12 м
+//!                            вперёд, поворачивая на 90°, и мерить, как «замер»
+//! режим треугольники         режим 3D «треугольники» (или «режим лучи»)
+//! ждать сетки                пока сетки форм режима «треугольники» не построятся
 //! ```
 //!
 //! Клавиши зовутся, как в меню управления; ещё есть Esc, F1 (панель счётчиков, при сценарии
@@ -51,6 +57,8 @@ const SHOT_WAIT: f64 = 10.0;
 const TAP: f64 = 0.08;
 /// Пустых кадров после каждого шага.
 const SETTLE: u32 = 3;
+/// Сколько ждать сетки форм режима «треугольники», секунд: у больших сцен это минута.
+const MESH_WAIT: f64 = 300.0;
 
 /// Надпись или кнопка экрана игры.
 #[derive(Clone, Debug)]
@@ -72,6 +80,32 @@ pub(crate) struct Hero {
     pub anim: &'static str,
 }
 
+/// Камера сцены «3D»: глаз, поворот вокруг вертикали и наклон, радианы (как
+/// `reyvec_sdf::Camera3D`: поворот 0 смотрит вдоль −Z, π/2 — вдоль +X).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Cam3 {
+    pub eye: [f32; 3],
+    pub yaw: f32,
+    pub pitch: f32,
+}
+
+impl Cam3 {
+    /// Куда камера смотрит по земле (без наклона).
+    fn ahead(&self) -> [f32; 3] {
+        [self.yaw.sin(), 0.0, -self.yaw.cos()]
+    }
+
+    /// Точка полёта: доля `t` пути `forward` метров вперёд с поворотом на `turn` радиан.
+    fn flown(&self, forward: f32, turn: f32, t: f32) -> Self {
+        let d = self.ahead();
+        Self {
+            eye: [0, 1, 2].map(|i| self.eye[i] + d[i] * forward * t),
+            yaw: self.yaw + turn * t,
+            pitch: self.pitch,
+        }
+    }
+}
+
 /// Что видно в этом кадре.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Seen {
@@ -84,6 +118,12 @@ pub(crate) struct Seen {
     /// Камера сцены и размер окна: центр, приближение, ширина и высота в точках.
     /// Нужна, чтобы щёлкнуть в точку сцены (`щелчок сцена:x,y`).
     pub camera: Option<([f64; 2], f64, [f64; 2])>,
+    /// Камера сцены «3D»; `None` — сейчас не «3D».
+    pub space_camera: Option<Cam3>,
+    /// Проходы видеокарты последнего готового кадра: имя и миллисекунды.
+    pub passes: Vec<(String, f64)>,
+    /// Сетки форм режима «треугольники» построены (или режим выключен).
+    pub meshes_ready: bool,
 }
 
 /// Что окну сделать в этом кадре.
@@ -94,6 +134,12 @@ pub(crate) enum Act {
     Click(bool),
     /// Попросить у видеокарты снимок окна.
     Shot,
+    /// Поставить камеру сцены «3D».
+    Camera(Cam3),
+    /// Камера сцены «3D» из файла сцены.
+    CameraHome,
+    /// Включить (`true`) или выключить режим 3D «треугольники».
+    Triangles(bool),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -131,6 +177,16 @@ enum Cmd {
     Shot(String),
     Look(String),
     Measure(f64, String),
+    /// `None` — камера из файла сцены.
+    Camera(Option<Cam3>),
+    Fly {
+        secs: f64,
+        forward: f32,
+        turn: f32,
+        name: String,
+    },
+    Mode(bool),
+    Meshes,
 }
 
 #[derive(Clone, Debug)]
@@ -175,6 +231,72 @@ fn seconds(s: &str) -> Result<f64, String> {
         .ok()
         .filter(|v| (0.0..=600.0).contains(v))
         .ok_or(format!("«{s}» — не число секунд от 0 до 600"))
+}
+
+/// Камера «x,y,z поворот наклон» (градусы) или «дом».
+fn camera(s: &str) -> Result<Option<Cam3>, String> {
+    if s == "дом" {
+        return Ok(None);
+    }
+    let bad = || format!("«{s}»: нужно «x,y,z поворот наклон» (градусы) или «дом»");
+    let mut words = s.split_whitespace();
+    let eye: Vec<f32> = words
+        .next()
+        .ok_or_else(bad)?
+        .split(',')
+        .map(|v| v.trim().parse::<f32>())
+        .collect::<Result<_, _>>()
+        .map_err(|_| bad())?;
+    let mut angle = || {
+        words
+            .next()
+            .and_then(|w| w.parse::<f32>().ok())
+            .filter(|v| v.is_finite())
+            .ok_or_else(bad)
+    };
+    let (yaw, pitch) = (angle()?, angle()?);
+    let [x, y, z] = eye[..] else {
+        return Err(bad());
+    };
+    if !(x.is_finite() && y.is_finite() && z.is_finite()) || !(-89.0..=89.0).contains(&pitch) {
+        return Err(bad());
+    }
+    Ok(Some(Cam3 {
+        eye: [x, y, z],
+        yaw: yaw.to_radians(),
+        pitch: pitch.to_radians(),
+    }))
+}
+
+/// «8 вперёд 12 поворот 90 имя»: секунды, метры вперёд, градусы поворота, имя замера.
+fn fly(s: &str) -> Result<Cmd, String> {
+    let bad = || format!("«{s}»: нужно «<секунды> вперёд <метры> поворот <градусы> <имя>»");
+    let mut words = s.split_whitespace().peekable();
+    let secs = seconds(words.next().ok_or_else(bad)?)?;
+    if secs <= 0.0 {
+        return Err(bad());
+    }
+    let (mut forward, mut turn) = (0.0f32, 0.0f32);
+    while let Some(&w) = words.peek() {
+        let slot = match w {
+            "вперёд" | "вперед" => &mut forward,
+            "поворот" => &mut turn,
+            _ => break,
+        };
+        words.next();
+        *slot = words
+            .next()
+            .and_then(|v| v.parse::<f32>().ok())
+            .filter(|v| v.is_finite())
+            .ok_or_else(bad)?;
+    }
+    let name: Vec<&str> = words.collect();
+    Ok(Cmd::Fly {
+        secs,
+        forward,
+        turn: turn.to_radians(),
+        name: name.join(" "),
+    })
 }
 
 /// Имя файла без папок и знаков, которых Windows в именах не терпит.
@@ -259,6 +381,7 @@ fn command(text: &str) -> Result<Cmd, String> {
         }
         "нажать" => keys(rest).map(Cmd::Down),
         "отпустить" => keys(rest).map(Cmd::Up),
+        "ждать" if rest == "сетки" => Ok(Cmd::Meshes),
         "ждать" => seconds(rest).map(Cmd::Wait),
         "дождаться" => label(true, LONG_WAIT),
         "есть" => label(true, FIND_WAIT),
@@ -270,6 +393,13 @@ fn command(text: &str) -> Result<Cmd, String> {
             let (n, name) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
             Ok(Cmd::Measure(seconds(n)?, name.trim().to_owned()))
         }
+        "камера" => camera(rest).map(Cmd::Camera),
+        "полёт" | "полет" => fly(rest),
+        "режим" => match rest {
+            "треугольники" => Ok(Cmd::Mode(true)),
+            "лучи" => Ok(Cmd::Mode(false)),
+            _ => Err(format!("«{rest}»: режим бывает «треугольники» или «лучи»")),
+        },
         _ => Err(format!("не знаю шага «{word}»")),
     }
 }
@@ -322,6 +452,12 @@ pub(crate) struct Scenario {
     began: Option<(f64, std::time::Instant)>,
     game_now: f64,
     frames_ms: Vec<f32>,
+    /// Замер: сумма и число кадров по каждому проходу видеокарты (в порядке кадра) и
+    /// время видеокарты на весь кадр.
+    pass_ms: Vec<(String, f64, u32)>,
+    gpu_ms: Vec<f64>,
+    /// Откуда начался полёт.
+    fly_from: Option<Cam3>,
     /// Куда сохранить снимок, который ждём.
     shot: Option<PathBuf>,
     shot_result: Option<Result<(), String>>,
@@ -349,6 +485,9 @@ impl Scenario {
             began: None,
             game_now: 0.0,
             frames_ms: Vec::new(),
+            pass_ms: Vec::new(),
+            gpu_ms: Vec::new(),
+            fly_from: None,
             shot: None,
             shot_result: None,
             results: Vec::new(),
@@ -396,7 +535,7 @@ impl Scenario {
     /// Идёт замер: собирать надписи в это время не нужно.
     pub(crate) fn measuring(&self) -> bool {
         let now = self.steps.get(self.at).map(|s| &s.cmd);
-        self.since.is_some() && matches!(now, Some(Cmd::Measure(..)))
+        self.since.is_some() && matches!(now, Some(Cmd::Measure(..) | Cmd::Fly { .. }))
     }
 
     /// Надписи с текстом `text` (со звёздочкой в конце — с таким началом), сверху вниз.
@@ -462,6 +601,9 @@ impl Scenario {
         if self.finished {
             return Vec::new();
         }
+        if self.measuring() {
+            self.count_passes(seen);
+        }
         if let Some(e) = self.ignored.take()
             && !self.failing
         {
@@ -485,6 +627,8 @@ impl Scenario {
         if first {
             tracing::info!("Сценарий, строка {}: {}", step.line, step.text);
             self.frames_ms.clear();
+            self.pass_ms.clear();
+            self.gpu_ms.clear();
         }
         let mut extra = serde_json::Map::new();
         let error = match self.perform(&step.cmd, first, now - since, seen, &mut extra) {
@@ -613,26 +757,100 @@ impl Scenario {
                 }
             }
             Cmd::Measure(secs, _) if passed < *secs => Outcome::Again,
-            Cmd::Measure(_, name) => {
-                let Some(p) = PaceSummary::of(&self.frames_ms) else {
-                    return Outcome::Fail("за время замера не было кадров".into());
-                };
-                let total: f32 = self.frames_ms.iter().sum();
-                extra.insert("name".into(), name.clone().into());
-                extra.insert("gpu_ms".into(), seen.gpu_ms.into());
-                extra.insert(
-                    "pace".into(),
-                    serde_json::json!({
-                        "frames": p.frames,
-                        "fps": p.frames as f32 * 1000.0 / total.max(f32::EPSILON),
-                        "median_ms": p.median_ms,
-                        "p99_ms": p.p99_ms,
-                        "worst_ms": p.worst_ms,
-                    }),
-                );
+            Cmd::Measure(_, name) => self.measured(name, seen, extra),
+            Cmd::Camera(c) => {
+                self.queue
+                    .push_back(vec![c.map_or(Act::CameraHome, Act::Camera)]);
                 Outcome::Done
             }
+            Cmd::Mode(on) => {
+                self.queue.push_back(vec![Act::Triangles(*on)]);
+                Outcome::Done
+            }
+            Cmd::Meshes if seen.meshes_ready => Outcome::Done,
+            Cmd::Meshes if passed < MESH_WAIT => Outcome::Again,
+            Cmd::Meshes => Outcome::Fail(format!("сетки форм не построились за {MESH_WAIT} с")),
+            Cmd::Fly { .. } if first => match seen.space_camera {
+                Some(c) => {
+                    self.fly_from = Some(c);
+                    Outcome::Again
+                }
+                None => Outcome::Fail("камеры 3D нет: сейчас не сцена «3D»".into()),
+            },
+            Cmd::Fly {
+                secs,
+                forward,
+                turn,
+                name,
+            } => {
+                let from = self.fly_from.unwrap_or_default();
+                let t = (passed / secs).min(1.0) as f32;
+                self.queue
+                    .push_back(vec![Act::Camera(from.flown(*forward, *turn, t))]);
+                if passed < *secs {
+                    return Outcome::Again;
+                }
+                self.fly_from = None;
+                self.measured(name, seen, extra)
+            }
         }
+    }
+
+    /// Копит время проходов видеокарты за кадр замера.
+    fn count_passes(&mut self, seen: &Seen) {
+        if let Some(ms) = seen.gpu_ms {
+            self.gpu_ms.push(ms);
+        }
+        for (name, ms) in &seen.passes {
+            match self.pass_ms.iter_mut().find(|p| &p.0 == name) {
+                Some(p) => {
+                    p.1 += ms;
+                    p.2 += 1;
+                }
+                None => self.pass_ms.push((name.clone(), *ms, 1)),
+            }
+        }
+    }
+
+    /// Итог замера: скорость кадра, видеокарта в среднем и по проходам.
+    fn measured(
+        &self,
+        name: &str,
+        seen: &Seen,
+        extra: &mut serde_json::Map<String, serde_json::Value>,
+    ) -> Outcome {
+        let Some(p) = PaceSummary::of(&self.frames_ms) else {
+            return Outcome::Fail("за время замера не было кадров".into());
+        };
+        let total: f32 = self.frames_ms.iter().sum();
+        extra.insert("name".into(), name.into());
+        extra.insert("gpu_ms".into(), seen.gpu_ms.into());
+        if !self.gpu_ms.is_empty() {
+            let mean = self.gpu_ms.iter().sum::<f64>() / self.gpu_ms.len() as f64;
+            let worst = self.gpu_ms.iter().copied().fold(0.0, f64::max);
+            extra.insert("gpu_mean_ms".into(), mean.into());
+            extra.insert("gpu_worst_ms".into(), worst.into());
+        }
+        if !self.pass_ms.is_empty() {
+            // Порядок проходов — как в кадре: таблица читается сверху вниз.
+            let passes: Vec<serde_json::Value> = self
+                .pass_ms
+                .iter()
+                .map(|(n, sum, k)| serde_json::json!({"pass": n, "ms": sum / f64::from(*k)}))
+                .collect();
+            extra.insert("passes".into(), passes.into());
+        }
+        extra.insert(
+            "pace".into(),
+            serde_json::json!({
+                "frames": p.frames,
+                "fps": p.frames as f32 * 1000.0 / total.max(f32::EPSILON),
+                "median_ms": p.median_ms,
+                "p99_ms": p.p99_ms,
+                "worst_ms": p.worst_ms,
+            }),
+        );
+        Outcome::Done
     }
 
     fn shoot(&mut self, name: &str, first: bool, passed: f64) -> Outcome {
@@ -959,5 +1177,66 @@ mod tests {
             assert!(e.contains(what), "{text}: {e}");
         }
         assert!(Scenario::new("клавиша Esc\nклавиша KeyE", Path::new(".")).is_ok());
+    }
+
+    /// Шаги 3D: камера, режим, сетки и полёт с замером проходов видеокарты.
+    #[test]
+    fn flies_the_3d_camera_and_measures_passes() {
+        let dir = out("fly3d");
+        let seen = Seen {
+            space_camera: Some(Cam3::default()),
+            passes: vec![("тени 3D".into(), 2.0), ("края 3D".into(), 1.0)],
+            gpu_ms: Some(3.0),
+            ..Seen::default()
+        };
+        let mut cams = Vec::new();
+        let mut modes = Vec::new();
+        let s = run(
+            "камера 1,2,3 90 -10\nрежим треугольники\nждать сетки\nкамера дом\n\
+             полёт 1 вперёд 10 поворот 90 облёт",
+            &dir,
+            seen,
+            |a, _, seen| match a {
+                Act::Camera(c) => {
+                    cams.push(*c);
+                    seen.space_camera = Some(*c);
+                }
+                Act::CameraHome => seen.space_camera = Some(Cam3::default()),
+                Act::Triangles(on) => {
+                    modes.push(*on);
+                    seen.meshes_ready = true;
+                }
+                _ => {}
+            },
+        );
+        assert_eq!(s.finished(), Some(true), "{:?}", s.error);
+        assert_eq!(modes, [true]);
+        let first = cams[0];
+        assert_eq!(first.eye, [1.0, 2.0, 3.0]);
+        assert!((first.yaw - std::f32::consts::FRAC_PI_2).abs() < 1e-6);
+        // Полёт начат с камеры «дом» (нуль): вдоль −Z 10 м и поворот на четверть.
+        let last = *cams.last().unwrap();
+        assert!((last.eye[2] + 10.0).abs() < 1e-4, "{last:?}");
+        assert!((last.yaw - std::f32::consts::FRAC_PI_2).abs() < 1e-5);
+        let fly = s.results.last().unwrap();
+        assert_eq!(fly["name"], "облёт");
+        assert_eq!(fly["gpu_mean_ms"], 3.0);
+        assert_eq!(fly["passes"][0]["pass"], "тени 3D");
+        assert_eq!(fly["passes"][0]["ms"], 2.0);
+        assert_eq!(fly["passes"][1]["pass"], "края 3D");
+    }
+
+    #[test]
+    fn rejects_bad_3d_steps() {
+        for bad in [
+            "камера 1,2 0 0",
+            "камера 1,2,3 0 95",
+            "камера где-то",
+            "полёт 0 вперёд 5 x",
+            "полёт 3 вперёд",
+            "режим ракеты",
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
     }
 }
