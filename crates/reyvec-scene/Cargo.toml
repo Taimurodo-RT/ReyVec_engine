@@ -12,7 +12,6 @@ publish.workspace = true
 reyvec-files.workspace = true
 reyvec-frame.workspace = true
 bevy_ecs.workspace = true
-notify.workspace = true
 ron.workspace = true
 reyvec-motif.workspace = true
 reyvec-svg.workspace = true
