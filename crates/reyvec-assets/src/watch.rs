@@ -1,23 +1,40 @@
 //! Слежка за папками (Ар.4б): правка, появление или удаление файла на диске сразу
 //! отмечает устаревшими его запись и записи всех, кто от него зависит
-//! ([`Assets::invalidate`]), и кладёт путь в список правок ([`Assets::take_disk_changes`]).
-//! По этому списку хозяин решает, что перечитать (сцену, у которой поменялась связь).
+//! ([`Assets::invalidate`]), и кладёт правку в список своей слежки
+//! ([`Watch::take_changes`]). По этому списку хозяин решает, что перечитать (сцену, у
+//! которой поменялась связь). У каждой слежки свой список: две слежки одного хранилища
+//! не забирают правки друг у друга.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex, Weak};
 
 use crate::Assets;
 
-/// Живая слежка за папкой: пока значение живо, правки приходят в хранилище.
+/// Правка файла на диске.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DiskChange {
+    pub path: PathBuf,
+    /// Файл удалили (а не записали или создали).
+    pub removed: bool,
+}
+
+/// Живая слежка за папкой: пока значение живо, правки приходят в хранилище и в её
+/// список.
 pub struct Watch {
     _watcher: notify::RecommendedWatcher,
     dir: PathBuf,
+    changes: Arc<Mutex<Vec<DiskChange>>>,
 }
 
 impl Watch {
     /// Папка, за которой следим.
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    /// Правки с прошлого вызова, по порядку, без повторов одного и того же.
+    pub fn take_changes(&self) -> Vec<DiskChange> {
+        std::mem::take(&mut *self.changes.lock().unwrap_or_else(|e| e.into_inner()))
     }
 }
 
@@ -34,16 +51,26 @@ impl Assets {
         use notify::Watcher as _;
         let me: Weak<Assets> = Arc::downgrade(self);
         let dir = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
+        let changes: Arc<Mutex<Vec<DiskChange>>> = Arc::default();
+        let list = Arc::clone(&changes);
         let mut watcher =
             notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
                 let Ok(event) = event else { return };
-                if !(event.kind.is_modify() || event.kind.is_create() || event.kind.is_remove()) {
+                let removed = event.kind.is_remove();
+                if !(event.kind.is_modify() || event.kind.is_create() || removed) {
                     return;
                 }
-                let Some(assets) = me.upgrade() else { return };
-                for path in &event.paths {
-                    assets.invalidate(path);
-                    assets.note_disk_change(path);
+                if let Some(assets) = me.upgrade() {
+                    for path in &event.paths {
+                        assets.invalidate(path);
+                    }
+                }
+                let mut list = list.lock().unwrap_or_else(|e| e.into_inner());
+                for path in event.paths {
+                    let change = DiskChange { path, removed };
+                    if !list.contains(&change) {
+                        list.push(change);
+                    }
                 }
             })
             .map_err(|e| format!("слежка за {}: {e}", dir.display()))?;
@@ -53,19 +80,8 @@ impl Assets {
         Ok(Watch {
             _watcher: watcher,
             dir,
+            changes,
         })
-    }
-
-    fn note_disk_change(&self, path: &Path) {
-        let mut inner = self.lock();
-        if !inner.disk.iter().any(|p| p == path) {
-            inner.disk.push(path.to_owned());
-        }
-    }
-
-    /// Файлы, которые поменялись на диске с прошлого вызова (без повторов).
-    pub fn take_disk_changes(&self) -> Vec<PathBuf> {
-        std::mem::take(&mut self.lock().disk)
     }
 
     /// Зависит ли готовый результат читателя `L` для файла `path` от какого-нибудь из

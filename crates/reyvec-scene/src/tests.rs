@@ -1,5 +1,6 @@
 use super::*;
 use reyvec_vector::{Instance, SceneItem};
+use std::time::{Duration, Instant};
 
 fn library() -> ShapeLibrary {
     ShapeLibrary::new(0.001)
@@ -630,6 +631,41 @@ fn watcher_with_models_sees_kit_saves() {
     };
     assert_eq!(text, "текст сцены");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Ар.4г: файл, который сцена прочитала вне своей папки (модель из общей библиотеки),
+/// тоже перечитывает сцену; чужой файл рядом с ним — нет.
+#[test]
+fn watcher_sees_files_the_scene_read_elsewhere() {
+    let root = std::env::temp_dir().join(format!("reyvec-files-watch-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("сцена")).unwrap();
+    std::fs::create_dir_all(root.join("библиотека")).unwrap();
+    let path = root.join("сцена").join("space.rspace");
+    std::fs::write(&path, "текст сцены").unwrap();
+    let model = root.join("библиотека").join("бочка.rshape");
+    std::fs::write(&model, "модель").unwrap();
+    let assets = reyvec_assets::Assets::with_workers(0);
+    let mut watcher = SceneWatcher::with_assets(&path, true, assets).unwrap();
+    watcher.set_files(std::slice::from_ref(&model));
+    std::thread::sleep(Duration::from_millis(200));
+    std::fs::write(root.join("библиотека").join("заметки.txt"), "x").unwrap();
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(watcher.poll().is_none(), "чужой файл — не правка сцены");
+    std::fs::write(&model, "модель новая").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let text = loop {
+        if let Some(t) = watcher.poll() {
+            break t.unwrap();
+        }
+        assert!(
+            Instant::now() < deadline,
+            "правка модели вне папки не замечена"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(text, "текст сцены");
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// Мост с IsoClay (С.3б): черновик модели появился, поменялся или пропал — сцена 3D
