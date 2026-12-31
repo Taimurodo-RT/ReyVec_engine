@@ -59,6 +59,7 @@ mod path_ref;
 mod pipeline;
 mod resources;
 mod rt;
+mod rt_models;
 mod settings;
 pub use settings::{PathSettings, RenderSettings};
 mod shaders;

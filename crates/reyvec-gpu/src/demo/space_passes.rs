@@ -1068,6 +1068,16 @@ impl Demo {
                 unsafe { rt.record_build(p.device, p.cmd, slot, boxes, count) };
             });
         }
+        // Дерево треугольников моделей (Тр.1б) — тоже до «теней 3D».
+        if let (Some(slot), Some(rays)) = (frame.space_model_rays, self.space3d.model_rays.as_ref())
+        {
+            graph.add_pass("модели RT", &[], move |p| {
+                // SAFETY: проход вне рисования; буфер моделей жив (снимается через очередь
+                // удаления), создан с ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_KHR и
+                // записан при создании; ячейка `slot` принадлежит этому кадру.
+                unsafe { rays.record(p.device, p.cmd, slot) };
+            });
+        }
         let shadows = graph.create("тени 3D", half, SHADOW3D_FORMAT);
         // Тени из прошлого кадра (опыт Р3): прошлая картинка — вне графа; кадр начинается
         // с её копии, если камера стоит, и в конце копирует в неё свои тени.
@@ -1128,11 +1138,13 @@ impl Demo {
                     begin_color_pass(d, cmd, p.view(shadows), half);
                 }
                 bindless.bind(d, cmd);
-                let pipeline = match (frame.space_counters, frame.space_ray) {
-                    (Some(c), Some(_)) => c.0.shadow_rt,
-                    (Some(c), None) => c.0.shadow,
-                    (None, Some(_)) => self.space3d.space_shadow_rt,
-                    (None, None) => self.space3d.space_shadow,
+                // RT-вариант — и для коробок (опыт Р1), и для треугольников моделей (Тр.1б).
+                let rt = frame.space_ray.is_some() || frame.space_model_rays.is_some();
+                let pipeline = match (frame.space_counters, rt) {
+                    (Some(c), true) => c.0.shadow_rt,
+                    (Some(c), false) => c.0.shadow,
+                    (None, true) => self.space3d.space_shadow_rt,
+                    (None, false) => self.space3d.space_shadow,
                 };
                 d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, pipeline);
                 d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
@@ -1464,11 +1476,19 @@ impl Demo {
                         cmd,
                         &vk::DependencyInfo::default().memory_barriers(&written),
                     );
-                    let rays = frame
-                        .space_counters
-                        .map_or(self.space3d.space_edge_shadow_rays, |c| {
-                            c.0.edge_shadow_rays
-                        });
+                    // Треугольники моделей (Тр.1б) видит только RT-вариант лучей.
+                    let rays = match (frame.space_counters, frame.space_model_rays.is_some()) {
+                        (Some(c), true) if c.0.edge_shadow_rays_rt != vk::Pipeline::null() => {
+                            c.0.edge_shadow_rays_rt
+                        }
+                        (Some(c), _) => c.0.edge_shadow_rays,
+                        (None, true)
+                            if self.space3d.space_edge_shadow_rays_rt != vk::Pipeline::null() =>
+                        {
+                            self.space3d.space_edge_shadow_rays_rt
+                        }
+                        (None, _) => self.space3d.space_edge_shadow_rays,
+                    };
                     d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, rays);
                     d.cmd_dispatch_indirect(cmd, list_buffer, EDGE_TASK_GROUPS_WORD * 4);
                     d.cmd_pipeline_barrier2(

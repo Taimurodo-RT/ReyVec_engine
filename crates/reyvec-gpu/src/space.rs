@@ -43,9 +43,12 @@ fn warn_once(flag: &AtomicBool, over: bool, message: impl FnOnce() -> String) {
 /// их матрицы ([`SUN_CASCADES`] по 16 чисел), потом где раздел коробок для RT-ядер
 /// (опыт Р1, пишет [`set_ray_boxes`]; 0 — его нет) и запасное слово, потом матрица
 /// прошлого кадра, потом модели из файлов на видеокарте (С.9е, пишет
-/// [`set_model_meshes`]), потом куски моделей (Кл.1, пишет [`set_model_clusters`]).
-/// Как в `include/space.slang`.
-const MESH_HEADER_WORDS: usize = MESH_MODELS + 8;
+/// [`set_model_meshes`]), потом куски моделей (Кл.1, пишет [`set_model_clusters`]), потом
+/// адрес дерева треугольников моделей для теней через RT-ядра (Тр.1б, 2 слова, пишет
+/// [`set_model_rays`]; 0 — его нет). Как в `include/space.slang`.
+const MESH_HEADER_WORDS: usize = MESH_MODEL_RAYS + 2;
+/// Где в разделе моделей адрес дерева треугольников моделей (Тр.1б).
+const MESH_MODEL_RAYS: usize = MESH_MODELS + 8;
 /// Где в разделе моделей запись моделей из файлов на видеокарте (С.9е): адрес их буфера
 /// (2 слова), где в сцене их места и сколько мест; потом их куски (Кл.1): где в сцене
 /// задания, сколько заданий, сколько окон списка рисования и с какого слова буфера
@@ -96,7 +99,7 @@ const SCENE_SUN_STATIC: u32 = 32;
 const SCENE_FULL_NORMAL: u32 = 4;
 /// Слов на вершину: место (3 числа), слово материала ([`vertex_word`]) и точка текстуры
 /// (8.14б2: два числа половинной точности, [`uv_word`]; 0 — без текстуры).
-const VERTEX_WORDS: usize = 5;
+pub(crate) const VERTEX_WORDS: usize = 5;
 
 /// Точка текстуры вершины: u в младших 16 битах, v в старших, числами половинной
 /// точности (как `f16tof32` в шейдере). Хватает и для повторов текстуры: до 2048 точек
@@ -966,6 +969,18 @@ pub(crate) fn set_model_clusters(
     true
 }
 
+/// Адрес верхнего дерева треугольников моделей (Тр.1б, [`crate::rt_models`]) в раздел
+/// моделей: лучи тени спрашивают его, есть ли до света треугольник модели. `false` —
+/// раздела нет.
+pub(crate) fn set_model_rays(words: &mut [u32], tlas: u64) -> bool {
+    let Some(at) = mesh_section(words) else {
+        return false;
+    };
+    words[at + MESH_MODEL_RAYS] = tlas as u32;
+    words[at + MESH_MODEL_RAYS + 1] = (tlas >> 32) as u32;
+    true
+}
+
 /// Место сетки из формы: столбцы `rot · scale` и сдвиг (12 чисел, как читает
 /// `mesh3d.slang`).
 pub(crate) fn shape_instance(place: &reyvec_sdf::shape_mesh::Rigid) -> [u32; SHAPE_INSTANCE_WORDS] {
@@ -1297,6 +1312,7 @@ pub(crate) fn still_frame(frame: &SpaceFrame) -> SpaceFrame {
     SpaceFrame {
         shapes,
         proxies,
+        proxy_on_gpu: Vec::new(),
         lamps: Vec::new(),
         meshes: Vec::new(),
         models: Vec::new(),
@@ -2044,6 +2060,7 @@ mod tests {
                 models: Vec::new(),
                 still: vec![true; 1 + proxies.len()],
                 proxies,
+                proxy_on_gpu: Vec::new(),
                 glows: Vec::new(),
                 terrain: None,
                 flow: None,
@@ -2085,6 +2102,7 @@ mod tests {
             meshes: Vec::new(),
             models: Vec::new(),
             proxies: Vec::new(),
+            proxy_on_gpu: Vec::new(),
             glows: Vec::new(),
             still: vec![true, false, true],
             terrain: None,

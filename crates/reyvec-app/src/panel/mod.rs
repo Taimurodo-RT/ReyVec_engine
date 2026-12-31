@@ -56,6 +56,8 @@ pub(crate) enum PanelAction {
     /// Сетка отсева по плотным коробкам предметов (8.8а; выкл — по шарам, как раньше).
     SpaceBoxes(bool),
     SpaceRt(bool),
+    /// Тени моделей по треугольникам через RT-ядра (Тр.1б).
+    ModelRtShadows(bool),
     /// Кэш солнца неподвижного (опыт Р2).
     SunCache(bool),
     /// Тени из прошлого кадра, пока камера стоит (опыт Р3).
@@ -231,6 +233,8 @@ pub(crate) struct PanelInfo<'a> {
     pub space_boxes: bool,
     /// Тени через RT-ядра (опыт Р1): `None` — видеокарта не умеет.
     pub space_rt: Option<bool>,
+    /// Тени моделей по треугольникам через RT-ядра (Тр.1б): `None` — видеокарта не умеет.
+    pub model_rt_shadows: Option<bool>,
     /// Кэш солнца (опыт Р2): `None` — не умеет.
     pub sun_cache: Option<bool>,
     /// Тени из прошлого кадра, пока камера стоит (опыт Р3).
@@ -1134,6 +1138,7 @@ mod tests {
             space_free: true,
             space_boxes: true,
             space_rt: None,
+            model_rt_shadows: None,
             sun_cache: None,
             shadow_reuse: false,
             tensor_bench: (false, 0, false),

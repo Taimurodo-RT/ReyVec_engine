@@ -126,12 +126,44 @@ float soft_shadow_rt(float3 from, float3 dir, float far, float k, uint rt)
 }
 #endif
 
+#ifdef SPACE_RAY_QUERY
+// Тени моделей из файлов по их треугольникам (Тр.1б, crates/reyvec-gpu/src/rt_models.rs):
+// есть ли на луче до света треугольник модели. Дерево держит места моделей кадра;
+// треугольники непрозрачные, поэтому хватает первого попадания. Тень резкая: попадание
+// не говорит, насколько близко луч прошёл мимо края.
+bool model_rays_blocked(float3 from, float3 dir, float far)
+{
+    uint at = pc.scene[7];
+    if (at == 0)
+        return false;
+    uint2 a = uint2(pc.scene[at + MESH_MODEL_RAYS], pc.scene[at + MESH_MODEL_RAYS + 1]);
+    if (a.x == 0 && a.y == 0)
+        return false;
+    RaytracingAccelerationStructure tlas = spirv_asm { result:$$RaytracingAccelerationStructure = OpConvertUToAccelerationStructureKHR $a };
+    RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
+    RayDesc r;
+    r.Origin = from;
+    r.Direction = dir;
+    // Точка уже приподнята над поверхностью; ещё 2 см — чтобы гладкая нормаль модели из
+    // плоских треугольников не давала точек тени на её же освещённой стороне.
+    r.TMin = 0.02;
+    r.TMax = far;
+    q.TraceRayInline(tlas, RAY_FLAG_NONE, 0xff, r);
+    while (q.Proceed())
+    {
+    }
+    return q.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+}
+#endif
+
 // Доля света от источника по направлению `dir` с расстояния `far`: 1 — свет виден
 // целиком, 0 — закрыт. `k` — жёсткость края (больше — резче).
 float soft_shadow(float3 from, float3 dir, float far, float k)
 {
     float light = 1.0;
 #ifdef SPACE_RAY_QUERY
+    if (model_rays_blocked(from, dir, far))
+        return 0.0;
     uint rt = ray_section();
     if (rt != 0)
         return soft_shadow_rt(from, dir, far, k, rt);

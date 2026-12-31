@@ -839,6 +839,12 @@ impl WindowRenderer {
         self.demo.as_ref().and_then(|d| d.space_rt())
     }
 
+    /// Тени моделей по треугольникам через RT-ядра (Тр.1б): `None` — видеокарта не
+    /// умеет, иначе включены ли.
+    pub fn model_rt_shadows(&self) -> Option<bool> {
+        self.demo.as_ref().and_then(|d| d.model_rt_shadows())
+    }
+
     /// Замер фильтра на тензорных ядрах (опыт Р4): включён ли, размер картинки (номер в
     /// [`crate::BENCH_SIZES`]) и есть ли тензорные ядра.
     pub fn tensor_bench(&self) -> (bool, usize, bool) {

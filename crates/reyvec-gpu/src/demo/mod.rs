@@ -179,6 +179,8 @@ struct CountedPipelines {
     edges: vk::Pipeline,
     edge_find: vk::Pipeline,
     edge_shadow_rays: vk::Pipeline,
+    /// Лучи теней краёв через RT-ядра (Тр.1б); null — видеокарта не умеет ray query.
+    edge_shadow_rays_rt: vk::Pipeline,
 }
 
 impl CountedPipelines {
@@ -196,6 +198,7 @@ impl CountedPipelines {
             edges: vk::Pipeline::null(),
             edge_find: vk::Pipeline::null(),
             edge_shadow_rays: vk::Pipeline::null(),
+            edge_shadow_rays_rt: vk::Pipeline::null(),
         };
         let result = (|| {
             made.cone = build(
@@ -258,6 +261,13 @@ impl CountedPipelines {
                     layout,
                     shaders.compute("raymarch_edge_shadow_rays_counted"),
                 )?;
+                if ctx.ray_query {
+                    made.edge_shadow_rays_rt = crate::pipeline::compute_pipeline(
+                        &ctx.device,
+                        layout,
+                        shaders.compute("raymarch_edge_shadow_rays_rt_counted"),
+                    )?;
+                }
             }
             Ok(())
         })();
@@ -283,6 +293,7 @@ impl CountedPipelines {
                 self.edges,
                 self.edge_find,
                 self.edge_shadow_rays,
+                self.edge_shadow_rays_rt,
             ] {
                 ctx.device.destroy_pipeline(p, None);
             }
@@ -904,6 +915,9 @@ pub(crate) struct FrameData {
     /// Тени через RT-ядра (опыт Р1): ячейка кадра в полёте, адрес коробок в буфере
     /// сцены и их число на уровень. `None` — тени по сетке отсева.
     space_ray: Option<(usize, vk::DeviceAddress, u32)>,
+    /// Тени моделей по треугольникам через RT-ядра (Тр.1б): ячейка кадра в полёте, чьё
+    /// дерево построить до «теней 3D». `None` — выключено.
+    space_model_rays: Option<usize>,
     /// Запечённое поле расстояний (7.10б): что пересчитать в проходе «поле». `None` —
     /// поле выключено.
     space_field: Option<crate::field::FieldFrame>,
@@ -1093,6 +1107,10 @@ pub(crate) struct Space3dPass {
     /// Тени моделей картами (Тр.1): в сцене только из моделей файлов солнце и лампы
     /// берут тени из карт по треугольникам моделей, а не лучами по кирпичам.
     model_shadow_maps: bool,
+    /// Тени моделей из файлов по треугольникам через RT-ядра (Тр.1б): флажок и деревья
+    /// (создаются при первом включении; `None` — выключено или видеокарта не умеет).
+    model_rt_shadows: bool,
+    model_rays: Option<crate::rt_models::ModelRays>,
     /// Сколько образцов видеокарта умеет для картинки полигонов (2× и 4×, только при
     /// стандартных точках образцов).
     mesh_counts: vk::SampleCountFlags,
@@ -1162,6 +1180,9 @@ pub(crate) struct Space3dPass {
     /// (`raymarch_edge_shadow_rays.slang`).
     space_edge_shadows: vk::Pipeline,
     space_edge_shadow_rays: vk::Pipeline,
+    /// Они же через RT-ядра (Тр.1б, `raymarch_edge_shadow_rays_rt.slang`); null — видеокарта
+    /// не умеет ray query.
+    space_edge_shadow_rays_rt: vk::Pipeline,
     /// Список пикселей краёв, свой у каждого кадра в полёте (буфер и его размер).
     space_edge_lists: Vec<Option<(BufferId, u64)>>,
     /// Начало списка краёв (16 байт, в том числе число пикселей), скопированное для
@@ -1640,6 +1661,8 @@ impl Demo {
                 space_bricks: Vec::new(),
                 space_plane_shadows: false,
                 model_shadow_maps: false,
+                model_rt_shadows: false,
+                model_rays: None,
                 mesh_counts,
                 space_mesh_shadow: vk::Pipeline::null(),
                 space_cone: vk::Pipeline::null(),
@@ -1673,6 +1696,7 @@ impl Demo {
                 space_edges: vk::Pipeline::null(),
                 space_edge_shadows: vk::Pipeline::null(),
                 space_edge_shadow_rays: vk::Pipeline::null(),
+                space_edge_shadow_rays_rt: vk::Pipeline::null(),
                 space_edge_lists: vec![None; frames_in_flight],
                 space_edge_counts: vec![None; frames_in_flight],
                 space_smooth: true,
@@ -2004,6 +2028,13 @@ impl Demo {
                     layout,
                     shaders.compute("raymarch_edge_shadow_rays"),
                 )?;
+                if ctx.ray_query {
+                    demo.space3d.space_edge_shadow_rays_rt = crate::pipeline::compute_pipeline(
+                        &ctx.device,
+                        layout,
+                        shaders.compute("raymarch_edge_shadow_rays_rt"),
+                    )?;
+                }
                 demo.space3d.space_reflect = crate::pipeline::compute_pipeline(
                     &ctx.device,
                     layout,
@@ -2517,6 +2548,9 @@ impl Demo {
         self.destroy_pipelines(ctx);
         if let Some(mut boxes) = self.space3d.ray_boxes.take() {
             boxes.destroy(ctx);
+        }
+        if let Some(mut rays) = self.space3d.model_rays.take() {
+            rays.destroy(ctx);
         }
     }
 }

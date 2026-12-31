@@ -285,7 +285,13 @@ impl Demo {
                 bytes.len() as u64,
                 vk::BufferUsageFlags::STORAGE_BUFFER
                     | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS
-                    | vk::BufferUsageFlags::TRANSFER_DST,
+                    | vk::BufferUsageFlags::TRANSFER_DST
+                    // Тени моделей через RT-ядра (Тр.1б): деревья строятся из этих вершин.
+                    | if ctx.ray_query {
+                        vk::BufferUsageFlags::ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_KHR
+                    } else {
+                        vk::BufferUsageFlags::empty()
+                    },
                 BufferMemory::GpuOnly,
                 "модели из файлов 3D",
             )
@@ -479,6 +485,14 @@ impl Demo {
     /// Включает тени моделей картами (Тр.1) со следующего кадра.
     pub fn set_model_shadow_maps(&mut self, on: bool) {
         self.space3d.model_shadow_maps = on;
+    }
+
+    /// Снимает деревья треугольников моделей (Тр.1б), если тени через них в кадре не
+    /// нужны: память отдаётся через несколько кадров.
+    pub(super) fn forget_model_rays(&mut self, ctx: &GpuContext) {
+        if let Some(rays) = self.space3d.model_rays.as_mut() {
+            rays.forget(ctx);
+        }
     }
 
     /// Модели из файлов собираются в кадре треугольниками, как до С.9е (сравнение).
@@ -1341,6 +1355,85 @@ impl Demo {
     /// Включает или выключает тени через RT-ядра со следующего кадра (без RT-ядер — ничего).
     pub fn set_space_rt(&mut self, on: bool) {
         self.space3d.space_rt = on && self.rt_ready();
+    }
+
+    /// Тени моделей по треугольникам через RT-ядра (Тр.1б): `None` — видеокарта не умеет,
+    /// иначе включены ли.
+    pub fn model_rt_shadows(&self) -> Option<bool> {
+        (self.space3d.space_shadow_rt != vk::Pipeline::null())
+            .then_some(self.space3d.model_rt_shadows)
+    }
+
+    /// Включает тени моделей через RT-ядра (Тр.1б) со следующего кадра (без RT-ядер —
+    /// ничего).
+    pub fn set_model_rt_shadows(&mut self, on: bool) {
+        self.space3d.model_rt_shadows = on && self.space3d.space_shadow_rt != vk::Pipeline::null();
+    }
+
+    /// Дерево треугольников моделей кадра (Тр.1б): готовит нижние деревья для буфера
+    /// моделей, пишет места частей моделей кадра в ячейку `slot` и адрес дерева в слова
+    /// сцены. Возвращает ячейку, чьё дерево построить в кадре, или `None` (не вышло).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn model_rays(
+        &mut self,
+        ctx: &GpuContext,
+        res: &GpuResources,
+        words: &mut [u32],
+        slot: usize,
+        models: &[reyvec_space::space_file::ModelPlace],
+        index: &[usize],
+        glass: &[bool],
+    ) -> Option<usize> {
+        let _zone = crate::cpu_zone!("тени моделей RT");
+        let buffer = self.space3d.model_buffer.as_ref()?;
+        if self.space3d.model_rays.is_none() {
+            let frames = self.space3d.space_edge_lists.len().max(1);
+            match crate::rt_models::ModelRays::new(ctx, frames) {
+                Ok(rays) => self.space3d.model_rays = rays,
+                Err(e) => {
+                    tracing::warn!("Тени моделей через RT-ядра: деревья не созданы: {e}");
+                    self.space3d.model_rt_shadows = false;
+                    return None;
+                }
+            }
+        }
+        let rays = self.space3d.model_rays.as_mut()?;
+        // Стекло тени не бросает: у каждой модели буфера части берутся с первой её копии.
+        let mut first = vec![usize::MAX; buffer.ranges.len()];
+        for (n, &b) in index.iter().enumerate() {
+            if let Some(f) = first.get_mut(b)
+                && *f == usize::MAX
+            {
+                *f = n;
+            }
+        }
+        let solid = |b: usize, k: usize| {
+            first.get(b).and_then(|&n| models.get(n)).is_some_and(|m| {
+                m.parts
+                    .get(k)
+                    .is_some_and(|p| glass.get(p.material as usize) != Some(&true))
+            })
+        };
+        if let Err(e) = rays.prepare(
+            ctx,
+            buffer.id,
+            res.buffer_address(buffer.id),
+            &buffer.ranges,
+            solid,
+        ) {
+            tracing::warn!("Тени моделей через RT-ядра: деревья частей не созданы: {e}");
+            rays.forget(ctx);
+            self.space3d.model_rt_shadows = false;
+            return None;
+        }
+        let places = models.iter().zip(index).flat_map(|(m, &b)| {
+            let parts = buffer.ranges.get(b).map_or(0, Vec::len);
+            let (from, to) = m.only.unwrap_or((0, parts));
+            let matrix = crate::rt_models::place_matrix(m.rot, m.at);
+            (from..to.min(parts)).map(move |k| (b, k, matrix))
+        });
+        let tlas = rays.write_places(slot, places)?;
+        crate::space::set_model_rays(words, tlas).then_some(slot)
     }
 
     pub(super) fn rt_ready(&self) -> bool {

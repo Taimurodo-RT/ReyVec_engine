@@ -2462,6 +2462,10 @@ pub struct SpaceFrame {
     /// Модели, треугольники которых уже на видеокарте (С.9е): только места.
     pub models: Vec<ModelPlace>,
     pub proxies: Vec<Shape3>,
+    /// По одному на `proxies`: заменитель ли это модели, чьи треугольники лежат на
+    /// видеокарте (`models`). Тени моделей через RT-ядра (Тр.1б) такие заменители
+    /// убирают: тень дают сами треугольники. Пусто — таких нет.
+    pub proxy_on_gpu: Vec<bool>,
     /// Светящиеся предметы без теней (2.5D-вид, 7.9б): глаз их видит, тени и затенение
     /// в углах — нет.
     pub glows: Vec<Shape3>,
@@ -4058,6 +4062,7 @@ impl SpaceScene {
         let mut meshes = Vec::new();
         let mut models = Vec::new();
         let mut proxies = Vec::new();
+        let mut proxy_on_gpu = Vec::new();
         let shapes_count = still.len();
         for (index, mesh) in self.meshes.iter().enumerate() {
             let m = &mesh.entry;
@@ -4176,6 +4181,7 @@ impl SpaceScene {
                 ),
             }
             still.resize(shapes_count + proxies.len(), mesh_still);
+            proxy_on_gpu.resize(proxies.len(), resident);
         }
         // Тени крон (Фб.2в): невидимые формы едут за своим предметом.
         for (i, shadow) in &self.shadow_shapes {
@@ -4193,12 +4199,14 @@ impl SpaceScene {
             proxies.push(placed);
             still.push(still[*i]);
         }
+        proxy_on_gpu.resize(proxies.len(), false);
         SpaceFrame {
             shapes,
             lamps,
             meshes,
             models,
             proxies,
+            proxy_on_gpu,
             glows: Vec::new(),
             still,
             terrain: self.terrain.as_ref().map(|t| t.rays.clone()),
@@ -4499,6 +4507,11 @@ impl SpaceFrame {
         // сплошного материала (`part_key`). Иначе с моделью в сцене рисунок у всех досок
         // в «треугольниках» был другим, чем лучами.
         self.shapes = kept;
+        if self.proxy_on_gpu.len() == proxies {
+            let mut on_gpu = vec![false; moved.len()];
+            on_gpu.append(&mut self.proxy_on_gpu);
+            self.proxy_on_gpu = on_gpu;
+        }
         moved.append(&mut self.proxies);
         self.proxies = moved;
         if with_still {
@@ -6652,6 +6665,7 @@ mod tests {
             meshes: Vec::new(),
             models: Vec::new(),
             proxies: vec![ball(9.0)],
+            proxy_on_gpu: Vec::new(),
             glows: Vec::new(),
             still: vec![true, false, true, false],
             terrain: None,
@@ -6675,6 +6689,7 @@ mod tests {
             meshes: Vec::new(),
             models: Vec::new(),
             proxies: vec![ball(9.0)],
+            proxy_on_gpu: Vec::new(),
             glows: Vec::new(),
             still: vec![true, false, true, false],
             terrain: None,

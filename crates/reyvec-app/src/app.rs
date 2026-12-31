@@ -822,6 +822,13 @@ impl App {
                 r.settings_mut().space_rt = on;
                 tracing::info!("Тени через RT-ядра: {}", if on { "вкл" } else { "выкл" });
             }
+            PanelAction::ModelRtShadows(on) => {
+                r.settings_mut().model_rt_shadows = on;
+                tracing::info!(
+                    "Тени моделей через RT-ядра: {}",
+                    if on { "вкл" } else { "выкл" }
+                );
+            }
             PanelAction::TensorBench(on, size) => {
                 r.settings_mut().tensor_bench = (on, size);
                 tracing::info!(
@@ -1733,6 +1740,7 @@ impl App {
                 space_free: renderer.space_free(),
                 space_boxes: renderer.space_boxes(),
                 space_rt: renderer.space_rt(),
+                model_rt_shadows: renderer.model_rt_shadows(),
                 sun_cache: renderer.sun_cache(),
                 shadow_reuse: renderer.shadow_reuse(),
                 tensor_bench: renderer.tensor_bench(),
@@ -3489,6 +3497,16 @@ impl App {
                         tracing::info!(
                             "Сценарий: тени моделей {}",
                             if on { "картами" } else { "лучами" }
+                        );
+                    }
+                    continue;
+                }
+                Act::ModelRt(on) => {
+                    if let Some(r) = self.renderer.as_mut() {
+                        r.settings_mut().model_rt_shadows = on;
+                        tracing::info!(
+                            "Сценарий: тени моделей через RT-ядра {}",
+                            if on { "вкл" } else { "выкл" }
                         );
                     }
                     continue;
