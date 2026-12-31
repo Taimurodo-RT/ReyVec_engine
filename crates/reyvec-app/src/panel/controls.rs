@@ -263,6 +263,37 @@ fn space(ui: &mut egui::Ui, info: &PanelInfo, actions: &mut Vec<PanelAction>) {
             }
         }
     });
+    ui.label("Фейковые интерьеры (проба)").on_hover_text(
+        "Комнаты за окнами без комнат в сцене: только для сцены interery.rspace (два дома \
+         через улицу). Цвет стекла берётся из снимков комнаты, запечённых при первом \
+         включении. Коробка — луч упирается в стены воображаемой комнаты, мебель \
+         нарисована на стенах (почти бесплатно). Снимки — 25 снимков витрины с \
+         глубиной: мебель объёмная, видна сбоку. Смешанно — две левые витрины коробкой, \
+         две правые снимками, окна квартир всегда коробкой. Время — проход «интерьеры 3D»",
+    );
+    ui.horizontal(|ui| {
+        use reyvec_gpu::InteriorMode as M;
+        for (mode, title) in [
+            (None, "Выкл"),
+            (Some(M::Mixed), "Смешанно"),
+            (Some(M::Box), "Коробка"),
+            (Some(M::Views), "Снимки"),
+        ] {
+            if ui
+                .selectable_label(info.interiors.0 == mode, title)
+                .clicked()
+                && info.interiors.0 != mode
+            {
+                actions.push(PanelAction::Interiors(mode));
+            }
+        }
+    });
+    if let (Some(_), Some((bytes, secs))) = info.interiors {
+        ui.label(format!(
+            "Снимки: {:.1} МиБ на видеокарте, запечены за {secs:.2} с",
+            bytes as f64 / (1024.0 * 1024.0)
+        ));
+    }
     let mut reflections = info.reflections;
     if ui
         .checkbox(&mut reflections, "Отражения 3D")

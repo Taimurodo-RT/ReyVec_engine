@@ -1269,9 +1269,14 @@ impl Demo {
             Vec::new()
         };
         let glass = !glass_draws.is_empty();
+        // Фейковые интерьеры (проба) — тоже поверх освещённой картинки.
+        let interiors = frame
+            .space_interiors
+            .filter(|_| frame.scene == DemoScene::Space);
+        let over = glass || interiors.is_some();
         let window =
-            direct.filter(|_| ext == frame.extent && !post_aa && !glow && !glass && fx.is_none());
-        let lit = (direct.is_some() || ext != frame.extent || post_aa || glass || fx.is_some())
+            direct.filter(|_| ext == frame.extent && !post_aa && !glow && !over && fx.is_none());
+        let lit = (direct.is_some() || ext != frame.extent || post_aa || over || fx.is_some())
             .then(|| {
                 let color =
                     window.unwrap_or_else(|| graph.create("цвет 3D", ext, SPACE_COLOR_FORMAT));
@@ -1359,6 +1364,35 @@ impl Demo {
                             d.cmd_draw(cmd, count, instances, first, first_instance);
                         }
                     }
+                    d.cmd_end_rendering(cmd);
+                }
+            });
+        }
+        if let (Some(color), Some((words, count))) = (lit, interiors) {
+            let uses = [(gbuffer, Access::Sampled), (color, Access::ColorAttachment)];
+            let pipeline = self.space3d.space_interior;
+            graph.add_pass("интерьеры 3D", &uses, move |p| {
+                let push = space_push(
+                    &camera,
+                    ext,
+                    frame.time,
+                    words,
+                    SpaceSlots {
+                        gbuffer: p.texture(gbuffer),
+                        ..SpaceSlots::default()
+                    },
+                    0,
+                );
+                let (d, cmd) = (p.device, p.cmd);
+                // SAFETY: граф перевёл буфер геометрии в чтение, а освещённую картинку в
+                // цель рисования (без очистки); слова окон лежат в буфере сцены этого
+                // кадра, снимки живут, пока жив кадр (удаляются только с ресурсами).
+                unsafe {
+                    crate::pipeline::begin_color_pass_load(d, cmd, p.view(color), ext);
+                    bindless.bind(d, cmd);
+                    d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, pipeline);
+                    d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
+                    d.cmd_draw(cmd, 6, count, 0, 0);
                     d.cmd_end_rendering(cmd);
                 }
             });

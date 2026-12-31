@@ -1,0 +1,18 @@
+[package]
+name = "reyvec-interior"
+description = "ReyVec: фейковые интерьеры за окнами (проба) — комната-коробка и 25 снимков с глубиной: запекание комнаты и расчёт цвета точки окна на процессоре (эталон шейдера)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+glam.workspace = true
+
+[dev-dependencies]
+png.workspace = true
+
+[lints]
+workspace = true

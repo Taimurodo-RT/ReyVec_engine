@@ -492,6 +492,17 @@ impl Demo {
         self.space3d.model_shadow_maps
     }
 
+    /// Фейковые интерьеры (проба): режим и снимки на видеокарте.
+    pub fn interiors(&self) -> (Option<crate::InteriorMode>, Option<(usize, f32)>) {
+        let i = &self.space3d.interiors;
+        (i.mode(), i.stats())
+    }
+
+    /// Включает фейковые интерьеры (проба) со следующего кадра.
+    pub fn set_interiors(&mut self, mode: Option<crate::InteriorMode>) {
+        self.space3d.interiors.set_mode(mode);
+    }
+
     /// Включает тени моделей картами (Тр.1) со следующего кадра.
     pub fn set_model_shadow_maps(&mut self, on: bool) {
         self.space3d.model_shadow_maps = on;

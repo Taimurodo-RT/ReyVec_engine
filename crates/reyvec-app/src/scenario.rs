@@ -32,6 +32,8 @@
 //! ждать сетки                пока сетки форм режима «треугольники» не построятся
 //! тени картами              тени моделей из файлов картами (Тр.1; «тени ядрами» — по
 //!                           треугольникам через RT-ядра, Тр.1б; «тени лучами» — как обычно)
+//! интерьеры смешанно         фейковые интерьеры за окнами (проба; «коробка», «снимки»,
+//!                            «выкл»), сцена interery.rspace
 //! ```
 //!
 //! Клавиши зовутся, как в меню управления; ещё есть Esc, F1 (панель счётчиков, при сценарии
@@ -146,6 +148,8 @@ pub(crate) enum Act {
     ModelMaps(bool),
     /// Включить или выключить тени моделей через RT-ядра (Тр.1б).
     ModelRt(bool),
+    /// Фейковые интерьеры (проба): режим или `None` — выключить.
+    Interiors(Option<reyvec_gpu::InteriorMode>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -197,6 +201,7 @@ enum Cmd {
         maps: bool,
         rt: bool,
     },
+    Interiors(Option<reyvec_gpu::InteriorMode>),
     Meshes,
 }
 
@@ -428,6 +433,18 @@ fn command(text: &str) -> Result<Cmd, String> {
                 "«{rest}»: тени бывают «картами», «ядрами» или «лучами»"
             )),
         },
+        "интерьеры" => {
+            use reyvec_gpu::InteriorMode as M;
+            match rest {
+                "выкл" => Ok(Cmd::Interiors(None)),
+                "смешанно" => Ok(Cmd::Interiors(Some(M::Mixed))),
+                "коробка" => Ok(Cmd::Interiors(Some(M::Box))),
+                "снимки" => Ok(Cmd::Interiors(Some(M::Views))),
+                _ => Err(format!(
+                    "«{rest}»: интерьеры бывают «выкл», «смешанно», «коробка» или «снимки»"
+                )),
+            }
+        }
         _ => Err(format!("не знаю шага «{word}»")),
     }
 }
@@ -798,6 +815,10 @@ impl Scenario {
             Cmd::ModelShadows { maps, rt } => {
                 self.queue
                     .push_back(vec![Act::ModelMaps(*maps), Act::ModelRt(*rt)]);
+                Outcome::Done
+            }
+            Cmd::Interiors(mode) => {
+                self.queue.push_back(vec![Act::Interiors(*mode)]);
                 Outcome::Done
             }
             Cmd::Meshes if seen.meshes_ready => Outcome::Done,
@@ -1226,9 +1247,10 @@ mod tests {
         let mut modes = Vec::new();
         let mut maps = Vec::new();
         let mut rts = Vec::new();
+        let mut inner = Vec::new();
         let s = run(
-            "камера 1,2,3 90 -10\nрежим треугольники\nждать сетки\nтени картами\nтени ядрами\nкамера дом\n\
-             полёт 1 вперёд 10 поворот 90 облёт",
+            "камера 1,2,3 90 -10\nрежим треугольники\nждать сетки\nтени картами\nтени ядрами\n\
+             интерьеры снимки\nинтерьеры выкл\nкамера дом\nполёт 1 вперёд 10 поворот 90 облёт",
             &dir,
             seen,
             |a, _, seen| match a {
@@ -1243,6 +1265,7 @@ mod tests {
                 }
                 Act::ModelMaps(on) => maps.push(*on),
                 Act::ModelRt(on) => rts.push(*on),
+                Act::Interiors(m) => inner.push(*m),
                 _ => {}
             },
         );
@@ -1250,6 +1273,7 @@ mod tests {
         assert_eq!(modes, [true]);
         assert_eq!(maps, [true, false]);
         assert_eq!(rts, [false, true]);
+        assert_eq!(inner, [Some(reyvec_gpu::InteriorMode::Views), None]);
         let first = cams[0];
         assert_eq!(first.eye, [1.0, 2.0, 3.0]);
         assert!((first.yaw - std::f32::consts::FRAC_PI_2).abs() < 1e-6);

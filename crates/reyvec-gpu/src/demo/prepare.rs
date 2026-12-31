@@ -406,6 +406,7 @@ impl Demo {
         let mut space_model_rays = None;
         let mut space_sun = None;
         let mut space_fx = None;
+        let mut space_interiors = None;
         let mut space_reuse = None;
         let mut space_clusters = None;
         let space_compute = (level || self.space3d.space.compute)
@@ -1234,6 +1235,23 @@ impl Demo {
                     self.space3d.fx_draws = fx.pipelines;
                 }
             }
+            // Фейковые интерьеры (проба): слова окон — тоже в конец слов сцены.
+            if !level
+                && world_sheet.is_none()
+                && self.space3d.space_interior != vk::Pipeline::null()
+                && let Some(words) = self.space3d.interiors.prepare(ctx, res, view_proj)
+            {
+                let start = packed.words.len().next_multiple_of(2);
+                if start + words.len() <= crate::space::MAX_WORDS {
+                    let count = (words.len() - crate::interior::HEADER) / crate::interior::WORDS;
+                    packed.words.resize(start, 0);
+                    packed.words.extend(&words);
+                    space_interiors = Some((
+                        res.buffer_address(space_buffer) + (start * 4) as u64,
+                        count as u32,
+                    ));
+                }
+            }
             res.write_words(space_buffer, 0, &packed.words);
             // Запекание поля уровня прямо в кадре (снимки, тесты) — не сборка кадра.
             let build_ms = (built - started).saturating_sub(baked_inline).as_secs_f64() * 1000.0;
@@ -1328,6 +1346,7 @@ impl Demo {
             space_sun,
             space_clusters,
             space_fx,
+            space_interiors,
             space_reuse,
             space_field,
             lights_address: res.buffer_address(light_buffer),

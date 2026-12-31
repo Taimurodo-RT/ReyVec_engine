@@ -23,6 +23,8 @@ glam.workspace = true
 meshopt.workspace = true
 reyvec-frame.workspace = true
 reyvec-assets.workspace = true
+# Фейковые интерьеры (проба): запекание снимков комнат и раскладка окон.
+reyvec-interior.workspace = true
 ash.workspace = true
 ash-window.workspace = true
 gpu-allocator.workspace = true

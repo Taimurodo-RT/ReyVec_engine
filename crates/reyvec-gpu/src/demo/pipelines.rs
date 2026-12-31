@@ -169,6 +169,12 @@ impl Demo {
                     Msaa::Off,
                     None,
                 ),
+                "interior" => (
+                    &mut self.space3d.space_interior,
+                    SPACE_COLOR_FORMAT,
+                    Msaa::Off,
+                    None,
+                ),
                 "mesh_shadow" => (
                     &mut self.space3d.space_mesh_shadow,
                     SHADOW_MAP_FORMAT,
@@ -295,6 +301,8 @@ impl Demo {
             self.space3d.world_fx.destroy(ctx);
             self.space3d.fx_draws.clear();
             ctx.device
+                .destroy_pipeline(self.space3d.space_interior, None);
+            ctx.device
                 .destroy_pipeline(self.space3d.space_reflect_blur, None);
             ctx.device.destroy_pipeline(self.space3d.space_path, None);
             ctx.device
@@ -329,6 +337,7 @@ impl Demo {
         self.space3d.space_mesh_ms = [vk::Pipeline::null(); 2];
         self.space3d.space_mesh_color = [vk::Pipeline::null(); 3];
         self.space3d.space_glass = [vk::Pipeline::null(); 2];
+        self.space3d.space_interior = vk::Pipeline::null();
         self.space3d.space_mesh_shadow = vk::Pipeline::null();
         self.space3d.space_cone = vk::Pipeline::null();
         self.space3d.space_shadow = vk::Pipeline::null();

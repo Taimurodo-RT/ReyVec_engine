@@ -80,6 +80,8 @@ pub struct RenderSettings {
     /// Тени моделей картами (Тр.1): в сцене только из моделей файлов — карты теней
     /// солнца и ламп по треугольникам вместо лучей по кирпичам.
     pub model_shadow_maps: bool,
+    /// Фейковые интерьеры за окнами (проба, сцена `interery.rspace`): `None` — выключены.
+    pub interiors: Option<crate::InteriorMode>,
     /// Лучевые ядра видеокарты для теней (опыт; где их нет — выключено).
     pub space_rt: bool,
     /// Тени моделей из файлов по их треугольникам через RT-ядра (Тр.1б; где их нет —
@@ -159,6 +161,7 @@ impl RenderSettings {
             space_rcas: true,
             plane_shadows: false,
             model_shadow_maps: false,
+            interiors: None,
             space_rt: false,
             model_rt_shadows: false,
             shadow_reuse: false,
@@ -291,6 +294,9 @@ impl crate::demo::Demo {
         }
         if changed!(model_shadow_maps) {
             self.set_model_shadow_maps(s.model_shadow_maps);
+        }
+        if changed!(interiors) {
+            self.set_interiors(s.interiors);
         }
         if changed!(space_rt) {
             self.set_space_rt(s.space_rt);

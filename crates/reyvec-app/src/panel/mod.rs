@@ -63,6 +63,8 @@ pub(crate) enum PanelAction {
     EdgeFar(bool),
     /// Тени моделей картами (Тр.1).
     ModelShadowMaps(bool),
+    /// Фейковые интерьеры за окнами (проба): режим или `None` — выключить.
+    Interiors(Option<reyvec_gpu::InteriorMode>),
     /// Сплошные материалы Matsynth (0028): вкл — по формулам, выкл — простой цвет.
     SolidMaterials(bool),
     /// Тяжёлые неподвижные модели — кирпичами со своими списками правок (С.0ж).
@@ -211,6 +213,8 @@ pub(crate) struct PanelInfo<'a> {
     pub edge_far: bool,
     /// Тени моделей картами (Тр.1).
     pub model_shadow_maps: bool,
+    /// Фейковые интерьеры (проба): режим и, если запечены, байты снимков и секунды.
+    pub interiors: (Option<reyvec_gpu::InteriorMode>, Option<(usize, f32)>),
     /// Сплошные материалы Matsynth (0028).
     pub solid_materials: bool,
     /// Тяжёлые неподвижные модели — кирпичами со списками (С.0ж).
@@ -1072,6 +1076,7 @@ mod tests {
             edge_probe: EdgeProbe::Off,
             edge_far: false,
             model_shadow_maps: false,
+            interiors: (None, None),
             solid_materials: true,
             brick_lists: false,
             model_clusters: true,
