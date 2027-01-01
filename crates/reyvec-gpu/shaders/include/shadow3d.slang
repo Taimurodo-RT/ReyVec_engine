@@ -678,6 +678,15 @@ float shadow_part(float3 surface, float3 n, float t, uint part)
     if (part == 1 || light <= 0.0 || !terrain_on())
         return light;
     float3 p = surface + n * (0.01 + 0.002 * t);
+    // Землю рисуют треугольники (Тр.3б): точка сетки бывает чуть ниже земли лучами
+    // (сетка — ломаная по узлам поля), и луч земли упирался бы в неё сразу — пятна
+    // тени на освещённом склоне. Точку у самой земли приподнимаем на треть шага карты.
+    if (terrain_word(TERRAIN_NO_EYE) != 0)
+    {
+        float s = terrain_float(TERRAIN_STEP);
+        if (abs(p.y - terrain_height(p.x, p.z)) < s)
+            p += n * (0.35 * s);
+    }
     float3 dir = SUN;
     float far = TERRAIN_SUN_FAR;
     float k = 12.0;

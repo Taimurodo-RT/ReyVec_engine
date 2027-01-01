@@ -63,6 +63,20 @@ static const float SHAPE_MESH_NEAR = 0.006;
 // Точка буфера геометрии для пикселя `px` (точка экрана `screen`). Общая для
 // пиксельного шейдера и вычислительного (опыт 7.6м). Лучи краёв (raymarch_edges.slang)
 // передают свой номер `sub` и середину пикселя `center` на экране, луч середины — −1.
+// Точка полигонов как есть; у кусков земли (Тр.3б) материал — номер
+// TERRAIN_MESH_MATERIAL: берётся материал земли в этой точке, как у земли лучами
+// (слой по высоте и крутизне, стенки вырезов), — границы материалов не зубчатые.
+static const uint TERRAIN_MESH_MATERIAL = 2047; // как space::TERRAIN_MESH_MATERIAL
+float4 mesh_point(Ray ray, float4 mesh)
+{
+    if (terrain_on() && uint(mesh.y + 0.5) == TERRAIN_MESH_MATERIAL)
+    {
+        float3 p = ray.origin + ray.dir * mesh.x;
+        mesh.y = float(terrain_material(p, terrain_normal_at(p)));
+    }
+    return mesh;
+}
+
 float4 march_pixel(int2 px, float2 screen, int sub, float2 center, float start)
 {
     count_ray();
@@ -169,7 +183,7 @@ float4 march_pixel(int2 px, float2 screen, int sub, float2 center, float start)
         // Без сеток из форм в кадре — точка полигонов как есть.
         uint at = pc.scene[7];
         if (mesh.x < 0.0 || at == 0 || pc.scene[at + MESH_SHAPES + 3] == 0)
-            return mesh;
+            return mesh_point(ray, mesh);
         shape_point = true;
         hit = mesh.xy;
     }
@@ -179,7 +193,7 @@ float4 march_pixel(int2 px, float2 screen, int sub, float2 center, float start)
     float mean;
     float3 n = normal_at(ray.origin + ray.dir * hit.x, hit.x, shape_point, mean);
     if (shape_point && (abs(mean) > SHAPE_MESH_NEAR || dot(n, oct_decode(mesh.zw)) < 0.5))
-        return mesh;
+        return mesh_point(ray, mesh);
     // Луч останавливается, не дойдя до поверхности до полумиллиметра на метр, и этот
     // недолёт от пикселя к пикселю разный. Узору из формул (0028: кольца дерева на
     // пласти меняются от глубины на доли миллиметра) он рвёт границы «лесенкой».

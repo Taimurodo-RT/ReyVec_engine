@@ -21,6 +21,10 @@
 // Нетронутые высоты (Мт.5): слово 30 — где копия высот до лепки (0 — нет), по ней почвы
 // выбирают слой (terrain_untouched_height в solid_material.slang).
 //
+// Земля треугольниками (Тр.3б): слово 31 не 0 — землю рисуют куски сетки (проход
+// «полигоны 3D»), луч глаза саму землю пропускает (вода остаётся). Тени, почвы и вода
+// берут землю по-прежнему. На процессоре этого слова нет: это выбор графики.
+//
 // Вода с волнами (10.19): слово 28 — где раздел воды (0 — нет): уровень, материал,
 // наибольшее отклонение от уровня, 5 пустых, 8 волн по 8 слов (направление x и z,
 // волновое число, частота, высота, острота, сдвиг фазы, длина). Сумма волн Герстнера,
@@ -49,6 +53,7 @@ static const uint TERRAIN_CUT_AT = 27;
 static const uint TERRAIN_SEA = 28;
 static const uint TERRAIN_FLOW = 29;
 static const uint TERRAIN_UNTOUCHED = 30; // Мт.5: копия нетронутых высот, 0 — нет
+static const uint TERRAIN_NO_EYE = 31; // Тр.3б: землю рисуют треугольники
 static const uint TERRAIN_CUT_WORDS = 8;
 static const uint TERRAIN_CUT_ROUNDS = 8; // как rays::CUT_ROUNDS
 static const uint TERRAIN_CUT_STEPS = 64; // как rays::CUT_STEPS
@@ -469,7 +474,8 @@ float2 terrain_hit(float3 from, float3 dir, float limit, out float3 n)
     n = float3(0.0, 1.0, 0.0);
     if (!terrain_on())
         return float2(-1.0, 0.0);
-    float t = terrain_ray(from, dir, limit);
+    // Землю рисуют треугольники (Тр.3б): её точка уже в глубине полигонов.
+    float t = terrain_word(TERRAIN_NO_EYE) != 0 ? -1.0 : terrain_ray(from, dir, limit);
     float2 result = float2(-1.0, 0.0);
     if (t >= 0.0)
     {

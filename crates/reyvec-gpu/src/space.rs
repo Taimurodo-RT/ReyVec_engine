@@ -788,7 +788,23 @@ pub(crate) fn set_field(
 /// Текущая вода (10.20) — второй раздел того же вида сразу за землёй; слово
 /// [`reyvec_frame::TERRAIN_FLOW_WORD`] раздела земли — где он (от начала раздела земли).
 /// Оба раздела — готовые слова (`TerrainRays::words` у мира).
-pub(crate) fn set_terrain(words: &mut Vec<u32>, terrain: Option<&[u32]>, flow: Option<&[u32]>) {
+/// Материал вершин кусков земли (Тр.3б, `TERRAIN_MESH_MATERIAL` в `march.slang`):
+/// наибольший номер, который помещается в слово вершины; шейдер заменяет его материалом
+/// земли в точке пикселя.
+pub(crate) const TERRAIN_MESH_MATERIAL: u32 = 2047;
+
+/// Слово раздела земли (`TERRAIN_NO_EYE` в `terrain.slang`): луч глаза землю пропускает,
+/// её рисуют треугольники (Тр.3б). Тени, вода и почвы берут землю как раньше.
+pub(crate) const TERRAIN_NO_EYE_WORD: usize = 31;
+
+/// Раздел земли (и текущей воды) в конец слов сцены; `by_mesh` — землю рисуют куски
+/// сетки, луч глаза её пропускает.
+pub(crate) fn set_terrain(
+    words: &mut Vec<u32>,
+    terrain: Option<&[u32]>,
+    flow: Option<&[u32]>,
+    by_mesh: bool,
+) {
     words[15] = 0;
     let Some(t) = terrain else {
         return;
@@ -805,6 +821,7 @@ pub(crate) fn set_terrain(words: &mut Vec<u32>, terrain: Option<&[u32]>, flow: O
     words[15] = base as u32;
     words.extend_from_slice(t);
     words[base + reyvec_frame::TERRAIN_FLOW_WORD] = 0;
+    words[base + TERRAIN_NO_EYE_WORD] = by_mesh as u32;
     if let Some(f) = flow {
         words[base + reyvec_frame::TERRAIN_FLOW_WORD] = t.len() as u32;
         words.extend_from_slice(f);

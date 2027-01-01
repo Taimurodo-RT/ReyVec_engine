@@ -232,8 +232,8 @@ impl Demo {
             models_per_frame: self.space3d.space_models_per_frame,
             marks: (self.space3d.space_marks_on && !(scene == DemoScene::File && world))
                 .then_some(self.space3d.space_marks_prefix),
-            // Земля треугольниками (Тр.3б) графика пока не рисует: куски не нужны.
-            terrain_triangles: false,
+            // Земля треугольниками (Тр.3б): мир строит куски сетки земли для взгляда.
+            terrain_triangles: self.space3d.terrain_triangles,
         });
         crate::WorldAsk {
             time,
@@ -508,10 +508,12 @@ impl Demo {
                 // Кирпичи поля (8.15) — до сборки кадра: их программы берут номера картинок.
                 self.sync_space_bricks(ctx, res);
                 self.poll_space_meshes();
-                self.sync_shape_buffer(ctx, res);
                 // Кадр собрал мир (Ар.5в): руку, глаз, правки скриптов и места тел он
                 // учёл сам по взгляду из `world_ask`. Без кадра (мир не ответил) — пусто.
                 let draw = space_draw.take().unwrap_or_default();
+                // Куски земли (Тр.3б) ложатся в буфер сеток вместе с сетками форм.
+                self.take_terrain_pieces(draw.terrain_pieces.clone());
+                self.sync_shape_buffer(ctx, res);
                 self.space3d.space_time = Some(draw.time);
                 fx_poses = draw.fx_poses;
                 fx_hidden = draw.fx_hidden;
@@ -559,6 +561,16 @@ impl Demo {
                 }
                 frame.hide_from_eye(&hide);
             }
+            // Земля треугольниками (Тр.3б): куски земли — ещё места прохода «полигоны 3D»
+            // (добавляются к местам сеток форм после выбора карт теней: карты теней от
+            // сеток строятся ради форм, земле хватает своего луча); луч глаза землю тогда
+            // пропускает (`set_terrain`).
+            let terrain_places = if level {
+                Vec::new()
+            } else {
+                self.terrain_places()
+            };
+            let land_by_mesh = !terrain_places.is_empty();
             // Тени моделей картами (Тр.1): в сцене только из моделей файлов (и бесконечных
             // плоскостей, которые ничего не заслоняют) солнце и лампы берут тени из карт по
             // треугольникам моделей, а не лучами по их кирпичам. Формы SDF в картах не
@@ -773,6 +785,7 @@ impl Demo {
                 &mut packed.words,
                 frame.terrain.as_deref().map(|t| t.words.as_slice()),
                 frame.flow.as_deref().map(|f| f.words.as_slice()),
+                land_by_mesh,
             );
             space_vertices = packed.vertices;
             self.space3d.shape_draws.clear();
@@ -813,6 +826,8 @@ impl Demo {
                     .map(crate::space::lamp_down_view_proj)
                     .collect()
             };
+            let form_meshes = !shape_places.is_empty();
+            shape_places.extend(terrain_places);
             if let Some(buffer) = self
                 .space3d
                 .shape_buffer
@@ -855,7 +870,8 @@ impl Demo {
                     self.space3d.shape_draws = draws;
                     // Затенение в углах без расчёта форм (8.20г): формы видны сетками, и
                     // ближняя проба тоже берётся из поля.
-                    let field_ao = !self.space3d.exact_near_ao;
+                    // Одна земля сеткой (Тр.3б) — формы лучами, их затенение как раньше.
+                    let field_ao = !self.space3d.exact_near_ao && form_meshes;
                     if field_ao {
                         crate::space::set_ao_field_only(&mut packed.words);
                     }
