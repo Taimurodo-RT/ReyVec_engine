@@ -3319,6 +3319,17 @@ impl App {
                         .as_ref()
                         .is_some_and(|r| r.scene() == DemoScene::Space) =>
                 {
+                    // Y — взрыв перед камерой (9.15), как с клавиатуры: сценарий копает
+                    // землю тем же путём (Тр.3б проверяет воронку на кусках земли).
+                    if code == KeyCode::KeyY {
+                        if down
+                            && let Some(r) = self.renderer.as_mut()
+                            && self.game.space_blast(r).is_none()
+                        {
+                            scenario.ignored(Input::Key(code));
+                        }
+                        continue;
+                    }
                     if code == crate::fly::STRIKE_KEY && self.game.space.hero().is_some() {
                         if down {
                             self.game.space.strike();

@@ -65,12 +65,15 @@ impl Demo {
     }
 }
 
-/// Кусок земли как сетка формы для буфера сеток (`space::shape_mesh_words`).
+/// Кусок земли как сетка формы для буфера сеток (`space::shape_mesh_words`). Материал
+/// у всех вершин — [`crate::space::TERRAIN_MESH_MATERIAL`]: шейдер берёт материал земли
+/// в точке пикселя (`mesh_point` в `march.slang`), как земля лучами. Материалы вершин
+/// сменялись бы посреди треугольника — границы слоёв выходили зубчатыми.
 pub(super) fn piece_mesh(mesh: &TerrainMesh) -> std::sync::Arc<reyvec_sdf::shape_mesh::ShapeMesh> {
     std::sync::Arc::new(reyvec_sdf::shape_mesh::ShapeMesh {
         positions: mesh.positions.clone(),
         normals: mesh.normals.clone(),
-        materials: mesh.materials.clone(),
+        materials: vec![crate::space::TERRAIN_MESH_MATERIAL; mesh.positions.len()],
         indices: mesh.indices.clone(),
         cell: 0.0,
     })
