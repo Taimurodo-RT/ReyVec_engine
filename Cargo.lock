@@ -5023,6 +5023,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "reyvec-gpu-lab"
+version = "0.1.0"
+dependencies = [
+ "glam 0.30.10",
+ "reyvec-frame",
+ "reyvec-gpu",
+ "reyvec-scene",
+ "reyvec-sdf",
+ "reyvec-space",
+ "reyvec-terrain",
+ "reyvec-ui",
+ "reyvec-vector",
+]
+
+[[package]]
 name = "reyvec-icons"
 version = "0.1.0"
 

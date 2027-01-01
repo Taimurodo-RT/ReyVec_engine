@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# CI check: every test of reyvec-gpu, each in its own process, as many at once as there
+# CI check: every test of reyvec-gpu and reyvec-gpu-lab (Ar.5a), each in its own process, as many at once as there
 # are CPU cores. In one process the software Vulkan driver keeps growing (10 GB after
 # 6 minutes), and a GitHub machine with 16 GB shuts down in the middle of the run.
 #
@@ -16,13 +16,15 @@ cd "$(dirname "$0")/../.."
 TIMES="$PWD/scripts/ci/gpu-test-times.txt"
 OUT=$(mktemp -d)
 export OUT
-cargo test -p reyvec-gpu --no-run --message-format=json-render-diagnostics >"$OUT/build.json"
-jq -r 'select(.reason == "compiler-artifact" and .profile.test and .executable != null) | .executable' \
-  "$OUT/build.json" >"$OUT/bins"
+cargo test -p reyvec-gpu -p reyvec-gpu-lab --no-run --message-format=json-render-diagnostics \
+  >"$OUT/build.json"
+# "binary crate-folder": every test runs from its crate folder, as cargo does.
+jq -r 'select(.reason == "compiler-artifact" and .profile.test and .executable != null)
+  | "\(.executable) \(.manifest_path | sub("/Cargo.toml$"; ""))"' \
+  "$OUT/build.json" >"$OUT/dirs"
+cut -d' ' -f1 "$OUT/dirs" >"$OUT/bins"
 test -s "$OUT/bins"
 
-# Tests run from the crate folder, as cargo does.
-cd crates/reyvec-gpu
 while read -r bin; do
   "$bin" --list --format terse | sed -n 's/: test$//p' | sed "s|^|$bin |"
 done <"$OUT/bins" >"$OUT/all"
@@ -50,6 +52,7 @@ one() {
   local bin=$1 name=$2 log start code=0
   log="$OUT/${name//:/_}.log"
   start=$SECONDS
+  cd "$(grep -F "$bin " "$OUT/dirs" | cut -d' ' -f2)"
   "$bin" "$name" --exact --include-ignored --nocapture >"$log" 2>&1 || code=$?
   # A name that matched nothing also exits with 0.
   if [ "$code" -eq 0 ] && grep -aq "test result: ok. 1 passed" "$log"; then
@@ -71,7 +74,6 @@ if [ -s "$OUT/failed" ]; then
   exit 1
 fi
 echo "all $mine passed"
-cd ../..
 if [ "$SHARD" -eq 1 ]; then
   cargo test -p reyvec-gpu --doc
 fi

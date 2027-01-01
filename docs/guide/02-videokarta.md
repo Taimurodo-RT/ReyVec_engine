@@ -70,7 +70,8 @@ Vulkan 1.3 с `dynamicRendering`, `synchronization2`, индексировани
 | `graph.rs` | Граф кадра: проходы, автоматические барьеры, пул временных картинок |
 | `timing.rs` | Метки времени Vulkan на каждый проход, передача в Tracy |
 | `window.rs` | Swapchain, `FRAMES_IN_FLIGHT = 2`, сборка и отправка кадра |
-| `headless.rs` | Тот же кадр без окна: снимки и тесты по эталонам |
+| `headless.rs` | Тот же кадр без окна: снимки и тесты по эталонам. `render_headless_lab` принимает испытательные ручки `LabKnobs` (`headless_lab.rs`): опыты и замеры для проверок |
+| `crates/reyvec-gpu-lab` | Проверки кадров без окна на сценах из файлов (Ар.5а): 59 тестов `tests/headless/*.rs`. Сцены и экраны разбирают они, графика получает готовые рисунки; внутренности для сверки — `reyvec_gpu::for_lab`. В CI их запускает `scripts/ci/gpu-tests.sh` вместе с тестами `reyvec-gpu` |
 
 Шейдеры: `crates/reyvec-gpu/shaders/*.slang`, общие части в `shaders/include`.
 

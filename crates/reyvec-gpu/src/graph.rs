@@ -614,8 +614,7 @@ pub(crate) struct TransientPool {
 
 /// Чем залить временные картинки для проверки [`TransientPool::poison`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) enum Poison {
+pub enum Poison {
     /// Не-число (NaN) в плавающих картинках, все единицы в целых.
     Nan,
     /// Обычное число (0,25 и 0x5A5A_5A5A): с ним мусор не прячется за NaN.

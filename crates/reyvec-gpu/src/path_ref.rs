@@ -25,7 +25,7 @@ pub(crate) struct PathFrame {
 }
 
 /// Сколько отскоков у пути.
-pub(crate) const PATH_BOUNCES: u32 = 4;
+pub const PATH_BOUNCES: u32 = 4;
 
 /// Эталон 3D.
 pub(crate) struct PathRef {

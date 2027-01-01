@@ -18,7 +18,6 @@ const TOO_BIG: &[(&str, usize)] = &[
     ("apps/editor/src/editor/ui.rs", 7500),
     ("crates/reyvec-space/src/space_file.rs", 7500),
     ("crates/reyvec-app/src/rui_demo.rs", 6500),
-    ("crates/reyvec-gpu/src/headless.rs", 6000),
     ("crates/reyvec-scene/src/tests.rs", 6000),
     ("crates/reyvec-ui/src/model.rs", 5500),
     ("crates/reyvec-app/src/app.rs", 5000),

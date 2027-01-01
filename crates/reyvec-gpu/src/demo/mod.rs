@@ -975,7 +975,6 @@ pub(crate) struct Level25dPass {
     /// Здесь — номер прежнего мира.
     level_clear_from: Option<u64>,
     /// Правка снимка мира перед 2.5D-видом (тесты перепекания поля 7.18г).
-    #[cfg(test)]
     level_edit: Option<fn(&mut reyvec_frame::Scene)>,
     /// Поле уровня считается до перебора объектов (7.18д3); `false` — как раньше, в общем
     /// переборе (только для сравнения в тестах).
@@ -1222,19 +1221,14 @@ pub(crate) struct Space3dPass {
     /// виде — [`EDGE_FAR_METERS`]).
     edge_far: f32,
     /// Нормаль всегда по всей сцене (7.18д5; только для сравнения в тестах).
-    #[cfg(test)]
     full_normal: bool,
     /// Без карт теней ламп в режиме треугольников (7.18е; только для тестов).
-    #[cfg(test)]
     no_shadow_maps: bool,
     /// Ближняя проба затенения в углах по формам и в режиме «треугольники» (для сравнения).
-    #[cfg(test)]
     exact_near_ao: bool,
     /// Картинка полигонов без образцов MSAA (7.18е2; только для тестов).
-    #[cfg(test)]
     no_mesh_msaa: bool,
     /// Без прямого вывода «3D» в окно (7.20а; только для тестов): через кадр сцены.
-    #[cfg(test)]
     no_direct: bool,
     /// Конвейеры со счётчиками; `None` — ещё не собраны.
     space_counted: Option<CountedPipelines>,
@@ -1578,7 +1572,6 @@ impl Demo {
                 level_field_textures: Vec::new(),
                 level_patch: None,
                 level_clear_from: None,
-                #[cfg(test)]
                 level_edit: None,
                 level_field_apart: true,
             },
@@ -1699,15 +1692,10 @@ impl Demo {
                 edge_creases: true,
                 edge_shadow_reuse: true,
                 edge_far: 0.0,
-                #[cfg(test)]
                 full_normal: false,
-                #[cfg(test)]
                 no_shadow_maps: false,
-                #[cfg(test)]
                 exact_near_ao: false,
-                #[cfg(test)]
                 no_mesh_msaa: false,
-                #[cfg(test)]
                 no_direct: false,
                 space_counted: None,
                 space_counter_buffers: vec![None; frames_in_flight],
