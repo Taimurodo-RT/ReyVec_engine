@@ -222,9 +222,11 @@ impl SpaceStage {
                     0,
                 )
             });
-            let ready = self.kept.get(&key).cloned().or_else(|| {
-                assets.derived_by_key::<crate::interiors::RoomBakeDerive>(key)
-            });
+            let ready = self
+                .kept
+                .get(&key)
+                .cloned()
+                .or_else(|| assets.derived_by_key::<crate::interiors::RoomBakeDerive>(key));
             if let Some(bake) = ready {
                 slot.1 = Some(bake);
                 changed = true;
