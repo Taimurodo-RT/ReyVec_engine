@@ -56,6 +56,7 @@ mod space;
 mod space_fx;
 mod space_modules;
 mod space_sound;
+mod space_windows;
 mod spline;
 mod stains;
 mod terrain;

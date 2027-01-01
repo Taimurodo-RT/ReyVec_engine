@@ -51,6 +51,8 @@ pub(crate) enum Mark {
     SoundZone(usize),
     /// Эффект в мире (номер в списке `effects`, Пд.11): значок в его середине.
     Effect(usize),
+    /// Окно с интерьером (номер в списке `interiors`, ФИ.2г): значок посреди стекла.
+    Window(usize),
 }
 
 impl SceneUi {
@@ -62,6 +64,9 @@ impl SceneUi {
         }
     }
 }
+
+/// Ближе скольких метров от камеры у окна с интерьером рисуется значок.
+const WINDOW_MARK_NEAR: f32 = 12.0;
 
 /// Где метка в сцене (`None` — её нет или запись не читается; модель в руке — у камеры).
 fn mark_at(text: &str, m: Mark) -> Option<Vec3> {
@@ -88,6 +93,10 @@ fn mark_at(text: &str, m: Mark) -> Option<Vec3> {
             .get(i)?
             .as_ref()
             .map(|e| Vec3::from(e.at)),
+        Mark::Window(i) => crate::editor::space_windows::windows(text)
+            .get(i)?
+            .as_ref()
+            .map(|w| Vec3::from(w.at)),
     }
 }
 
@@ -100,6 +109,7 @@ fn move_mark(text: &str, m: Mark, at: [f64; 3]) -> Result<String, EditError> {
         Mark::Camera(i) => space_edit::move_camera(text, i, at),
         Mark::SoundZone(i) => space_sound::move_zone(text, i, at),
         Mark::Effect(i) => crate::editor::space_fx::move_effect(text, i, at),
+        Mark::Window(i) => crate::editor::space_windows::move_window(text, i, at),
     }
 }
 
@@ -623,6 +633,51 @@ impl EditorUi {
             crate::editor::icons::paint_sized(&painter, p, 12.0, "sparkles", ring);
             out.push((Mark::Effect(i), p));
         }
+        // Окна с интерьером (ФИ.2г): рамка стекла по размеру проёма комнаты, значок в
+        // середине.
+        let eye = shape.camera.eye - Vec3::from(shape.shift);
+        for (i, win) in crate::editor::space_windows::windows(shape.text)
+            .iter()
+            .enumerate()
+        {
+            let Some(w) = win else { continue };
+            let selected = chosen(Mark::Window(i));
+            let color = if selected {
+                ACCENT
+            } else {
+                TEXT_DIM.gamma_multiply(0.6)
+            };
+            let c = Vec3::from(w.at);
+            let (right, up) = w.axes();
+            let size = crate::editor::space_windows::room_cached(shape.root, &w.room)
+                .map_or([1.4, 1.6], |r| r.window.size);
+            let (r, u) = (right * size[0] * 0.5, up * size[1] * 0.5);
+            let corners = [c - r - u, c + r - u, c + r + u, c - r + u];
+            for k in 0..4 {
+                let (a, b) = (corners[k], corners[(k + 1) % 4]);
+                if let (Some(pa), Some(pb)) = (to_screen(a), to_screen(b)) {
+                    painter.line_segment(
+                        [pa, pb],
+                        Stroke::new(if selected { 1.5 } else { 1.0 }, color),
+                    );
+                }
+            }
+            // Окон на фасаде сотни: значок только у выбранного и у ближних к камере,
+            // остальные выбираются в иерархии или подходом ближе.
+            let near = (c - eye).length() < WINDOW_MARK_NEAR;
+            let Some(p) = to_screen(c).filter(|_| selected || near) else {
+                continue;
+            };
+            let ring = if selected { ACCENT } else { TEXT };
+            painter.circle_filled(p, LAMP_DOT + 3.0, PANEL.gamma_multiply(0.85));
+            painter.circle_stroke(
+                p,
+                LAMP_DOT + 3.0,
+                Stroke::new(if selected { 2.5 } else { 1.5 }, ring),
+            );
+            crate::editor::icons::paint_sized(&painter, p, 12.0, "app-window", ring);
+            out.push((Mark::Window(i), p));
+        }
         // Модели из файлов и герой (Ур.3): значок в кружке у ног.
         let count = space_edit::meshes(shape.text).len();
         let others = (0..count)
@@ -789,6 +844,16 @@ impl EditorUi {
                 "Выбрать эффект (его значок в окне тянут мышью)",
             ));
         }
+        for (i, w) in crate::editor::space_windows::windows(text)
+            .iter()
+            .enumerate()
+        {
+            rows.push((
+                Mark::Window(i),
+                crate::editor::space_windows::window_label(i, w.as_ref()),
+                "Выбрать окно с интерьером (его значок в окне тянут мышью)",
+            ));
+        }
         rows.retain(|(_, name, _)| name.to_lowercase().contains(query));
         if rows.is_empty() {
             return;
@@ -803,6 +868,7 @@ impl EditorUi {
                 Mark::Camera(_) => "Камеры",
                 Mark::SoundZone(_) => "Звук",
                 Mark::Effect(_) => "Эффекты",
+                Mark::Window(_) => "Окна с интерьером",
             };
             if last != Some(group) {
                 ui.label(RichText::new(group).color(MUTED).size(FONT_SMALL));
@@ -848,6 +914,13 @@ impl EditorUi {
             && i < crate::editor::space_fx::effects(shape.text).len()
         {
             self.effect_inspector(ui, shape, i);
+            return;
+        }
+        if self.world.shape_selected.is_empty()
+            && let Some(Mark::Window(i)) = self.world.space.mark
+            && i < crate::editor::space_windows::windows(shape.text).len()
+        {
+            self.window_inspector(ui, shape, i);
             return;
         }
         if self.world.shape_selected.is_empty()
@@ -980,6 +1053,7 @@ impl EditorUi {
         self.cameras_card(ui, shape);
         self.sound_card(ui, shape);
         self.effects_card(ui, shape);
+        self.windows_card(ui, shape);
     }
 
     /// Камера окна редактора в координатах сцены: глаз и точка в 5 м впереди.
@@ -1638,6 +1712,7 @@ impl EditorUi {
             Some(Mark::Camera(i)) => space_edit::remove_camera(text, i),
             Some(Mark::SoundZone(i)) => space_sound::remove_zone(text, i),
             Some(Mark::Effect(i)) => crate::editor::space_fx::remove_effect(text, i),
+            Some(Mark::Window(i)) => crate::editor::space_windows::remove_window(text, i),
             _ => return false,
         };
         self.world.space.mark = None;

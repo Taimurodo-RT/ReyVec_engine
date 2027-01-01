@@ -137,6 +137,10 @@ impl EditorUi {
     fn put_module3(&mut self, shape: &ShapeInfo, m: &Module3, at: glam::Vec3) {
         let at =
             super::super::space_edit::rounded(at.max(glam::Vec3::new(f32::MIN, 0.0, f32::MIN)));
+        if matches!(m.kind, space_modules::Kind::Window) {
+            self.put_window(shape, at);
+            return;
+        }
         match space_modules::put(shape.text, m, at) {
             Ok((text, first)) => {
                 self.world.space.mark = None;
