@@ -160,6 +160,74 @@ pub fn mesh_program(program: &Program, settings: &MeshSettings) -> Option<ShapeM
     (!mesh.indices.is_empty()).then_some(mesh)
 }
 
+/// Теряет ли сетка формы детали (Тр.4б): у большой формы клетка крупнее
+/// `settings.max_cell` (узлов не больше `max_samples`), и тонкие части — перила, прутья,
+/// кромки — проходят между узлами, не меняя знак поля: сетка их не видит. Такие места
+/// видны по узлам сетки той же клетки: поле снаружи, ближе полклетки к поверхности и не
+/// больше, чем у всех шести соседей (ямка поля у тонкой части). `true`, если таких узлов
+/// не меньше `LOST_DETAIL_NODES`. У формы с клеткой `max_cell` — всегда `false`: её сетка
+/// и так самая мелкая.
+pub fn loses_detail(program: &Program, settings: &MeshSettings) -> bool {
+    let Some((lo, hi)) = program.bounds_box else {
+        return false;
+    };
+    let size = hi - lo;
+    if !size.is_finite() || size.max_element() <= 0.0 {
+        return false;
+    }
+    let cell = settings.cell(size);
+    if cell <= settings.max_cell * 1.01 {
+        return false;
+    }
+    let origin = lo - Vec3::splat(1.5 * cell);
+    let n = ((size + Vec3::splat(3.0 * cell)) / cell)
+        .ceil()
+        .as_uvec3()
+        .max(glam::UVec3::splat(2))
+        + 1;
+    let grid = Grid {
+        origin,
+        base: [0; 3],
+        cell,
+        n: [n.x as usize, n.y as usize, n.z as usize],
+    };
+    let values = sample(program, &grid);
+    lost_nodes(&grid, &values) >= LOST_DETAIL_NODES
+}
+
+/// Сколько узлов-«ямок» у тонких частей нужно, чтобы считать, что сетка теряет детали.
+pub const LOST_DETAIL_NODES: usize = 16;
+
+/// Узлы снаружи формы ближе полклетки к поверхности, у которых ни один из шести соседей
+/// не ближе: поле проходит рядом с нулём, но знак не меняет.
+fn lost_nodes(grid: &Grid, values: &[f32]) -> usize {
+    let [nx, ny, nz] = grid.n;
+    let half = 0.5 * grid.cell;
+    let mut count = 0;
+    for z in 1..nz - 1 {
+        for y in 1..ny - 1 {
+            for x in 1..nx - 1 {
+                let v = values[grid.index(x, y, z)];
+                if !(v > 0.0 && v < half) {
+                    continue;
+                }
+                let around = [
+                    grid.index(x - 1, y, z),
+                    grid.index(x + 1, y, z),
+                    grid.index(x, y - 1, z),
+                    grid.index(x, y + 1, z),
+                    grid.index(x, y, z - 1),
+                    grid.index(x, y, z + 1),
+                ];
+                if around.iter().all(|&i| values[i] >= v) {
+                    count += 1;
+                }
+            }
+        }
+    }
+    count
+}
+
 /// Ровная объёмная сетка узлов: `n` узлов по каждой оси, узел `i` стоит в
 /// `origin + (base + i) · cell`. У кусков (Тр.2, [`crate::chunk_mesh`]) `origin` ноль, а
 /// `base` — целый номер первого узла в мире: общий узел двух соседних кусков считается

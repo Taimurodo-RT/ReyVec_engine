@@ -55,6 +55,18 @@ pub fn simplify_locked<F: Field3 + ?Sized>(
     let close = |p: Vec3| program.distance(p).0.abs() <= tolerance;
     let pos = &mesh.positions;
     let materials = &mesh.materials;
+    // Вершины на границе материалов не двигаются: иначе длинный треугольник стены
+    // дотягивается до вершины подоконника и берёт её материал (белые «шипы» на стене,
+    // полосы на стёклах — дома на 5080, 2027-01-01). Граница остаётся частой, в клетку.
+    let mut border = vec![false; pos.len()];
+    for t in &tris {
+        let m = t.map(|k| materials[k as usize]);
+        if m[0] != m[1] || m[1] != m[2] {
+            for &k in t {
+                border[k as usize] = true;
+            }
+        }
+    }
 
     // Кратчайшие рёбра — первыми: сетка грубеет равномерно, у вершин не вырастают огромные
     // веера треугольников (с ними каждая проверка стоила бы дорого).
@@ -82,7 +94,7 @@ pub fn simplify_locked<F: Field3 + ?Sized>(
         }
     }
     while let Some(Candidate { from: u, to: v, .. }) = queue.pop() {
-        if locked.get(u as usize).copied().unwrap_or(false) {
+        if locked.get(u as usize).copied().unwrap_or(false) || border[u as usize] {
             continue;
         }
         around[u as usize].retain(|&t| alive[t as usize]);
