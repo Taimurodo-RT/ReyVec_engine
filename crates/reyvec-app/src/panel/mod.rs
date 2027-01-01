@@ -48,6 +48,8 @@ pub(crate) enum PanelAction {
     PostAa(bool),
     /// Режим 3D «треугольники» (8.20б): формы с сетками рисуются растром.
     SpaceTriangles(bool),
+    /// Режим «треугольники» слушает поле `draw` предметов (Тр.4, «По предметам»).
+    SpaceByObject(bool),
     /// Счётчики лучей 3D (7.18д2).
     SpaceCounters(bool),
     SpaceRt(bool),
@@ -199,6 +201,10 @@ pub(crate) struct PanelInfo<'a> {
     pub post_aa: bool,
     /// Режим 3D «треугольники» (8.20б).
     pub space_triangles: bool,
+    /// Режим «треугольники» слушает поле `draw` предметов (Тр.4).
+    pub space_by_object: bool,
+    /// Сколько форм рисуют треугольники и сколько лучи (Тр.4); `None` — сеток нет.
+    pub space_draw_split: Option<(usize, usize)>,
     /// Счётчики лучей 3D (7.18д2): включены ли и умеет ли видеокарта.
     pub space_counters: (bool, bool),
     /// Тени через RT-ядра (опыт Р1): `None` — видеокарта не умеет.
@@ -1072,6 +1078,8 @@ mod tests {
             space_smooth: (true, true),
             post_aa: false,
             space_triangles: false,
+            space_by_object: true,
+            space_draw_split: None,
             space_counters: (true, true),
             space_rt: None,
             model_rt_shadows: None,

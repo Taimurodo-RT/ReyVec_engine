@@ -55,7 +55,13 @@ impl Demo {
         self.space3d.space_meshes_stale = false;
         let shapes = self.space3d.look.mesh_shapes.clone();
         // Меняющиеся во времени формы (8.20е) остаются лучам: сетка строится один раз.
-        let skip = self.space3d.look.morphing.clone();
+        // «По предметам» (Тр.4): лучам и формы с `draw: Rays`.
+        let look = &self.space3d.look;
+        let skip = rays_mask(
+            &look.rays_only,
+            &look.draw_wishes,
+            self.space3d.space_by_object,
+        );
         self.space3d.space_meshes = None;
         let assets = self.space3d.space_assets.clone();
         self.space3d.space_meshes_job = std::thread::Builder::new()
@@ -124,6 +130,27 @@ impl Demo {
     /// Включает и выключает режим «треугольники» со следующего кадра.
     pub fn set_space_triangles(&mut self, on: bool) {
         self.space3d.space_triangles = on;
+    }
+
+    /// Сколько форм сцены рисуют треугольники и сколько остались лучам (Тр.4): по
+    /// построенным сеткам; `None` — сеток нет (режим «лучи» или ещё строятся).
+    pub fn space_draw_split(&self) -> Option<(usize, usize)> {
+        let meshes = self.space3d.space_meshes.as_ref()?;
+        let triangles = meshes.instances.iter().flatten().count();
+        Some((triangles, meshes.instances.len() - triangles))
+    }
+
+    /// Слушает ли режим «треугольники» поле `draw` предметов (Тр.4, «По предметам»).
+    pub fn space_by_object(&self) -> bool {
+        self.space3d.space_by_object
+    }
+
+    /// Включает и выключает «По предметам» (Тр.4): сетки строятся заново.
+    pub fn set_space_by_object(&mut self, on: bool) {
+        if self.space3d.space_by_object != on {
+            self.space3d.space_by_object = on;
+            self.space3d.space_meshes_stale = true;
+        }
     }
 
     /// Буфер сеток из форм на видеокарте: убирает прежний, если сетки сменились, и
@@ -1644,5 +1671,33 @@ impl Demo {
             self.space3d.look.compute,
             self.space3d.space_compute_running,
         )
+    }
+}
+
+/// Какие формы остаются лучам в режиме «треугольники» (Тр.4): меняющиеся во времени
+/// всегда, а с `by_object` — ещё те, чей предмет просит лучи (`draw: Rays`). `Auto`
+/// пока рисуют треугольники.
+pub(crate) fn rays_mask(rays_only: &[bool], wishes: &[Option<bool>], by_object: bool) -> Vec<bool> {
+    rays_only
+        .iter()
+        .enumerate()
+        .map(|(i, &only)| only || (by_object && wishes.get(i) == Some(&Some(false))))
+        .collect()
+}
+
+#[cfg(test)]
+mod rays_mask_tests {
+    use super::rays_mask;
+
+    /// «По предметам» слушает `draw: Rays`, без него лучам — только меняющиеся формы.
+    #[test]
+    fn rays_mask_follows_objects_only_by_object() {
+        let only = [true, false, false, false];
+        let wishes = [None, Some(false), Some(true), None];
+        assert_eq!(rays_mask(&only, &wishes, true), [true, true, false, false]);
+        assert_eq!(
+            rays_mask(&only, &wishes, false),
+            [true, false, false, false]
+        );
     }
 }

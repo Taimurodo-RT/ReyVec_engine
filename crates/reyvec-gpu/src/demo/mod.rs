@@ -1257,6 +1257,9 @@ pub(crate) struct Space3dPass {
     /// Режим «треугольники» для 3D (8.20б, флажок на панели): формы с сетками рисует
     /// проход «полигоны 3D», лучи глаза их не видят (тени — по формам).
     space_triangles: bool,
+    /// Тр.4: в режиме «треугольники» слушать поле `draw` предметов («По предметам»);
+    /// без него лучам остаются только меняющиеся формы.
+    space_by_object: bool,
     /// Номер последних построенных сеток: буфер на видеокарте знает, для каких он.
     space_meshes_generation: u64,
     /// Буфер сеток из форм на видеокарте (`space::shape_mesh_words`) для `space_meshes`
@@ -1730,6 +1733,7 @@ impl Demo {
                 space_meshes_stale: false,
                 space_assets: None,
                 space_triangles: space_triangles_for_adapter(ctx.adapter.kind),
+                space_by_object: true,
                 space_meshes_generation: 0,
                 shape_buffer: None,
                 shape_buffer_failed: None,

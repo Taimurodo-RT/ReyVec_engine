@@ -1345,3 +1345,53 @@ fn terrain_triangles_look_like_terrain_rays() {
     );
     assert_eq!(validation_error_count(), errors, "ошибки валидации");
 }
+
+/// Тр.4а: в режиме «треугольники» (в песочнице — «По предметам») предмет с `draw: Rays`
+/// остаётся лучам: сетки у сцены из одного такого предмета нет, прохода «полигоны 3D» —
+/// тоже. Тот же предмет без поля рисуется сеткой.
+#[test]
+#[ignore = "нужна видеокарта Vulkan"]
+fn object_asking_rays_stays_rays_in_triangles_mode() {
+    let options = GpuOptions {
+        validation: true,
+        gpu: None,
+    };
+    let errors = validation_error_count();
+    let text = |draw: &str| {
+        format!(
+            r#"(format: "reyvec-space", version: 1,
+        camera: Some((eye: (0.0, 2.0, 6.0), look_at: (0.0, 1.0, 0.0))),
+        materials: [(name: "камень", color: (0.5, 0.5, 0.5))],
+        objects: [(name: "шар", material: "камень", at: (0.0, 1.0, 0.0),
+                   shape: Sphere(radius: 1.0){draw})])"#
+        )
+    };
+    let scene = |text: String| HeadlessScene {
+        width: 160,
+        height: 120,
+        time: 0.0,
+        shader_error: false,
+        scene: DemoScene::Space,
+        msaa: Msaa::X4,
+        perceptual_edges: false,
+        fill: reyvec_gpu::FillMode::default(),
+        zoom: false,
+        files: reyvec_gpu::UserFiles {
+            space: Some(text.into()),
+            ..Default::default()
+        },
+    };
+    TRIANGLES.set(true);
+    let mesh = render_headless(&options, &scene(text("")));
+    let rays = render_headless(&options, &scene(text(", draw: Rays")));
+    TRIANGLES.set(false);
+    let (mesh, rays) = (mesh.expect("кадр"), rays.expect("кадр"));
+    let polygons = |f: &HeadlessImage| {
+        f.gpu_timings
+            .as_ref()
+            .map(|t| t.passes.iter().any(|p| p.name == "полигоны 3D"))
+    };
+    assert_ne!(polygons(&mesh), Some(false), "шар без поля — сеткой");
+    assert_ne!(polygons(&rays), Some(true), "шар с draw: Rays — лучами");
+    assert_eq!(validation_error_count(), errors, "ошибки проверки Vulkan");
+}

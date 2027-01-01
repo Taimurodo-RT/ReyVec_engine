@@ -808,6 +808,16 @@ impl WindowRenderer {
         self.demo.as_ref().is_some_and(|d| d.model_shadow_maps())
     }
 
+    /// Сколько форм рисуют треугольники и сколько лучи (Тр.4); `None` — сеток нет.
+    pub fn space_draw_split(&self) -> Option<(usize, usize)> {
+        self.demo.as_ref().and_then(|d| d.space_draw_split())
+    }
+
+    /// Режим «треугольники» слушает поле `draw` предметов (Тр.4): включено ли.
+    pub fn space_by_object(&self) -> bool {
+        self.demo.as_ref().is_some_and(|d| d.space_by_object())
+    }
+
     /// Земля треугольниками (Тр.3б): включена ли.
     pub fn terrain_triangles(&self) -> bool {
         self.demo.as_ref().is_some_and(|d| d.terrain_triangles())
