@@ -10,6 +10,11 @@
 #ifdef REYVEC_SOLID
 #include "solid_material.slang"
 #endif
+// Край тени моделей в полном разрешении (Тр.1в) — только в варианте освещения с ray query
+// (raymarch_shade_rt.slang), когда тени моделей идут через RT-ядра.
+#ifdef SPACE_RAY_QUERY
+#include "model_rays.slang"
+#endif
 
 // Доля дымки на расстоянии `t`: даль уходит в цвет неба. Дальность — слово 14 заголовка
 // сцены (поле `haze` файла сцены, м), 0 — обычная 63 м (как прежнее exp(−0,00025·t²)).
@@ -80,6 +85,83 @@ float shadow_similarity(int2 px, float t, float3 n, int2 half_size)
     return total;
 }
 
+#ifdef SPACE_RAY_QUERY
+// Точка поверхности пикселя кадра `px` с расстоянием `t` вдоль его луча.
+float3 pixel_point(int2 px, float t, int2 gsize)
+{
+    float2 c = float2(px) + 0.5;
+    float2 screen = float2(c.x / float(gsize.x) * 2.0 - 1.0, 1.0 - c.y / float(gsize.y) * 2.0);
+    Ray ray = screen_ray(screen);
+    return ray.origin + ray.dir * t;
+}
+
+// Закрыта ли точка `p` (нормаль `n`, расстояние от глаза `t`) от солнца моделью под
+// RT-ядрами: тот же луч, что в shadow_part_forms (подъём над поверхностью, 30 м).
+bool model_sun_blocked(float3 p, float3 n, float t)
+{
+    return model_rays_blocked(p + n * (0.01 + 0.002 * t), SUN, 30.0);
+}
+
+// Солнце пикселя у края тени моделей в полном разрешении (Тр.1в). Картинка теней вдвое
+// меньше кадра, и край тени моделей (резкий: лучи ядер попадают или нет) при растяжении
+// выходил ступеньками по 3–4 пикселя. Где четыре ближайшие точки теней расходятся по
+// солнцу, ядра отвечают ещё раз: для самого пикселя и для каждой из четырёх точек. У точки,
+// которую модель не закрыла, её солнце — это всё остальное (формы, земля, карты), без
+// моделей; это «остальное» растягивается как обычно и умножается на ответ ядер для
+// пикселя. Пять лучей только на краях теней; где всё ровно, ответ прежний. `up` — солнце
+// после обычного растяжения.
+float model_sun_full(int2 px, float t, float3 n, float up, int2 half_size, int2 gsize)
+{
+    uint mesh_at = pc.scene[7];
+    if (mesh_at == 0 || all(uint2(pc.scene[mesh_at + MESH_MODEL_RAYS],
+                                  pc.scene[mesh_at + MESH_MODEL_RAYS + 1]) == 0)
+        || (pc.scene[11] & SCENE_NO_SUN) != 0 || dot(n, SUN) <= 0.0)
+        return up;
+    int2 base = px >> 1;
+    float2 f = float2(px & 1) * 0.5;
+    float lo = 1.0, hi = 0.0;
+    float sums[4];
+    float weights[4];
+    for (uint k = 0; k < 4; k++)
+    {
+        int2 o = int2(k & 1, k >> 1);
+        int2 hp = min(base + o, half_size - 1);
+        float bilinear = (o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y);
+        weights[k] = bilinear > 0.0 ? shadow_weight(hp, bilinear, t, n, gsize) : 0.0;
+        sums[k] = textures[shadow_slot()].Load(int3(hp, 0)).x;
+        if (weights[k] > 0.0)
+        {
+            lo = min(lo, sums[k]);
+            hi = max(hi, sums[k]);
+        }
+    }
+    if (hi - lo < 0.02)
+        return up;
+    float3 p = pixel_point(px, t, gsize);
+    bool blocked = model_sun_blocked(p, n, t);
+    if (blocked)
+        return 0.0;
+    // «Остальное» — по точкам, которые модели не закрыли.
+    float rest = 0.0, total = 0.0;
+    for (uint k = 0; k < 4; k++)
+    {
+        if (weights[k] <= 0.0)
+            continue;
+        int2 hp = min(base + int2(k & 1, k >> 1), half_size - 1);
+        int2 at = min(hp * 2, gsize - 1);
+        float4 g = gbuffer_load(at);
+        float3 q = pixel_point(at, g.x, gsize);
+        if (model_sun_blocked(q, oct_decode(g.zw), g.x))
+            continue;
+        rest += sums[k] * weights[k];
+        total += weights[k];
+    }
+    // Все четыре точки за моделью, а пиксель нет (узкая щель света): остального не
+    // знаем — берём самую светлую точку.
+    return total > 1e-4 ? rest / total : hi;
+}
+#endif
+
 // Тени для пикселя `px` из половинного разрешения (7.6б). Точка теней h посчитана для
 // пикселя кадра 2h, поэтому пиксель кадра лежит между четырьмя ближайшими точками.
 // Каждая берётся с весом по расстоянию (как при обычном растяжении) и по сходству с
@@ -113,7 +195,13 @@ float4 upsampled_shadows_checked(int2 px, float t, float3 n, out float similar)
     }
     similar = total;
     if (total > 1e-4)
-        return sum / total;
+    {
+        float4 up = sum / total;
+#ifdef SPACE_RAY_QUERY
+        up.x = model_sun_full(px, t, n, up.x, int2(sw, sh), gsize);
+#endif
+        return up;
+    }
     // Ни одна из четырёх точек не похожа на пиксель: тонкая перемычка или край формы,
     // где вокруг другая поверхность. Раньше бралась ближняя точка как есть — и пиксель
     // получал чужую тень (тёмные точки на краях). Теперь ищем похожие точки шире,

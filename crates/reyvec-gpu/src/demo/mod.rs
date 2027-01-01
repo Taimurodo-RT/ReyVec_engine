@@ -938,9 +938,10 @@ pub(crate) struct FrameData {
 }
 
 impl FrameData {
-    /// В кадре есть сплошной материал (0028): нужен [`Demo::ensure_solid_shade`].
+    /// В кадре есть сплошной материал (0028) или тени моделей через RT-ядра (Тр.1в):
+    /// нужен [`Demo::ensure_solid_shade`].
     pub(crate) fn has_solid(&self) -> bool {
-        self.space_solid
+        self.space_solid || self.space_model_rays.is_some()
     }
 }
 
@@ -1316,6 +1317,12 @@ pub(crate) struct Space3dPass {
     /// Конвейеры со сплошными материалами не собрались: не пробовать каждый кадр (до
     /// перезагрузки шейдеров).
     space_shade_solid_failed: bool,
+    /// Те же три конвейера освещения, но с краем тени моделей в полном разрешении
+    /// (Тр.1в, `raymarch_shade_rt.slang`, ray query): собираются, когда тени моделей
+    /// впервые идут через RT-ядра. Со сплошными материалами в кадре берутся те.
+    space_shade_rt: Option<[vk::Pipeline; 3]>,
+    /// Конвейеры с краем тени в полном разрешении не собрались (до перезагрузки шейдеров).
+    space_shade_rt_failed: bool,
     /// Камера сцены «3D».
     space_camera: reyvec_sdf::Camera3D,
     /// Отсев по взгляду в последнем кадре сцены «3D» (7.6к).
@@ -1735,6 +1742,8 @@ impl Demo {
                 space_shade_present: vk::Pipeline::null(),
                 space_shade_solid: None,
                 space_shade_solid_failed: false,
+                space_shade_rt: None,
+                space_shade_rt_failed: false,
                 space_camera: reyvec_sdf::Camera3D::default(),
                 space_view: Default::default(),
                 space_grid: None,
@@ -2339,7 +2348,11 @@ impl Demo {
                     d.cmd_bind_pipeline(
                         cmd,
                         vk::PipelineBindPoint::GRAPHICS,
-                        self.space_shade_for(frame.space_solid, 0),
+                        self.space_shade_for(
+                            frame.space_solid,
+                            frame.space_model_rays.is_some(),
+                            0,
+                        ),
                     );
                     d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
                     d.cmd_draw(cmd, 3, 1, 0, 0);
