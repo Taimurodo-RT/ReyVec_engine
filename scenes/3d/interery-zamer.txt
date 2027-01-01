@@ -1,8 +1,9 @@
-# Замер фейковых интерьеров (ФИ.1, ФИ.2а; docs/roadmap/interery.md) для сцены interery.rspace:
+# Замер окон с интерьером (ФИ.1, ФИ.2; docs/roadmap/interery.md) для сцены interery.rspace:
 # с каждой камеры — без окон, все окна коробкой, все окна 25 снимками; снимок
-# «смешанно». Запуск: dist\reyvec-sandbox.exe --no-vsync --maximized --space-file
+# «как в сцене» (интерьеры смешанно). Запуск: dist\reyvec-sandbox.exe --no-vsync --maximized --space-file
 # scenes\3d\interery.rspace --scenario scenes\3d\interery-zamer.txt --out <папка>
-ждать 3
+ждать комнаты
+ждать 1
 интерьеры снимки
 ждать 2
 камера 5.3,1.65,1.6 0 -5

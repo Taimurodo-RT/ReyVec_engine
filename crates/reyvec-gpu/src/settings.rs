@@ -80,7 +80,8 @@ pub struct RenderSettings {
     /// Тени моделей картами (Тр.1): в сцене только из моделей файлов — карты теней
     /// солнца и ламп по треугольникам вместо лучей по кирпичам.
     pub model_shadow_maps: bool,
-    /// Фейковые интерьеры за окнами (проба, сцена `interery.rspace`): `None` — выключены.
+    /// Окна с интерьером (`interiors:` в файле сцены, ФИ.2): `None` — выключены,
+    /// `Mixed` — как записано у окон, `Box`/`Views` — все окна одним способом.
     pub interiors: Option<crate::InteriorMode>,
     /// Лучевые ядра видеокарты для теней (опыт; где их нет — выключено).
     pub space_rt: bool,
@@ -163,7 +164,7 @@ impl RenderSettings {
             // Роман, 2027-01-01: тени моделей из файлов — RT-ядрами (`model_rt_shadows`),
             // а где ядер нет — картами.
             model_shadow_maps: true,
-            interiors: None,
+            interiors: Some(crate::InteriorMode::Mixed),
             space_rt: false,
             model_rt_shadows: true,
             shadow_reuse: false,

@@ -19,6 +19,7 @@
 //! способа — комната и её свет неподвижны (снимки запечены).
 
 pub mod bake;
+pub mod draw;
 pub mod facade;
 pub mod pack;
 pub mod room;
@@ -27,6 +28,19 @@ pub mod sample;
 pub use bake::{BoxAtlas, Views};
 pub use room::Room;
 pub use sample::Pane;
+
+use glam::Vec3;
+
+/// Комната, которую можно снять: коробка `[0, size]` (x вправо, y вверх, z вглубь от
+/// передней стены с окном). Её реализует комната из брусков [`Room`] и комната из файла
+/// сцены (`reyvec-space`, ФИ.2).
+pub trait Scene: Sync {
+    /// Ширина, высота и глубина комнаты, м.
+    fn size(&self) -> Vec3;
+    /// Что видно лучом из `from` по `dir` (метры комнаты): линейный цвет до сжатия
+    /// яркости и глубина точки (z, м; `None` — луч ни во что не попал).
+    fn look(&self, from: Vec3, dir: Vec3) -> (Vec3, Option<f32>);
+}
 
 /// Сдвиги точек съёмки 25 снимков по ширине окна (в ширинах окна, слева направо).
 pub const KX: [f32; 5] = [-1.5, -0.5, 0.0, 0.5, 1.5];
