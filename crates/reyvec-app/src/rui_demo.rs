@@ -3322,10 +3322,13 @@ fn texts(dir: &Path) -> Result<Texts, UiError> {
     built_in_texts()
 }
 
-/// Щелчки колеса мыши, больше нуля — к концу списка (колесо на себя).
 /// Путь сцены для `start_scene`: файл `.rscene` внутри папки проекта (без `..` и
-/// без начала с диска).
+/// без начала с диска). Диск `C:` и `\` запрещены на любой системе: на Linux
+/// `Path` считает `C:/x` обычным относительным путём, а игра та же.
 fn scene_path_ok(path: &str) -> bool {
+    if path.contains(':') || path.contains('\\') {
+        return false;
+    }
     let p = std::path::Path::new(path);
     // Этаж по зерну (Жн.10) — тоже уровень: `floors/x.rfloor`.
     // Объём 3D (Жн.23) — тоже: `scenes/bashnya.rspace`.
