@@ -185,6 +185,23 @@ pub struct ObjectEntry {
     /// Спрятан с начала (копия состояния Сс.4). В файле не пишется.
     #[serde(skip)]
     pub start_hidden: bool,
+    /// Чем рисовать форму предмета (Тр.4): `draw: Rays` — всегда лучами, `Triangles` —
+    /// сеткой, `Auto` (обычно) — как решит движок. Слушается, когда в F1 → «3D» выбрано
+    /// «По предметам»; меняющиеся во времени формы всё равно рисуют лучи.
+    #[serde(default)]
+    pub draw: DrawBy,
+}
+
+/// Чем рисовать форму предмета (Тр.4): поле `draw` в файле сцены.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+pub enum DrawBy {
+    /// Как решит движок (пока — треугольниками).
+    #[default]
+    Auto,
+    /// Всегда лучами: точные скругления и детали мельче клетки сетки.
+    Rays,
+    /// Сеткой треугольников.
+    Triangles,
 }
 
 /// Зона объёма: коробка вокруг места предмета, что делает герой внутри.
@@ -3699,6 +3716,23 @@ impl SpaceScene {
         out
     }
 
+    /// Чем предметы просят рисовать свои формы (Тр.4, поле `draw`): по одному на форму
+    /// кадра, как [`Self::morphing`]. `None` — как решит движок, `Some(true)` —
+    /// треугольниками, `Some(false)` — лучами. Шарики ламп — `None`.
+    pub fn draw_wishes(&self) -> Vec<Option<bool>> {
+        let mut out: Vec<Option<bool>> = self
+            .objects
+            .iter()
+            .map(|o| match o.draw {
+                DrawBy::Auto => None,
+                DrawBy::Rays => Some(false),
+                DrawBy::Triangles => Some(true),
+            })
+            .collect();
+        out.extend(self.bulbs.iter().flatten().map(|_| None));
+        out
+    }
+
     /// Предметы сцены, как в файле (формы моделей раскрыты).
     pub fn objects(&self) -> &[ObjectEntry] {
         &self.objects
@@ -5116,6 +5150,21 @@ mod tests {
             smooth: 0.0,
         };
         assert!(cut.morphs(), "движется вырез");
+    }
+
+    /// Поле `draw` предмета (Тр.4): без него — `Auto`, с ним — как записано.
+    #[test]
+    fn objects_keep_their_draw_wish() {
+        let text = "(format: \"reyvec-space\", version: 1, materials: [(name: \"к\", color: (0.5, 0.5, 0.5))], objects: [\
+            (material: \"к\", shape: Sphere(radius: 1.0)),\
+            (material: \"к\", shape: Sphere(radius: 1.0), draw: Rays),\
+            (material: \"к\", shape: Sphere(radius: 1.0), draw: Triangles),\
+        ])";
+        let scene = SpaceScene::parse_in(text, None).expect("сцена");
+        assert_eq!(scene.draw_wishes(), [None, Some(false), Some(true)]);
+        let text = include_str!("../../../scenes/3d/risovanie.rspace");
+        let scene = SpaceScene::parse_in(text, None).expect("сцена risovanie");
+        assert_eq!(scene.draw_wishes(), [None, Some(false), None]);
     }
 
     #[test]

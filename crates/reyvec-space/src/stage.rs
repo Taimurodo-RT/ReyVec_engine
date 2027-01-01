@@ -16,15 +16,20 @@ pub use reyvec_space_draw::look::{FxPose, SpaceDraw, SpaceLook, StageView, shake
 
 /// Общее на всю сцену для рисования из сцены `scene`.
 pub fn look_of(scene: &SpaceScene) -> SpaceLook {
-    look_with_meshes(scene, scene.frame(0.0).shapes, scene.morphing(), &[])
+    look_with_meshes(
+        scene,
+        scene.frame(0.0).shapes,
+        (scene.morphing(), scene.draw_wishes()),
+        &[],
+    )
 }
 
-/// Как [`look_of`], но формы для сеток — уже взятые: после правок скриптов сетки
-/// не строятся заново (так было и до Ар.5в).
+/// Как [`look_of`], но формы для сеток и их маски (только лучами; просьбы предметов) —
+/// уже взятые: после правок скриптов сетки не строятся заново (так было и до Ар.5в).
 fn look_with_meshes(
     scene: &SpaceScene,
     mesh_shapes: Vec<reyvec_sdf::shape3d::Shape3>,
-    morphing: Vec<bool>,
+    (rays_only, draw_wishes): (Vec<bool>, Vec<Option<bool>>),
     bakes: &[Option<Arc<reyvec_interior::pack::RoomBake>>],
 ) -> SpaceLook {
     SpaceLook {
@@ -44,7 +49,8 @@ fn look_with_meshes(
         bulbs: scene.bulb_shapes().iter().flatten().count(),
         has_held_screen: scene.has_held_screen(),
         mesh_shapes,
-        morphing,
+        rays_only,
+        draw_wishes,
         model_files: scene.model_files.clone(),
         interiors: crate::interiors::draws(&scene.interiors, bakes),
     }
@@ -275,7 +281,7 @@ impl SpaceStage {
             self.look = Arc::new(look_with_meshes(
                 &self.scene,
                 old.mesh_shapes.clone(),
-                old.morphing.clone(),
+                (old.rays_only.clone(), old.draw_wishes.clone()),
                 &bakes,
             ));
         }

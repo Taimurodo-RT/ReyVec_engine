@@ -231,19 +231,35 @@ fn space(ui: &mut egui::Ui, info: &PanelInfo, actions: &mut Vec<PanelAction>) {
          Треугольники (8.20) — формы сцены рисуются сетками треугольников (их строит \
          движок в фоне после открытия сцены, до того — лучами), тени солнца и двух \
          первых ламп — по картам теней. Быстрее, детали тоньше 2,5 см могут \
-         пропасть. На встроенной видеокарте треугольники включены сами",
+         пропасть. По предметам (Тр.4) — треугольники, но предмет с `draw: Rays` в файле \
+         сцены остаётся лучам. Меняющиеся во времени формы всегда рисуют лучи. На \
+         встроенной видеокарте треугольники включены сами",
     );
     ui.horizontal(|ui| {
-        for (on, title) in [(false, "Лучи"), (true, "Треугольники")] {
-            if ui
-                .selectable_label(info.space_triangles == on, title)
-                .clicked()
-                && info.space_triangles != on
-            {
-                actions.push(PanelAction::SpaceTriangles(on));
+        let now = (
+            info.space_triangles,
+            info.space_triangles && info.space_by_object,
+        );
+        for (mode, title) in [
+            ((false, false), "Лучи"),
+            ((true, false), "Треугольники"),
+            ((true, true), "По предметам"),
+        ] {
+            if ui.selectable_label(now == mode, title).clicked() && now != mode {
+                if mode.0 {
+                    actions.push(PanelAction::SpaceByObject(mode.1));
+                }
+                if info.space_triangles != mode.0 {
+                    actions.push(PanelAction::SpaceTriangles(mode.0));
+                }
             }
         }
     });
+    if info.space_triangles
+        && let Some((triangles, rays)) = info.space_draw_split
+    {
+        ui.label(format!("Форм треугольниками: {triangles}, лучами: {rays}"));
+    }
     ui.label("Тени моделей из файлов").on_hover_text(
         "Тени солнца и ламп от моделей из файлов (glTF). Ядрами — RT-ядра видеокарты ищут \
          треугольник модели на луче до солнца или лампы: тень резкая и верная у открытых \
