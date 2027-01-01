@@ -33,8 +33,8 @@ mod view3d_tests;
 /// Правка земли сцены (10.17), для [`SpaceScene::edit_terrain`].
 pub use reyvec_terrain::{Brush, HeightMap, TerrainEdit};
 pub use space_file::{
-    Belt3Entry, BodyEntry, Button3Entry, Camera3Entry, CameraBox, Door3Entry, Hand, Hero3Entry,
-    HeroModel3, Hinge3Entry, Limb3Entry, MAX_MARK_HOLES, MarkKind, MeshPlace, ModelTop,
+    Belt3Entry, BodyEntry, Button3Entry, Camera3Entry, CameraBox, Door3Entry, DrawBy, Hand,
+    Hero3Entry, HeroModel3, Hinge3Entry, Limb3Entry, MAX_MARK_HOLES, MarkKind, MeshPlace, ModelTop,
     Motor3Entry, Npc3Act, Npc3Entry, ObjectEntry, ObjectPlace, ScreenFace, ScreenHit, Sight,
     SoundZone3, SoundZoneEntry, SpaceFrame, SpaceMark, SpaceMotion, SpaceScene, Spawn3Entry,
     SpawnPool, Spot3Entry, StreamPart, Wire3Entry, Zone3Entry, screen_file,

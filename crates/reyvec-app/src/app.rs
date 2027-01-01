@@ -782,6 +782,13 @@ impl App {
                 r.settings_mut().space_smooth = on;
                 tracing::info!("Сглаживание 3D: {}", if on { "вкл" } else { "выкл" });
             }
+            PanelAction::SpaceByObject(on) => {
+                r.settings_mut().space_by_object = on;
+                tracing::info!(
+                    "Формы из кода по предметам (Тр.4): {}",
+                    if on { "вкл" } else { "выкл" }
+                );
+            }
             PanelAction::SpaceTriangles(on) => {
                 r.settings_mut().space_triangles = on;
                 tracing::info!(
@@ -1647,6 +1654,8 @@ impl App {
                 space_smooth: renderer.space_smooth(),
                 post_aa: renderer.post_aa(),
                 space_triangles: renderer.space_triangles(),
+                space_by_object: renderer.space_by_object(),
+                space_draw_split: renderer.space_draw_split(),
                 space_counters: renderer.space_counters(),
                 space_rt: renderer.space_rt(),
                 model_rt_shadows: renderer.model_rt_shadows(),
@@ -3379,6 +3388,12 @@ impl App {
                 Act::CameraHome => {
                     if let Some(r) = self.renderer.as_mut() {
                         r.set_space_camera(r.space_home_camera());
+                    }
+                    continue;
+                }
+                Act::ByObject(on) => {
+                    if let Some(r) = self.renderer.as_mut() {
+                        r.settings_mut().space_by_object = on;
                     }
                     continue;
                 }

@@ -34,6 +34,8 @@ pub struct RenderSettings {
     // --- 3D: основное ---
     /// Режим «треугольники»: сетки из форм вместо лучей (8.20).
     pub space_triangles: bool,
+    /// Тр.4: режим «треугольники» слушает поле `draw` предметов («По предметам»).
+    pub space_by_object: bool,
     /// Разрешение 3D.
     pub space_scale: SpaceScale,
     /// Сглаживание 3D лучами по краям (X).
@@ -144,6 +146,7 @@ impl RenderSettings {
             dither: true,
             fountain: false,
             space_triangles: space_triangles_for_adapter(kind),
+            space_by_object: true,
             space_scale: SpaceScale::for_adapter(kind),
             space_smooth: true,
             post_aa: false,
@@ -239,6 +242,9 @@ impl crate::demo::Demo {
         // 3D: основное. Разрешение и режим — первыми: от них зависит остальное.
         if changed!(space_scale) {
             self.set_space_scale(s.space_scale);
+        }
+        if changed!(space_by_object) {
+            self.set_space_by_object(s.space_by_object);
         }
         if changed!(space_triangles) {
             self.set_space_triangles(s.space_triangles);
