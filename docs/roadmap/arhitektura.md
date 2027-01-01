@@ -94,7 +94,11 @@ https://claude.ai/artifact/JjoMc1mVXzJ8rCoNjr47nU. Карта устройств
     «Motif», тексты и папки сцен берёт `GameHost::start(renderer, &files)` (`set_scene_dir`,
     `set_space_file_in`, `set_space_parsed` без графики). `SpaceFrame::proxy_on_gpu` уже едет в описании
     кадра (`SpaceDraw::frame`, Ар.5в-1). Дальше сцена может стать записью хранилища (Ар.4г).
-  - [ ] **Ар.5г** Земля и интерфейс: типы для рисования из `reyvec-terrain`/`reyvec-ui` — в `reyvec-frame`.
+  - [x] **Ар.5г-1** Земля: графика получает только слова раздела земли (`set_terrain(words, &[u32], &[u32])`),
+    номер слова текущей воды — договор `reyvec_frame::TERRAIN_FLOW_WORD` (из него `reyvec_terrain::FLOW_WORD`,
+    связь terrain → frame). `reyvec-terrain` убран из зависимостей графики. Данные кусков земли для рисования
+    (Тр.3б) — простыми данными рядом с кадром, без `HeightMap`.
+  - [ ] **Ар.5г-2** Интерфейс: что из `UiDraw`/`UiImage`/`UiEffect` нужно графике — в данные для рисования.
     Оставшиеся проверки с файлами внутри графики (`space.rs`, `level3d.rs`, `game_ui_fx.rs`) — в стенд.
   - [ ] **Ар.5д** Убрать `reyvec-space`, `reyvec-ui`, `reyvec-terrain` из зависимостей графики, тест-запрет.
 - [ ] **Ар.6** Один мир 2D и 3D на `bevy_ecs` (после демо): системы `space_*.rs` переезжают в `world/` —

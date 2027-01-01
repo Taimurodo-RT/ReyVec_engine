@@ -46,3 +46,9 @@ pub use stats::PhysicsStats;
 pub const MAX_LIGHTS: usize = 16;
 pub const MAX_OBJECTS: usize = 16;
 pub const MAX_PARTS: usize = 128;
+
+/// Земля для лучей (`reyvec-terrain`, `TerrainRays::words`) — слова раздела, как их читает
+/// шейдер `include/terrain.slang`. Слово этого номера в заголовке раздела — где карта
+/// текущей воды (10.20): раздел того же вида, который графика приписывает следом при
+/// сборке кадра (0 — нет). Графика знает о земле только слова раздела и это слово (Ар.5г).
+pub const TERRAIN_FLOW_WORD: usize = 29;
