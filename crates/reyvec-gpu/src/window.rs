@@ -33,7 +33,8 @@ pub struct RendererOptions {
     pub vsync: bool,
     /// Следить за файлами шейдеров и перезагружать их на лету.
     pub hot_reload: bool,
-    /// Свои файлы для сцен «SVG» и «Motif»; без них там примеры.
+    /// Свои файлы для сцен «SVG» и «Motif»; без них там примеры. Тексты сцен в них
+    /// графика не читает и не хранит.
     pub files: crate::UserFiles,
 }
 
@@ -208,8 +209,8 @@ pub struct WindowRenderer {
 
 impl WindowRenderer {
     /// Создаёт Vulkan, выбирает видеокарту и готовит вывод в окно размера `size` (в пикселях).
-    /// Файлы сцен из `options` программа сразу отдаёт игре ([`Self::files`]): графика
-    /// игру не видит (шаг Д.7в).
+    /// Из файлов `options` графика оставляет себе только рисунки «SVG» и «Motif»; тексты
+    /// сцен программа отдаёт игре (`GameHost::start`), графика их не держит (Ар.5в).
     pub fn new(
         window: Arc<dyn WindowTarget>,
         size: [u32; 2],
@@ -261,7 +262,7 @@ impl WindowRenderer {
             needs_recreate: true,
             resources: None,
             demo: None,
-            files: options.files.clone(),
+            files: options.files.vector_only(),
             scene: DemoScene::default(),
             msaa_wanted: Msaa::for_adapter(ctx.adapter.kind),
             settings: crate::RenderSettings::for_adapter(ctx.adapter.kind),
@@ -483,35 +484,6 @@ impl WindowRenderer {
             vk::PresentModeKHR::IMMEDIATE => "без VSync",
             _ => "другой",
         }
-    }
-
-    /// Файлы сцен программы: тексты и папки, от которых считаются пути в них.
-    pub fn files(&self) -> &crate::UserFiles {
-        &self.files
-    }
-
-    /// Запоминает текст файла сцены «из файла»: его читает игра у программы
-    /// (`GameHost::set_scene_file`), а новый мир графика получает через
-    /// [`Self::accept_world`] или кадр.
-    pub fn note_scene_file(&mut self, text: &str) {
-        self.files.scene = Some(text.into());
-    }
-
-    /// Запоминает текст файла сцены «3D» (сцену из него собирает игра у программы, а
-    /// кадры приходят в [`crate::WorldFeed::space`]).
-    pub fn note_space_file(&mut self, text: &str) {
-        self.files.space = Some(text.into());
-    }
-
-    /// Папка, от которой считаются пути сцены «из файла» (скрипты, картинки): редактор
-    /// открывает сцену из другой папки проекта.
-    pub fn set_scene_dir(&mut self, dir: Option<std::path::PathBuf>) {
-        self.files.scene_dir = dir;
-    }
-
-    /// Папка сцены «3D»: там ищутся `models/` и файлы моделей (М.2).
-    pub fn set_space_dir(&mut self, dir: Option<std::path::PathBuf>) {
-        self.files.space_dir = dir;
     }
 
     /// Новый мир 2D-сцены, который игра приняла сразу (файл прочёлся без потока
