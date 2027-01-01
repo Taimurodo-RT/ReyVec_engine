@@ -2789,6 +2789,7 @@ impl SpaceScene {
         }
         let material_names: Vec<String> = file.materials.iter().map(|m| m.name.clone()).collect();
         let mut materials = Vec::new();
+        let mut relief_textures = Vec::new();
         for m in &file.materials {
             if file.materials.iter().filter(|o| o.name == m.name).count() > 1 {
                 return Err(format!("материал «{}» записан дважды", m.name));
@@ -2812,6 +2813,23 @@ impl SpaceScene {
                     .map_err(|e| format!("материал «{}»: {e}", m.name))?,
                 maps: Default::default(),
             });
+            // Рельеф (Кр.1): картинка камней — первые текстуры сцены.
+            if let Some(r) = &m.relief {
+                r.check()
+                    .map_err(|e| format!("материал «{}»: {e}", m.name))?;
+                let last = materials.last_mut().expect("материал только что добавлен");
+                relief_textures.push(std::sync::Arc::new(reyvec_sdf::relief::cobbles_texture(
+                    r,
+                    last.color,
+                    reyvec_sdf::relief::PIXELS,
+                )));
+                last.maps.relief = Some(reyvec_sdf::relief::ReliefMap {
+                    texture: relief_textures.len() as u32,
+                    tile: r.tile(),
+                    depth: r.depth,
+                    pixels: reyvec_sdf::relief::PIXELS,
+                });
+            }
         }
         let mut object_materials = Vec::new();
         for (i, o) in file.objects.iter().enumerate() {
@@ -2872,7 +2890,7 @@ impl SpaceScene {
         }
         let mut meshes = Vec::new();
         let mut notes = Vec::new();
-        let mut textures = Vec::new();
+        let mut textures = relief_textures;
         let mut texture_keys: Vec<(std::path::PathBuf, usize, bool)> = Vec::new();
         let mut model_materials: std::collections::HashMap<String, Vec<(String, u32)>> =
             std::collections::HashMap::new();
@@ -4547,6 +4565,7 @@ fn model_material(
             emissive: part.emissive,
             metal: part.metal,
             glass: part.glass,
+            relief: None,
         },
     }
 }
@@ -4554,6 +4573,38 @@ fn model_material(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Кр.1: у материала с рельефом первая текстура сцены — картинка камней, и в записи
+    /// материала есть её номер, сторона и высота; без рельефа — нули.
+    #[test]
+    fn relief_material_gets_its_picture() {
+        let scene = SpaceScene::parse(
+            r#"(format: "reyvec-space", version: 1,
+            materials: [
+                (name: "ровный", color: (0.5, 0.5, 0.5)),
+                (name: "мостовая", color: (0.2, 0.18, 0.15),
+                    relief: (size: 0.2, depth: 0.03, seed: 4)),
+            ],
+            objects: [(name: "пол", material: "мостовая",
+                shape: Plane(normal: (0.0, 1.0, 0.0), offset: 0.0))])"#,
+        )
+        .unwrap();
+        assert_eq!(scene.materials[0].maps.relief, None);
+        let r = scene.materials[1].maps.relief.expect("рельеф");
+        assert_eq!(r.texture, 1);
+        assert!((r.tile - 0.2 * reyvec_sdf::relief::STONES as f32).abs() < 1e-5);
+        assert_eq!(r.depth, 0.03);
+        assert_eq!(scene.textures[0].width, reyvec_sdf::relief::PIXELS);
+        let words = reyvec_sdf::shape3d::relief_words(Some(r));
+        assert_eq!(words[0], 1);
+        assert_eq!(f32::from_bits(words[2]), 0.03);
+        let bad = SpaceScene::parse(
+            r#"(format: "reyvec-space", version: 1,
+            materials: [(name: "м", color: (0.5, 0.5, 0.5), relief: (size: 0.1, depth: 0.5))],
+            objects: [])"#,
+        );
+        assert!(bad.unwrap_err().contains("рельеф"));
+    }
 
     /// Жн.15 в 3D: в зоне камера на своём расстоянии, в зоне внутри зоны — на меньшей
     /// зоны, вне зон — как у героя.

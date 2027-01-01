@@ -61,4 +61,8 @@ pub struct MaterialEntry {
     /// Matsynth. `color` тогда — запасной вид, когда они выключены на панели.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub solid: Option<crate::solid_material::SolidEntry>,
+    /// Рельеф по карте высот (Кр.1, [`crate::relief`]): ровная поверхность выглядит
+    /// мостовой из камней. Цвет камней — `color`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relief: Option<crate::relief::ReliefEntry>,
 }

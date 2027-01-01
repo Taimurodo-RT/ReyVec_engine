@@ -476,6 +476,7 @@ impl Generator for Cliff {
             shine: 0.0,
             rough: 0.0,
             solid: None,
+            relief: None,
         }];
         Ok(Built {
             shape: Shape3::Paint {

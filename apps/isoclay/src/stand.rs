@@ -214,6 +214,7 @@ mod tests {
             shine: 0.4,
             rough: 0.2,
             solid: None,
+            relief: None,
         }];
         let text = scene_text(&shape, &materials, &Placement::of(&shape));
         assert!(text.contains("Paint(material:3,"), "{text}");

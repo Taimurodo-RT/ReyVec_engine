@@ -313,6 +313,19 @@ fn cases() -> Vec<Case> {
                 ..at(DemoScene::Space, 1.0, false)
             },
         },
+        // Кр.1: площадь с мостовой (`scenes/3d/ploshchad.rspace`) — рельеф камней по карте
+        // высот на ровной плоскости, справа полоса без рельефа.
+        Case {
+            name: "space-ploshchad-1s",
+            scene: HeadlessScene {
+                files: reyvec_app::UserFiles {
+                    space: Some(include_str!("../../../scenes/3d/ploshchad.rspace").into()),
+                    space_dir: Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/3d").into()),
+                    ..Default::default()
+                },
+                ..at(DemoScene::Space, 1.0, false)
+            },
+        },
         // Кб.1: склад из букв по этажам (`scenes/3d/blocks.rspace`) — стены, углы, окна,
         // лестницу и перила подбирают правила набора `наборы/бетонный-склад.rkit`.
         Case {
@@ -640,7 +653,12 @@ fn frames_match_references() {
         gpu: None,
     };
     let mut problems = Vec::new();
-    for case in cases() {
+    // Только кадры, в имени которых есть эта строка (снять один эталон быстро).
+    let only = std::env::var("REYVEC_REFERENCE_ONLY").unwrap_or_default();
+    for case in cases()
+        .into_iter()
+        .filter(|c| c.name.contains(only.as_str()))
+    {
         let frame = render_headless(&options, &case.scene).expect("кадр без окна");
         let reference = reference_dir().join(format!("{}.png", case.name));
         if update {

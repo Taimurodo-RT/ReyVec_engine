@@ -2299,6 +2299,18 @@ pub struct MaterialMaps {
     /// Стекло и полупрозрачность (Мк.3): флаг [`MATERIAL_GLASS`], слова 14–15
     /// ([`glass_words`]). Части с ним рисует проход «стекло 3D», а не «полигоны 3D».
     pub glass: Option<crate::model3d::Glass>,
+    /// Рельеф по карте высот (Кр.1): слова 16–19 записи ([`relief_words`]).
+    pub relief: Option<crate::relief::ReliefMap>,
+}
+
+/// Слова 16–19 записи материала (Кр.1): номер картинки рельефа плюс 1 (видеокарта
+/// заменяет его номером в общем списке, 0 — рельефа нет), сторона картинки в мире и
+/// высота рельефа (м), точек картинки по стороне.
+pub fn relief_words(relief: Option<crate::relief::ReliefMap>) -> [u32; 4] {
+    match relief {
+        Some(r) if r.texture != 0 => [r.texture, r.tile.to_bits(), r.depth.to_bits(), r.pixels],
+        _ => [0; 4],
+    }
 }
 
 /// Слова 14–15 записи материала (Мк.3): покрытие (число) и пропускание с долей отражения
@@ -2384,9 +2396,10 @@ pub const SHADOW_LAMPS: usize = 2;
 
 /// Слов в записи материала и лампы.
 /// Слов на материал: 8 основных и 8 карт моделей из файлов (Мк.2: картинки шероховатости
-/// и металла, свечения, цвет свечения, металл; Мк.3: стекло, [`glass_words`]). Как MATERIAL_WORDS в
+/// и металла, свечения, цвет свечения, металл; Мк.3: стекло, [`glass_words`]), 4 рельефа
+/// (Кр.1, [`relief_words`]). Как MATERIAL_WORDS в
 /// `space.slang`.
-pub const MATERIAL_WORDS: usize = 16;
+pub const MATERIAL_WORDS: usize = 20;
 /// Сколько материалов различает буфер геометрии сцены «3D» (7.20б: 12 бит номера,
 /// `GBUFFER_MATERIALS` в space.slang). Материалы с большими номерами рисуются последним;
 /// файл сцены с большим числом не загружается, сцена из уровня пишет предупреждение.
@@ -2633,6 +2646,7 @@ pub fn pack_scene_cached(
             m.maps.metal.clamp(0.0, 1.0).to_bits(),
         ]);
         out.extend(glass_words(m.maps.glass.filter(|_| maps)));
+        out.extend(relief_words(m.maps.relief));
     }
     for l in lamps {
         out.extend(l.at.map(f32::to_bits));
@@ -3227,7 +3241,7 @@ mod tests {
         .unwrap();
         let w = pack_scene(&[a.clone(), b.clone(), floor.clone()], &materials, &lamps);
         let o = |i: usize| HEADER_WORDS + 8 * i;
-        assert_eq!(&w[..6], &[3, 16, 40, 1, 56, 1]);
+        assert_eq!(&w[..6], &[3, 16, 40, 1, 60, 1]);
         assert_eq!(&w[12..14], &[0, 0], "поля уровня нет");
         let (start_b, len_b) = (w[o(1)] as usize, w[o(1) + 1] as usize);
         assert_eq!(len_b, b.words.len());
