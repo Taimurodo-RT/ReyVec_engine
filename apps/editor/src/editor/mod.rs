@@ -146,6 +146,7 @@ mod space_fx;
 mod space_modules;
 mod space_sound;
 mod space_stains;
+mod space_windows;
 mod speech_ui;
 mod story_play;
 mod story_refs;
