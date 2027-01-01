@@ -430,6 +430,7 @@ impl Demo {
         let mut space_ray = None;
         let mut space_model_rays = None;
         let mut space_sun = None;
+        let mut space_probes = None;
         let mut space_fx = None;
         let mut space_interiors = None;
         let mut space_reuse = None;
@@ -662,6 +663,18 @@ impl Demo {
                     self.space3d.look.sun(),
                 );
             }
+            // Пробы света (Кр.3) — по всему неподвижному, до отсева, только у сцены с небом.
+            if !level && self.space3d.space_probe_bake != vk::Pipeline::null() {
+                space_probes = self.space3d.light_probes.prepare(
+                    ctx,
+                    res,
+                    &frame,
+                    world_materials
+                        .as_deref()
+                        .unwrap_or(&self.space3d.look.materials),
+                    self.space3d.look.sky.as_ref(),
+                );
+            }
             // Тени из прошлого кадра (опыт Р3): неподвижное сверяется до отсева.
             // Опыты эталона и теней из прошлого кадра — без листа: он движется весь.
             let path_on = self.space3d.path_ref.enabled && !level && !world;
@@ -784,6 +797,8 @@ impl Demo {
             if !level {
                 crate::space::set_haze(&mut packed.words, self.space3d.look.haze);
                 crate::space::set_sky(&mut packed.words, self.space3d.look.sky.as_ref());
+                let probes = space_probes.map(|p| p.words());
+                crate::space::set_probes(&mut packed.words, probes.as_deref());
             }
             crate::space::set_field(
                 &mut packed.words,
@@ -1336,6 +1351,7 @@ impl Demo {
             space_ray,
             space_model_rays,
             space_sun,
+            space_probes,
             space_clusters,
             space_fx,
             space_interiors,

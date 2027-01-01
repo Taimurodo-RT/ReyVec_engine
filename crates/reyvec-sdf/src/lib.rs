@@ -33,6 +33,7 @@ pub mod mesh_simplify;
 pub mod model3d;
 pub mod model_bricks;
 pub mod model_live;
+pub mod probes;
 pub mod profile2d;
 pub mod recipe;
 pub mod relief;

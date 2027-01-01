@@ -65,6 +65,7 @@ mod rt_models;
 mod settings;
 pub use reyvec_interior::facade::Mode as InteriorMode;
 pub use settings::{PathSettings, RenderSettings};
+mod light_probes;
 mod shaders;
 mod shadow_reuse;
 mod slangc;

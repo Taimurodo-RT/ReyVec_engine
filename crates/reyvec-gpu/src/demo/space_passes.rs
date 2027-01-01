@@ -144,6 +144,19 @@ impl Demo {
                 }
             });
         }
+        // Пробы света (Кр.3): печь всей сетки — до теней и освещения.
+        if let Some(probes) = frame.space_probes {
+            let bake = self.space3d.space_probe_bake;
+            graph.add_pass("пробы света", &[], move |p| {
+                // SAFETY: проход вне рисования; конвейер жив, пока жива сцена; буферы проб
+                // удаляются отложенно, после конца кадра.
+                unsafe {
+                    crate::light_probes::LightProbes::record(
+                        p.device, p.cmd, bindless, layout, bake, &probes,
+                    );
+                }
+            });
+        }
         // Эталон 3D: вместо всех проходов — трассировка путей, сумма копится в буфере.
         if let Some(path) = frame.space_path {
             let out = graph.create("эталон 3D", ext, SPACE_COLOR_FORMAT);
