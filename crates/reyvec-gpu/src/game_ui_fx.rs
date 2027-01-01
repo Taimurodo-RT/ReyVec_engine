@@ -170,7 +170,7 @@ mod tests {
         let mut errors = Vec::new();
         for f in &files {
             let text = std::fs::read_to_string(f).unwrap();
-            let spec = match reyvec_ui::effect::EffectSpec::parse(&text) {
+            let spec = match reyvec_fx::EffectSpec::parse(&text) {
                 Ok(s) => s,
                 Err(e) => {
                     errors.push(format!("{}: шапка: {e}", f.display()));
@@ -179,7 +179,7 @@ mod tests {
             };
             assert!(!spec.title.is_empty(), "{}: нет @name", f.display());
             let name = f.file_name().unwrap().to_string_lossy();
-            let prelude = reyvec_ui::effect::prelude(&spec);
+            let prelude = reyvec_fx::prelude(&spec);
             if let Err(e) = compile_with(&compiler, &source(&name, &prelude, &text)) {
                 errors.push(format!("{name}: {e}"));
             }

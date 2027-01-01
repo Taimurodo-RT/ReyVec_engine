@@ -166,7 +166,7 @@ pub struct WindowRenderer {
     /// Просили ли компактный кадр сцены (видеокарта может не уметь).
     compact_scene_wanted: bool,
     ui: Option<UiRenderer>,
-    /// Интерфейс игры из `reyvec-ui` (проход «интерфейс», решение 0022).
+    /// Интерфейс игры: что рисовать у экранов `reyvec-ui` (проход «интерфейс», решение 0022).
     game_ui: Option<GameUiRenderer>,
     /// Изменения текстур панели, ещё не попавшие на видеокарту. Копятся, пока кадры
     /// пропускаются (окно свёрнуто): иначе, например, атлас шрифта потерялся бы.
@@ -1056,13 +1056,17 @@ impl WindowRenderer {
         self.needs_recreate = true;
     }
 
-    /// Интерфейс игры для следующих кадров (решение 0022): списки рисования экранов
-    /// `reyvec-ui`, атлас его букв и номер версии файла (`key`). Атлас загружается на
+    /// Интерфейс игры для следующих кадров (решение 0022): что рисовать у экранов
+    /// `reyvec-ui` (`UiDraw::paint`), атлас его букв и номер версии файла (`key`). Атлас загружается на
     /// видеокарту, только когда `key` поменялся. Слоёв несколько, снизу вверх (полоска
     /// здоровья под меню); пусто — интерфейса нет.
     pub fn set_game_ui(
         &mut self,
-        ui: &[(&reyvec_ui::UiDraw, &reyvec_text::GlyphAtlas, u64)],
+        ui: &[(
+            reyvec_frame::paint::UiPaint<'_>,
+            &reyvec_text::GlyphAtlas,
+            u64,
+        )],
     ) -> Result<(), GpuError> {
         match (self.game_ui.as_mut(), self.resources.as_mut()) {
             (Some(r), Some(res)) => r.set(&self.ctx, res, ui),

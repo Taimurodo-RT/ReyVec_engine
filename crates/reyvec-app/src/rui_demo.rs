@@ -118,7 +118,7 @@ fn add_built_in_images(screen: &mut UiScreen) {
         }
     }
     for (path, bytes) in BUILT_IN_IMAGES {
-        match reyvec_ui::image::UiImage::decode_png(bytes) {
+        match reyvec_ui::image::decode_png(bytes) {
             Ok(img) => screen.set_image(path, img),
             Err(e) => tracing::warn!("интерфейс: вшитая картинка {path}: {e}"),
         }

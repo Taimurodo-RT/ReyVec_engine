@@ -14,7 +14,6 @@ reyvec-vector.workspace = true
 reyvec-svg.workspace = true
 reyvec-motif.workspace = true
 reyvec-text.workspace = true
-reyvec-ui.workspace = true
 reyvec-sdf.workspace = true
 reyvec-space.workspace = true
 glam.workspace = true
@@ -36,6 +35,9 @@ tracing.workspace = true
 
 [dev-dependencies]
 reyvec-scene.workspace = true
+# Проверки: списки рисования экранов и шапки эффектов собирают как в игре.
+reyvec-ui.workspace = true
+reyvec-fx.workspace = true
 kurbo.workspace = true
 
 [lints]

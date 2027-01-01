@@ -66,6 +66,10 @@ pub use data::UiData;
 pub use facts::{ElementFact, ScreenFacts};
 pub use lang::Texts;
 use model::{Edge, Element, Justify, Kind, Len};
+pub use reyvec_frame::paint::{
+    NO_CLIP, NO_TURN, QuadKind, Turn, UiPaint, UiQuad, turn_about, turn_point, turn_scale_about,
+    unturn_point,
+};
 pub use syntax::Pos;
 
 /// Высота экрана, под которую пишутся размеры в `.rui` (основной размер по умолчанию).
@@ -106,61 +110,6 @@ impl UiError {
     }
 }
 
-/// Что рисовать: прямоугольник со скруглением и обводкой или букву из атласа.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum QuadKind {
-    Block {
-        /// Скругление углов в пикселях окна.
-        radius: f32,
-        /// Толщина обводки в пикселях окна (0 — без обводки).
-        border: f32,
-        /// Цвет обводки: линейный, прозрачность не умножена.
-        border_color: [f32; 4],
-        /// Градиент (И.6а): цвет на другом конце и угол в радианах (0 — сверху вниз,
-        /// π/2 — слева направо); `None` — заливка одним цветом.
-        gradient: Option<([f32; 4], f32)>,
-    },
-    /// Мягкая тень или свечение (И.6а): скруглённый прямоугольник `rect`, размытый на
-    /// `blur` пикселей окна наружу и внутрь края. Рисуется шире `rect` на `blur`.
-    Shadow { radius: f32, blur: f32 },
-    /// Живой фон (И.6г): `effect` — номер в [`UiDraw::effects`]; рисует его своя
-    /// программа видеокарты. `color` — белый с прозрачностью блока.
-    ///
-    /// `numbers` и `tint` (Эф.1) — настройки из шапки файла эффекта: по умолчанию, поверх
-    /// названные в экране; в шейдере — `fx_numbers`, `fx_tint`.
-    Effect {
-        effect: u32,
-        radius: f32,
-        numbers: [f32; effect::MAX_NUMBERS],
-        tint: [f32; 3],
-    },
-    /// Картинка (И.6б): `image` — номер в [`UiDraw::images`], `uv` — её часть в долях
-    /// (у рамки из девяти частей — своя часть на каждый прямоугольник), `radius` —
-    /// скругление углов (у частей рамки 0). `color` — множитель (белый с прозрачностью).
-    Image {
-        image: u32,
-        uv: [f32; 4],
-        radius: f32,
-    },
-    Glyph {
-        /// Прямоугольник буквы в пикселях атласа: левый, верхний, правый, нижний.
-        uv: [f32; 4],
-        /// Обводка, тень, свечение (ТК.2): насколько буква толще и насколько размыт её
-        /// край, в пикселях атласа (не больше [`reyvec_text::MAX_GROW`] вместе). У самой
-        /// буквы оба 0. Как считать покрытие — [`reyvec_text::cover`].
-        grow: f32,
-        soft: f32,
-        /// Наклон `{i}` (ТК.3): сдвиг вправо на пиксель высоты над строкой и где строка
-        /// (y окна). Без наклона `[0, 0]`.
-        skew: [f32; 2],
-        /// Свой эффект шейдером `{fx=имя}` (ТК.7б): номер в [`UiDraw::effects`]; `None` —
-        /// обычная буква.
-        effect: Option<u32>,
-        /// Номер буквы в блоке: эффекту, чтобы буквы двигались не все разом.
-        index: u32,
-    },
-}
-
 /// Что дать экрану до первой сборки ([`UiScreen::load_before`]).
 #[derive(Default)]
 pub struct Before<'a> {
@@ -179,70 +128,6 @@ pub struct Before<'a> {
     /// ничего не теряет. Копия атласа с той же отметкой — видеокарте нечего грузить.
     /// Действует, только если `old` нет.
     pub like: Option<&'a UiScreen>,
-}
-
-/// Один прямоугольник списка рисования.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct UiQuad {
-    /// В пикселях окна, (0, 0) — левый верхний угол: левый, верхний, правый, нижний.
-    pub rect: [f32; 4],
-    /// Цвет заливки или буквы: линейный, прозрачность не умножена.
-    pub color: [f32; 4],
-    pub kind: QuadKind,
-    /// Что из прямоугольника видно (И.8б): часть внутри `clip`, пиксели окна. У блоков
-    /// вне прокрутки — [`NO_CLIP`].
-    pub clip: [f32; 4],
-    /// Поворот (И.11ж, `.rotate`): прямоугольник и `clip` — как без поворота, а на окне
-    /// точка `p` встаёт в [`turn_point`]. Без поворота — [`NO_TURN`].
-    pub turn: Turn,
-}
-
-/// Поворот со сдвигом в пикселях окна: `[cos, sin, x, y]`, точка `p` переходит в
-/// `(cos·px − sin·py + x, sin·px + cos·py + y)` (y вниз: положительный угол — по часовой).
-/// С увеличением `.scale(k)` (АН.1) первые два — `k·cos`, `k·sin`: видеокарта считает
-/// так же.
-pub type Turn = [f32; 4];
-
-/// Без поворота.
-pub const NO_TURN: Turn = [1.0, 0.0, 0.0, 0.0];
-
-/// Куда поворот `t` переносит точку `p`.
-pub fn turn_point(t: Turn, p: [f32; 2]) -> [f32; 2] {
-    [
-        t[0] * p[0] - t[1] * p[1] + t[2],
-        t[1] * p[0] + t[0] * p[1] + t[3],
-    ]
-}
-
-/// Откуда поворот `t` перенёс точку `p` (обратный поворот).
-pub fn unturn_point(t: Turn, p: [f32; 2]) -> [f32; 2] {
-    let (x, y) = (p[0] - t[2], p[1] - t[3]);
-    // С увеличением (АН.1) обратное ещё делится на квадрат увеличения.
-    let k2 = (t[0] * t[0] + t[1] * t[1]).max(1e-12);
-    [(t[0] * x + t[1] * y) / k2, (-t[1] * x + t[0] * y) / k2]
-}
-
-/// Поворот на `degrees` по часовой стрелке вокруг точки `c`.
-pub fn turn_about(degrees: f32, c: [f32; 2]) -> Turn {
-    let (s, k) = degrees.to_radians().sin_cos();
-    [
-        k,
-        s,
-        c[0] - (k * c[0] - s * c[1]),
-        c[1] - (s * c[0] + k * c[1]),
-    ]
-}
-
-/// Поворот на `degrees` и увеличение в `scale` раз вокруг точки `c` (АН.1).
-pub fn turn_scale_about(degrees: f32, scale: f32, c: [f32; 2]) -> Turn {
-    let (s, k) = degrees.to_radians().sin_cos();
-    let (s, k) = (s * scale, k * scale);
-    [
-        k,
-        s,
-        c[0] - (k * c[0] - s * c[1]),
-        c[1] - (s * c[0] + k * c[1]),
-    ]
 }
 
 /// Сначала `inner`, потом `outer`.
@@ -283,9 +168,6 @@ fn inside_turned(t: Turn, r: [f32; 4], p: [f32; 2], closed: bool) -> bool {
 const CARET_WIDTH: f32 = 2.0;
 /// Подсказка в пустом поле бледнее текста.
 const FIELD_HINT: f32 = 0.45;
-
-/// «Видно всё»: `clip` блоков вне прокрутки.
-pub const NO_CLIP: [f32; 4] = [-1.0e9, -1.0e9, 1.0e9, 1.0e9];
 
 /// Прокрутка на экране (И.8б): где она, пиксели окна, и на сколько её можно прокрутить
 /// (пиксели экрана 1920×1080).
@@ -615,7 +497,7 @@ pub struct UiDraw {
     /// Картинки, на которые ссылаются [`QuadKind::Image`] (И.6б).
     pub images: Vec<std::sync::Arc<image::UiImage>>,
     /// Живые фоны, на которые ссылаются [`QuadKind::Effect`] (И.6г).
-    pub effects: Vec<std::sync::Arc<image::UiEffect>>,
+    pub effects: Vec<std::sync::Arc<image::UiShader>>,
     /// Прокрутки, внешние раньше вложенных (И.8б).
     pub scrolls: Vec<UiScroll>,
     /// Блоки над предметами мира (И.9), как они разложены: в [`UiScreen::draw`] они уже
@@ -625,6 +507,17 @@ pub struct UiDraw {
     pub fields: Vec<UiFieldAt>,
     /// Курсор поля, в которое пишут, пиксели окна: туда игра ставит окно подсказок IME.
     pub caret: Option<[f32; 4]>,
+}
+
+impl UiDraw {
+    /// Что из списка берёт видеокарта: прямоугольники, картинки и живые фоны (Ар.5г).
+    pub fn paint(&self) -> UiPaint<'_> {
+        UiPaint {
+            quads: &self.quads,
+            images: &self.images,
+            effects: &self.effects,
+        }
+    }
 }
 
 /// Поле ввода на экране: путь, левый край текста (с учётом сдвига длинного текста) и
@@ -1309,7 +1202,7 @@ impl UiScreen {
                 self.files.push(note);
             }
             bytes
-                .and_then(|b| image::UiImage::decode_png(&b))
+                .and_then(|b| image::decode_png(&b))
                 .and_then(|img| {
                     use reyvec_files::import::{Filter, ImportSettings, settings_of};
                     Ok(match settings_of(&file)? {
@@ -5201,7 +5094,7 @@ impl UiScreen {
             let index = match out.effects.iter().position(|e| e.key == fx.key) {
                 Some(i) => i,
                 None => {
-                    out.effects.push(fx.clone());
+                    out.effects.push(fx.shader.clone());
                     out.effects.len() - 1
                 }
             } as u32;
@@ -5490,7 +5383,7 @@ impl UiScreen {
                                         {
                                             Some(i) => i,
                                             None => {
-                                                out.effects.push(fx.clone());
+                                                out.effects.push(fx.shader.clone());
                                                 out.effects.len() - 1
                                             }
                                         };

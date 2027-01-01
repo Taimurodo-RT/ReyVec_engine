@@ -8,6 +8,7 @@
 use glam::{Vec2, Vec3};
 
 use crate::room::Room;
+use crate::sample::{Pane, pane_point};
 use crate::{KX, KY, f16_bits};
 
 /// Сжатие яркости (кривая как у ACES, приближение Нарковица): свет ламп в комнате ярче
@@ -43,7 +44,7 @@ pub fn srgb_value(b: u8) -> f32 {
 
 /// Строки картинки на всех ядрах: `row(y)` отдаёт точки строки `y`, ответ — все строки
 /// подряд.
-fn rows<T: Send>(height: u32, row: impl Fn(u32) -> Vec<T> + Sync) -> Vec<T> {
+pub(crate) fn rows<T: Send>(height: u32, row: impl Fn(u32) -> Vec<T> + Sync) -> Vec<T> {
     let threads = std::thread::available_parallelism()
         .map_or(1, |n| n.get())
         .min(height.max(1) as usize);
@@ -143,12 +144,18 @@ pub fn box_atlas(rooms: &[Room], cell: [u32; 2], columns: u32) -> BoxAtlas {
     }
 }
 
-/// 25 снимков витрины с глубиной: картинки 5 × 5 снимков по `view` точек (снимок
-/// `iy * 5 + ix` — сдвиг `(KX[ix], KY[iy])`). Окно — вся передняя стена комнаты.
+/// 25 снимков комнаты с глубиной: картинки 5 × 5 снимков по `view` точек (снимок
+/// `iy * 5 + ix` — сдвиг `(KX[ix], KY[iy])`). Снимки смотрят через окно `pane` на
+/// передней стене (у витрины — вся стена).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Views {
-    /// Ширина, высота и глубина комнаты (окно — ширина и высота), м.
+    /// Ширина, высота и глубина комнаты, м.
     pub size: Vec3,
+    /// Окно на передней стене комнаты.
+    pub pane: Pane,
+    /// На сколько метров перед стеклом стоят точки съёмки (на плакате — глубина
+    /// комнаты). Ближе — шире углы, под которыми окно выглядит верно.
+    pub eye: f32,
     /// Точек в одном снимке.
     pub view: [u32; 2],
     /// RGBA8 sRGB, ширина `5 * view[0]`.
@@ -172,17 +179,19 @@ impl Views {
     }
 }
 
-/// Луч снимка `(ix, iy)` через точку стекла `u` (0…1 вправо и вниз): откуда (на стекле)
-/// и куда, в метрах комнаты. Глаз — `(c − k, −D)` в долях окна, как на плакате.
-pub fn view_ray(size: Vec3, k: Vec2, u: Vec2) -> (Vec3, Vec3) {
-    let from = Vec3::new(u.x * size.x, (1.0 - u.y) * size.y, 0.0);
+/// Луч снимка `(ix, iy)` через точку окна `u` (0…1 вправо и вниз): откуда (на стекле)
+/// и куда, в метрах комнаты (z луча — 1). Глаз — `(c − k, −E)`: по стеклу в долях
+/// окна, `E` — метры перед стеклом (на плакате `E` — глубина комнаты).
+pub fn view_ray(pane: Pane, eye: f32, k: Vec2, u: Vec2) -> (Vec3, Vec3) {
+    let from = pane_point(pane, u);
     let slope = u - Vec2::splat(0.5) + k;
-    let dir = Vec3::new(slope.x * size.x, -slope.y * size.y, size.z);
-    (from, dir / size.z)
+    let dir = Vec3::new(slope.x * pane.size.x, -slope.y * pane.size.y, eye);
+    (from, dir / eye)
 }
 
-/// Снимает 25 снимков витрины с глубиной.
-pub fn views(room: &Room, view: [u32; 2]) -> Views {
+/// Снимает 25 снимков комнаты с глубиной через окно `pane` с точек в `eye` метрах
+/// перед стеклом.
+pub fn views(room: &Room, pane: Pane, eye: f32, view: [u32; 2]) -> Views {
     let width = 5 * view[0];
     let height = 5 * view[1];
     let pixels = rows(height, |y| {
@@ -196,7 +205,7 @@ pub fn views(room: &Room, view: [u32; 2]) -> Views {
                 (lx as f32 + 0.5) / view[0] as f32,
                 (ly as f32 + 0.5) / view[1] as f32,
             );
-            let (from, dir) = view_ray(room.size, Vec2::new(KX[ix], KY[iy]), u);
+            let (from, dir) = view_ray(pane, eye, Vec2::new(KX[ix], KY[iy]), u);
             let (c, hit) = room.radiance(from, dir);
             let c = tone(c);
             let z = hit.map_or(0.0, |h| h.at.z);
@@ -215,6 +224,8 @@ pub fn views(room: &Room, view: [u32; 2]) -> Views {
     }
     Views {
         size: room.size,
+        pane,
+        eye,
         view,
         rgba,
         depth,
@@ -243,11 +254,12 @@ mod tests {
     fn view_ray_at_center_view_points_from_eye() {
         // Снимок без сдвига: луч через середину стекла идёт прямо вглубь.
         let size = Vec3::new(3.0, 2.0, 6.0);
-        let (from, dir) = view_ray(size, Vec2::ZERO, Vec2::splat(0.5));
+        let pane = Pane::whole(size);
+        let (from, dir) = view_ray(pane, size.z, Vec2::ZERO, Vec2::splat(0.5));
         assert!((from - Vec3::new(1.5, 1.0, 0.0)).length() < 1e-6);
         assert!((dir - Vec3::Z).length() < 1e-6);
         // Через угол: продолжение назад приходит в глаз (середина, −D).
-        let (from, dir) = view_ray(size, Vec2::ZERO, Vec2::new(0.0, 0.0));
+        let (from, dir) = view_ray(pane, size.z, Vec2::ZERO, Vec2::new(0.0, 0.0));
         let eye = from - dir * size.z;
         assert!((eye - Vec3::new(1.5, 1.0, -6.0)).length() < 1e-5, "{eye}");
     }

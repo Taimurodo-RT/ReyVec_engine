@@ -527,8 +527,11 @@ impl GpuContext {
             vk::PhysicalDeviceRayQueryFeaturesKHR::default().ray_query(true);
         let mut sm1 = vk::PhysicalDeviceSwapchainMaintenance1FeaturesEXT::default()
             .swapchain_maintenance1(true);
+        // Сжатые блоками картинки (BC4, BC7: снимки фейковых интерьеров) — где есть.
+        let bc_textures = Self::bc_supported(&core.instance, physical);
         // Векторный слой рисует много фигур одной командой (vkCmdDrawIndirect).
         let base_features = vk::PhysicalDeviceFeatures::default()
+            .texture_compression_bc(bc_textures)
             .multi_draw_indirect(true)
             .draw_indirect_first_instance(true)
             .shader_storage_image_array_dynamic_indexing(storage_images)
@@ -565,6 +568,22 @@ impl GpuContext {
             ray_query,
             accel_scratch_align,
         ))
+    }
+
+    /// Умеет ли видеокарта читать картинки, сжатые блоками BC1–BC7.
+    fn bc_supported(instance: &ash::Instance, physical: vk::PhysicalDevice) -> bool {
+        if std::env::var_os("REYVEC_NO_BC").is_some() {
+            return false;
+        }
+        // SAFETY: physical получен из этого экземпляра.
+        let features = unsafe { instance.get_physical_device_features(physical) };
+        features.texture_compression_bc == vk::TRUE
+    }
+
+    /// Включены ли сжатые блоками картинки (BC4, BC7) на устройстве. Без них снимки
+    /// загружаются распакованными. `REYVEC_NO_BC` выключает (проверка запасного пути).
+    pub fn bc_textures(&self) -> bool {
+        Self::bc_supported(&self.core.instance, self.physical)
     }
 
     /// Умеет ли видеокарта искать коробки лучом из шейдера (RT-ядра): расширения

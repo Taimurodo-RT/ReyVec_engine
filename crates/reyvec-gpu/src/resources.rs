@@ -431,6 +431,26 @@ impl GpuResources {
         srgb: bool,
         name: &str,
     ) -> Result<TextureId, GpuError> {
+        let format = if srgb {
+            vk::Format::R8G8B8A8_SRGB
+        } else {
+            vk::Format::R8G8B8A8_UNORM
+        };
+        let levels: Vec<&[u8]> = levels.iter().map(Vec::as_slice).collect();
+        self.create_texture_levels_format(ctx, [width, height], format, &levels, name)
+    }
+
+    /// Текстура формата `format` с уровнями уменьшения, в том числе сжатая блоками 4 × 4
+    /// (BC4, BC7): `levels[k]` — плотные байты уровня `k` (у сжатой — блоки строками,
+    /// край дополнен до целого блока). Ждёт окончания загрузки.
+    pub fn create_texture_levels_format(
+        &mut self,
+        ctx: &GpuContext,
+        [width, height]: [u32; 2],
+        format: vk::Format,
+        levels: &[&[u8]],
+        name: &str,
+    ) -> Result<TextureId, GpuError> {
         let mut extents = Vec::with_capacity(levels.len());
         let mut bytes = Vec::new();
         for (k, level) in levels.iter().enumerate() {
@@ -438,25 +458,24 @@ impl GpuResources {
                 width: (width >> k).max(1),
                 height: (height >> k).max(1),
             };
-            if level.len() != (extent.width * extent.height * 4) as usize {
+            let want = level_bytes(format, extent).ok_or_else(|| {
+                GpuError::Memory(format!("текстура «{name}»: формат {format:?} не знаю"))
+            })?;
+            if level.len() != want {
                 return Err(GpuError::Memory(format!(
-                    "текстура «{name}»: у уровня {k} {} байт вместо {}",
-                    level.len(),
-                    extent.width * extent.height * 4
+                    "текстура «{name}»: у уровня {k} {} байт вместо {want}",
+                    level.len()
                 )));
             }
-            // Начало каждого уровня в буфере кратно 4 (так требует копирование).
+            // Начало каждого уровня кратно 16: так требует копирование (4 байта и
+            // размер блока сжатой картинки).
+            bytes.resize(bytes.len().next_multiple_of(16), 0);
             extents.push((bytes.len() as u64, extent));
             bytes.extend_from_slice(level);
         }
         if extents.is_empty() {
             return Err(GpuError::Memory(format!("текстура «{name}» без точек")));
         }
-        let format = if srgb {
-            vk::Format::R8G8B8A8_SRGB
-        } else {
-            vk::Format::R8G8B8A8_UNORM
-        };
         let texture = create_image(
             ctx,
             vk::Extent3D {
@@ -874,6 +893,21 @@ pub(crate) fn destroy_buffer(ctx: &GpuContext, b: Buffer) {
     // SAFETY: вызывающий гарантирует, что видеокарта буфер больше не читает.
     unsafe { ctx.device.destroy_buffer(b.raw, None) };
     free(ctx, b.allocation);
+}
+
+/// Байт в плотном уровне размера `extent` формата `format` (сжатые — целыми блоками
+/// 4 × 4). `None` — формат здесь не описан.
+pub(crate) fn level_bytes(format: vk::Format, extent: vk::Extent2D) -> Option<usize> {
+    let (w, h) = (extent.width as usize, extent.height as usize);
+    let blocks = w.div_ceil(4) * h.div_ceil(4);
+    Some(match format {
+        vk::Format::R8G8B8A8_SRGB | vk::Format::R8G8B8A8_UNORM => w * h * 4,
+        vk::Format::R8_UNORM => w * h,
+        vk::Format::R16_SFLOAT => w * h * 2,
+        vk::Format::BC4_UNORM_BLOCK => blocks * 8,
+        vk::Format::BC7_SRGB_BLOCK | vk::Format::BC7_UNORM_BLOCK => blocks * 16,
+        _ => return None,
+    })
 }
 
 pub(crate) fn create_texture(

@@ -245,21 +245,42 @@ fn space(ui: &mut egui::Ui, info: &PanelInfo, actions: &mut Vec<PanelAction>) {
         }
     });
     ui.label("Тени моделей из файлов").on_hover_text(
-        "Тр.1: только для сцен из одних моделей glTF (без форм SDF), например Bistro. \
-         Лучами — тени солнца и ламп ищутся лучами по кирпичам поля моделей. \
-         Картами — по картам теней из треугольников моделей: быстрее и верно у \
-         открытых фасадов и крыш, но мелкие дальние тени могут пропасть. Сравните \
-         вид и время «теней 3D» и «краёв 3D: тени». В остальных сценах ничего не \
-         меняет. Выключить тени совсем нельзя: это часть освещения",
+        "Тени солнца и ламп от моделей из файлов (glTF). Ядрами — RT-ядра видеокарты ищут \
+         треугольник модели на луче до солнца или лампы: тень резкая и верная у открытых \
+         кусков (фасады, крыши в один слой), обычный режим (выбор Романа, 2027-01-01). \
+         Картами — карты теней из треугольников: тоже верно у открытых кусков, тень мягче, \
+         мелкие дальние тени могут пропасть; только в сценах из одних моделей (без форм \
+         SDF), в остальных — как «Лучами». Сами включаются, если у видеокарты нет RT-ядер. \
+         Лучами — лучи по кирпичам-заменителям моделей: открытые куски тени не бросают. \
+         Сравните вид и время «теней 3D» и «краёв 3D: тени». Выключить тени совсем \
+         нельзя: это часть освещения",
     );
     ui.horizontal(|ui| {
-        for (on, title) in [(false, "Лучами"), (true, "Картами")] {
-            if ui
-                .selectable_label(info.model_shadow_maps == on, title)
-                .clicked()
-                && info.model_shadow_maps != on
-            {
-                actions.push(PanelAction::ModelShadowMaps(on));
+        let rt = info.model_rt_shadows;
+        let current = if rt == Some(true) {
+            2
+        } else if info.model_shadow_maps {
+            1
+        } else {
+            0
+        };
+        for (mode, title) in [(0, "Лучами"), (1, "Картами"), (2, "Ядрами")] {
+            let enabled = mode != 2 || rt.is_some();
+            let clicked = ui
+                .add_enabled(enabled, egui::Button::selectable(current == mode, title))
+                .on_disabled_hover_text("Видеокарта не умеет ray query (RT-ядра из шейдера)")
+                .clicked();
+            if clicked && current != mode {
+                if mode == 2 {
+                    actions.push(PanelAction::ModelRtShadows(true));
+                } else {
+                    if rt == Some(true) {
+                        actions.push(PanelAction::ModelRtShadows(false));
+                    }
+                    if info.model_shadow_maps != (mode == 1) {
+                        actions.push(PanelAction::ModelShadowMaps(mode == 1));
+                    }
+                }
             }
         }
     });
@@ -267,9 +288,9 @@ fn space(ui: &mut egui::Ui, info: &PanelInfo, actions: &mut Vec<PanelAction>) {
         "Комнаты за окнами без комнат в сцене: только для сцены interery.rspace (два дома \
          через улицу). Цвет стекла берётся из снимков комнаты, запечённых при первом \
          включении. Коробка — луч упирается в стены воображаемой комнаты, мебель \
-         нарисована на стенах (почти бесплатно). Снимки — 25 снимков витрины с \
-         глубиной: мебель объёмная, видна сбоку. Смешанно — две левые витрины коробкой, \
-         две правые снимками, окна квартир всегда коробкой. Время — проход «интерьеры 3D»",
+         нарисована на стенах (почти бесплатно). Снимки — 25 снимков каждой комнаты с \
+         глубиной: мебель объёмная, видна сбоку. Смешанно — снимки ближе 40 м, коробка \
+         дальше 55 м, между ними плавно. Время — проход «интерьеры 3D»",
     );
     ui.horizontal(|ui| {
         use reyvec_gpu::InteriorMode as M;
@@ -290,7 +311,7 @@ fn space(ui: &mut egui::Ui, info: &PanelInfo, actions: &mut Vec<PanelAction>) {
     });
     if let (Some(_), Some((bytes, secs))) = info.interiors {
         ui.label(format!(
-            "Снимки: {:.1} МиБ на видеокарте, запечены за {secs:.2} с",
+            "Снимки: {:.1} МиБ на видеокарте, запечены и сжаты за {secs:.2} с",
             bytes as f64 / (1024.0 * 1024.0)
         ));
     }
@@ -453,24 +474,6 @@ fn space_experiments(ui: &mut egui::Ui, info: &PanelInfo, actions: &mut Vec<Pane
         .changed()
     {
         actions.push(PanelAction::SpaceRt(rt));
-    }
-    let mut model_rt = info.model_rt_shadows.unwrap_or(false);
-    if ui
-        .add_enabled(
-            info.model_rt_shadows.is_some(),
-            egui::Checkbox::new(&mut model_rt, "Тени моделей через RT-ядра (опыт)"),
-        )
-        .on_hover_text(
-            "Тр.1б: тень модели из файла бросают её треугольники — RT-ядра видеокарты \
-         ищут, есть ли треугольник на луче до солнца или лампы. Кирпичи-заменители не \
-         нужны, поэтому тень есть и у открытых кусков (стены фасадов, крыши в один \
-         слой). Тень резкая. Сравните вид и время «теней 3D» (вместе с «моделями RT») \
-         с выключенной галочкой и с тенями моделей «Картами» (раздел «3D»)",
-        )
-        .on_disabled_hover_text("Видеокарта не умеет ray query (RT-ядра из шейдера)")
-        .changed()
-    {
-        actions.push(PanelAction::ModelRtShadows(model_rt));
     }
     let mut sun = info.sun_cache.unwrap_or(false);
     if ui

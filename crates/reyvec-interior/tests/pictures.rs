@@ -86,7 +86,7 @@ fn shop_window_three_ways() {
     std::fs::create_dir_all(&dir).unwrap();
     let room = Room::shop(Vec3::new(3.656, 2.897, 6.38), 5);
     let started = std::time::Instant::now();
-    let v: Views = views(&room, [480, 384]);
+    let v: Views = views(&room, Pane::whole(room.size), room.size.z, [480, 384]);
     let atlas: BoxAtlas = box_atlas(std::slice::from_ref(&room), [512, 512], 1);
     eprintln!("запекание {:.2} с", started.elapsed().as_secs_f32());
     let pane = Pane::whole(room.size);

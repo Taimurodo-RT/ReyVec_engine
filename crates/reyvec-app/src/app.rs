@@ -1986,6 +1986,7 @@ impl App {
             sound,
             pause.as_ref(),
         );
+        let rui: Vec<_> = rui.iter().map(|(d, a, k)| (d.paint(), *a, *k)).collect();
         if let Err(e) = renderer.set_game_ui(&rui) {
             tracing::warn!("интерфейс игры не загрузился на видеокарту: {e}");
         }
@@ -2030,7 +2031,7 @@ impl App {
             .iter()
             .map(|(name, pixels, (draw, atlas, key))| reyvec_gpu::WorldUi {
                 name,
-                draw,
+                draw: draw.paint(),
                 atlas,
                 key: *key,
                 pixels: *pixels,

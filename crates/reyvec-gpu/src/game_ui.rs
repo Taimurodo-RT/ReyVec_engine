@@ -1,14 +1,14 @@
 //! Проход «интерфейс»: интерфейс игры из `reyvec-ui` (решение 0022) поверх кадра.
 //!
 //! Процессор отдаёт готовый список прямоугольников и букв в пикселях окна
-//! ([`reyvec_ui::UiDraw`]). Здесь он ложится в буфер кадра (80 байт на прямоугольник,
+//! ([`reyvec_frame::paint::UiPaint`], его даёт `UiDraw::paint` у `reyvec-ui`). Здесь он ложится в буфер кадра (80 байт на прямоугольник,
 //! `Quad` в `game_ui.slang`) и рисуется командой на слой: шесть вершин на прямоугольник.
 //! Слоёв несколько (И.4а: полоска здоровья под меню), у каждого свой атлас букв; атлас
 //! загружается, только когда поменялся файл экрана.
 
 use ash::vk;
+use reyvec_frame::paint::{QuadKind, UiPaint};
 use reyvec_text::GlyphAtlas;
-use reyvec_ui::{QuadKind, UiDraw};
 
 use crate::GpuError;
 use crate::bindless::Bindless;
@@ -57,7 +57,7 @@ struct Stream {
 /// экрана в файле сцены), список рисования под размер `pixels`, атлас букв и его ключ.
 pub struct WorldUi<'a> {
     pub name: &'a str,
-    pub draw: &'a UiDraw,
+    pub draw: UiPaint<'a>,
     pub atlas: &'a GlyphAtlas,
     pub key: u64,
     pub pixels: [u32; 2],
@@ -146,15 +146,15 @@ pub(crate) struct GameUiRenderer {
     frames: Vec<Option<(BufferId, usize)>>,
     /// Прямоугольники, которые рисовать (уже в байтах для видеокарты).
     quads: Vec<u8>,
-    /// Картинки интерфейса (И.6б) по [`reyvec_ui::image::UiImage::key`].
+    /// Картинки интерфейса (И.6б) по [`reyvec_frame::paint::UiImage::key`].
     images: std::collections::HashMap<u64, TextureId>,
-    /// Живые фоны (И.6г) по [`reyvec_ui::image::UiEffect::key`]. Программы не удаляются до
+    /// Живые фоны (И.6г) по [`reyvec_frame::paint::UiShader::key`]. Программы не удаляются до
     /// [`Self::destroy`]: кадр в работе может их рисовать, а правка файла фона добавляет
     /// одну маленькую программу.
     effects: std::collections::HashMap<u64, Effect>,
     /// Экраны в мире (И.7).
     world: Vec<World>,
-    /// Текстуры роликов по [`reyvec_ui::image::UiImage::stream`] (Вд.2).
+    /// Текстуры роликов по [`reyvec_frame::paint::UiImage::stream`] (Вд.2).
     streams: std::collections::HashMap<u64, Stream>,
     /// Кадры роликов, которые ждут заливки ближайшим кадром.
     pending: Vec<Upload>,
@@ -241,7 +241,7 @@ impl GameUiRenderer {
         &mut self,
         ctx: &GpuContext,
         res: &mut GpuResources,
-        layers: &[(&UiDraw, &GlyphAtlas, u64)],
+        layers: &[(UiPaint<'_>, &GlyphAtlas, u64)],
     ) -> Result<(), GpuError> {
         self.quads.clear();
         self.layers.clear();
@@ -251,15 +251,16 @@ impl GameUiRenderer {
         let mut used = std::collections::HashSet::new();
         let mut streams = std::collections::HashSet::new();
         for (i, (draw, atlas, key)) in layers.iter().enumerate() {
-            let (textures, programs) = self.layer_parts(ctx, res, draw, &mut used, &mut streams)?;
+            let (textures, programs) =
+                self.layer_parts(ctx, res, *draw, &mut used, &mut streams)?;
             let size = sync_atlas(ctx, res, &mut self.atlases[i], atlas, *key)?;
-            let bytes = quad_bytes(draw, size, &textures);
+            let bytes = quad_bytes(*draw, size, &textures);
             if bytes.is_empty() {
                 continue;
             }
             self.layers.push(Layer {
                 offset: self.quads.len(),
-                runs: runs(draw, &programs),
+                runs: runs(*draw, &programs),
                 atlas: i,
             });
             self.quads.extend_from_slice(&bytes);
@@ -298,7 +299,7 @@ impl GameUiRenderer {
         ctx: &GpuContext,
         res: &mut GpuResources,
         stream: u64,
-        img: &reyvec_ui::image::UiImage,
+        img: &reyvec_frame::paint::UiImage,
     ) -> Result<TextureId, GpuError> {
         let [w, h] = img.size;
         let fits = self
@@ -362,12 +363,12 @@ impl GameUiRenderer {
         &mut self,
         ctx: &GpuContext,
         res: &mut GpuResources,
-        draw: &UiDraw,
+        draw: UiPaint<'_>,
         used: &mut std::collections::HashSet<u64>,
         streams: &mut std::collections::HashSet<u64>,
     ) -> Result<(Vec<u32>, Vec<Option<vk::Pipeline>>), GpuError> {
         let mut textures = Vec::with_capacity(draw.images.len());
-        for img in &draw.images {
+        for img in draw.images {
             if let Some(stream) = img.stream {
                 streams.insert(stream);
                 textures.push(self.stream_texture(ctx, res, stream, img)?.index());
@@ -394,10 +395,9 @@ impl GameUiRenderer {
         }
         // Живые фоны: новые собираются (ждёт slangc — только при правке файла).
         let mut programs = Vec::with_capacity(draw.effects.len());
-        for fx in &draw.effects {
+        for fx in draw.effects {
             if !self.effects.contains_key(&fx.key) {
-                let shaders = match crate::game_ui_fx::compile(&fx.path, &fx.prelude(), &fx.source)
-                {
+                let shaders = match crate::game_ui_fx::compile(&fx.path, &fx.prelude, &fx.source) {
                     Ok(s) => Some(s),
                     Err(e) => {
                         tracing::warn!("интерфейс: живой фон {} не собран: {e}", fx.path);
@@ -1053,10 +1053,10 @@ fn sync_atlas(
 
 /// Прямоугольники в байтах `Quad` из `game_ui.slang`. `atlas`: размер атласа в пикселях
 /// (места букв переводятся в доли атласа); `textures`: номера текстур картинок
-/// [`UiDraw::images`] в общем списке.
-pub(crate) fn quad_bytes(draw: &UiDraw, atlas: [f32; 2], textures: &[u32]) -> Vec<u8> {
+/// [`UiPaint::images`] в общем списке.
+pub(crate) fn quad_bytes(draw: UiPaint<'_>, atlas: [f32; 2], textures: &[u32]) -> Vec<u8> {
     let mut out = Vec::with_capacity(draw.quads.len() * QUAD_BYTES);
-    for q in &draw.quads {
+    for q in draw.quads {
         let (extra, params, end) = match q.kind {
             QuadKind::Block {
                 radius,
@@ -1136,9 +1136,9 @@ pub(crate) fn quad_bytes(draw: &UiDraw, atlas: [f32; 2], textures: &[u32]) -> Ve
 
 /// Куски слоя по программам: подряд идущие прямоугольники общей программы — один кусок,
 /// живой фон или буква со своим эффектом (ТК.7б) со своей собранной программой — свой
-/// (`programs` — по номерам [`UiDraw::effects`]). Живой фон без программы остаётся в общем
+/// (`programs` — по номерам [`UiPaint::effects`]). Живой фон без программы остаётся в общем
 /// куске: там он пустой; буква без программы — обычная буква.
-fn runs(draw: &UiDraw, programs: &[Option<vk::Pipeline>]) -> Vec<Run> {
+fn runs(draw: UiPaint<'_>, programs: &[Option<vk::Pipeline>]) -> Vec<Run> {
     let mut out: Vec<Run> = Vec::new();
     for (i, q) in draw.quads.iter().enumerate() {
         let pipeline = match q.kind {
@@ -1216,7 +1216,7 @@ fn build(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use reyvec_ui::UiQuad;
+    use reyvec_ui::{UiDraw, UiQuad};
 
     /// Уровни уменьшения экрана в мире (И.7д): до 1×1 по длинной стороне.
     #[test]
@@ -1283,7 +1283,7 @@ mod tests {
             fields: Vec::new(),
             caret: None,
         };
-        let bytes = quad_bytes(&draw, [256.0, 128.0], &[]);
+        let bytes = quad_bytes(draw.paint(), [256.0, 128.0], &[]);
         assert_eq!(bytes.len(), 3 * QUAD_BYTES);
         let f = |i: usize| f32::from_ne_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
         assert_eq!(
@@ -1332,7 +1332,7 @@ mod tests {
             uv: [0.0; 4],
             radius: 0.0,
         };
-        let bytes = quad_bytes(&draw, [1.0, 1.0], &[7]);
+        let bytes = quad_bytes(draw.paint(), [1.0, 1.0], &[7]);
         assert_eq!(bytes.len(), QUAD_BYTES);
         let f = |i: usize| f32::from_ne_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
         assert_eq!((f(9), f(11), f(12), f(14)), (0.25, 1.0, 2.0, 3.0));
@@ -1340,7 +1340,7 @@ mod tests {
         // Картинка с настройкой «без сглаживания» говорит это шейдеру в `y`.
         assert_eq!(f(13), 0.0);
         draw.images = vec![reyvec_ui::image::UiImage::new(1, 1, vec![0; 4]).imported(true, None)];
-        let bytes = quad_bytes(&draw, [1.0, 1.0], &[7]);
+        let bytes = quad_bytes(draw.paint(), [1.0, 1.0], &[7]);
         let f = |i: usize| f32::from_ne_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
         assert_eq!(f(13), 1.0);
     }
@@ -1380,7 +1380,7 @@ mod tests {
             ..UiDraw::default()
         };
         let p = vk::Pipeline::from_raw(7);
-        let got = runs(&draw, &[Some(p), None]);
+        let got = runs(draw.paint(), &[Some(p), None]);
         let run = |first, count, pipeline| Run {
             first,
             count,
@@ -1388,7 +1388,7 @@ mod tests {
         };
         assert_eq!(got, [run(0, 1, None), run(1, 2, Some(p)), run(3, 2, None)]);
         // Живой фон пакуется с местом 0…1 и видом 4.
-        let bytes = quad_bytes(&draw, [1.0, 1.0], &[]);
+        let bytes = quad_bytes(draw.paint(), [1.0, 1.0], &[]);
         let f = |i: usize| f32::from_ne_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
         assert_eq!((f(28 + 10), f(28 + 11), f(28 + 14)), (1.0, 1.0, 4.0));
         // Настройки (Эф.1): четыре в `grad`, пятая и шестая — в `params.y`, `params.w`;
@@ -1430,14 +1430,14 @@ mod tests {
             ..UiDraw::default()
         };
         let p = vk::Pipeline::from_raw(9);
-        let got = runs(&draw, &[Some(p), None]);
+        let got = runs(draw.paint(), &[Some(p), None]);
         let run = |first, count, pipeline| Run {
             first,
             count,
             pipeline,
         };
         assert_eq!(got, [run(0, 1, None), run(1, 2, Some(p)), run(3, 1, None)]);
-        let bytes = quad_bytes(&draw, [1.0, 1.0], &[]);
+        let bytes = quad_bytes(draw.paint(), [1.0, 1.0], &[]);
         let f = |i: usize| f32::from_ne_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
         // Вторая буква: вид 1 (буква), номер 2 — в `params.w`.
         assert_eq!((f(2 * 28 + 14), f(2 * 28 + 15)), (1.0, 2.0));

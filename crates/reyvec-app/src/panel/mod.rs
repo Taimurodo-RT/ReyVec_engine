@@ -1075,7 +1075,7 @@ mod tests {
             shadow_reuse: false,
             edge_probe: EdgeProbe::Off,
             edge_far: false,
-            model_shadow_maps: false,
+            model_shadow_maps: true,
             interiors: (None, None),
             solid_materials: true,
             brick_lists: false,

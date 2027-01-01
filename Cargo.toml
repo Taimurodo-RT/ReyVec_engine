@@ -59,6 +59,7 @@ dlg-studio = { path = "crates/dlg-studio" }
 # `third_party/matsynth`, лицензия MPL-2.0 (Роман разрешил 2026-12-25, только для неё).
 matsynth = { path = "third_party/matsynth" }
 # Математика 3D (этап 7): векторы, матрицы камеры.
+block_compression = { version = "0.11", default-features = false, features = ["bc15", "bc7"] }
 glam = "0.30"
 # Быстрый хеш без случайного зерна (FxHash, MIT OR Apache-2.0) для таблиц физики по ручкам
 # тел: уже в дереве у зависимостей, обход одинаков в каждом запуске.
