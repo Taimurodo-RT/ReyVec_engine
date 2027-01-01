@@ -10,8 +10,11 @@
 //!
 //! Что считается правкой сцены: сам файл; файлы, которые сцена прочитала
 //! ([`SceneWatcher::set_files`], для 3D — `SpaceScene::model_files`, где бы они ни лежали);
-//! и, пока эти виды файлов не читаются через хранилище, — файлы по окончанию в папке сцены
-//! (модели, черновики IsoClay, детали, позы, наборы блоков, рецепты, кисти мира).
+//! у сцены 3D — всё, что берёт хранилище игры ([`Assets::uses_file`], Ар.4г-2): модели
+//! glTF с записками и внешними буферами и картинками, модели форм `.rshape`, в том числе
+//! файлы, которых ещё нет (сцена ссылается — файл создали — сцена перечитана). Виды файлов,
+//! которые ещё читаются мимо хранилища, считаются по окончанию в папке сцены: черновики
+//! IsoClay, детали, позы, наборы блоков, рецепты, кисти мира.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -141,21 +144,21 @@ impl SceneWatcher {
         // Черновик модели, открытой в IsoClay (С.3б): правка, появление и удаление
         // (IsoClay сохранил или закрыл модель) — всё перечитывается.
         let live = self.models && reyvec_sdf::model_live::is_live_file(name);
+        // Файл, который берёт хранилище сцены 3D: правка, появление и удаление.
+        let stored = self.models && self.assets.uses_file(p);
         if change.removed {
-            return live;
+            return live || stored;
         }
-        if live || p == self.path || self.files.iter().any(|f| f == p) {
+        if live || stored || p == self.path || self.files.iter().any(|f| f == p) {
             return true;
         }
         // Файл в папке сцены (или вложенной) по окончанию.
         if !p.starts_with(self.watches[0].dir()) {
             return false;
         }
+        // Модели glTF и `.rshape` здесь не нужны: их видит хранилище (выше).
         let model = self.models
-            && (p.extension().and_then(|e| e.to_str()).is_some_and(|e| {
-                ["glb", "gltf", "bin"].contains(&e.to_lowercase().as_str())
-            }) || reyvec_sdf::shape_model::is_model_file(name)
-                || reyvec_sdf::recipe::is_recipe_file(name)
+            && (reyvec_sdf::recipe::is_recipe_file(name)
                 // Набор блоков (Кб.4): правка правил перестраивает уровень.
                 || reyvec_space::space_file::is_kit_file(name)
                 // Кисть мира (Кс.2): правка правил перезаполняет зоны.

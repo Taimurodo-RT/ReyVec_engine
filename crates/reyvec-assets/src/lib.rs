@@ -529,6 +529,19 @@ impl Assets {
         before - inner.entries.len()
     }
 
+    /// Берёт ли какая-нибудь запись хранилища файл `path` (сам файл записи или её связь,
+    /// в том числе файл, которого нет на диске): правка такого файла — правка того, кто
+    /// держит хранилище (сцены 3D, Ар.4г). Хранилище после [`Self::forget_unused_files`]
+    /// держит только то, что брала текущая сцена, так что «берёт хранилище» и значит
+    /// «берёт сцена».
+    pub fn uses_file(&self, path: &Path) -> bool {
+        let id = AssetId::of_path(path);
+        self.lock()
+            .entries
+            .values()
+            .any(|e| e.stamps.iter().any(|(p, _)| AssetId::of_path(p) == id))
+    }
+
     /// Сколько записей читателя `L` в хранилище.
     pub fn files_len<L: Loader>(&self) -> usize {
         let kind = TypeId::of::<L>();

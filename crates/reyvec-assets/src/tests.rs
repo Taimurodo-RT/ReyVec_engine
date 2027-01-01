@@ -421,3 +421,19 @@ fn forget_unused_files_drops_what_the_new_scene_did_not_take() {
     // Кто держал значение, держит его и дальше.
     assert_eq!(held.as_str(), "а");
 }
+
+#[test]
+fn uses_file_knows_links_and_missing_files() {
+    let dir = Dir::new("uses-file");
+    let model = dir.write("m.glb", "модель");
+    let assets = Assets::with_workers(0);
+    assert!(!assets.uses_file(&model), "ещё не читали");
+    assets.load_now::<Noted>(&model).unwrap();
+    assert!(assets.uses_file(&model));
+    // Записки нет, но её появление — правка модели.
+    assert!(assets.uses_file(&dir.0.join("m.note")));
+    assert!(!assets.uses_file(&dir.0.join("чужой.glb")));
+    // Файла нет вовсе: запись с ошибкой тоже помнит путь (файл создадут — перечитать).
+    let _ = assets.load_now::<Noted>(&dir.0.join("будет.glb"));
+    assert!(assets.uses_file(&dir.0.join("будет.glb")));
+}
