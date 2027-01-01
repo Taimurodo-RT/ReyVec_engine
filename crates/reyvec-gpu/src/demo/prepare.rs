@@ -766,8 +766,8 @@ impl Demo {
             crate::space::set_view(&mut packed.words, self.space3d.view_mode.word());
             crate::space::set_terrain(
                 &mut packed.words,
-                frame.terrain.as_deref(),
-                frame.flow.as_deref(),
+                frame.terrain.as_deref().map(|t| t.words.as_slice()),
+                frame.flow.as_deref().map(|f| f.words.as_slice()),
             );
             space_vertices = packed.vertices;
             self.space3d.shape_draws.clear();

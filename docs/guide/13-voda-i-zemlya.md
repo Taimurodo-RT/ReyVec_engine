@@ -70,6 +70,7 @@ flowchart LR
 | Шлюзы, насосы, датчики: `apply_gates`, `pump`, `wet_share` | `crates/reyvec-scene/src/world/water.rs` |
 | Сцена «Шлюзы» (собрана скриптом) | `scenes/sluices.py` → `scenes/sluices.rscene` |
 | Карта высот 3D: `HeightMap`, `HeightDesc`, `LayerRule` | `crates/reyvec-terrain/src/height.rs` |
+| Слово «где текущая вода» в разделе земли — договор с графикой (Ар.5г): графика берёт только слова раздела | `crates/reyvec-frame/src/lib.rs` (`TERRAIN_FLOW_WORD`) |
 | Земля в файле 3D-сцены: `TerrainEntry`, `SpaceScene::terrain` | `crates/reyvec-space/src/space_file.rs` |
 | Сцена «Холмы» | `scenes/3d/hills.rspace` |
 
