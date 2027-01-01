@@ -298,6 +298,9 @@ mod arena;
 
 #[path = "space_zones.rs"]
 mod zones;
+
+#[path = "space_dug.rs"]
+mod dug;
 pub use save::{Body3State, Part3State, SpaceSave};
 
 pub use parts::{Event3, REACH, SpaceDebug, WIRE_FLASH};

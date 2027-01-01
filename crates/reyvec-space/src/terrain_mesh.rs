@@ -59,6 +59,43 @@ pub fn dirty_chunks(changed: Box3, settings: &ChunkSettings) -> Vec<ChunkKey> {
         .collect()
 }
 
+/// Сетка для физики: вершины в мире и тройки номеров.
+pub type CollisionMesh = (Vec<[f32; 3]>, Vec<[u32; 3]>);
+
+/// Сетка столкновений куска земли самого мелкого уровня (Тр.3в): вершины в мире (без
+/// копий на острых рёбрах — физике нормали не нужны) и тройки номеров; `None` — куска
+/// поверхность не касается. Нахлёста нет: у физики все куски одного уровня, стыки точные.
+pub fn collision_chunk(
+    volume: &TerrainVolume,
+    key: ChunkKey,
+    settings: &ChunkSettings,
+) -> Option<CollisionMesh> {
+    let mesh = mesh_terrain_chunk(volume, key, settings, 0)?;
+    let mut index: std::collections::HashMap<[u32; 3], u32> = std::collections::HashMap::new();
+    let mut vertices = Vec::new();
+    let mut new_of = Vec::with_capacity(mesh.positions.len());
+    for p in &mesh.positions {
+        let k = p.to_array().map(f32::to_bits);
+        let i = *index.entry(k).or_insert_with(|| {
+            vertices.push(p.to_array());
+            (vertices.len() - 1) as u32
+        });
+        new_of.push(i);
+    }
+    let triangles: Vec<[u32; 3]> = mesh
+        .indices
+        .chunks_exact(3)
+        .map(|t| [0, 1, 2].map(|k| new_of[t[k] as usize]))
+        .filter(|t| t[0] != t[1] && t[1] != t[2] && t[0] != t[2])
+        .collect();
+    (!triangles.is_empty()).then_some((vertices, triangles))
+}
+
+/// Куски самого мелкого уровня, которые задевает коробка `lo..hi` (для физики).
+pub fn chunks_near(lo: Vec3, hi: Vec3, settings: &ChunkSettings) -> Vec<ChunkKey> {
+    chunks_in_box(lo, hi, 0, settings)
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
