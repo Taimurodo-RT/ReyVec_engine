@@ -82,7 +82,8 @@ pub struct RenderSettings {
     pub model_shadow_maps: bool,
     /// Земля из карты высот треугольниками (Тр.3б): куски сетки вместо земли лучами.
     pub terrain_triangles: bool,
-    /// Фейковые интерьеры за окнами (проба, сцена `interery.rspace`): `None` — выключены.
+    /// Окна с интерьером (`interiors:` в файле сцены, ФИ.2): `None` — выключены,
+    /// `Mixed` — как записано у окон, `Box`/`Views` — все окна одним способом.
     pub interiors: Option<crate::InteriorMode>,
     /// Лучевые ядра видеокарты для теней (опыт; где их нет — выключено).
     pub space_rt: bool,
@@ -166,7 +167,7 @@ impl RenderSettings {
             // а где ядер нет — картами.
             model_shadow_maps: true,
             terrain_triangles: false,
-            interiors: None,
+            interiors: Some(crate::InteriorMode::Mixed),
             space_rt: false,
             model_rt_shadows: true,
             shadow_reuse: false,

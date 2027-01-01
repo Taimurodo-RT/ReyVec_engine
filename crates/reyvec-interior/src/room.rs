@@ -478,6 +478,17 @@ impl Room {
     }
 }
 
+impl crate::Scene for Room {
+    fn size(&self) -> Vec3 {
+        self.size
+    }
+
+    fn look(&self, from: Vec3, dir: Vec3) -> (Vec3, Option<f32>) {
+        let (c, hit) = self.radiance(from, dir);
+        (c, hit.map(|h| h.at.z))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

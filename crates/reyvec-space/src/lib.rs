@@ -20,6 +20,7 @@ pub mod block_solids;
 pub mod block_world;
 pub mod brush;
 pub mod effects;
+pub mod interiors;
 pub mod space_file;
 pub mod stage;
 pub mod terrain_chunks;

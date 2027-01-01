@@ -248,6 +248,47 @@ pub fn pack_boxes(atlas: &BoxAtlas) -> Packed {
     pack_color(&atlas.rgba, atlas.width(), atlas.height(), count.max(1))
 }
 
+/// Всё запечённое для одной комнаты: снимок коробки и 25 снимков, сжатые (ФИ.2:
+/// производная склада для комнаты из файла сцены).
+#[derive(Clone, Debug, PartialEq)]
+pub struct RoomBake {
+    /// Ширина, высота и глубина комнаты, м.
+    pub size: glam::Vec3,
+    /// Окно на передней стене.
+    pub pane: crate::Pane,
+    /// Метры от стекла до точек съёмки 25 снимков.
+    pub eye: f32,
+    /// Снимок «коробки» (квадрат) с уровнями уменьшения.
+    pub photo: Packed,
+    pub views: PackedViews,
+}
+
+impl RoomBake {
+    pub fn bytes(&self) -> usize {
+        self.photo.bytes() + self.views.bytes()
+    }
+}
+
+/// Снимает и сжимает комнату: снимок коробки `photo` × `photo` точек и 25 снимков по
+/// `view` точек через окно `pane` с точек в `eye` метрах перед стеклом.
+pub fn bake_room(
+    room: &impl crate::Scene,
+    pane: crate::Pane,
+    eye: f32,
+    view: [u32; 2],
+    photo: u32,
+) -> RoomBake {
+    let rgba = bake::box_photo(room, [photo, photo]);
+    let levels = photo.trailing_zeros().saturating_sub(1).max(1);
+    RoomBake {
+        size: room.size(),
+        pane,
+        eye,
+        photo: pack_color(&rgba, photo, photo, levels),
+        views: pack_views(&bake::views(room, pane, eye, view)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

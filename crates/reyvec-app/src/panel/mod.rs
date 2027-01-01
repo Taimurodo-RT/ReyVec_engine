@@ -65,7 +65,7 @@ pub(crate) enum PanelAction {
     ModelShadowMaps(bool),
     /// Земля треугольниками (Тр.3б).
     TerrainTriangles(bool),
-    /// Фейковые интерьеры за окнами (проба): режим или `None` — выключить.
+    /// Окна с интерьером: режим или `None` — выключить.
     Interiors(Option<reyvec_gpu::InteriorMode>),
     /// Сплошные материалы Matsynth (0028): вкл — по формулам, выкл — простой цвет.
     SolidMaterials(bool),
@@ -217,8 +217,8 @@ pub(crate) struct PanelInfo<'a> {
     pub model_shadow_maps: bool,
     /// Земля треугольниками (Тр.3б).
     pub terrain_triangles: bool,
-    /// Фейковые интерьеры (проба): режим и, если запечены, байты снимков и секунды.
-    pub interiors: (Option<reyvec_gpu::InteriorMode>, Option<(usize, f32)>),
+    /// Окна с интерьером: режим и, если снимки загружены, их байты и число комнат.
+    pub interiors: (Option<reyvec_gpu::InteriorMode>, Option<(usize, usize)>),
     /// Сплошные материалы Matsynth (0028).
     pub solid_materials: bool,
     /// Тяжёлые неподвижные модели — кирпичами со списками (С.0ж).

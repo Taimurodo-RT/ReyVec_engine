@@ -1206,11 +1206,15 @@ impl Demo {
                     self.space3d.fx_draws = fx.pipelines;
                 }
             }
-            // Фейковые интерьеры (проба): слова окон — тоже в конец слов сцены.
+            // Окна с интерьером (ФИ.2): слова окон — тоже в конец слов сцены.
+            let look = self.space3d.look.clone();
             if !level
                 && world_sheet.is_none()
                 && self.space3d.space_interior != vk::Pipeline::null()
-                && let Some(words) = self.space3d.interiors.prepare(ctx, res, view_proj)
+                && let Some(words) =
+                    self.space3d
+                        .interiors
+                        .prepare(ctx, res, &look.interiors, view_proj)
             {
                 let start = packed.words.len().next_multiple_of(2);
                 if start + words.len() <= crate::space::MAX_WORDS {

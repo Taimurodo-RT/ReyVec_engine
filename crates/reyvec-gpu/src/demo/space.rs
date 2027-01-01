@@ -116,6 +116,11 @@ impl Demo {
             && !self.space3d.space_meshes_stale
     }
 
+    /// Снимки всех комнат за окнами пришли в описании сцены (или окон нет).
+    pub fn space_rooms_ready(&self) -> bool {
+        self.space3d.look.interiors.iter().all(|w| w.bake.is_some())
+    }
+
     /// Включает и выключает режим «треугольники» со следующего кадра.
     pub fn set_space_triangles(&mut self, on: bool) {
         self.space3d.space_triangles = on;
@@ -516,7 +521,7 @@ impl Demo {
     }
 
     /// Фейковые интерьеры (проба): режим и снимки на видеокарте.
-    pub fn interiors(&self) -> (Option<crate::InteriorMode>, Option<(usize, f32)>) {
+    pub fn interiors(&self) -> (Option<crate::InteriorMode>, Option<(usize, usize)>) {
         let i = &self.space3d.interiors;
         (i.mode(), i.stats())
     }

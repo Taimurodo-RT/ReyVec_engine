@@ -843,6 +843,12 @@ pub struct SpaceFile {
     /// Эффекты прямо в мире (Эф.3): огонь, портал, щит из библиотеки эффектов.
     #[serde(default)]
     pub effects: Vec<crate::effects::EffectEntry>,
+    /// Эта сцена — комната за окном (ФИ.2, [`crate::interiors`]): коробка и проём окна.
+    #[serde(default)]
+    pub room: Option<crate::interiors::RoomEntry>,
+    /// Окна с интерьером (ФИ.2): стекло, за которым видна комната из другого файла сцены.
+    #[serde(default)]
+    pub interiors: Vec<crate::interiors::InteriorEntry>,
 }
 
 /// Земля картой высот в файле (10.13): какая земля (`land`), её материалы по высоте и
@@ -2333,6 +2339,9 @@ pub struct SpaceScene {
     mark_holes: Vec<usize>,
     /// Эффекты прямо в мире (Эф.3) с прочитанными файлами.
     pub effects: Vec<crate::effects::SceneEffect>,
+    /// Комната за окном и окна с интерьером (ФИ.2) — как в файле.
+    pub room: Option<crate::interiors::RoomEntry>,
+    pub interiors: Vec<crate::interiors::Interior>,
 }
 
 /// Камера и руки для моделей «в руке» (И.7г, [`MeshEntry::held`]).
@@ -3617,6 +3626,9 @@ impl SpaceScene {
             }
             effects.push(fx);
         }
+        // Окна с интерьером (ФИ.2): файлы комнат читаются сейчас, как эффекты.
+        let interiors =
+            crate::interiors::load(std::mem::take(&mut file.interiors), dir, &mut model_files)?;
         let mut scene = Self {
             materials,
             lamps: file.lamps,
@@ -3662,6 +3674,8 @@ impl SpaceScene {
             mark_copies: Vec::new(),
             mark_holes: Vec::new(),
             effects,
+            room: file.room.take(),
+            interiors,
         };
         scene.check_hero_model()?;
         scene.hero_idle();

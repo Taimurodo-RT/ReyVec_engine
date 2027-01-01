@@ -16,6 +16,7 @@ image = { workspace = true, features = ["png"] }
 ron.workspace = true
 reyvec-frame.workspace = true
 reyvec-fx.workspace = true
+reyvec-interior.workspace = true
 reyvec-sdf.workspace = true
 reyvec-assets.workspace = true
 reyvec-terrain.workspace = true

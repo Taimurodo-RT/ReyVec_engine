@@ -30,12 +30,13 @@
 //!                            вперёд, поворачивая на 90°, и мерить, как «замер»
 //! режим треугольники         режим 3D «треугольники» (или «режим лучи»)
 //! ждать сетки                пока сетки форм режима «треугольники» не построятся
+//! ждать комнаты              пока движок не снимет комнаты за окнами сцены (ФИ.2)
 //! тени картами              тени моделей из файлов картами (Тр.1; «тени ядрами» — по
 //!                           треугольникам через RT-ядра, Тр.1б; «тени лучами» — лучами по кирпичам; обычный режим — ядрами, без них картами)
 //! земля треугольниками      земля карты высот кусками сетки (Тр.3б; «земля лучами» — как
 //!                            обычно)
-//! интерьеры смешанно         фейковые интерьеры за окнами (проба; «коробка», «снимки»,
-//!                            «выкл»), сцена interery.rspace
+//! интерьеры смешанно         окна с интерьером как в сцене («коробка», «снимки» — все
+//!                            окна одним способом, «выкл»), пример — interery.rspace
 //! ```
 //!
 //! Клавиши зовутся, как в меню управления; ещё есть Esc, F1 (панель счётчиков, при сценарии
@@ -130,6 +131,8 @@ pub(crate) struct Seen {
     pub passes: Vec<(String, f64)>,
     /// Сетки форм режима «треугольники» построены (или режим выключен).
     pub meshes_ready: bool,
+    /// Снимки комнат за окнами сцены готовы (или окон нет).
+    pub rooms_ready: bool,
 }
 
 /// Что окну сделать в этом кадре.
@@ -209,6 +212,7 @@ enum Cmd {
     /// Земля треугольниками (Тр.3б) или лучами.
     Terrain(bool),
     Meshes,
+    Rooms,
 }
 
 #[derive(Clone, Debug)]
@@ -404,6 +408,7 @@ fn command(text: &str) -> Result<Cmd, String> {
         "нажать" => keys(rest).map(Cmd::Down),
         "отпустить" => keys(rest).map(Cmd::Up),
         "ждать" if rest == "сетки" => Ok(Cmd::Meshes),
+        "ждать" if rest == "комнаты" => Ok(Cmd::Rooms),
         "ждать" => seconds(rest).map(Cmd::Wait),
         "дождаться" => label(true, LONG_WAIT),
         "есть" => label(true, FIND_WAIT),
@@ -841,6 +846,9 @@ impl Scenario {
             Cmd::Meshes if seen.meshes_ready => Outcome::Done,
             Cmd::Meshes if passed < MESH_WAIT => Outcome::Again,
             Cmd::Meshes => Outcome::Fail(format!("сетки форм не построились за {MESH_WAIT} с")),
+            Cmd::Rooms if seen.rooms_ready => Outcome::Done,
+            Cmd::Rooms if passed < MESH_WAIT => Outcome::Again,
+            Cmd::Rooms => Outcome::Fail(format!("комнаты за окнами не снялись за {MESH_WAIT} с")),
             Cmd::Fly { .. } if first => match seen.space_camera {
                 Some(c) => {
                     self.fly_from = Some(c);
@@ -1258,6 +1266,7 @@ mod tests {
             space_camera: Some(Cam3::default()),
             passes: vec![("тени 3D".into(), 2.0), ("края 3D".into(), 1.0)],
             gpu_ms: Some(3.0),
+            rooms_ready: true,
             ..Seen::default()
         };
         let mut cams = Vec::new();
@@ -1267,7 +1276,7 @@ mod tests {
         let mut inner = Vec::new();
         let mut land = Vec::new();
         let s = run(
-            "камера 1,2,3 90 -10\nрежим треугольники\nждать сетки\nтени картами\nтени ядрами\n\
+            "камера 1,2,3 90 -10\nрежим треугольники\nждать сетки\nждать комнаты\nтени картами\nтени ядрами\n\
              интерьеры снимки\nинтерьеры выкл\nземля треугольниками\nкамера дом\nполёт 1 вперёд 10 поворот 90 облёт",
             &dir,
             seen,

@@ -7,7 +7,7 @@
 
 use glam::{Vec2, Vec3};
 
-use crate::room::Room;
+use crate::Scene;
 use crate::sample::{Pane, pane_point};
 use crate::{KX, KY, f16_bits};
 
@@ -101,8 +101,8 @@ impl BoxAtlas {
 /// комнаты перед стеклом, кадр — ровно передняя стена комнаты. Точка снимка `q` (0…1,
 /// вправо и вниз) — луч из глаза через точку передней стены `q`; задняя стена занимает
 /// середину снимка в половину размера (формула в [`crate::sample::box_color`]).
-pub fn box_photo(room: &Room, [width, height]: [u32; 2]) -> Vec<u8> {
-    let size = room.size;
+pub fn box_photo(room: &impl Scene, [width, height]: [u32; 2]) -> Vec<u8> {
+    let size = room.size();
     let eye = Vec3::new(size.x * 0.5, size.y * 0.5, -size.z);
     rows(height, |y| {
         let mut out = Vec::with_capacity(width as usize * 4);
@@ -112,7 +112,7 @@ pub fn box_photo(room: &Room, [width, height]: [u32; 2]) -> Vec<u8> {
                 (y as f32 + 0.5) / height as f32,
             );
             let front = Vec3::new(q.x * size.x, (1.0 - q.y) * size.y, 0.0);
-            let (c, _) = room.radiance(front, front - eye);
+            let (c, _) = room.look(front, front - eye);
             let c = tone(c);
             out.extend([srgb_byte(c.x), srgb_byte(c.y), srgb_byte(c.z), 255]);
         }
@@ -121,7 +121,7 @@ pub fn box_photo(room: &Room, [width, height]: [u32; 2]) -> Vec<u8> {
 }
 
 /// Снимки нескольких комнат одной картинкой (`columns` в ряд).
-pub fn box_atlas(rooms: &[Room], cell: [u32; 2], columns: u32) -> BoxAtlas {
+pub fn box_atlas(rooms: &[impl Scene], cell: [u32; 2], columns: u32) -> BoxAtlas {
     let columns = columns.max(1);
     let n_rows = (rooms.len() as u32).div_ceil(columns).max(1);
     let width = columns * cell[0];
@@ -191,7 +191,7 @@ pub fn view_ray(pane: Pane, eye: f32, k: Vec2, u: Vec2) -> (Vec3, Vec3) {
 
 /// Снимает 25 снимков комнаты с глубиной через окно `pane` с точек в `eye` метрах
 /// перед стеклом.
-pub fn views(room: &Room, pane: Pane, eye: f32, view: [u32; 2]) -> Views {
+pub fn views(room: &impl Scene, pane: Pane, eye: f32, view: [u32; 2]) -> Views {
     let width = 5 * view[0];
     let height = 5 * view[1];
     let pixels = rows(height, |y| {
@@ -206,9 +206,9 @@ pub fn views(room: &Room, pane: Pane, eye: f32, view: [u32; 2]) -> Views {
                 (ly as f32 + 0.5) / view[1] as f32,
             );
             let (from, dir) = view_ray(pane, eye, Vec2::new(KX[ix], KY[iy]), u);
-            let (c, hit) = room.radiance(from, dir);
+            let (c, hit) = room.look(from, dir);
             let c = tone(c);
-            let z = hit.map_or(0.0, |h| h.at.z);
+            let z = hit.unwrap_or(0.0);
             out.push((
                 [srgb_byte(c.x), srgb_byte(c.y), srgb_byte(c.z), 255],
                 f16_bits(z),
@@ -223,7 +223,7 @@ pub fn views(room: &Room, pane: Pane, eye: f32, view: [u32; 2]) -> Views {
         depth.push(d);
     }
     Views {
-        size: room.size,
+        size: room.size(),
         pane,
         eye,
         view,

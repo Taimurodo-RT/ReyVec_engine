@@ -3245,6 +3245,7 @@ impl App {
                     pitch: c.pitch,
                 });
                 seen.meshes_ready = !r.space_triangles() || r.space_meshes_ready();
+                seen.rooms_ready = r.space_rooms_ready();
             }
             seen.hero = r.file_player().map(|p| Hero {
                 at: p.at,
