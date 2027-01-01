@@ -94,6 +94,10 @@ const SCENE_VIEW_SHIFT: u32 = 6;
 /// Слово 11, бит 5: карта солнца — кэш неподвижных предметов (опыт Р2, [`set_sun_static`]).
 /// Как SCENE_SUN_STATIC в `space.slang`.
 const SCENE_SUN_STATIC: u32 = 32;
+/// Часть ограниченных форм в режиме «треугольники» осталась лучам (Тр.4в): внутри карт
+/// теней их тень — своим лучом по видимым глазу формам. Как SCENE_RAY_FORMS в
+/// `space.slang`.
+const SCENE_RAY_FORMS: u32 = 256;
 /// Бит 2 слова 11: нормаль по всей сцене (как SCENE_FULL_NORMAL в `include/march.slang`).
 const SCENE_FULL_NORMAL: u32 = 4;
 /// Слов на вершину: место (3 числа), слово материала ([`vertex_word`]) и точка текстуры
@@ -1402,6 +1406,11 @@ pub(crate) fn set_haze(words: &mut [u32], meters: f32) {
 /// Режим показа (Ур.8): номер `SpaceView::word` в битах 6–7 слова 11.
 pub(crate) fn set_view(words: &mut [u32], view: u32) {
     words[11] = (words[11] & !(3 << SCENE_VIEW_SHIFT)) | ((view & 3) << SCENE_VIEW_SHIFT);
+}
+
+/// Часть ограниченных форм осталась лучам в режиме «треугольники» (Тр.4в).
+pub(crate) fn set_ray_forms(words: &mut [u32]) {
+    words[11] |= SCENE_RAY_FORMS;
 }
 
 /// Солнца нет (2.5D-вид: уровень в помещении).

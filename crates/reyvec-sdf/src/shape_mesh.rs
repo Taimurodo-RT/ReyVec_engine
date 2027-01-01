@@ -157,6 +157,7 @@ pub fn mesh_program(program: &Program, settings: &MeshSettings) -> Option<ShapeM
         crate::mesh_simplify::simplify(&mut mesh, program, tolerance);
         crate::mesh_simplify::split_normals(&mut mesh, program);
     }
+    crate::mesh_borders::refine_borders(&mut mesh, program, crate::mesh_borders::BORDER_LEVELS);
     (!mesh.indices.is_empty()).then_some(mesh)
 }
 
@@ -291,7 +292,7 @@ fn gradient<F: Field3 + ?Sized>(program: &F, p: Vec3, h: f32) -> Vec3 {
         .fold(Vec3::ZERO, |a, b| a + b)
 }
 
-fn normal_at<F: Field3 + ?Sized>(program: &F, p: Vec3, h: f32) -> Vec3 {
+pub(crate) fn normal_at<F: Field3 + ?Sized>(program: &F, p: Vec3, h: f32) -> Vec3 {
     gradient(program, p, h).try_normalize().unwrap_or(Vec3::Y)
 }
 
@@ -688,7 +689,7 @@ impl reyvec_assets::Derive for ShapeMeshDerive {
     fn key(&self, program: &Program) -> u64 {
         let s = &self.0;
         reyvec_assets::stable_hash_of(&(
-            "сетка формы",
+            "сетка формы, граница материалов мелкая (Тр.4в)",
             &program.words,
             s.max_cell.to_bits(),
             s.min_cells,

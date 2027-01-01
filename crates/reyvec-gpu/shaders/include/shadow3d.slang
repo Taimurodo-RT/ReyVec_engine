@@ -660,6 +660,14 @@ float shadow_part_forms(float3 surface, float3 n, float t, uint part)
             if (by_map > 0.0 && model_rays_blocked(p, dir, far))
                 return 0.0;
 #endif
+            // Формы, оставшиеся лучам (Тр.4в), в карте не лежат: их тень — своим лучом.
+            if (by_map > 0.0 && (pc.scene[11] & SCENE_RAY_FORMS) != 0)
+            {
+                g_skip_shadow_only = true;
+                float rays = soft_shadow(p, dir, far, k_hard);
+                g_skip_shadow_only = false;
+                return by_map * rays;
+            }
             return by_map;
         }
         if (by_map <= 0.0)
