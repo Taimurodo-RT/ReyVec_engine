@@ -38,6 +38,7 @@ impl EditorEngine {
         files: UserFiles,
     ) -> Result<Self, GpuError> {
         let mut game = GameHost::new();
+        let game_files = files.clone();
         let mut renderer = WindowRenderer::new(
             window,
             size,
@@ -48,7 +49,7 @@ impl EditorEngine {
                 files,
             },
         )?;
-        game.start(&mut renderer);
+        game.start(&mut renderer, &game_files);
         renderer.set_scene(DemoScene::File);
         let msaa = renderer.msaa_default();
         renderer.set_msaa(msaa);
@@ -260,7 +261,7 @@ impl EditorEngine {
     /// открывает сцену из другой папки проекта. Действует со следующего
     /// [`GameHost::switch_scene_file`] или [`GameHost::set_scene_file`].
     pub(crate) fn set_scene_dir(&mut self, dir: Option<std::path::PathBuf>) {
-        self.renderer.set_scene_dir(dir)
+        self.game.set_scene_dir(dir)
     }
 
     /// Новый текст файла сцены для сцены «из файла» (после сохранения файла). Если в нём
@@ -306,19 +307,17 @@ impl EditorEngine {
     }
 
     pub(crate) fn set_space_file_in(&mut self, text: &str, dir: Option<std::path::PathBuf>) {
-        self.game.set_space_file_in(&mut self.renderer, text, dir)
+        self.game.set_space_file_in(text, dir)
     }
 
-    /// Уровень 3D, который редактор уже разобрал в своём потоке (тот же `text`): движок
-    /// берёт готовое, не разбирая второй раз.
+    /// Уровень 3D, который редактор уже разобрал в своём потоке: движок берёт готовое,
+    /// не разбирая второй раз.
     pub(crate) fn set_space_parsed(
         &mut self,
-        text: &str,
         dir: Option<std::path::PathBuf>,
         parsed: Result<reyvec_space::SpaceScene, String>,
     ) {
-        self.game
-            .set_space_parsed(&mut self.renderer, text, dir, parsed)
+        self.game.set_space_parsed(dir, parsed)
     }
 
     /// Правка земли уровня 3D сразу на экране (Ур.10: мазок кисти, пока его тянут).
