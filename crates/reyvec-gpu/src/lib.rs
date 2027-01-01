@@ -42,7 +42,7 @@ mod field;
 #[cfg(test)]
 mod fsr1;
 mod game_port;
-pub use game_port::{BlastSpot, GamePort, WorldAsk, WorldFeed};
+pub use game_port::{GamePort, WorldAsk, WorldFeed};
 mod game_ui;
 pub use game_ui::WorldUi;
 mod game_ui_fx;

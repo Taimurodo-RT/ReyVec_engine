@@ -1,0 +1,444 @@
+//! Сцена «3D» у мира, графике — описание для рисования (Ар.5в).
+//!
+//! Раньше графика держала свою копию [`SpaceScene`]: сама ставила руку и глаз, повторяла
+//! правки земли, блоков и следы из скриптов и собирала кадр. Теперь копией для рисования
+//! владеет мир игры ([`SpaceStage`]): графика перед кадром говорит, откуда смотрит
+//! ([`StageView`], в `WorldAsk`), мир собирает кадр и отдаёт [`SpaceDraw`]: кадр, где
+//! эффекты и значки, и общее на всю сцену ([`SpaceLook`]: материалы, картинки, кирпичи
+//! поля, экраны). Графика сцену не правит и файлов не читает.
+
+use std::sync::Arc;
+
+use glam::{Mat3, Vec3};
+
+use crate::effects::SceneEffect;
+use crate::space_file::{
+    Hand, ModelTop, ScreenFace, ScreenHit, SpaceFrame, SpaceMotion, SpaceScene, WorldScreen,
+};
+use reyvec_sdf::shape3d::Material3;
+
+/// Откуда рисование смотрит на сцену в этом кадре: это графика говорит миру до кадра.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StageView {
+    /// Глаз камеры без тряски: тряску (`scene.shake`) мир прибавляет сам ([`shake_offset`]).
+    pub eye: Vec3,
+    pub right: Vec3,
+    pub up: Vec3,
+    pub forward: Vec3,
+    /// То, что в руке (И.7г): насколько достано и поднесено к лицу, от 0 до 1.
+    pub lift: f32,
+    pub face: f32,
+    /// Ширина кадра, делённая на высоту.
+    pub aspect: f32,
+    /// Время кадра для тряски (у тряски своё время — время окна, не сцены).
+    pub clock: f32,
+    /// Трясти ли камеру (только в сцене «3D» без листа).
+    pub shake: bool,
+    /// Тени плоскостей (переключатель панели).
+    pub plane_shadows: bool,
+    /// Модели собираются в кадре треугольниками, как до С.9е (сравнение).
+    pub models_per_frame: bool,
+    /// Значки над моделями (И.9б): только у моделей с именем с этого начала. `None` — не
+    /// нужны.
+    pub marks: Option<&'static str>,
+}
+
+/// Сдвиг глаза тряской камеры (С.6в): размах `shake` метров по осям камеры.
+pub fn shake_offset(right: Vec3, up: Vec3, clock: f32, shake: f32) -> Vec3 {
+    (right * (clock * 71.0).sin() + up * (clock * 53.0 + 1.3).cos()) * shake
+}
+
+/// Общее на всю сцену для рисования: меняется, только когда сцена принята заново или
+/// скрипт переложил блоки, поставил след.
+#[derive(Clone, Debug, Default)]
+pub struct SpaceLook {
+    /// Камера из файла (если записана): по её правке графика ставит камеру заново.
+    pub camera: Option<crate::space_file::CameraEntry>,
+    /// Камера, с которой сцена открывается.
+    pub home_camera: reyvec_sdf::Camera3D,
+    pub compute: bool,
+    pub haze: f32,
+    pub culling_off: bool,
+    pub view_culling_off: bool,
+    pub materials: Vec<Material3>,
+    pub textures: Vec<Arc<reyvec_sdf::model3d::ModelTexture>>,
+    pub bricks: Vec<reyvec_sdf::brick3d::BrickRef>,
+    pub screens: Vec<WorldScreen>,
+    pub effects: Vec<SceneEffect>,
+    pub moving_count: usize,
+    pub object_count: usize,
+    /// Шарики ламп, которые светятся и тени не бросают (идут последними среди форм).
+    pub bulbs: usize,
+    pub has_held_screen: bool,
+    /// Формы кадра в начале сцены и какие из них меняются во времени: для сеток
+    /// режима «треугольники» (8.20а).
+    pub mesh_shapes: Vec<reyvec_sdf::shape3d::Shape3>,
+    pub morphing: Vec<bool>,
+    /// Файлы, которые сцена прочла (модели, эффекты): за ними следит хозяин.
+    pub model_files: Vec<std::path::PathBuf>,
+}
+
+impl SpaceLook {
+    pub fn of(scene: &SpaceScene) -> Self {
+        Self::with_meshes(scene, scene.frame(0.0).shapes, scene.morphing())
+    }
+
+    /// Как [`Self::of`], но формы для сеток — уже взятые: после правок скриптов сетки
+    /// не строятся заново (так было и до Ар.5в).
+    fn with_meshes(
+        scene: &SpaceScene,
+        mesh_shapes: Vec<reyvec_sdf::shape3d::Shape3>,
+        morphing: Vec<bool>,
+    ) -> Self {
+        Self {
+            camera: scene.camera,
+            home_camera: scene.home_camera(),
+            compute: scene.compute,
+            haze: scene.haze,
+            culling_off: scene.culling_off,
+            view_culling_off: scene.view_culling_off,
+            materials: scene.materials.clone(),
+            textures: scene.textures.clone(),
+            bricks: scene.bricks.clone(),
+            screens: scene.screens.clone(),
+            effects: scene.effects.clone(),
+            moving_count: scene.moving_count(),
+            object_count: scene.object_count(),
+            bulbs: scene.bulb_shapes().iter().flatten().count(),
+            has_held_screen: scene.has_held_screen(),
+            mesh_shapes,
+            morphing,
+            model_files: scene.model_files.clone(),
+        }
+    }
+}
+
+/// Где предмет, за которым едет эффект, и его поворот (нет — эффект стоит сам).
+pub type FxPose = Option<(Vec3, Mat3)>;
+
+/// Сцена «3D» к кадру: что рисовать ([`SpaceStage::draw`]).
+#[derive(Clone, Debug, Default)]
+pub struct SpaceDraw {
+    pub look: Arc<SpaceLook>,
+    /// Номер принятой сцены: новый — графика сбрасывает то, что строила для прежней.
+    pub loaded: u64,
+    /// Время сцены кадра.
+    pub time: f32,
+    pub frame: SpaceFrame,
+    /// По одному на [`SpaceLook::effects`]: где предмет эффекта и спрятан ли он.
+    pub fx_poses: Vec<FxPose>,
+    pub fx_hidden: Vec<bool>,
+    /// Формы предметов, которых в кадре нет (спрятаны скриптом), по номерам форм файла.
+    pub gone: Vec<bool>,
+    /// Тряска камеры сейчас, м (графика сдвигает глаз тем же [`shake_offset`]).
+    pub shake: f32,
+    /// Модели и середины их верха для значков (если просили [`StageView::marks`]).
+    pub tops: Vec<ModelTop>,
+}
+
+/// Сцена «3D» для рисования у мира: её копию правят скрипты, кадр собирается здесь.
+#[derive(Default)]
+pub struct SpaceStage {
+    scene: SpaceScene,
+    look: Arc<SpaceLook>,
+    loaded: u64,
+    /// Время сцены последнего кадра: для мыши по экранам.
+    time: Option<f32>,
+    /// Какая сцена и с какой камерой файла рисовалась в прошлом кадре: графика ставит
+    /// камеру из файла, когда запись камеры у новой сцены другая ([`Self::draw`]).
+    drawn: (u64, Option<crate::space_file::CameraEntry>),
+}
+
+impl SpaceStage {
+    pub fn new(scene: SpaceScene) -> Self {
+        let mut s = Self::default();
+        s.replace(scene);
+        s
+    }
+
+    /// Новая сцена вместо прежней (прежняя возвращается).
+    pub fn replace(&mut self, scene: SpaceScene) -> SpaceScene {
+        // Номер на всю программу: графика отличает новую сцену и от сцены другой игры.
+        static LOADED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        self.look = Arc::new(SpaceLook::of(&scene));
+        self.loaded = LOADED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        std::mem::replace(&mut self.scene, scene)
+    }
+
+    pub fn scene(&self) -> &SpaceScene {
+        &self.scene
+    }
+
+    pub fn look(&self) -> &Arc<SpaceLook> {
+        &self.look
+    }
+
+    /// Общее сцены без кадра: так графика без окна узнаёт сцену до первого кадра (ей
+    /// надо построить сетки форм заранее).
+    pub fn look_only(&self) -> SpaceDraw {
+        SpaceDraw {
+            look: self.look.clone(),
+            loaded: self.loaded,
+            ..SpaceDraw::default()
+        }
+    }
+
+    /// Время сцены последнего кадра; `None` — кадров ещё не было.
+    pub fn time(&self) -> Option<f32> {
+        self.time
+    }
+
+    /// Правка земли (10.17; лучи — только задетые куски). Изменилась ли земля.
+    pub fn edit_terrain(&mut self, edit: &reyvec_terrain::TerrainEdit) -> bool {
+        self.scene.edit_terrain(edit)
+    }
+
+    /// Кадр сцены в момент `time` при взгляде `view`. `motion` — что сделали физика и
+    /// скрипты (места тел, правки, следы); без него сцена рисуется как в файле.
+    pub fn draw(&mut self, time: f32, view: &StageView, motion: Option<SpaceMotion>) -> SpaceDraw {
+        // Новая сцена с другой камерой файла: графика в этом кадре поставит её камеру
+        // (и снимет тряску), значит и смотреть надо оттуда.
+        let mut view = *view;
+        if self.drawn.0 != self.loaded {
+            if self.look.camera != self.drawn.1 {
+                let c = self.look.home_camera;
+                view.eye = c.eye;
+                view.right = c.right();
+                view.up = c.up();
+                view.forward = c.forward();
+            }
+            self.drawn = (self.loaded, self.look.camera);
+        }
+        let view = &view;
+        let scene = &mut self.scene;
+        scene.plane_shadows = view.plane_shadows;
+        scene.models_per_frame = view.models_per_frame;
+        let shake = motion.as_ref().map_or(0.0, |m| m.shake);
+        let eye = if view.shake && shake > 0.0 {
+            view.eye + shake_offset(view.right, view.up, view.clock, shake)
+        } else {
+            view.eye
+        };
+        scene.set_view(eye);
+        scene.set_hand(Hand {
+            eye,
+            turn: Mat3::from_cols(view.right, view.up, -view.forward),
+            lift: view.lift,
+            face: view.face,
+            aspect: view.aspect,
+        });
+        let mut fx_poses = Vec::new();
+        let mut fx_hidden = Vec::new();
+        let mut look_changed = false;
+        let (frame, gone) = match motion {
+            Some(game) => {
+                // Правки земли из скриптов (10.17): поток уже перестроил свою физику,
+                // рисование повторяет их у себя.
+                for edit in &game.terrain_edits {
+                    scene.edit_terrain(edit);
+                }
+                // Правки сеток блоков (Кб.8): детали раскладываются так же, как у физики.
+                for edit in &game.block_edits {
+                    match scene.edit_blocks(edit) {
+                        Ok(changed) => look_changed |= changed,
+                        Err(e) => tracing::warn!("Блоки не перестроились: {e}"),
+                    }
+                }
+                // Следы из скриптов (Мт.8/9): дырки и пятна на предметах.
+                for m in &game.marks {
+                    match scene.mark(m, time, &game.places) {
+                        Ok(()) => look_changed = true,
+                        Err(e) => tracing::warn!("Скрипт 3D: {e}"),
+                    }
+                }
+                // Модели, которые ведёт мир (Жн.25: герой-модель).
+                scene.set_mesh_places(&game.meshes);
+                let mut frame = scene.frame_with(time, &game.places);
+                if !scene.effects.is_empty() {
+                    fx_poses = scene.effect_poses(time, &game.places);
+                    fx_hidden = scene
+                        .effects
+                        .iter()
+                        .map(|e| e.object.is_some_and(|o| game.hidden.contains(&o)))
+                        .collect();
+                }
+                // Спрятанное скриптом (С.6) в кадр не идёт.
+                let gone = frame.remove_objects(&game.hidden);
+                // Свет ламп дальних частей уровня (Ур.13б) — тоже.
+                frame.remove_lamps(&game.hidden_lamps);
+                // Текущая вода (10.20): последняя карта верха воды от потока.
+                frame.flow = game.flow;
+                (frame, gone)
+            }
+            None => {
+                if !scene.effects.is_empty() {
+                    fx_poses = scene.effect_poses(time, &[]);
+                }
+                let mut frame = scene.frame(time);
+                // Без логики игры копии состояний (Сс.4) не видны.
+                let gone = frame.remove_objects(&scene.start_hidden());
+                (frame, gone)
+            }
+        };
+        let tops = view
+            .marks
+            .map(|prefix| scene.model_tops_named(time, prefix))
+            .unwrap_or_default();
+        if look_changed {
+            let old = &self.look;
+            self.look = Arc::new(SpaceLook::with_meshes(
+                &self.scene,
+                old.mesh_shapes.clone(),
+                old.morphing.clone(),
+            ));
+        }
+        self.time = Some(time);
+        SpaceDraw {
+            look: self.look.clone(),
+            loaded: self.loaded,
+            time,
+            frame,
+            fx_poses,
+            fx_hidden,
+            gone,
+            shake,
+            tops,
+        }
+    }
+
+    /// Экран интерфейса в мире под лучом из `origin` по `dir` в последнем кадре (И.7б):
+    /// имя экрана и точка на его картинке в пикселях.
+    pub fn screen_at(&self, origin: Vec3, dir: Vec3) -> Option<(String, [f32; 2])> {
+        let hit = self.hit(origin, dir)?;
+        let s = &self.scene.screens[hit.screen];
+        let px = [
+            hit.uv[0] * s.pixels[0] as f32,
+            hit.uv[1] * s.pixels[1] as f32,
+        ];
+        Some((s.key.clone(), px))
+    }
+
+    /// Где экран под лучом в последнем кадре: для «поднести к лицу» (И.7в).
+    pub fn screen_face_at(&self, origin: Vec3, dir: Vec3) -> Option<ScreenFace> {
+        let hit = self.hit(origin, dir)?;
+        self.scene.screen_face(hit.screen, self.time?)
+    }
+
+    fn hit(&self, origin: Vec3, dir: Vec3) -> Option<ScreenHit> {
+        self.scene.screen_at(self.time?, origin, dir)
+    }
+
+    /// Взрыв (9.15, клавиша Y) из глаза `eye` по взгляду `dir`: в двух метрах перед
+    /// камерой; если взгляд встречает землю картой высот не дальше [`BLAST_REACH`]
+    /// (10.17) — там и с воронкой.
+    pub fn blast_spot(&self, eye: Vec3, dir: Vec3) -> BlastSpot {
+        let ground = self
+            .scene
+            .terrain_rays()
+            .and_then(|t| t.ray(eye.to_array(), dir.to_array(), BLAST_REACH).0);
+        let Some(t) = ground else {
+            let at = eye + dir * 2.0;
+            return BlastSpot {
+                at: at.to_array(),
+                radius: 2.0,
+                speed: 8.0,
+                crater: None,
+            };
+        };
+        let at = eye + dir * t;
+        // Тела раскидывает из точки чуть над землёй: снизу их подбрасывает.
+        let from = at + Vec3::Y * 0.5;
+        BlastSpot {
+            at: from.to_array(),
+            radius: CRATER_RADIUS * 1.6,
+            speed: 8.0,
+            crater: Some(reyvec_terrain::TerrainEdit::Crater {
+                at: [at.x, at.z],
+                radius: CRATER_RADIUS,
+                depth: CRATER_DEPTH,
+            }),
+        }
+    }
+}
+
+/// Как далеко взгляд ищет землю для взрыва (10.17), м.
+pub const BLAST_REACH: f32 = 120.0;
+/// Радиус и глубина воронки, м.
+pub const CRATER_RADIUS: f32 = 2.5;
+pub const CRATER_DEPTH: f32 = 1.2;
+
+/// Взрыв в сцене «3D» (Y): где и какой ([`SpaceStage::blast_spot`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BlastSpot {
+    /// Откуда раскидывает тела.
+    pub at: [f32; 3],
+    /// Радиус, м.
+    pub radius: f32,
+    /// Скорость, которую получают тела, м/с.
+    pub speed: f32,
+    /// Воронка в земле, если взгляд встретил землю.
+    pub crater: Option<reyvec_terrain::TerrainEdit>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn view(eye: Vec3) -> StageView {
+        StageView {
+            eye,
+            right: Vec3::X,
+            up: Vec3::Y,
+            forward: -Vec3::Z,
+            lift: 0.0,
+            face: 0.0,
+            aspect: 16.0 / 9.0,
+            clock: 0.0,
+            shake: true,
+            plane_shadows: false,
+            models_per_frame: false,
+            marks: None,
+        }
+    }
+
+    /// Без физики кадр — как у самой сцены; номер сцены новый при каждом приёме.
+    #[test]
+    fn draw_without_motion_is_the_scene_frame() {
+        let scene = SpaceScene::parse(crate::space_file::EXAMPLE).unwrap();
+        let expected = scene.frame(1.5);
+        let mut stage = SpaceStage::new(scene.clone());
+        let d = stage.draw(1.5, &view(Vec3::new(0.0, 2.0, 6.0)), None);
+        assert_eq!(d.frame.shapes, expected.shapes);
+        assert_eq!(d.time, 1.5);
+        assert_eq!(stage.time(), Some(1.5));
+        assert_eq!(d.look.object_count, scene.object_count());
+        let first = d.loaded;
+        stage.replace(scene);
+        let d = stage.draw(1.5, &view(Vec3::ZERO), None);
+        assert_ne!(d.loaded, first);
+    }
+
+    /// Новая сцена с камерой в файле: первый кадр смотрит уже из неё (графика в этом
+    /// кадре ставит камеру файла), дальше — откуда говорит графика.
+    #[test]
+    fn new_scene_camera_is_used_in_its_first_frame() {
+        let text = r#"(format: "reyvec-space", version: 1,
+            camera: Some((eye: (1.0, 2.0, 3.0), look_at: (0.0, 0.0, 0.0))),
+            materials: [(name: "м", color: (0.5, 0.5, 0.5))],
+            objects: [(name: "шар", material: "м", at: (0.0, 0.0, 0.0),
+                shape: Sphere(radius: 1.0))])"#;
+        let mut stage = SpaceStage::new(SpaceScene::parse(text).unwrap());
+        let far = Vec3::new(50.0, 0.0, 0.0);
+        stage.draw(0.0, &view(far), None);
+        assert_eq!(stage.scene().hand.eye, Vec3::new(1.0, 2.0, 3.0));
+        stage.draw(0.0, &view(far), None);
+        assert_eq!(stage.scene().hand.eye, far);
+    }
+
+    /// Тряска сдвигает глаз по осям камеры.
+    #[test]
+    fn shake_moves_the_eye_along_camera_axes() {
+        let o = shake_offset(Vec3::X, Vec3::Y, 0.0, 2.0);
+        assert!((o - Vec3::new(0.0, 1.3f32.cos() * 2.0, 0.0)).length() < 1e-6);
+    }
+}

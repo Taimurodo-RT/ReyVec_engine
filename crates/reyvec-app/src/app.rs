@@ -967,8 +967,8 @@ impl App {
         // Ровный шаг (Бп.1): кадр — ровно 1/N секунды игры.
         crate::clock::tick();
         // Первая сцена «3D» дочиталась в фоне — в кадр.
-        if let Some(renderer) = self.renderer.as_mut() {
-            self.game.poll_space(renderer);
+        if self.renderer.is_some() {
+            self.game.poll_space();
         }
         // Нажатое мышкой на панели в прошлом кадре.
         let actions = self
@@ -1271,7 +1271,7 @@ impl App {
         }
         if let Some(watcher) = self.space_watcher.as_mut() {
             // Файлы, которые прочитала сцена (Ар.4г): их правка тоже перечитывает её.
-            if let Some(space) = renderer.space_scene() {
+            if let Some(space) = self.game.space_scene() {
                 watcher.set_files(&space.model_files);
             }
             match watcher.poll() {
@@ -2022,7 +2022,7 @@ impl App {
         let hit = (!wanted.is_empty())
             .then(|| self.rui_demo.cursor())
             .flatten()
-            .and_then(|c| renderer.world_screen_at(c));
+            .and_then(|c| self.game.world_screen_at(renderer, c));
         self.rui_demo.world_pointer(hit);
         let world = self.rui_demo.world_frame(&wanted);
         let list: Vec<reyvec_gpu::WorldUi<'_>> = world
@@ -2236,7 +2236,7 @@ impl App {
         let now = r.space_camera();
         match self.close_up.as_mut() {
             Some(c) if !c.leaving() => c.leave(now),
-            _ => match r.close_up_camera(self.rui_demo.cursor()) {
+            _ => match self.game.close_up_camera(r, self.rui_demo.cursor()) {
                 Some(to) => self.close_up = Some(crate::close_up::CloseUp::enter(now, to)),
                 None => tracing::info!("Поднести к лицу: экрана под мышью и посередине нет"),
             },

@@ -5196,6 +5196,7 @@ dependencies = [
  "reyvec-terrain",
  "ron",
  "serde",
+ "tracing",
 ]
 
 [[package]]

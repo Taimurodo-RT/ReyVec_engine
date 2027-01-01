@@ -15,25 +15,28 @@ impl Demo {
         self.space3d.space_assets = Some(assets);
     }
 
-    /// Новая сцена «3D» для рисования (7.5): её прочёл и принял мир игры
-    /// (`reyvec_scene::Game3d::load`, шаг Д.7в), графика её только рисует.
-    pub fn set_space(&mut self, space: reyvec_space::SpaceScene) {
-        // Камера из файла ставится, когда её запись поменялась (или появилась): правка
-        // остального файла не сбивает полёт.
-        if space.camera != self.space3d.space.camera {
-            self.space3d.space_camera = space.home_camera();
-            self.space3d.shake_offset = glam::Vec3::ZERO;
+    /// Общее сцены «3D» из кадра мира (Ар.5в). Сцена принята заново — камера из файла
+    /// ставится, когда её запись поменялась (или появилась): правка остального файла не
+    /// сбивает полёт; сетки форм строятся заново, когда понадобятся.
+    pub(crate) fn take_space_look(&mut self, draw: &reyvec_space::SpaceDraw) {
+        if draw.loaded != self.space3d.space_loaded {
+            self.space3d.space_loaded = draw.loaded;
+            if draw.look.camera != self.space3d.look.camera {
+                self.space3d.space_camera = draw.look.home_camera;
+                self.space3d.shake_offset = glam::Vec3::ZERO;
+            }
+            self.space3d.space_meshes = None;
+            self.space3d.space_meshes_job = None;
+            self.space3d.space_meshes_stale = true;
         }
-        self.space3d.space = space;
-        // Сетки форм — заново, когда понадобятся (режим «треугольники»).
-        self.space3d.space_meshes = None;
-        self.space3d.space_meshes_job = None;
-        self.space3d.space_meshes_stale = true;
+        if !std::sync::Arc::ptr_eq(&draw.look, &self.space3d.look) {
+            self.space3d.look = draw.look.clone();
+        }
     }
 
-    /// Сцена «3D», которая рисуется.
-    pub fn space_scene(&self) -> &reyvec_space::SpaceScene {
-        &self.space3d.space
+    /// Общее сцены «3D», которая рисуется: материалы, картинки, экраны, эффекты.
+    pub fn space_look(&self) -> &reyvec_space::SpaceLook {
+        &self.space3d.look
     }
 
     /// Время сцены «3D» в последнем кадре; `None` — «3D» не рисовалась.
@@ -50,9 +53,9 @@ impl Demo {
             return;
         }
         self.space3d.space_meshes_stale = false;
-        let shapes = self.space3d.space.frame(0.0).shapes;
+        let shapes = self.space3d.look.mesh_shapes.clone();
         // Меняющиеся во времени формы (8.20е) остаются лучам: сетка строится один раз.
-        let skip = self.space3d.space.morphing();
+        let skip = self.space3d.look.morphing.clone();
         self.space3d.space_meshes = None;
         let assets = self.space3d.space_assets.clone();
         self.space3d.space_meshes_job = std::thread::Builder::new()
@@ -363,12 +366,12 @@ impl Demo {
         res: &mut GpuResources,
     ) -> Vec<Option<u32>> {
         // Уже загруженные — начало списка сцены (в фоне грузится понемногу за кадр).
-        let same = self.space3d.space_textures.len() <= self.space3d.space.textures.len()
+        let same = self.space3d.space_textures.len() <= self.space3d.look.textures.len()
             && self
                 .space3d
                 .space_textures
                 .iter()
-                .zip(&self.space3d.space.textures)
+                .zip(&self.space3d.look.textures)
                 .all(|((old, _), new)| std::sync::Arc::ptr_eq(old, new));
         if !same {
             for (_, id) in self.space3d.space_textures.drain(..) {
@@ -380,7 +383,7 @@ impl Demo {
         let started = std::time::Instant::now();
         let from = self.space3d.space_textures.len();
         {
-            for (k, t) in self.space3d.space.textures.iter().enumerate().skip(from) {
+            for (k, t) in self.space3d.look.textures.iter().enumerate().skip(from) {
                 // Сотни картинок большой сцены — секунды: в фоне не больше
                 // [`TEXTURE_BUDGET`] за кадр, остальные — в следующих кадрах (пока
                 // материал рисуется своим цветом).
@@ -407,7 +410,7 @@ impl Demo {
             .iter()
             .map(|(_, id)| id.map(|id| id.index()))
             .collect();
-        slots.resize(self.space3d.space.textures.len(), None);
+        slots.resize(self.space3d.look.textures.len(), None);
         slots
     }
 
@@ -423,12 +426,12 @@ impl Demo {
     /// программа читает номер при сборке кадра. Не загрузился — модель без тени, причина
     /// в журнале.
     pub(super) fn sync_space_bricks(&mut self, ctx: &GpuContext, res: &mut GpuResources) {
-        let same = self.space3d.space_bricks.len() == self.space3d.space.bricks.len()
+        let same = self.space3d.space_bricks.len() == self.space3d.look.bricks.len()
             && self
                 .space3d
                 .space_bricks
                 .iter()
-                .zip(&self.space3d.space.bricks)
+                .zip(&self.space3d.look.bricks)
                 .all(|((old, _), new)| old == new);
         if same {
             return;
@@ -438,7 +441,7 @@ impl Demo {
                 res.destroy_texture(id);
             }
         }
-        for (k, brick) in self.space3d.space.bricks.iter().enumerate() {
+        for (k, brick) in self.space3d.look.bricks.iter().enumerate() {
             let b = &brick.0;
             let (width, height) = b.image_size();
             let [nx, ny, nz] = b.size();
@@ -520,83 +523,21 @@ impl Demo {
         self.space3d.space_models_per_frame = on;
     }
 
-    /// Взрыв в сцене «3D» (9.15, клавиша Y): где он будет. В двух метрах перед камерой;
-    /// если камера смотрит на землю картой высот не дальше [`BLAST_REACH`] (10.17) —
-    /// там, где взгляд встретил землю, и с воронкой. Сам взрыв делает программа у игры.
-    pub fn space_blast_spot(&self) -> crate::BlastSpot {
-        let c = &self.space3d.space_camera;
-        let (eye, dir) = (c.eye, c.forward());
-        let ground = self
-            .space3d
-            .space
-            .terrain_rays()
-            .and_then(|t| t.ray(eye.to_array(), dir.to_array(), BLAST_REACH).0);
-        let Some(t) = ground else {
-            let at = eye + dir * 2.0;
-            return crate::BlastSpot {
-                at: at.to_array(),
-                radius: 2.0,
-                speed: 8.0,
-                crater: None,
-            };
-        };
-        let at = eye + dir * t;
-        // Тела раскидывает из точки чуть над землёй: снизу их подбрасывает.
-        let from = at + glam::Vec3::Y * 0.5;
-        crate::BlastSpot {
-            at: from.to_array(),
-            radius: CRATER_RADIUS * 1.6,
-            speed: 8.0,
-            crater: Some(reyvec_terrain::TerrainEdit::Crater {
-                at: [at.x, at.z],
-                radius: CRATER_RADIUS,
-                depth: CRATER_DEPTH,
-            }),
-        }
-    }
-
-    /// Правка земли сцены «3D» у рисования (10.17; лучи — только задетые куски).
-    /// Возвращает, изменилась ли земля: тогда программа повторяет правку у игры.
-    pub fn space_edit_terrain(&mut self, edit: &reyvec_terrain::TerrainEdit) -> bool {
-        self.space3d.space.edit_terrain(edit)
-    }
-
     /// Экраны интерфейса в мире сцены «3D» (И.7): имя экрана и размер картинки.
     pub fn space_screens(&self) -> Vec<(String, [u32; 2])> {
         self.space3d
-            .space
+            .look
             .screens
             .iter()
             .map(|s| (s.key.clone(), s.pixels))
             .collect()
     }
 
-    /// Экран интерфейса в мире под точкой картинки сцены `screen` (x, y от −1 до 1,
-    /// y вверх; И.7б): имя экрана и точка на его картинке в пикселях. `aspect` —
-    /// ширина картинки сцены, делённая на высоту.
-    pub fn space_screen_at(&self, screen: [f32; 2], aspect: f32) -> Option<(String, [f32; 2])> {
-        let time = self.space3d.space_time?;
-        let (origin, dir) = self.space3d.space_camera.ray(screen, aspect);
-        let hit = self.space3d.space.screen_at(time, origin, dir)?;
-        let s = &self.space3d.space.screens[hit.screen];
-        let px = [
-            hit.uv[0] * s.pixels[0] as f32,
-            hit.uv[1] * s.pixels[1] as f32,
-        ];
-        Some((s.key.clone(), px))
-    }
-
-    /// Где экран под точкой картинки сцены `screen` (как у [`Self::space_screen_at`]) в
-    /// последнем кадре: для «поднести к лицу» (И.7в).
-    pub fn space_screen_face_at(
-        &self,
-        screen: [f32; 2],
-        aspect: f32,
-    ) -> Option<reyvec_space::ScreenFace> {
-        let time = self.space3d.space_time?;
-        let (origin, dir) = self.space3d.space_camera.ray(screen, aspect);
-        let hit = self.space3d.space.screen_at(time, origin, dir)?;
-        self.space3d.space.screen_face(hit.screen, time)
+    /// Луч из глаза камеры сцены «3D» через точку её картинки `screen` (x, y от −1 до 1,
+    /// y вверх): откуда и куда. `aspect` — ширина картинки, делённая на высоту. По нему
+    /// мир ищет экран под мышью (И.7б, Ар.5в).
+    pub fn space_ray(&self, screen: [f32; 2], aspect: f32) -> (glam::Vec3, glam::Vec3) {
+        self.space3d.space_camera.ray(screen, aspect)
     }
 
     /// Считать ли значки над моделями сцены «3D» (И.9б) со следующего кадра.
@@ -633,12 +574,12 @@ impl Demo {
 
     /// Есть ли в сцене «3D» экран в руке (И.7г).
     pub fn space_has_held_screen(&self) -> bool {
-        self.space3d.space.has_held_screen()
+        self.space3d.look.has_held_screen
     }
 
     /// Сколько предметов в сцене «3D».
     pub fn space_objects(&self) -> usize {
-        self.space3d.space.object_count()
+        self.space3d.look.object_count
     }
 
     /// Включена ли сетка отсева в последнем объёмном кадре: в сцене «3D» её выключает
@@ -1674,7 +1615,7 @@ impl Demo {
     /// (нет `compute: false`) и шли ли так лучи последнего кадра.
     pub fn space_compute(&self) -> (bool, bool) {
         (
-            self.space3d.space.compute,
+            self.space3d.look.compute,
             self.space3d.space_compute_running,
         )
     }

@@ -2301,7 +2301,7 @@ pub struct SpaceScene {
     /// («модель/материал»); без материалов glTF и лампочек.
     pub material_names: Vec<String>,
     /// Где камера и насколько достано то, что в руке (И.7г).
-    hand: Hand,
+    pub(crate) hand: Hand,
     /// Папка файла сцены: от неё пути скриптов (10.4).
     pub dir: Option<std::path::PathBuf>,
     /// Земля картой высот (10.13).
@@ -2452,7 +2452,7 @@ impl ModelPlace {
 }
 
 /// Что сцена «3D» рисует в один момент.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct SpaceFrame {
     pub shapes: Vec<Shape3>,
     pub lamps: Vec<Lamp3>,
