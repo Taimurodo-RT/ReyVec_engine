@@ -13,8 +13,9 @@
 //! же выражением, до бита; кусок берёт по клетке запаса с каждой стороны и строит
 //! вершины и там, а четырёхугольник ставит только на рёбрах, которые принадлежат ему
 //! (первый узел ребра внутри куска). Вершина на стыке у обоих соседей выходит одна и та
-//! же, и сетки сходятся точно. Между кусками разных уровней щели пока бывают: их закроет
-//! следующий шаг (переходные полосы).
+//! же, и сетки сходятся точно. Между кусками разных уровней поверхность на стыке лежит
+//! чуть по-разному; щель закрывают «юбки» ([`mesh_chunk_skirted`], Тр.2б): край мелкого
+//! куска у крупного соседа продолжен внутрь формы.
 //!
 //! Упрощения сетки у кусков нет: оно двигало бы вершины на стыке по-разному у соседей.
 //! Крупнее вдали — за счёт уровней.
@@ -107,6 +108,22 @@ impl ChunkKey {
 /// половины диагонали куска с запасом, считать нечего. Для этого поле формы не должно
 /// завышать расстояние (у форм движка так и есть; плавные слияния только занижают).
 pub fn mesh_chunk(program: &Program, key: ChunkKey, settings: &ChunkSettings) -> Option<ShapeMesh> {
+    mesh_chunk_skirted(program, key, settings, 0)
+}
+
+/// Как [`mesh_chunk`], с «нахлёстом» на гранях из маски `skirts` (бит грани —
+/// [`face_bit`]): открытые края сетки у этих граней продолжены по самой поверхности формы
+/// за грань, в кусок соседа, на полторы его клетки. Грань помечают, когда сосед за ней
+/// крупнее ([`coarser_faces`]): у крупного соседа поверхность на стыке лежит чуть иначе,
+/// и между сетками остаётся щель; полоса нахлёста ложится поверх неё. Полоса вдоль
+/// нормали (обычная «юбка» под поверхность) не годится: луч, идущий по нормали, проходит
+/// щель насквозь параллельно ей.
+pub fn mesh_chunk_skirted(
+    program: &Program,
+    key: ChunkKey,
+    settings: &ChunkSettings,
+    skirts: u8,
+) -> Option<ShapeMesh> {
     let n = settings.cells.max(1) as usize;
     let cell = settings.cell_at(key.lod);
     let (lo, hi) = key.bounds(settings);
@@ -131,8 +148,131 @@ pub fn mesh_chunk(program: &Program, key: ChunkKey, settings: &ChunkSettings) ->
         n: [n + 3; 3],
     };
     let values = sample_serial(program, &grid);
-    let mesh = contour(program, &grid, &values, Some([1, n + 1]));
+    let mut mesh = contour(program, &grid, &values, Some([1, n + 1]));
+    if skirts != 0 {
+        add_skirts(&mut mesh, program, key, settings, skirts);
+    }
     (!mesh.indices.is_empty()).then_some(mesh)
+}
+
+/// Бит грани куска в маске юбок: ось 0…2 (X, Y, Z), `positive` — сторона больших координат.
+pub fn face_bit(axis: usize, positive: bool) -> u8 {
+    1 << (axis * 2 + positive as usize)
+}
+
+/// Нахлёст: каждое открытое ребро сетки (в одном треугольнике) у помеченной грани
+/// продолжается четырёхугольником за грань; новые вершины ставятся на поверхность формы.
+fn add_skirts(
+    mesh: &mut ShapeMesh,
+    program: &Program,
+    key: ChunkKey,
+    settings: &ChunkSettings,
+    skirts: u8,
+) {
+    let cell = settings.cell_at(key.lod);
+    let reach = 3.0 * cell;
+    let h = cell * 0.05;
+    let (lo, hi) = key.bounds(settings);
+    let mut uses: std::collections::HashMap<(u32, u32), (u32, u32, i32)> =
+        std::collections::HashMap::new();
+    for t in mesh.indices.chunks_exact(3) {
+        for k in 0..3 {
+            let (a, b) = (t[k], t[(k + 1) % 3]);
+            if a == b {
+                continue;
+            }
+            let e = uses.entry((a.min(b), a.max(b))).or_insert((a, b, 0));
+            e.2 += 1;
+        }
+    }
+    let mut open: Vec<(u32, u32)> = uses
+        .into_values()
+        .filter(|&(_, _, n)| n == 1)
+        .map(|(a, b, _)| (a, b))
+        .collect();
+    open.sort_unstable();
+    // Куда тянуть край: наружу от ближайшей помеченной грани (у угла — от обеих).
+    let away = |p: Vec3| {
+        let mut out = Vec3::ZERO;
+        for axis in 0..3 {
+            if skirts & face_bit(axis, false) != 0 && (p[axis] - lo[axis]).abs() < 1.5 * cell {
+                out[axis] = -1.0;
+            }
+            if skirts & face_bit(axis, true) != 0 && (p[axis] - hi[axis]).abs() < 1.5 * cell {
+                out[axis] = 1.0;
+            }
+        }
+        out
+    };
+    let mut sunk: std::collections::HashMap<u32, u32> = std::collections::HashMap::new();
+    for (a, b) in open {
+        let (pa, pb) = (mesh.positions[a as usize], mesh.positions[b as usize]);
+        let dir = away((pa + pb) * 0.5);
+        if dir == Vec3::ZERO {
+            continue;
+        }
+        let [a2, b2] = [a, b].map(|v| {
+            *sunk.entry(v).or_insert_with(|| {
+                let i = v as usize;
+                let mut p = mesh.positions[i] + dir * reach;
+                for _ in 0..3 {
+                    let g = gradient(program, p, h);
+                    p -= g * program.distance(p).0;
+                }
+                let n = gradient(program, p, h);
+                let m = program.distance(p).1;
+                mesh.positions.push(p);
+                mesh.normals.push(n);
+                mesh.materials.push(m);
+                (mesh.positions.len() - 1) as u32
+            })
+        });
+        // Ребро a→b уже обходит треугольник сетки: юбка идёт по нему обратно.
+        mesh.indices.extend([b, a, a2, b, a2, b2]);
+    }
+}
+
+/// Единичный наклон поля в точке (нормаль).
+fn gradient(program: &Program, p: Vec3, h: f32) -> Vec3 {
+    let k = [
+        Vec3::new(1.0, -1.0, -1.0),
+        Vec3::new(-1.0, -1.0, 1.0),
+        Vec3::new(-1.0, 1.0, -1.0),
+        Vec3::new(1.0, 1.0, 1.0),
+    ];
+    k.iter()
+        .map(|&k| k * program.distance(p + k * h).0)
+        .fold(Vec3::ZERO, |a, b| a + b)
+        .try_normalize()
+        .unwrap_or(Vec3::Y)
+}
+
+/// Маски юбок для набора кусков без перекрытий (как из [`chunks_for_view`]): грань
+/// помечена, если за ней кусок уровнем крупнее. Мелкий сосед ставит юбку сам, у соседа
+/// того же уровня щели нет.
+pub fn coarser_faces(keys: &[ChunkKey]) -> std::collections::HashMap<ChunkKey, u8> {
+    let set: std::collections::HashSet<ChunkKey> = keys.iter().copied().collect();
+    let top = keys.iter().map(|k| k.lod).max().unwrap_or(0);
+    keys.iter()
+        .map(|&key| {
+            let mut mask = 0u8;
+            for axis in 0..3 {
+                for positive in [false, true] {
+                    let mut step = IVec3::ZERO;
+                    step[axis] = if positive { 1 } else { -1 };
+                    let mut up = ChunkKey::new(key.at + step, key.lod);
+                    while up.lod < top {
+                        up = up.parent();
+                        if set.contains(&up) {
+                            mask |= face_bit(axis, positive);
+                            break;
+                        }
+                    }
+                }
+            }
+            (key, mask)
+        })
+        .collect()
 }
 
 /// Расстояния во всех узлах, в одном потоке: куски и так считаются на всех ядрах сразу.
@@ -194,6 +334,8 @@ pub fn chunks_for_view(lo: Vec3, hi: Vec3, eye: Vec3, settings: &ChunkSettings) 
 pub struct ChunkJob {
     pub program: Arc<Program>,
     pub key: ChunkKey,
+    /// Грани с юбками ([`coarser_faces`]).
+    pub skirts: u8,
 }
 
 /// Сетка куска как производная хранилища файлов (Ар.4в). Ключ — стабильный хэш слов
@@ -214,13 +356,14 @@ impl reyvec_assets::Derive for ChunkMeshDerive {
             &job.program.words,
             job.key.at.to_array(),
             job.key.lod,
+            job.skirts,
             s.cells,
             s.cell.to_bits(),
         ))
     }
 
     fn derive(&self, job: &ChunkJob) -> Option<ShapeMesh> {
-        mesh_chunk(&job.program, job.key, &self.0)
+        mesh_chunk_skirted(&job.program, job.key, &self.0, job.skirts)
     }
 }
 
