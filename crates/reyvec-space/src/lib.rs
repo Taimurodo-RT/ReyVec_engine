@@ -21,6 +21,7 @@ pub mod block_world;
 pub mod brush;
 pub mod effects;
 pub mod space_file;
+pub mod stage;
 pub mod view3d;
 
 /// Правка земли сцены (10.17), для [`SpaceScene::edit_terrain`].
@@ -32,6 +33,7 @@ pub use space_file::{
     SoundZone3, SoundZoneEntry, SpaceFrame, SpaceMark, SpaceMotion, SpaceScene, Spawn3Entry,
     SpawnPool, Spot3Entry, StreamPart, Wire3Entry, Zone3Entry, screen_file,
 };
+pub use stage::{BlastSpot, SpaceDraw, SpaceLook, SpaceStage, StageView};
 
 #[cfg(test)]
 mod sdf_tests;

@@ -52,7 +52,7 @@ pub mod ext {
     };
 }
 /// Правка земли 3D (10.17): кисти «поднять, опустить, сгладить, выкопать, насыпать» и
-/// воронка. Применяют `WindowRenderer::space_edit_terrain` (у рисования) и `Game3d::edit_terrain` (в потоке физики).
+/// воронка. Применяют `GameHost::space_edit_terrain` (у копии для рисования) и `Game3d::edit_terrain` (в потоке физики).
 pub use reyvec_space::{Brush as TerrainBrush, TerrainEdit};
 
 /// Клавиши и кнопки мыши, которые можно назначить своему действию сцены (Л.6), — их

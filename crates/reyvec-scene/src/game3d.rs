@@ -5,7 +5,7 @@
 //! то, что рисует, — описание сцены [`SpaceScene`], — и каждый кадр берёт у игры места
 //! предметов, правки земли и карту воды ([`SpaceMotion`]).
 
-use reyvec_space::{SpaceMotion, SpaceScene};
+use reyvec_space::{SpaceDraw, SpaceMotion, SpaceScene, SpaceStage, StageView};
 use reyvec_terrain::TerrainEdit;
 
 use crate::space_logic::SpaceLogic;
@@ -91,6 +91,9 @@ pub struct Game3d {
     sound_zones: Vec<reyvec_space::SoundZone3>,
     /// Вода с волнами сцены (10.19): под ней звуки глухие (Зф.2).
     sea: Option<reyvec_terrain::Sea>,
+    /// Копия сцены для рисования (Ар.5в): графика получает от неё готовый кадр
+    /// ([`Self::draw`]), сама сцену не держит.
+    stage: Option<SpaceStage>,
 }
 
 impl Game3d {
@@ -99,10 +102,10 @@ impl Game3d {
     }
 
     /// Читает файл сцены «3D» (пути к моделям — от папки `dir`) и принимает его
-    /// ([`Self::accept`]): сцена для рисования, если всё прочлось и физика собралась.
-    /// Иначе `None` (рисуется прежняя), текст ошибки в [`Self::error`]. Шаг Д.7в: файл
-    /// читает мир, графика получает готовую сцену.
-    pub fn load(&mut self, text: &str, dir: Option<&std::path::Path>) -> Option<SpaceScene> {
+    /// ([`Self::accept`]): `true`, если всё прочлось и физика собралась — тогда сцена
+    /// рисуется с этого кадра ([`Self::draw`]). Иначе рисуется прежняя, текст ошибки в
+    /// [`Self::error`]. Шаг Д.7в: файл читает мир, графика получает готовый кадр.
+    pub fn load(&mut self, text: &str, dir: Option<&std::path::Path>) -> bool {
         let assets = self.assets();
         self.loaded(SpaceScene::parse_with(text, dir, Some(&assets)))
     }
@@ -116,12 +119,12 @@ impl Game3d {
 
     /// Как [`Self::load`], но файл уже прочитан (в фоновом потоке, пока окно рисует
     /// ход загрузки): принимает ответ [`SpaceScene::parse_with`].
-    pub fn loaded(&mut self, parsed: Result<SpaceScene, String>) -> Option<SpaceScene> {
+    pub fn loaded(&mut self, parsed: Result<SpaceScene, String>) -> bool {
         let space = match parsed {
             Ok(space) => space,
             Err(e) => {
                 self.reject(e);
-                return None;
+                return false;
             }
         };
         tracing::info!(
@@ -132,7 +135,57 @@ impl Game3d {
         for note in &space.notes {
             tracing::info!("Сцена 3D: {note}");
         }
-        self.accept(&space).then_some(space)
+        if !self.accept(&space) {
+            return false;
+        }
+        self.set_drawn(space);
+        true
+    }
+
+    /// Сцена для рисования без новой физики: так проверка кадров подменяет её на время
+    /// (правка уровня — кадр «до»). Прежняя возвращается.
+    pub fn set_drawn(&mut self, space: SpaceScene) -> Option<SpaceScene> {
+        match &mut self.stage {
+            Some(stage) => Some(stage.replace(space)),
+            None => {
+                self.stage = Some(SpaceStage::new(space));
+                None
+            }
+        }
+    }
+
+    /// Копия сцены для рисования (Ар.5в). `None` — сцену ещё не принимали.
+    pub fn stage(&self) -> Option<&SpaceStage> {
+        self.stage.as_ref()
+    }
+
+    /// Общее сцены для рисования без кадра ([`SpaceStage::look_only`]).
+    pub fn look_only(&self) -> Option<SpaceDraw> {
+        self.stage.as_ref().map(SpaceStage::look_only)
+    }
+
+    pub fn stage_mut(&mut self) -> Option<&mut SpaceStage> {
+        self.stage.as_mut()
+    }
+
+    /// Кадр сцены для графики в момент `time` при взгляде `view`: физика шагает к нему
+    /// ([`Self::frame`]), скрипты правят копию для рисования, и она собирает кадр.
+    /// `None` — сцены ещё нет.
+    pub fn draw(&mut self, time: f32, view: &StageView) -> Option<SpaceDraw> {
+        let motion = self.frame(time);
+        Some(self.stage.as_mut()?.draw(time, view, motion))
+    }
+
+    /// Как [`Self::ensure`], по сцене, которая рисуется; `time` — время её последнего
+    /// кадра.
+    pub fn ensure_drawn(&mut self) -> Result<(), String> {
+        let stage = self
+            .stage
+            .take()
+            .ok_or_else(|| "сцена не готова".to_string())?;
+        let done = self.ensure(stage.scene(), stage.time());
+        self.stage = Some(stage);
+        done
     }
 
     /// Новая сцена из файла: физика заново, предметы с телом снова на местах из файла.

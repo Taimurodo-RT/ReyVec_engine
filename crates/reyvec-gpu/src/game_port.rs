@@ -12,8 +12,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use reyvec_frame::{Accepted, PlayScript, PlayStep, Scene, SceneLoadTime};
-use reyvec_space::{SpaceMotion, SpaceScene};
-use reyvec_terrain::TerrainEdit;
+use reyvec_space::{SpaceDraw, SpaceScene, StageView};
 use reyvec_vector::ShapeLibrary;
 
 /// Что графике нужно от игры к кадру ([`crate::WindowRenderer::world_ask`]).
@@ -27,6 +26,9 @@ pub struct WorldAsk {
     pub flat: bool,
     /// Места тел сцены «3D» на это время сцены (рисуется сцена «3D»).
     pub space_time: Option<f32>,
+    /// Откуда графика смотрит на сцену «3D» (вместе с `space_time`): по нему мир
+    /// собирает кадр (Ар.5в).
+    pub space_view: Option<StageView>,
     /// Кадр замрёт (сцену закрывает фон), если игра ничего не грузит: тогда игру не
     /// трогать, как и раньше (кадр не готовился вовсе).
     pub freeze_if_idle: bool,
@@ -47,21 +49,8 @@ pub struct WorldFeed {
     pub playing: bool,
     /// Мир сцены ещё грузится.
     pub loading: bool,
-    /// Места тел, правки земли и вода сцены «3D» (`None` — без физики или не просили).
-    pub space: Option<SpaceMotion>,
-}
-
-/// Взрыв в сцене «3D» (Y): где и какой ([`crate::WindowRenderer::space_blast_spot`]).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct BlastSpot {
-    /// Откуда раскидывает тела.
-    pub at: [f32; 3],
-    /// Радиус, м.
-    pub radius: f32,
-    /// Скорость, которую получают тела, м/с.
-    pub speed: f32,
-    /// Воронка в земле, если взгляд встретил землю.
-    pub crater: Option<TerrainEdit>,
+    /// Кадр сцены «3D», собранный миром (Ар.5в; `None` — не просили или сцены нет).
+    pub space: Option<SpaceDraw>,
 }
 
 /// Игра для кадров без окна (`headless.rs`): там хозяин — сама проверка. Окно
@@ -93,12 +82,19 @@ pub trait GamePort {
     /// Идёт сценарий без окна (частицы шагают по шагам логики).
     fn playing(&self) -> bool;
 
-    /// Места тел сцены «3D» на время `time`: места, правки земли и вода к кадру.
-    /// `None` — в сцене нет физики, она рисуется как в файле.
-    fn space_motion(&mut self, time: f32) -> Option<SpaceMotion>;
-    /// Прочесть файл сцены «3D» и принять его (физика заново): сцена для рисования или
-    /// `None` — тогда рисуется прежняя (кадры без окна; в окне программа зовёт игру сама).
-    fn space_load(&mut self, text: &str, dir: Option<&Path>) -> Option<SpaceScene>;
+    /// Кадр сцены «3D» на время `time` при взгляде `view` (Ар.5в): мир шагает физику,
+    /// повторяет правки скриптов у копии для рисования и собирает кадр. `None` — сцены
+    /// ещё нет.
+    fn space_draw(&mut self, time: f32, view: &StageView) -> Option<SpaceDraw>;
+    /// Прочесть файл сцены «3D» и принять его (физика заново): `false` — рисуется
+    /// прежняя (кадры без окна; в окне программа зовёт игру сама).
+    fn space_load(&mut self, text: &str, dir: Option<&Path>) -> bool;
+    /// Общее сцены «3D» без кадра (`SpaceDraw` с пустым кадром): кадры без окна узнают
+    /// сцену до первого кадра, чтобы построить сетки форм заранее.
+    fn space_look(&self) -> Option<SpaceDraw>;
+    /// Сцена для рисования без новой физики (проверка кадров: кадр «до» правки уровня).
+    /// Прежняя возвращается.
+    fn space_set(&mut self, space: SpaceScene) -> Option<SpaceScene>;
 
     /// Мир с объёмом и листом (С.4): где лист стоит в объёме. `None` — обычные сцены
     /// (2D-уровень, сцена «3D» отдельно). Графика узнаёт это один раз, когда хозяин
@@ -130,8 +126,8 @@ pub trait GamePort {
             feed.scene = Some(self.scene());
             feed.playing = self.playing();
         }
-        if let Some(time) = ask.space_time {
-            feed.space = self.space_motion(time);
+        if let (Some(time), Some(view)) = (ask.space_time, ask.space_view) {
+            feed.space = self.space_draw(time, &view);
         }
         feed
     }

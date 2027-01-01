@@ -308,8 +308,9 @@ fn world_for(
     game: &mut dyn crate::GamePort,
     scene: DemoScene,
     time: f32,
+    aspect: f32,
 ) -> crate::WorldFeed {
-    let ask = demo.world_ask(scene, time);
+    let ask = demo.world_ask(scene, time, aspect);
     game.world(&ask, demo.shapes_mut())
 }
 
@@ -338,6 +339,7 @@ fn render(
         game_ui: None,
     };
     let extent = vk::Extent2D { width, height };
+    let aspect = width as f32 / height.max(1) as f32;
     let mut space_after: Option<reyvec_space::SpaceScene> = None;
     let (mut mesh_samples, mut uploads) = (0, false);
     let size = u64::from(width) * u64::from(height) * 4;
@@ -437,14 +439,11 @@ fn render(
             let accepted = game.set_file(text, dir, demo.shapes_mut());
             demo.accept_world(accepted, None);
             let (text, dir) = scene.files.space_text();
-            if let Some(space) = game.space_load(text, dir) {
-                demo.set_space(space);
-            }
+            game.space_load(text, dir);
             // Правка уровня в редакторе (перенос предмета): кадры до снимаемого рисуют
             // прежний файл, снимаемый — новый.
             if let Some(before) = lab.and_then(|k| k.space_before) {
-                space_after = Some(demo.space_scene().clone());
-                demo.set_space(before.clone());
+                space_after = game.space_set(before.clone());
             }
             // Мир с объёмом и листом (С.4): лист — в кадре объёма.
             demo.set_world_sheet(game.sheet());
@@ -517,7 +516,7 @@ fn render(
             // потом правка снимка — и снимаемый кадр перепекает поле кусками.
             if let Some(k) = lab {
                 if k.level_warm {
-                    let world = world_for(demo, game, scene.scene, scene.time);
+                    let world = world_for(demo, game, scene.scene, scene.time, aspect);
                     let _ = demo.prepare(
                         ctx,
                         gpu,
@@ -580,6 +579,10 @@ fn render(
             demo.set_post_aa(k.post_aa);
             demo.set_space_triangles(k.triangles);
             if k.triangles {
+                // Сцену держит игра (Ар.5в): её общее — до первого кадра.
+                if let Some(look) = game.space_look() {
+                    demo.take_space_look(&look);
+                }
                 demo.wait_space_meshes();
             }
             demo.set_plane_shadows(k.plane_shadows);
@@ -648,7 +651,7 @@ fn render(
                 scene.time - if k.shadow_reuse { 0.05 } else { 0.0 },
                 k.warm_scene.unwrap_or(scene.scene),
             );
-            let world = world_for(demo, game, warm, time);
+            let world = world_for(demo, game, warm, time, aspect);
             let data = demo.prepare(ctx, gpu, 0, extent, time, scene.shader_error, warm, world);
             if data.has_solid() {
                 demo.ensure_solid_shade(ctx, gpu, &ShaderLibrary::new(false), &data);
@@ -676,8 +679,8 @@ fn render(
             d.reset_command_pool(r.pool, vk::CommandPoolResetFlags::empty())
                 .ctx("командный пул")?;
         }
-        if let (Some(space), Some(demo)) = (space_after.take(), r.demo.as_mut()) {
-            demo.set_space(space);
+        if let Some(space) = space_after.take() {
+            game.space_set(space);
         }
         d.begin_command_buffer(
             cmd,
@@ -687,7 +690,7 @@ fn render(
         .ctx("запись команд")?;
         let gpu = r.gpu.as_mut().expect("ресурсы созданы выше");
         let demo = r.demo.as_mut().expect("сцена создана выше");
-        let world = world_for(demo, game, scene.scene, scene.time);
+        let world = world_for(demo, game, scene.scene, scene.time, aspect);
         let data = demo.prepare(
             ctx,
             gpu,

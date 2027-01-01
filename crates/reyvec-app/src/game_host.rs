@@ -13,7 +13,7 @@ use std::sync::Arc;
 use reyvec_gpu::{GamePort, PlayerStats, SPACE_DEBUG_RADIUS, WindowRenderer, WorldFeed};
 use reyvec_scene::space_physics::{Event3, SpaceDebug, SpacePhysicsStats};
 use reyvec_scene::{Accepted, Game, PlayScript, PlayStep, Scene, SceneLoadTime, SceneLogic};
-use reyvec_space::{SpaceMotion, SpaceScene};
+use reyvec_space::{SpaceDraw, SpaceScene, StageView};
 use reyvec_vector::ShapeLibrary;
 
 /// Пример 2D-сцены, когда своего файла нет: «первая комната».
@@ -112,10 +112,8 @@ impl GameHost {
         if background {
             self.pending_space = read_in_background(text, dir, self.space.assets());
         }
-        if self.pending_space.is_none()
-            && let Some(space) = self.space.load(text, dir)
-        {
-            renderer.set_space(space);
+        if self.pending_space.is_none() {
+            self.space.load(text, dir);
         }
         // Мир с объёмом и листом (С.4): лист рисуется в кадре объёма.
         renderer.set_world_sheet(self.sheet());
@@ -229,14 +227,12 @@ impl GameHost {
         self.pending_space = None;
         renderer.note_space_file(text);
         let dir = renderer.files().space_dir.clone();
-        if let Some(space) = self.space.load(text, dir.as_deref()) {
-            renderer.set_space(space);
-        }
+        self.space.load(text, dir.as_deref());
     }
 
     /// Сцена «3D» из фонового потока готова — принять её (физика, логика) и отдать
     /// графике. Зовётся каждый кадр, пока [`Self::space_loading`] что-то показывает.
-    pub fn poll_space(&mut self, renderer: &mut WindowRenderer) {
+    pub fn poll_space(&mut self) {
         let Some(rx) = &self.pending_space else {
             return;
         };
@@ -248,9 +244,7 @@ impl GameHost {
             }
         };
         self.pending_space = None;
-        if let Some(space) = self.space.loaded(parsed) {
-            renderer.set_space(space);
-        }
+        self.space.loaded(parsed);
     }
 
     /// Пока сцена «3D» читается в фоне — сколько моделей готово и сколько всего
@@ -286,19 +280,18 @@ impl GameHost {
         self.pending_space = None;
         renderer.set_space_dir(dir);
         renderer.note_space_file(text);
-        if let Some(space) = self.space.loaded(parsed) {
-            renderer.set_space(space);
-        }
+        self.space.loaded(parsed);
     }
 
     /// Взрыв в сцене «3D» перед камерой (9.15, Y), с воронкой, если взгляд встретил
     /// землю (10.17). Сколько тел задело; `None` — в сцене нет ни физики, ни земли.
     pub fn space_blast(&mut self, renderer: &mut WindowRenderer) -> Option<usize> {
-        let spot = renderer.space_blast_spot()?;
+        let c = renderer.space_camera();
+        let spot = self.space.stage()?.blast_spot(c.eye, c.forward());
         let Some(crater) = spot.crater else {
             return self.space.blast(spot.at, spot.radius, spot.speed);
         };
-        if renderer.space_edit_terrain(&crater) {
+        if self.space_edit_terrain(&crater) {
             self.space.edit_terrain(crater);
         }
         Some(
@@ -309,11 +302,40 @@ impl GameHost {
     }
 
     /// Мир столкновений сцены «3D» есть: сцене без тел он строится по запросу.
-    fn space_ensure(&mut self, renderer: &WindowRenderer) -> Result<(), String> {
-        let space = renderer
-            .space_scene()
-            .ok_or_else(|| "сцена не готова".to_string())?;
-        self.space.ensure(space, renderer.space_time())
+    fn space_ensure(&mut self, _renderer: &WindowRenderer) -> Result<(), String> {
+        self.space.ensure_drawn()
+    }
+
+    /// Правка земли сцены «3D» у копии для рисования (10.17; лучи — только задетые
+    /// куски). `true` — земля изменилась: правку надо повторить у физики
+    /// ([`reyvec_scene::Game3d::edit_terrain`]).
+    pub fn space_edit_terrain(&mut self, edit: &reyvec_space::TerrainEdit) -> bool {
+        self.space.stage_mut().is_some_and(|s| s.edit_terrain(edit))
+    }
+
+    /// Сцена «3D», которая рисуется (её копия у мира, Ар.5в).
+    pub fn space_scene(&self) -> Option<&SpaceScene> {
+        self.space.stage().map(reyvec_space::SpaceStage::scene)
+    }
+
+    /// Экран интерфейса в мире под мышью (И.7б): `cursor` — точка окна в пикселях.
+    pub fn world_screen_at(
+        &self,
+        renderer: &WindowRenderer,
+        cursor: [f32; 2],
+    ) -> Option<(String, [f32; 2])> {
+        let stage = self.space.stage()?;
+        renderer.world_screen_at(cursor, |o, d| stage.screen_at(o, d))
+    }
+
+    /// Камера «поднести к лицу» (И.7в) перед экраном под мышью или под серединой кадра.
+    pub fn close_up_camera(
+        &self,
+        renderer: &WindowRenderer,
+        cursor: Option<[f32; 2]>,
+    ) -> Option<reyvec_sdf::Camera3D> {
+        let stage = self.space.stage()?;
+        renderer.close_up_camera(cursor, |o, d| stage.screen_face_at(o, d))
     }
 
     /// Человечек в сцене «3D» (9.17, U): встать там, где камера, или уйти в полёт.
@@ -450,11 +472,17 @@ impl GamePort for GameHost {
     fn playing(&self) -> bool {
         self.flat.playing()
     }
-    fn space_motion(&mut self, time: f32) -> Option<SpaceMotion> {
-        self.space.frame(time)
+    fn space_draw(&mut self, time: f32, view: &StageView) -> Option<SpaceDraw> {
+        self.space.draw(time, view)
     }
-    fn space_load(&mut self, text: &str, dir: Option<&Path>) -> Option<SpaceScene> {
+    fn space_load(&mut self, text: &str, dir: Option<&Path>) -> bool {
         self.space.load(text, dir)
+    }
+    fn space_look(&self) -> Option<SpaceDraw> {
+        self.space.look_only()
+    }
+    fn space_set(&mut self, space: SpaceScene) -> Option<SpaceScene> {
+        self.space.set_drawn(space)
     }
 }
 

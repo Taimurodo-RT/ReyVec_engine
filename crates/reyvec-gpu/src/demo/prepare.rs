@@ -208,17 +208,37 @@ impl Demo {
 
     /// Что кадру сцены `scene` в момент `time` нужно от игры (шаг Д.7г): хозяин берёт
     /// это у игры ([`crate::GamePort::world`]) и отдаёт в [`Self::prepare`].
-    pub fn world_ask(&mut self, scene: DemoScene, time: f32) -> crate::WorldAsk {
+    pub fn world_ask(&mut self, scene: DemoScene, time: f32, aspect: f32) -> crate::WorldAsk {
         // Мир с объёмом (С.4): в кадре и лист, и объём — шагают оба.
         let world = self.world_sheet(scene).is_some();
         let level = scene == DemoScene::File && self.level25d.level_view && !world;
+        let space_time = ((scene == DemoScene::Space && !level) || world)
+            // Пока копит эталон 3D, сцена стоит (то же время берёт и кадр).
+            .then(|| self.space3d.path_ref.time(time));
+        // Откуда смотрим (Ар.5в): кадр 3D собирает мир. Глаз — без тряски прошлого кадра,
+        // новую мир прибавит сам.
+        let c = &self.space3d.space_camera;
+        let space_view = space_time.map(|_| reyvec_space::StageView {
+            eye: c.eye - self.space3d.shake_offset,
+            right: c.right(),
+            up: c.up(),
+            forward: c.forward(),
+            lift: self.space3d.space_hand[0],
+            face: self.space3d.space_hand[1],
+            aspect,
+            clock: time,
+            shake: scene == DemoScene::Space,
+            plane_shadows: self.space3d.space_plane_shadows,
+            models_per_frame: self.space3d.space_models_per_frame,
+            marks: (self.space3d.space_marks_on && !(scene == DemoScene::File && world))
+                .then_some(self.space3d.space_marks_prefix),
+        });
         crate::WorldAsk {
             time,
             poll: self.loading.is_background(),
             flat: scene == DemoScene::File || world,
-            // Пока копит эталон 3D, сцена стоит (то же время берёт и кадр).
-            space_time: ((scene == DemoScene::Space && !level) || world)
-                .then(|| self.space3d.path_ref.time(time)),
+            space_time,
+            space_view,
             freeze_if_idle: false,
         }
     }
@@ -251,9 +271,12 @@ impl Demo {
             scene: flat,
             steps,
             playing,
-            space: mut space_motion,
+            space: mut space_draw,
             ..
         } = world;
+        if let Some(draw) = &space_draw {
+            self.take_space_look(draw);
+        }
         if self.loading.is_background() {
             let _zone = crate::cpu_zone!("готовое из загрузки");
             self.poll_loading();
@@ -409,7 +432,7 @@ impl Demo {
         let mut space_interiors = None;
         let mut space_reuse = None;
         let mut space_clusters = None;
-        let space_compute = (level || self.space3d.space.compute)
+        let space_compute = (level || self.space3d.look.compute)
             && self.space3d.space_march_compute != vk::Pipeline::null();
         if scene == DemoScene::Space {
             self.space3d.space_compute_running = space_compute;
@@ -433,11 +456,11 @@ impl Demo {
         let mut space_field = None;
         // Тряска камеры 3D из скрипта (С.6в): как у листа — прошлый сдвиг снять, новый
         // прибавить, чтобы камера не уплывала.
-        let shake = space_motion.as_ref().map_or(0.0, |m| m.shake);
+        let shake = space_draw.as_ref().map_or(0.0, |d| d.shake);
         self.space3d.space_camera.eye -= self.space3d.shake_offset;
         self.space3d.shake_offset = if scene == DemoScene::Space && shake > 0.0 {
             let c = &self.space3d.space_camera;
-            (c.right() * (time * 71.0).sin() + c.up() * (time * 53.0 + 1.3).cos()) * shake
+            reyvec_space::stage::shake_offset(c.right(), c.up(), time, shake)
         } else {
             glam::Vec3::ZERO
         };
@@ -484,85 +507,24 @@ impl Demo {
                 self.sync_space_bricks(ctx, res);
                 self.poll_space_meshes();
                 self.sync_shape_buffer(ctx, res);
-                self.space3d.space.plane_shadows = self.space3d.space_plane_shadows;
-                self.space3d.space.models_per_frame = self.space3d.space_models_per_frame;
-                // Пока копит эталон 3D, сцена стоит: иначе сумма сбрасывалась бы каждый кадр.
-                let time = self.space3d.path_ref.time(time);
-                self.space3d.space_time = Some(time);
-                let c = &self.space3d.space_camera;
-                self.space3d.space.set_view(c.eye);
-                self.space3d.space.set_hand(reyvec_space::Hand {
-                    eye: c.eye,
-                    turn: glam::Mat3::from_cols(c.right(), c.up(), -c.forward()),
-                    lift: self.space3d.space_hand[0],
-                    face: self.space3d.space_hand[1],
-                    aspect: extent.width as f32 / extent.height.max(1) as f32,
-                });
-                // Физика шагает в своём потоке (10.2) по времени сцены: стоп-кадр и
-                // замедление — тоже. Здесь только места между двумя шагами.
-                let frame = match space_motion.take() {
-                    Some(game) => {
-                        // Правки земли из скриптов (10.17): поток уже перестроил свою
-                        // физику, рисование повторяет их у себя.
-                        for edit in &game.terrain_edits {
-                            self.space3d.space.edit_terrain(edit);
-                        }
-                        // Правки сеток блоков (Кб.8): поток уже перестроил свои твёрдые
-                        // тела, рисование раскладывает детали у себя так же.
-                        for edit in &game.block_edits {
-                            if let Err(e) = self.space3d.space.edit_blocks(edit) {
-                                tracing::warn!("Блоки не перестроились: {e}");
-                            }
-                        }
-                        // Следы из скриптов (Мт.8/9): дырки и пятна на предметах.
-                        for m in &game.marks {
-                            if let Err(e) = self.space3d.space.mark(m, time, &game.places) {
-                                tracing::warn!("Скрипт 3D: {e}");
-                            }
-                        }
-                        // Модели, которые ведёт мир (Жн.25: герой-модель).
-                        self.space3d.space.set_mesh_places(&game.meshes);
-                        let mut frame = self.space3d.space.frame_with(time, &game.places);
-                        if !self.space3d.space.effects.is_empty() {
-                            fx_poses = self.space3d.space.effect_poses(time, &game.places);
-                            fx_hidden = self
-                                .space3d
-                                .space
-                                .effects
-                                .iter()
-                                .map(|e| e.object.is_some_and(|o| game.hidden.contains(&o)))
-                                .collect();
-                        }
-                        // Спрятанное скриптом (С.6) в кадр не идёт.
-                        space_gone = frame.remove_objects(&game.hidden);
-                        // Свет ламп дальних частей уровня (Ур.13б) — тоже.
-                        frame.remove_lamps(&game.hidden_lamps);
-                        // Текущая вода (10.20): последняя карта верха воды от потока.
-                        frame.flow = game.flow;
-                        frame
-                    }
-                    None => {
-                        if !self.space3d.space.effects.is_empty() {
-                            fx_poses = self.space3d.space.effect_poses(time, &[]);
-                        }
-                        let mut frame = self.space3d.space.frame(time);
-                        // Без логики игры копии состояний (Сс.4) не видны.
-                        space_gone = frame.remove_objects(&self.space3d.space.start_hidden());
-                        frame
-                    }
-                };
+                // Кадр собрал мир (Ар.5в): руку, глаз, правки скриптов и места тел он
+                // учёл сам по взгляду из `world_ask`. Без кадра (мир не ответил) — пусто.
+                let draw = space_draw.take().unwrap_or_default();
+                self.space3d.space_time = Some(draw.time);
+                fx_poses = draw.fx_poses;
+                fx_hidden = draw.fx_hidden;
+                space_gone = draw.gone;
+                let frame = draw.frame;
                 self.space3d.space_marks = if self.space3d.space_marks_on && !world_view {
                     let _zone = crate::cpu_zone!("значки над моделями");
                     let aspect = extent.width as f32 / extent.height.max(1) as f32;
                     self.space3d.space_mark_turn = self.space3d.space_mark_turn.wrapping_add(1);
                     space_marks(
-                        &self.space3d.space,
+                        draw.tops,
                         &frame,
                         &self.space3d.space_camera,
-                        time,
                         aspect,
                         (&self.space3d.space_marks, self.space3d.space_mark_turn),
-                        self.space3d.space_marks_prefix,
                     )
                 } else {
                     Vec::new()
@@ -600,7 +562,7 @@ impl Demo {
             // треугольникам моделей, а не лучами по их кирпичам. Формы SDF в картах не
             // видны, поэтому с ними — как раньше. Шарики ламп (идут последними) светятся
             // и тени не бросают: они не в счёт.
-            let bulbs = self.space3d.space.bulb_shapes().iter().flatten().count();
+            let bulbs = self.space3d.look.bulbs;
             let solid = frame.shapes.len().saturating_sub(bulbs);
             let model_maps = self.space3d.model_shadow_maps
                 && !level
@@ -646,7 +608,7 @@ impl Demo {
                 }
                 self.level25d
                     .level
-                    .set_world(Some(&self.space3d.space.materials));
+                    .set_world(Some(&self.space3d.look.materials));
                 let (made, inline) = self.level_frame(ctx, res);
                 baked_inline = inline;
                 let lamps =
@@ -671,7 +633,7 @@ impl Demo {
                     &frame,
                     world_materials
                         .as_deref()
-                        .unwrap_or(&self.space3d.space.materials),
+                        .unwrap_or(&self.space3d.look.materials),
                 );
             }
             // Тени из прошлого кадра (опыт Р3): неподвижное сверяется до отсева.
@@ -707,7 +669,7 @@ impl Demo {
                 let programs = if self.space3d.space_field.enabled {
                     let materials = world_materials
                         .as_deref()
-                        .unwrap_or(&self.space3d.space.materials);
+                        .unwrap_or(&self.space3d.look.materials);
                     crate::space::field_programs(&frame, materials)
                 } else {
                     Vec::new()
@@ -726,7 +688,7 @@ impl Demo {
             let materials = world_materials
                 .as_deref()
                 .or(level_materials.as_deref())
-                .unwrap_or(&self.space3d.space.materials);
+                .unwrap_or(&self.space3d.look.materials);
             // Материалы с вырезом по прозрачности (Мк.1): их части кусочки не отсеивают
             // «спиной к камере».
             let cut_materials: Vec<bool> = materials.iter().map(|m| m.maps.cutout > 0.0).collect();
@@ -740,7 +702,7 @@ impl Demo {
             // сетку города — 6–12 мс процессора вместо 2.
             let big_world = !level && self.space3d.space_grid.is_some_and(|g| g.fine.is_some());
             self.space3d.space_view_culled =
-                level || !(self.space3d.space.view_culling_off || big_world);
+                level || !(self.space3d.look.view_culling_off || big_world);
             if self.space3d.space_view_culled {
                 // У уровня солнца нет: его заслонки не держим, иначе в кадр комнаты
                 // тянулся бы коридор (разбор 2026-11-07).
@@ -760,7 +722,7 @@ impl Demo {
                 && self.space3d.glossy
                 && self.space3d.space_reflect_blur != vk::Pipeline::null()
                 && materials.iter().any(|m| m.shine > 0.0 && m.rough > 0.0);
-            let culling = level || !self.space3d.space.culling_off;
+            let culling = level || !self.space3d.look.culling_off;
             self.space3d.space_culled = culling;
             let mut packed = crate::space::pack_cached(
                 &frame,
@@ -793,7 +755,7 @@ impl Demo {
             }
             crate::space::set_view_proj(&mut packed.words, view_proj);
             if !level {
-                crate::space::set_haze(&mut packed.words, self.space3d.space.haze);
+                crate::space::set_haze(&mut packed.words, self.space3d.look.haze);
             }
             crate::space::set_field(
                 &mut packed.words,
@@ -1085,7 +1047,7 @@ impl Demo {
             if !level {
                 let mut slots = self.sync_space_textures(ctx, res);
                 // Экраны в мире (И.7): вместо заглушки — картинка экрана, если она есть.
-                for screen in &self.space3d.space.screens {
+                for screen in &self.space3d.look.screens {
                     if let Some((_, slot)) = self
                         .space3d
                         .world_screens
@@ -1204,10 +1166,10 @@ impl Demo {
             }
             // Эффекты прямо в мире (Эф.3): слова — в конец слов сцены, если влезают.
             self.space3d.fx_draws.clear();
-            if !level && world_sheet.is_none() && !self.space3d.space.effects.is_empty() {
+            if !level && world_sheet.is_none() && !self.space3d.look.effects.is_empty() {
                 let _zone = crate::cpu_zone!("эффекты в мире");
                 let items = crate::world_fx::space_items(
-                    &self.space3d.space.effects,
+                    &self.space3d.look.effects,
                     (&fx_poses, &fx_hidden),
                     space_camera.eye,
                 );
@@ -1265,7 +1227,7 @@ impl Demo {
                 moving: if level {
                     0
                 } else {
-                    self.space3d.space.moving_count()
+                    self.space3d.look.moving_count
                 },
                 shape_meshes: self.space_meshes().map(|m| (m.unique, m.triangles)),
                 shadow_tiles: space_reuse

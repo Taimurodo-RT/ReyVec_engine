@@ -416,11 +416,6 @@ impl UserFiles {
 /// Отладочный показ 3D берёт тела не дальше стольких метров от камеры (9.19).
 pub const SPACE_DEBUG_RADIUS: f32 = 25.0;
 
-/// Взрыв Y (10.17): как далеко взгляд ищет землю, радиус и глубина воронки, м.
-const BLAST_REACH: f32 = 120.0;
-const CRATER_RADIUS: f32 = 2.5;
-const CRATER_DEPTH: f32 = 1.2;
-
 impl DemoScene {
     /// Название для панели и лога.
     pub fn title(self) -> &'static str {
@@ -1338,9 +1333,11 @@ pub(crate) struct Space3dPass {
     space_stats: Option<SpaceStats>,
     /// Сцена «3D» (7.2): список слов сцены на каждый кадр в работе.
     space_buffers: Vec<BufferId>,
-    /// Сцена «3D» из файла (7.5): последняя, что прочиталась без ошибок, и ошибка
-    /// последнего сохранения файла (если была).
-    space: reyvec_space::SpaceScene,
+    /// Общее сцены «3D», которая рисуется (Ар.5в): сцену держит мир, кадры приходят
+    /// от него ([`crate::WorldFeed::space`]).
+    look: std::sync::Arc<reyvec_space::SpaceLook>,
+    /// Номер принятой миром сцены, чьё общее здесь.
+    space_loaded: u64,
 }
 
 pub(crate) struct Demo {
@@ -1751,7 +1748,8 @@ impl Demo {
                 space_culled: true,
                 space_stats: None,
                 space_buffers,
-                space: reyvec_space::SpaceScene::default(),
+                look: Default::default(),
+                space_loaded: 0,
             },
         };
         // Если что-то не соберётся, Drop не нужен: destroy() убирает null-конвейеры спокойно.
@@ -3255,18 +3253,15 @@ fn fountain_at(player: Option<[f64; 2]>, camera: reyvec_vector::Camera2D) -> [f3
 /// Значок, только что вышедший на экран, ждёт своей проверки в том же пределе: до неё
 /// он виден, если был виден раньше.
 fn space_marks(
-    space: &reyvec_space::SpaceScene,
+    tops: Vec<reyvec_space::ModelTop>,
     frame: &reyvec_space::SpaceFrame,
     camera: &reyvec_sdf::Camera3D,
-    time: f32,
     aspect: f32,
     (before, turn): (&[SpaceMark], usize),
-    prefix: &str,
 ) -> Vec<SpaceMark> {
     // Формы с шарами — только если хоть один луч понадобится.
     let sight = std::cell::OnceCell::new();
     let on_screen = |p: [f32; 2]| p[0].abs() <= 1.2 && p[1].abs() <= 1.2;
-    let tops = space.model_tops_named(time, prefix);
     let period = MARK_TURNS.max(tops.len().div_ceil(MARK_RAYS));
     let mut rays = 0;
     tops.into_iter()

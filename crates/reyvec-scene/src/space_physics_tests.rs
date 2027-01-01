@@ -1319,7 +1319,7 @@ fn underwater_and_zones_in_3d() {
         )"#,
         None,
     );
-    assert!(scene.is_some(), "{:?}", g.error());
+    assert!(scene, "{:?}", g.error());
     assert_eq!(g.acoustics([0.0, 1.0, 0.0], 0.0), Acoustics::UNDERWATER);
     assert_eq!(g.acoustics([0.0, 8.0, 0.0], 0.0), Acoustics::HALL);
     assert_eq!(g.acoustics([20.0, 6.0, 0.0], 0.0), Acoustics::CAVE);

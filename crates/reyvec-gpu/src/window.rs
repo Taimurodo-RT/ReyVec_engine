@@ -497,8 +497,8 @@ impl WindowRenderer {
         self.files.scene = Some(text.into());
     }
 
-    /// Запоминает текст файла сцены «3D» (сцену из него собирает игра у программы и
-    /// отдаёт в [`Self::set_space`]).
+    /// Запоминает текст файла сцены «3D» (сцену из него собирает игра у программы, а
+    /// кадры приходят в [`crate::WorldFeed::space`]).
     pub fn note_space_file(&mut self, text: &str) {
         self.files.space = Some(text.into());
     }
@@ -530,14 +530,6 @@ impl WindowRenderer {
         }
     }
 
-    /// Новая сцена «3D» для рисования: её прочёл и принял мир игры
-    /// (`reyvec_scene::Game3d::load`).
-    pub fn set_space(&mut self, space: reyvec_space::SpaceScene) {
-        if let Some(demo) = self.demo.as_mut() {
-            demo.set_space(space);
-        }
-    }
-
     /// Большие сцены грузятся на видеокарту в фоне, не останавливая кадры
     /// ([`Demo::set_background_uploads`]): для окна, где сидит человек.
     pub fn set_background_uploads(&mut self, on: bool) {
@@ -546,9 +538,10 @@ impl WindowRenderer {
         }
     }
 
-    /// Сцена «3D», которая рисуется. `None` — кадр ещё не готов.
-    pub fn space_scene(&self) -> Option<&reyvec_space::SpaceScene> {
-        self.demo.as_ref().map(Demo::space_scene)
+    /// Общее сцены «3D», которая рисуется (Ар.5в: саму сцену держит мир). `None` —
+    /// кадр ещё не готов.
+    pub fn space_look(&self) -> Option<&reyvec_space::SpaceLook> {
+        self.demo.as_ref().map(Demo::space_look)
     }
 
     /// Время сцены «3D» в последнем кадре; `None` — «3D» не рисовалась.
@@ -562,19 +555,6 @@ impl WindowRenderer {
         if let Some(demo) = self.demo.as_mut() {
             demo.use_threads();
         }
-    }
-
-    /// Где и какой будет взрыв в сцене «3D» (9.15, Y). `None` — кадр ещё не готов.
-    pub fn space_blast_spot(&self) -> Option<crate::BlastSpot> {
-        self.demo.as_ref().map(Demo::space_blast_spot)
-    }
-
-    /// Правка земли сцены «3D» у рисования. `true` — земля изменилась (правку надо
-    /// повторить у игры).
-    pub fn space_edit_terrain(&mut self, edit: &reyvec_terrain::TerrainEdit) -> bool {
-        self.demo
-            .as_mut()
-            .is_some_and(|d| d.space_edit_terrain(edit))
     }
 
     /// Физика сцены из файла для панели (6.13).
@@ -668,15 +648,27 @@ impl WindowRenderer {
     /// Экран интерфейса в мире под мышью (И.7б): `cursor` — точка окна в пикселях.
     /// Имя экрана (`ui` у `Screen`) и точка на его картинке в пикселях, если мышь над
     /// экраном сцены «3D» и его ничто не заслоняет.
-    pub fn world_screen_at(&self, cursor: [f32; 2]) -> Option<(String, [f32; 2])> {
+    /// Экран ищет мир ([`reyvec_space::SpaceStage::screen_at`], Ар.5в): `find` получает
+    /// луч из глаза через точку.
+    pub fn world_screen_at(
+        &self,
+        cursor: [f32; 2],
+        find: impl Fn(glam::Vec3, glam::Vec3) -> Option<(String, [f32; 2])>,
+    ) -> Option<(String, [f32; 2])> {
         let (at, aspect) = self.space_point(cursor)?;
-        self.demo.as_ref()?.space_screen_at(at, aspect)
+        let (origin, dir) = self.demo.as_ref()?.space_ray(at, aspect);
+        find(origin, dir)
     }
 
     /// Камера «поднести к лицу» (И.7в): прямо перед экраном в мире под мышью `cursor`
     /// (точка окна), а если мышь не над экраном или её нет — под серединой кадра.
-    /// `None` — экрана там нет.
-    pub fn close_up_camera(&self, cursor: Option<[f32; 2]>) -> Option<reyvec_sdf::Camera3D> {
+    /// `None` — экрана там нет. Где экран под лучом, говорит мир: `find`
+    /// ([`reyvec_space::SpaceStage::screen_face_at`], Ар.5в).
+    pub fn close_up_camera(
+        &self,
+        cursor: Option<[f32; 2]>,
+        find: impl Fn(glam::Vec3, glam::Vec3) -> Option<reyvec_space::ScreenFace>,
+    ) -> Option<reyvec_sdf::Camera3D> {
         let demo = self.demo.as_ref()?;
         let rect = self.space_rect();
         let middle = [
@@ -685,7 +677,8 @@ impl WindowRenderer {
         ];
         let (face, aspect) = cursor.into_iter().chain([middle]).find_map(|c| {
             let (at, aspect) = self.space_point(c)?;
-            Some((demo.space_screen_face_at(at, aspect)?, aspect))
+            let (origin, dir) = demo.space_ray(at, aspect);
+            Some((find(origin, dir)?, aspect))
         })?;
         Some(reyvec_sdf::Camera3D::facing(
             face.center,
@@ -1143,10 +1136,12 @@ impl WindowRenderer {
     pub fn world_ask(&mut self, time: f32) -> crate::WorldAsk {
         let frozen = self.view_rect().is_some() && self.backdrop.is_some();
         let scene = self.scene;
+        let rect = self.space_rect();
+        let aspect = rect[2] as f32 / rect[3].max(1) as f32;
         match self.demo.as_mut() {
             Some(demo) => crate::WorldAsk {
                 freeze_if_idle: frozen && !demo.loading_busy(),
-                ..demo.world_ask(scene, time)
+                ..demo.world_ask(scene, time, aspect)
             },
             None => crate::WorldAsk::default(),
         }

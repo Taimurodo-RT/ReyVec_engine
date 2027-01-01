@@ -86,7 +86,7 @@ impl Demo {
 
     /// Камера сцены «3D» по R: из файла сцены или вид по умолчанию.
     pub fn space_home_camera(&self) -> reyvec_sdf::Camera3D {
-        self.space3d.space.home_camera()
+        self.space3d.look.home_camera
     }
 
     /// Ставит камеру сцены «3D» со следующего кадра.
