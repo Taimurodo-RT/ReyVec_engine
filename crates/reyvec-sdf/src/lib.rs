@@ -15,6 +15,7 @@ pub mod bake_cache;
 pub mod brick3d;
 pub mod brick_lists;
 pub mod camera3d;
+pub mod chunk_mesh;
 pub mod clay;
 pub mod field3d;
 pub mod grid3d;
