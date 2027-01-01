@@ -28,6 +28,13 @@ const MIN_FACING_COS: f32 = 0.94;
 /// Сетка остаётся замкнутой; материалы не смешиваются (сливаются только вершины одного
 /// материала).
 pub fn simplify(mesh: &mut ShapeMesh, program: &Program, tolerance: f32) {
+    simplify_locked(mesh, program, tolerance, &[]);
+}
+
+/// Как [`simplify`], но вершины с `locked[i]` остаются на месте (на них можно слить
+/// соседнюю, а их саму — нельзя): край куска (Тр.2в, [`crate::chunk_mesh`]) должен совпасть
+/// с краем соседа до бита.
+pub fn simplify_locked(mesh: &mut ShapeMesh, program: &Program, tolerance: f32, locked: &[bool]) {
     let mut tris: Vec<[u32; 3]> = mesh
         .indices
         .chunks_exact(3)
@@ -71,6 +78,9 @@ pub fn simplify(mesh: &mut ShapeMesh, program: &Program, tolerance: f32) {
         }
     }
     while let Some(Candidate { from: u, to: v, .. }) = queue.pop() {
+        if locked.get(u as usize).copied().unwrap_or(false) {
+            continue;
+        }
         around[u as usize].retain(|&t| alive[t as usize]);
         around[v as usize].retain(|&t| alive[t as usize]);
         // Два треугольника на ребре u–v (если ребра уже нет — запись устарела); их третьи

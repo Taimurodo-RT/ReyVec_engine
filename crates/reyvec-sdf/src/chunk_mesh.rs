@@ -17,8 +17,9 @@
 //! чуть по-разному; щель закрывают «юбки» ([`mesh_chunk_skirted`], Тр.2б): край мелкого
 //! куска у крупного соседа продолжен внутрь формы.
 //!
-//! Упрощения сетки у кусков нет: оно двигало бы вершины на стыке по-разному у соседей.
-//! Крупнее вдали — за счёт уровней.
+//! Упрощение (Тр.2в, `ChunkSettings::max_error`) не трогает вершины открытого края
+//! куска: они общие с соседом и должны совпасть до бита. Нормали потом считаются по углам
+//! треугольников, как у целой формы.
 //!
 //! Расчёт — производная хранилища файлов ([`ChunkMeshDerive`], Ар.4в): ключ — слова
 //! программы, кусок, уровень и настройки; одинаковые куски одной формы считаются один раз,
@@ -42,6 +43,10 @@ pub struct ChunkSettings {
     pub refine: f32,
     /// Уровней всего (0 — самый мелкий, `levels − 1` — самый крупный).
     pub levels: u8,
+    /// Упрощение внутри куска (Тр.2в, [`crate::mesh_simplify`]): поверхность не дальше
+    /// этого от формы на самом мелком уровне, вдвое больше на каждом следующем (не больше
+    /// четверти клетки). Края куска не двигаются. 0 — не упрощать.
+    pub max_error: f32,
 }
 
 impl Default for ChunkSettings {
@@ -51,6 +56,7 @@ impl Default for ChunkSettings {
             cell: 0.05,
             refine: 1.5,
             levels: 5,
+            max_error: 0.0,
         }
     }
 }
@@ -59,6 +65,11 @@ impl ChunkSettings {
     /// Клетка уровня `lod` (метры).
     pub fn cell_at(&self, lod: u8) -> f32 {
         self.cell * (1u32 << lod.min(31)) as f32
+    }
+
+    /// Допуск упрощения на уровне `lod` (метры; 0 — без упрощения).
+    pub fn error_at(&self, lod: u8) -> f32 {
+        (self.max_error * (1u32 << lod.min(31)) as f32).min(0.25 * self.cell_at(lod))
     }
 
     /// Сторона куска уровня `lod` (метры).
@@ -149,6 +160,16 @@ pub fn mesh_chunk_skirted(
     };
     let values = sample_serial(program, &grid);
     let mut mesh = contour(program, &grid, &values, Some([1, n + 1]));
+    let tolerance = settings.error_at(key.lod);
+    if tolerance > 0.0 && !mesh.indices.is_empty() {
+        let mut locked = vec![false; mesh.positions.len()];
+        for (a, b) in open_edges(&mesh) {
+            locked[a as usize] = true;
+            locked[b as usize] = true;
+        }
+        crate::mesh_simplify::simplify_locked(&mut mesh, program, tolerance, &locked);
+        crate::mesh_simplify::split_normals(&mut mesh, program);
+    }
     if skirts != 0 {
         add_skirts(&mut mesh, program, key, settings, skirts);
     }
@@ -173,24 +194,7 @@ fn add_skirts(
     let reach = 3.0 * cell;
     let h = cell * 0.05;
     let (lo, hi) = key.bounds(settings);
-    let mut uses: std::collections::HashMap<(u32, u32), (u32, u32, i32)> =
-        std::collections::HashMap::new();
-    for t in mesh.indices.chunks_exact(3) {
-        for k in 0..3 {
-            let (a, b) = (t[k], t[(k + 1) % 3]);
-            if a == b {
-                continue;
-            }
-            let e = uses.entry((a.min(b), a.max(b))).or_insert((a, b, 0));
-            e.2 += 1;
-        }
-    }
-    let mut open: Vec<(u32, u32)> = uses
-        .into_values()
-        .filter(|&(_, _, n)| n == 1)
-        .map(|(a, b, _)| (a, b))
-        .collect();
-    open.sort_unstable();
+    let open = open_edges(mesh);
     // Куда тянуть край: наружу от ближайшей помеченной грани (у угла — от обеих).
     let away = |p: Vec3| {
         let mut out = Vec3::ZERO;
@@ -230,6 +234,34 @@ fn add_skirts(
         // Ребро a→b уже обходит треугольник сетки: юбка идёт по нему обратно.
         mesh.indices.extend([b, a, a2, b, a2, b2]);
     }
+}
+
+/// Открытые рёбра сетки (в одном треугольнике), по обходу этого треугольника. Вершины
+/// сравниваются по месту: после деления нормалей у точки на остром ребре несколько
+/// номеров, и ребро между копиями — не край.
+fn open_edges(mesh: &ShapeMesh) -> Vec<(u32, u32)> {
+    let key = |i: u32| mesh.positions[i as usize].to_array().map(f32::to_bits);
+    // Ребро по месту концов → (концы по обходу первого треугольника, сколько раз).
+    type Uses = std::collections::HashMap<([u32; 3], [u32; 3]), (u32, u32, i32)>;
+    let mut uses = Uses::new();
+    for t in mesh.indices.chunks_exact(3) {
+        for k in 0..3 {
+            let (a, b) = (t[k], t[(k + 1) % 3]);
+            let (ka, kb) = (key(a), key(b));
+            if ka == kb {
+                continue;
+            }
+            let e = uses.entry((ka.min(kb), ka.max(kb))).or_insert((a, b, 0));
+            e.2 += 1;
+        }
+    }
+    let mut open: Vec<(u32, u32)> = uses
+        .into_values()
+        .filter(|&(_, _, n)| n == 1)
+        .map(|(a, b, _)| (a, b))
+        .collect();
+    open.sort_unstable();
+    open
 }
 
 /// Единичный наклон поля в точке (нормаль).
@@ -359,6 +391,7 @@ impl reyvec_assets::Derive for ChunkMeshDerive {
             job.skirts,
             s.cells,
             s.cell.to_bits(),
+            s.max_error.to_bits(),
         ))
     }
 

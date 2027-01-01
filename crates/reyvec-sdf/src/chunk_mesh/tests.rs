@@ -34,6 +34,7 @@ fn settings(cells: u32) -> ChunkSettings {
         cell: 0.05,
         refine: 1.5,
         levels: 4,
+        max_error: 0.0,
     }
 }
 
@@ -65,8 +66,37 @@ fn all_chunks(program: &Program, s: &ChunkSettings, lod: u8) -> Vec<ShapeMesh> {
 
 #[test]
 fn chunks_join_without_cracks() {
+    for max_error in [0.0, 0.004] {
+        joins_without_cracks(ChunkSettings {
+            max_error,
+            ..settings(8)
+        });
+    }
+}
+
+#[test]
+fn simplified_chunks_are_lighter() {
     let program = shape(Vec3::new(0.3, -0.2, 0.1));
-    let s = settings(8);
+    let tris = |s: ChunkSettings| -> usize {
+        all_chunks(&program, &s, 0)
+            .iter()
+            .map(|m| m.triangle_count())
+            .sum()
+    };
+    let plain = tris(settings(16));
+    let simple = tris(ChunkSettings {
+        max_error: 0.004,
+        ..settings(16)
+    });
+    println!("треугольников без упрощения {plain}, с упрощением {simple}");
+    assert!(
+        simple * 2 < plain,
+        "упрощение убрало меньше половины: {simple} из {plain}"
+    );
+}
+
+fn joins_without_cracks(s: ChunkSettings) {
+    let program = shape(Vec3::new(0.3, -0.2, 0.1));
     let meshes = all_chunks(&program, &s, 0);
     assert!(
         meshes.len() > 8,
@@ -165,6 +195,7 @@ fn view_chunks_tile_the_box() {
         cell: 0.25,
         refine: 1.0,
         levels: 4,
+        max_error: 0.0,
     };
     let (lo, hi) = (Vec3::new(-40.0, -5.0, -40.0), Vec3::new(40.0, 10.0, 40.0));
     let eye = Vec3::new(-30.0, 2.0, -30.0);
@@ -360,6 +391,7 @@ fn coarser_faces_mark_only_coarse_neighbours() {
         cell: 0.1,
         refine: 1.0,
         levels: 3,
+        max_error: 0.0,
     };
     let keys = chunks_for_view(Vec3::splat(-10.0), Vec3::splat(10.0), Vec3::splat(-9.0), &s);
     let faces = coarser_faces(&keys);
