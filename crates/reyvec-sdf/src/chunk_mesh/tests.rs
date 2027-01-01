@@ -212,6 +212,7 @@ fn chunks_come_from_the_asset_store_once() {
         .map(|key| ChunkJob {
             program: program.clone(),
             key,
+            skirts: 0,
         })
         .collect();
     let d = ChunkMeshDerive(s);
@@ -232,7 +233,8 @@ fn chunks_come_from_the_asset_store_once() {
         d.key(&jobs[0]),
         d.key(&ChunkJob {
             program: dug,
-            key: jobs[0].key
+            key: jobs[0].key,
+            skirts: 0,
         })
     );
 }
@@ -262,5 +264,134 @@ fn chunk_speed() {
             meshes.len(),
             ms / meshes.len().max(1) as f64
         );
+    }
+}
+
+/// Луч против треугольника (Мёллер — Трумбор, с обеих сторон): попадание ближе `far`.
+fn ray_hits(o: Vec3, d: Vec3, far: f32, [a, b, c]: [Vec3; 3]) -> bool {
+    let (e1, e2) = (b - a, c - a);
+    let p = d.cross(e2);
+    let det = e1.dot(p);
+    if det.abs() < 1e-12 {
+        return false;
+    }
+    let inv = 1.0 / det;
+    let s = o - a;
+    let u = s.dot(p) * inv;
+    if !(-1e-6..=1.0 + 1e-6).contains(&u) {
+        return false;
+    }
+    let q = s.cross(e1);
+    let v = d.dot(q) * inv;
+    if v < -1e-6 || u + v > 1.0 + 1e-6 {
+        return false;
+    }
+    (0.0..far).contains(&(e2.dot(q) * inv))
+}
+
+/// Сколько лучей снаружи к шару проходят сквозь сетку у стыка мелких и крупных кусков.
+fn leaks_at_lod_seam(skirted: bool, fine_left: bool) -> (usize, usize) {
+    let program = compile(&Shape3::Sphere { radius: 1.3 }.at([0.02, 0.03, 0.01])).unwrap();
+    let s = settings(8);
+    let (lo, hi) = program.bounds_box.unwrap();
+    // С одной стороны плоскости x = 0 мелкие куски, с другой — вдвое крупнее.
+    let (left, right) = if fine_left { (0, 1) } else { (1, 0) };
+    let mut keys = chunks_in_box(lo, Vec3::new(0.0, hi.y, hi.z), left, &s);
+    keys.extend(chunks_in_box(Vec3::new(0.0, lo.y, lo.z), hi, right, &s));
+    let faces = coarser_faces(&keys);
+    assert!(faces.values().any(|&m| m == face_bit(0, fine_left)));
+    let tris: Vec<[Vec3; 3]> = keys
+        .iter()
+        .filter_map(|&k| {
+            let skirts = if skirted { faces[&k] } else { 0 };
+            mesh_chunk_skirted(&program, k, &s, skirts)
+        })
+        .flat_map(|m| {
+            m.indices
+                .chunks_exact(3)
+                .map(|t| {
+                    t.iter()
+                        .map(|&i| m.positions[i as usize])
+                        .collect::<Vec<_>>()
+                })
+                .map(|v| [v[0], v[1], v[2]])
+                .collect::<Vec<_>>()
+        })
+        .filter(|t| t.iter().any(|p| p.x.abs() < 0.3))
+        .collect();
+    let mut leaks = 0;
+    let mut rays = 0;
+    for i in 0..60 {
+        for j in 0..24 {
+            // Точки шара у плоскости x = 0 (стык уровней), луч из них наружу и обратно.
+            let a = i as f32 / 60.0 * std::f32::consts::TAU;
+            let x = (j as f32 / 23.0 - 0.5) * 0.12;
+            let r = (1.3f32 * 1.3 - x * x).sqrt();
+            let on = Vec3::new(x, r * a.cos(), r * a.sin()) + Vec3::new(0.02, 0.03, 0.01);
+            let dir = (on - Vec3::new(0.02, 0.03, 0.01)).normalize();
+            let o = on + dir * 0.5;
+            rays += 1;
+            // Только ближняя сторона шара: дальняя не в счёт.
+            if !tris.iter().any(|&t| ray_hits(o, -dir, 0.8, t)) {
+                leaks += 1;
+            }
+        }
+    }
+    (leaks, rays)
+}
+
+#[test]
+fn skirts_close_lod_seams() {
+    let mut open = 0;
+    for fine_left in [true, false] {
+        let (leaks, rays) = leaks_at_lod_seam(false, fine_left);
+        println!("без юбок, мелкие слева {fine_left}: сквозь стык {leaks} лучей из {rays}");
+        open += leaks;
+        let (closed, _) = leaks_at_lod_seam(true, fine_left);
+        assert_eq!(closed, 0, "с юбками сквозь стык не проходит ни один луч");
+    }
+    assert!(open > 0, "без юбок стык уровней должен пропускать лучи");
+}
+
+#[test]
+fn coarser_faces_mark_only_coarse_neighbours() {
+    let s = ChunkSettings {
+        cells: 8,
+        cell: 0.1,
+        refine: 1.0,
+        levels: 3,
+    };
+    let keys = chunks_for_view(Vec3::splat(-10.0), Vec3::splat(10.0), Vec3::splat(-9.0), &s);
+    let faces = coarser_faces(&keys);
+    let (lo, hi) = (Vec3::splat(-10.0), Vec3::splat(10.0));
+    for (key, mask) in &faces {
+        let (a, b) = key.bounds(&s);
+        for axis in 0..3 {
+            for positive in [false, true] {
+                // Точка чуть за гранью: в каком куске она лежит.
+                let mut p = (a + b) * 0.5;
+                p[axis] = if positive {
+                    b[axis] + 1e-3
+                } else {
+                    a[axis] - 1e-3
+                };
+                if p.cmplt(lo).any() || p.cmpge(hi).any() {
+                    continue;
+                }
+                let other = keys
+                    .iter()
+                    .find(|k| {
+                        let (ka, kb) = k.bounds(&s);
+                        p.cmpge(ka).all() && p.cmplt(kb).all()
+                    })
+                    .unwrap();
+                let marked = mask & face_bit(axis, positive) != 0;
+                assert_eq!(
+                    marked,
+                    other.lod > key.lod,
+                    "{key:?} грань {axis} {positive}"
+                );
+            }
+        }
     }
 }
