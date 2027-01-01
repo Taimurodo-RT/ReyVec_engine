@@ -185,9 +185,11 @@ impl Interiors {
         windows: &[InteriorDraw],
         view_proj: Mat4,
     ) -> Option<Vec<u32>> {
+        // Выключенные окна снимков не теряют: иначе «Выкл» → «Коробка» грузит их на
+        // видеокарту заново (замер на 5080: кадр 0,4 с при переключении).
+        let mode = self.mode?;
         self.frame += 1;
         self.forget_old(res);
-        let mode = self.mode?;
         if self.failed {
             return None;
         }
