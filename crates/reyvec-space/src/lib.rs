@@ -23,6 +23,7 @@ pub mod effects;
 pub mod interiors;
 pub mod space_file;
 pub mod stage;
+pub mod terrain_chunks;
 pub mod terrain_mesh;
 pub mod view3d;
 

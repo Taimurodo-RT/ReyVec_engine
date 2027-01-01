@@ -41,6 +41,9 @@ pub struct StageView {
     /// Значки над моделями (И.9б): только у моделей с именем с этого начала. `None` — не
     /// нужны.
     pub marks: Option<&'static str>,
+    /// Нужна ли земля треугольниками (Тр.3б): куски сетки земли для взгляда
+    /// ([`SpaceDraw::terrain_pieces`]). Без этого они не строятся.
+    pub terrain_triangles: bool,
 }
 
 /// Сдвиг глаза тряской камеры (С.6в): размах `shake` метров по осям камеры.
@@ -138,6 +141,10 @@ pub struct SpaceDraw {
     pub shake: f32,
     /// Модели и середины их верха для значков (если просили [`StageView::marks`]).
     pub tops: Vec<ModelTop>,
+    /// Земля треугольниками (Тр.3б, если просили [`StageView::terrain_triangles`]): набор
+    /// кусков сетки для взгляда. `None` — не просили, земли нет или первый набор ещё
+    /// строится.
+    pub terrain_pieces: Option<Arc<crate::terrain_chunks::TerrainPieces>>,
 }
 
 /// Сцена «3D» для рисования у мира: её копию правят скрипты, кадр собирается здесь.
@@ -155,6 +162,8 @@ pub struct SpaceStage {
     assets: Option<Arc<reyvec_assets::Assets>>,
     /// По одному на окно сцены: ключ заказанных снимков и готовые снимки.
     rooms: Vec<(Option<u64>, Option<Arc<reyvec_interior::pack::RoomBake>>)>,
+    /// Земля треугольниками (Тр.3б): куски земли этой сцены, пока их просят.
+    terrain: Option<crate::terrain_chunks::TerrainChunker>,
 }
 
 impl SpaceStage {
@@ -169,6 +178,7 @@ impl SpaceStage {
         // Номер на всю программу: графика отличает новую сцену и от сцены другой игры.
         static LOADED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         self.look = Arc::new(SpaceLook::of(&scene));
+        self.terrain = None;
         self.loaded = LOADED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.rooms = vec![(None, None); scene.interiors.len()];
         std::mem::replace(&mut self.scene, scene)
@@ -238,7 +248,13 @@ impl SpaceStage {
 
     /// Правка земли (10.17; лучи — только задетые куски). Изменилась ли земля.
     pub fn edit_terrain(&mut self, edit: &reyvec_terrain::TerrainEdit) -> bool {
-        self.scene.edit_terrain(edit)
+        let changed = self.scene.edit_terrain(edit);
+        if changed
+            && let (Some(chunks), Some(map)) = (self.terrain.as_mut(), self.scene.terrain_map())
+        {
+            chunks.edit(edit, map);
+        }
+        changed
     }
 
     /// Кадр сцены в момент `time` при взгляде `view`. `motion` — что сделали физика и
@@ -284,7 +300,12 @@ impl SpaceStage {
                 // Правки земли из скриптов (10.17): поток уже перестроил свою физику,
                 // рисование повторяет их у себя.
                 for edit in &game.terrain_edits {
-                    scene.edit_terrain(edit);
+                    if scene.edit_terrain(edit)
+                        && let (Some(chunks), Some(map)) =
+                            (self.terrain.as_mut(), scene.terrain_map())
+                    {
+                        chunks.edit(edit, map);
+                    }
                 }
                 // Правки сеток блоков (Кб.8): детали раскладываются так же, как у физики.
                 for edit in &game.block_edits {
@@ -344,6 +365,18 @@ impl SpaceStage {
             ));
         }
         self.time = Some(time);
+        // Земля треугольниками (Тр.3б): куски строятся, пока их просят; без просьбы память
+        // кусков отдаётся.
+        let terrain_pieces = match (view.terrain_triangles, self.scene.terrain_map()) {
+            (true, Some(map)) => self
+                .terrain
+                .get_or_insert_with(|| crate::terrain_chunks::TerrainChunker::new(map))
+                .update(view.eye, frame.terrain.as_ref()),
+            _ => {
+                self.terrain = None;
+                None
+            }
+        };
         SpaceDraw {
             look: self.look.clone(),
             loaded: self.loaded,
@@ -354,6 +387,7 @@ impl SpaceStage {
             gone,
             shake,
             tops,
+            terrain_pieces,
         }
     }
 
@@ -449,6 +483,7 @@ mod tests {
             plane_shadows: false,
             models_per_frame: false,
             marks: None,
+            terrain_triangles: false,
         }
     }
 
@@ -532,6 +567,51 @@ mod tests {
         assert_eq!(stage.scene().hand.eye, Vec3::new(1.0, 2.0, 3.0));
         stage.draw(0.0, &view(far), None);
         assert_eq!(stage.scene().hand.eye, far);
+    }
+
+    /// Земля треугольниками (Тр.3б): куски строятся в фоне, только пока их просят;
+    /// правка земли даёт новый набор.
+    #[test]
+    fn terrain_pieces_come_only_when_asked() {
+        let text = r#"(format: "reyvec-space", version: 1,
+            materials: [(name: "трава", color: (0.3, 0.6, 0.2))],
+            terrain: (land: (chunks: (1, 1), step: 2.0, shape: Flat(height: 1.5)),
+                layers: [(material: "трава")]),
+            objects: [])"#;
+        let mut stage = SpaceStage::new(SpaceScene::parse(text).unwrap());
+        let eye = Vec3::new(0.0, 4.0, 0.0);
+        assert!(stage.draw(0.0, &view(eye), None).terrain_pieces.is_none());
+        let asked = StageView {
+            terrain_triangles: true,
+            ..view(eye)
+        };
+        let wait = |stage: &mut SpaceStage, after: u64| {
+            for _ in 0..18000 {
+                if let Some(p) = stage.draw(0.0, &asked, None).terrain_pieces
+                    && p.generation > after
+                {
+                    return p;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            panic!("куски земли не построились за 3 минуты");
+        };
+        let first = wait(&mut stage, 0);
+        assert!(first.triangles > 0);
+        let crater = reyvec_terrain::TerrainEdit::Crater {
+            at: [0.0, 0.0],
+            radius: 4.0,
+            depth: 2.0,
+        };
+        assert!(stage.edit_terrain(&crater));
+        let dug = wait(&mut stage, first.generation);
+        let deep = dug
+            .pieces
+            .iter()
+            .flat_map(|p| &p.mesh.positions)
+            .any(|v| v.y < 0.5);
+        assert!(deep, "воронка в сетке земли");
+        assert!(stage.draw(0.0, &view(eye), None).terrain_pieces.is_none());
     }
 
     /// Тряска сдвигает глаз по осям камеры.
