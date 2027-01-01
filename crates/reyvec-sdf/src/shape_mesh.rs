@@ -123,11 +123,12 @@ pub fn mesh_program(program: &Program, settings: &MeshSettings) -> Option<ShapeM
         + 1;
     let grid = Grid {
         origin,
+        base: [0; 3],
         cell,
         n: [n.x as usize, n.y as usize, n.z as usize],
     };
     let values = sample(program, &grid);
-    let mut mesh = contour(program, &grid, &values);
+    let mut mesh = contour(program, &grid, &values, None);
     if settings.max_error > 0.0 {
         let tolerance = settings.max_error.min(0.25 * cell);
         crate::mesh_simplify::simplify(&mut mesh, program, tolerance);
@@ -136,25 +137,35 @@ pub fn mesh_program(program: &Program, settings: &MeshSettings) -> Option<ShapeM
     (!mesh.indices.is_empty()).then_some(mesh)
 }
 
-/// Ровная объёмная сетка узлов: `n` узлов по каждой оси от `origin` с шагом `cell`.
-struct Grid {
-    origin: Vec3,
-    cell: f32,
-    n: [usize; 3],
+/// Ровная объёмная сетка узлов: `n` узлов по каждой оси, узел `i` стоит в
+/// `origin + (base + i) · cell`. У кусков (Тр.2, [`crate::chunk_mesh`]) `origin` ноль, а
+/// `base` — целый номер первого узла в мире: общий узел двух соседних кусков считается
+/// одним и тем же выражением, до бита, и края кусков сходятся без щелей.
+pub(crate) struct Grid {
+    pub(crate) origin: Vec3,
+    pub(crate) base: [i64; 3],
+    pub(crate) cell: f32,
+    pub(crate) n: [usize; 3],
 }
 
 impl Grid {
-    fn index(&self, x: usize, y: usize, z: usize) -> usize {
+    pub(crate) fn index(&self, x: usize, y: usize, z: usize) -> usize {
         x + self.n[0] * (y + self.n[1] * z)
     }
 
-    fn point(&self, x: usize, y: usize, z: usize) -> Vec3 {
-        self.origin + Vec3::new(x as f32, y as f32, z as f32) * self.cell
+    pub(crate) fn point(&self, x: usize, y: usize, z: usize) -> Vec3 {
+        let [bx, by, bz] = self.base;
+        self.origin
+            + Vec3::new(
+                (bx + x as i64) as f32,
+                (by + y as i64) as f32,
+                (bz + z as i64) as f32,
+            ) * self.cell
     }
 }
 
 /// Расстояния во всех узлах: слои по Z делятся между потоками процессора.
-fn sample(program: &Program, grid: &Grid) -> Vec<f32> {
+pub(crate) fn sample(program: &Program, grid: &Grid) -> Vec<f32> {
     let [nx, ny, nz] = grid.n;
     let layer = nx * ny;
     let mut values = vec![0.0f32; layer * nz];
@@ -223,7 +234,16 @@ const EDGES: [[usize; 2]; 12] = [
     [3, 7],
 ];
 
-fn contour(program: &Program, grid: &Grid, values: &[f32]) -> ShapeMesh {
+/// Поверхность по узлам `values`. `owned` (куски, Тр.2): четырёхугольник ставится только
+/// на ребре, первый узел которого по всем осям лежит в `owned[0]..owned[1]` (номера узлов
+/// этой сетки), — так ребро на границе двух кусков достаётся ровно одному из них.
+/// Вершины, которые ни один четырёхугольник не взял, выбрасываются.
+pub(crate) fn contour(
+    program: &Program,
+    grid: &Grid,
+    values: &[f32],
+    owned: Option<[usize; 2]>,
+) -> ShapeMesh {
     let [nx, ny, nz] = grid.n;
     let (cx, cy, cz) = (nx - 1, ny - 1, nz - 1);
     let cell_index = |x: usize, y: usize, z: usize| x + cx * (y + cy * z);
@@ -311,6 +331,11 @@ fn contour(program: &Program, grid: &Grid, values: &[f32]) -> ShapeMesh {
                     if step[b] == 0 || step[c] == 0 {
                         continue;
                     }
+                    if let Some([lo, hi]) = owned
+                        && step.iter().any(|&k| k < lo || k >= hi)
+                    {
+                        continue;
+                    }
                     let around = [(0, 0), (1, 0), (1, 1), (0, 1)].map(|(i, j)| {
                         let mut cell = step;
                         cell[b] -= i;
@@ -331,7 +356,36 @@ fn contour(program: &Program, grid: &Grid, values: &[f32]) -> ShapeMesh {
             }
         }
     }
+    if owned.is_some() {
+        drop_unused_vertices(&mut mesh);
+    }
     mesh
+}
+
+/// Убрать вершины, на которые не ссылается ни один треугольник (вершины клеток запаса
+/// у куска), и перенумеровать остальные по порядку.
+fn drop_unused_vertices(mesh: &mut ShapeMesh) {
+    let mut new_of = vec![u32::MAX; mesh.positions.len()];
+    for &i in &mesh.indices {
+        new_of[i as usize] = 0;
+    }
+    let mut keep = 0usize;
+    for (old, slot) in new_of.iter_mut().enumerate() {
+        if *slot == u32::MAX {
+            continue;
+        }
+        *slot = keep as u32;
+        mesh.positions[keep] = mesh.positions[old];
+        mesh.normals[keep] = mesh.normals[old];
+        mesh.materials[keep] = mesh.materials[old];
+        keep += 1;
+    }
+    mesh.positions.truncate(keep);
+    mesh.normals.truncate(keep);
+    mesh.materials.truncate(keep);
+    for i in &mut mesh.indices {
+        *i = new_of[*i as usize];
+    }
 }
 
 /// Два треугольника из четырёх вершин по кругу, лицом к `outward`. Диагональ — та, при
