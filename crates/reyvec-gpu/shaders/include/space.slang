@@ -253,6 +253,11 @@ static const uint SCENE_AO_FIELD_ONLY = 16;
 // карта неподвижных предметов (кэш солнца, crates/reyvec-gpu/src/sun_cache.rs). Внутри
 // неё тень солнца — меньшее из карты и живого луча только по движущимся предметам.
 static const uint SCENE_SUN_STATIC = 32;
+// Бит 8 слова 11 (Тр.4в, как SCENE_RAY_FORMS в space.rs): в режиме «треугольники» часть
+// ограниченных форм осталась лучам («По предметам», `draw: Rays`, «авто», меняющиеся). В
+// картах теней их нет, поэтому внутри карты тень ещё и лучом — только по видимым глазу
+// формам (заменители сеток и моделей луч пропускает: их тень уже в карте).
+static const uint SCENE_RAY_FORMS = 256;
 // Биты 6–7 слова 11 (Ур.8, как SpaceView в demo/mod.rs и set_view в space.rs): режим
 // показа — 0 обычный, 1 без света, 2 только свет, 3 нормали.
 static const uint SCENE_VIEW_SHIFT = 6;
@@ -267,6 +272,8 @@ uint scene_view()
 // Перебор пропускает неподвижные предметы (OBJECT_STILL): их тень от солнца уже в
 // запечённой карте (опыт Р2). Ставит и снимает shadow_part вокруг одного луча тени.
 static bool g_skip_still = false;
+// Луч пропускает заменители (только для теней: сетки форм и модели) — Тр.4в.
+static bool g_skip_shadow_only = false;
 
 // Расстояние до ближайшего объекта (x) и его материал (y).
 //
@@ -408,6 +415,8 @@ float2 scene_walk<let PICK : int>(float3 p, float near, bool proxies, bool plane
         if (!planes && (flags & OBJECT_PLANE) != 0)
             continue;
         if (g_skip_still && (flags & OBJECT_STILL) != 0)
+            continue;
+        if (g_skip_shadow_only && (flags & OBJECT_SHADOW_ONLY) != 0)
             continue;
         count_object();
         float radius = asfloat(pc.scene[w + 7]);

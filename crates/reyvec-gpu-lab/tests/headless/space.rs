@@ -1395,3 +1395,63 @@ fn object_asking_rays_stays_rays_in_triangles_mode() {
     assert_ne!(polygons(&rays), Some(true), "шар с draw: Rays — лучами");
     assert_eq!(validation_error_count(), errors, "ошибки проверки Vulkan");
 }
+
+/// Тр.4б-2: коробка с `draw: Rays` в режиме «треугольники» бросает тень, как лучами. В
+/// картах теней её нет (там только сетки — шар рядом), и без своего луча тени внутри
+/// карты тень коробки пропадала.
+#[test]
+#[ignore = "нужна видеокарта Vulkan"]
+fn ray_form_keeps_its_shadow_in_triangles_mode() {
+    let options = GpuOptions {
+        validation: true,
+        gpu: None,
+    };
+    let errors = validation_error_count();
+    let text = r#"(format: "reyvec-space", version: 1,
+        camera: Some((eye: (0.0, 9.0, 0.5), look_at: (0.0, 0.0, 0.0))),
+        materials: [(name: "пол", color: (0.8, 0.8, 0.8)),
+                    (name: "камень", color: (0.8, 0.8, 0.8))],
+        objects: [(name: "пол", material: "пол",
+                   shape: Plane(normal: (0.0, 1.0, 0.0), offset: 0.0)),
+                  (name: "коробка", material: "камень", at: (-1.5, 1.0, 0.0), draw: Rays,
+                   shape: Box(size: (1.0, 2.0, 1.0), round: 0.0)),
+                  (name: "шар", material: "камень", at: (1.5, 0.6, 0.0),
+                   shape: Sphere(radius: 0.6))])"#;
+    let scene = || HeadlessScene {
+        width: 160,
+        height: 120,
+        time: 0.0,
+        shader_error: false,
+        scene: DemoScene::Space,
+        msaa: Msaa::X4,
+        perceptual_edges: false,
+        fill: reyvec_gpu::FillMode::default(),
+        zoom: false,
+        files: reyvec_gpu::UserFiles {
+            space: Some(text.into()),
+            ..Default::default()
+        },
+    };
+    let rays = render_headless(&options, &scene()).expect("кадр");
+    TRIANGLES.set(true);
+    let mesh = render_headless(&options, &scene());
+    TRIANGLES.set(false);
+    let mesh = mesh.expect("кадр");
+    // Тень — пиксели заметно темнее самого светлого (пол и верх предметов освещены).
+    let dark = |f: &HeadlessImage| {
+        let sum = |p: &[u8]| p[..3].iter().map(|&c| u32::from(c)).sum::<u32>();
+        let top = f.image.rgba.chunks_exact(4).map(sum).max().unwrap_or(0);
+        f.image
+            .rgba
+            .chunks_exact(4)
+            .filter(|p| sum(p) * 10 < top * 7)
+            .count()
+    };
+    let (in_rays, in_mesh) = (dark(&rays), dark(&mesh));
+    eprintln!("тёмных пикселей: лучами {in_rays}, треугольниками {in_mesh}");
+    assert!(
+        in_mesh * 10 >= in_rays * 8,
+        "тень коробки на месте: лучами {in_rays}, треугольниками {in_mesh}"
+    );
+    assert_eq!(validation_error_count(), errors, "ошибки проверки Vulkan");
+}

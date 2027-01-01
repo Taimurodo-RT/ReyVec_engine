@@ -28,6 +28,7 @@ pub mod layer_bake;
 pub mod layer_field;
 pub mod material_file;
 pub mod mesh3d;
+pub mod mesh_borders;
 pub mod mesh_simplify;
 pub mod model3d;
 pub mod model_bricks;

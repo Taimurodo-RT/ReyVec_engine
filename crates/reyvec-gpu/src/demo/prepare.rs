@@ -538,6 +538,9 @@ impl Demo {
             // Режим «треугольники» (8.20б): формы с сетками глаз не видит, их места —
             // для прохода «полигоны 3D».
             let mut shape_places = Vec::new();
+            // Ограниченные формы (не шарики ламп), оставшиеся лучам в этом режиме (Тр.4в):
+            // в картах теней их нет, тень им даёт свой луч.
+            let mut ray_forms = false;
             let gone_count = space_gone.iter().filter(|&&g| g).count();
             if !level
                 && self.triangles_on()
@@ -553,6 +556,11 @@ impl Demo {
                     .map(|(_, instance)| instance)
                     .collect();
                 let hide: Vec<bool> = instances.iter().map(|i| i.is_some()).collect();
+                let lit = frame.shapes.len().saturating_sub(self.space3d.look.bulbs);
+                ray_forms = frame.shapes[..lit]
+                    .iter()
+                    .zip(&hide)
+                    .any(|(shape, &meshed)| !meshed && shape.bounds().is_some());
                 for (shape, instance) in frame.shapes.iter().zip(instances) {
                     if let Some(instance) = instance {
                         let (place, _) = reyvec_sdf::shape_mesh::split_rigid(shape);
@@ -874,6 +882,9 @@ impl Demo {
                     let field_ao = !self.space3d.exact_near_ao && form_meshes;
                     if field_ao {
                         crate::space::set_ao_field_only(&mut packed.words);
+                    }
+                    if ray_forms {
+                        crate::space::set_ray_forms(&mut packed.words);
                     }
                     if sun_draws.iter().any(|d| !d.is_empty()) {
                         crate::space::set_sun_maps(&mut packed.words, &sun_maps);
