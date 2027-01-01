@@ -31,6 +31,7 @@ pub fn fresh(k: usize) -> MaterialEntry {
         shine: 0.0,
         rough: 0.0,
         solid: None,
+        relief: None,
     }
 }
 

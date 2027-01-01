@@ -1243,7 +1243,7 @@ fn read_texture(
 /// точка — среднее квадрата 2×2 (или пары у стороны 1). Цвет усредняется в линейном виде,
 /// иначе уменьшенная картинка темнеет. `linear` — числа картинки не цвет (карта нормалей):
 /// усредняются как есть.
-fn halve(pixels: &[u8], w: u32, h: u32, linear: bool) -> Vec<u8> {
+pub(crate) fn halve(pixels: &[u8], w: u32, h: u32, linear: bool) -> Vec<u8> {
     let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
     let to_linear = |c: u8| {
         let c = f32::from(c) / 255.0;

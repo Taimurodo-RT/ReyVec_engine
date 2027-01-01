@@ -1096,6 +1096,7 @@ impl Demo {
                     && self.space3d.space_mesh_color[0] != vk::Pipeline::null();
             }
             if level {
+                crate::space::clear_relief(&mut packed.words);
                 crate::space::set_no_sun(&mut packed.words);
                 // Треугольники (7.9б): карты теней двух первых ламп, если есть чем рисовать.
                 let maps_on = !self.space3d.no_shadow_maps;

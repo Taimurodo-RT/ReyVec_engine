@@ -147,8 +147,10 @@ float3 glass_own(float3 env, float3 diffuse, float alpha, float transmission, fl
 static const uint MATERIAL_CUTOUT_SHIFT = 8;
 // Слов на материал (как shape3d::MATERIAL_WORDS): 8 основных, потом карты моделей (Мк.2):
 // слово 8 — картинка шероховатости и металла, 9 — картинка свечения, 10–12 — цвет
-// свечения, 13 — металличность.
-static const uint MATERIAL_WORDS = 16;
+// свечения, 13 — металличность; 14–15 — стекло (Мк.3); 16–19 — рельеф (Кр.1,
+// shape3d::relief_words): номер картинки, сторона картинки и высота рельефа (м), точек
+// картинки по стороне.
+static const uint MATERIAL_WORDS = 20;
 static const uint MATERIAL_NORMAL_SHIFT = 16;
 
 // Цвет полигонов упакован (Мк.2, как surface_maps::pack_tint): цвет sRGB по 8 бит и

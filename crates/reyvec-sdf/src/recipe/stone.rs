@@ -157,6 +157,7 @@ fn material(name: &str, color: [f32; 3]) -> MaterialEntry {
         shine: 0.0,
         rough: 0.0,
         solid: None,
+        relief: None,
     }
 }
 

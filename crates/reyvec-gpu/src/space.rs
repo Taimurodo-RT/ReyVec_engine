@@ -193,8 +193,9 @@ pub(crate) fn set_texture_slots(words: &mut [u32], slots: &[Option<u32>]) {
     };
     for m in 0..count {
         let w = at + m * MATERIAL_WORDS;
-        // Картинки шероховатости и металла и свечения (Мк.2): слова 8 и 9, 0 — нет.
-        for k in [8, 9] {
+        // Картинки шероховатости и металла и свечения (Мк.2): слова 8 и 9, рельефа
+        // (Кр.1) — слово 16; 0 — нет.
+        for k in [8, 9, 16] {
             if words[w + k] != 0 {
                 words[w + k] = slot_of(words[w + k] as usize).unwrap_or(0);
             }
@@ -218,6 +219,16 @@ pub(crate) fn set_texture_slots(words: &mut [u32], slots: &[Option<u32>]) {
                 words[w + 5] = 0;
             }
         }
+    }
+}
+
+/// Снимает рельеф (Кр.1, слово 16) со всех материалов буфера сцены `words`: там, где
+/// картинки сцены не ставятся (2.5D-вид уровня), номер картинки указывал бы не туда.
+pub(crate) fn clear_relief(words: &mut [u32]) {
+    use reyvec_sdf::shape3d::MATERIAL_WORDS;
+    let (at, count) = (words[2] as usize, words[3] as usize);
+    for m in 0..count {
+        words[at + m * MATERIAL_WORDS + 16] = 0;
     }
 }
 

@@ -35,6 +35,7 @@ pub mod model_bricks;
 pub mod model_live;
 pub mod profile2d;
 pub mod recipe;
+pub mod relief;
 pub mod rmodel;
 pub mod shape3d;
 pub mod shape_mesh;

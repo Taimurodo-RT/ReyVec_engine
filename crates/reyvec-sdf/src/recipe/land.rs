@@ -345,6 +345,7 @@ impl Generator for LandGen {
                 shine: 0.0,
                 rough: 0.0,
                 solid: None,
+                relief: None,
             }],
             meshes: Vec::new(),
             shadows: Vec::new(),

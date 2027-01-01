@@ -392,6 +392,7 @@ fn colours_are_commands_with_undo() {
         shine: 0.5,
         rough: 0.3,
         solid: None,
+        relief: None,
     };
     let i = doc.apply(Command::AddMaterial(copper.clone())).unwrap();
     assert_eq!(i, 1);

@@ -5,6 +5,8 @@
 // цвет текстур полигонов — mesh_tint (mesh.slang, 8.14б2).
 
 #include "mesh.slang"
+// Рельеф по карте высот (Кр.1): мостовая.
+#include "relief.slang"
 // Сплошные материалы (0028) — только в варианте raymarch_shade_solid.slang: их код
 // большой, и в общем шейдере он замедлял сборку и кадр всех сцен.
 #ifdef REYVEC_SOLID
@@ -272,6 +274,9 @@ struct SurfaceMaterial
     float shine;
     // Свечение своим цветом (Мк.2, модели из файлов): цвет свечения × картинка свечения.
     float3 emit;
+    // Рельеф (Кр.1): доля солнца (тень соседнего камня) и неба (глубина щели); 1 без него.
+    float sun;
+    float sky;
 };
 
 SurfaceMaterial surface_material(float3 p, float3 dir, float mat, float3 n, float3 ax, float3 ay,
@@ -335,6 +340,16 @@ SurfaceMaterial surface_material(float3 p, float3 dir, float mat, float3 n, floa
         spec = lerp(float3(saturate(1.15 - solid.rough)), solid.albedo * 3.0, solid.metal);
     }
 #endif
+    // Рельеф по карте высот (Кр.1): только у луча глаза (отражениям хватает ровного).
+    float relief_sun = 1.0, relief_sky_share = 1.0;
+    if (primary && pc.scene[m + 16] != 0)
+    {
+        ReliefLook r = relief_look(m, p, n, dir, ax, ay);
+        albedo = r.albedo;
+        normal = r.normal;
+        relief_sun = r.sun;
+        relief_sky_share = r.sky;
+    }
     if (grid_on)
     {
         // Сколько метров пола в пикселе: соседний луч пересекается с той же плоскостью.
@@ -360,6 +375,8 @@ SurfaceMaterial surface_material(float3 p, float3 dir, float mat, float3 n, floa
     out_.spec = spec;
     out_.shine = shine;
     out_.emit = emit;
+    out_.sun = relief_sun;
+    out_.sky = relief_sky_share;
     return out_;
 }
 
@@ -454,13 +471,13 @@ float3 shade_surface(float3 p, float3 dir, float t, float mat, float3 n, float4 
     }
 
     // Солнце с мягкой тенью; свет неба сверху и отражённый от пола снизу, их затеняют углы.
-    float sun_light = saturate(dot(n, SUN)) * shadows.x;
+    float sun_light = saturate(dot(n, SUN)) * shadows.x * sm.sun;
     float3 light = float3(1.0, 0.95, 0.85) * sun_light;
     float3 ambient = float3(0.25, 0.30, 0.40) * (0.5 + 0.5 * n.y) + GROUND * (0.5 - 0.5 * n.y);
-    light += ambient * shadows.y;
+    light += ambient * (shadows.y * sm.sky);
     // Лампы: у двух первых тени из прохода «тени 3D», остальные светят без теней.
     float3 h = normalize(SUN - dir);
-    float specular = pow(saturate(dot(n, h)), 48.0) * shadows.x;
+    float specular = pow(saturate(dot(n, h)), 48.0) * shadows.x * sm.sun;
     uint lamps = lamp_count();
     for (uint i = 0; i < lamps; i++)
     {

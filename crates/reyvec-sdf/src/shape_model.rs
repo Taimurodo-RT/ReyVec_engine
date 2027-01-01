@@ -686,6 +686,7 @@ pub fn char_material(base: &MaterialEntry, burnt: f32) -> MaterialEntry {
         shine: base.shine * (1.0 - t),
         rough: base.rough + (1.0 - base.rough) * t,
         solid: if t > 0.3 { None } else { base.solid.clone() },
+        relief: base.relief.clone(),
     }
 }
 
