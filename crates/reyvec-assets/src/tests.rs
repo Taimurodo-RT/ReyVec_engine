@@ -374,3 +374,50 @@ fn watch_marks_changed_files_and_reports_them() {
     assert!(!assets.touched_by::<Text>(&table, &[dir.0.join("other.txt")]));
     assert_eq!(*assets.load_now::<Text>(&table).unwrap(), "ножка резная");
 }
+
+/// Читатель с запиской рядом (`файл.note`), которой может и не быть (Ар.4г).
+#[derive(Default)]
+struct Noted;
+
+impl Loader for Noted {
+    type Out = bool;
+    fn load(&self, _bytes: &[u8], cx: &mut LoadCx<'_>) -> Result<bool, LoadError> {
+        let note = cx.path().with_extension("note");
+        cx.depend(&note);
+        Ok(note.exists())
+    }
+}
+
+#[test]
+fn a_note_that_appears_later_rereads_the_file() {
+    let dir = Dir::new("noted");
+    let model = dir.write("m.glb", "модель");
+    let assets = Assets::with_workers(0);
+    assert!(!*assets.load_now::<Noted>(&model).unwrap());
+    dir.write("m.note", "up: z");
+    assert!(
+        *assets.load_now::<Noted>(&model).unwrap(),
+        "записка появилась"
+    );
+    assert_eq!(assets.files_of::<Noted>(&model)[1], dir.0.join("m.note"));
+}
+
+#[test]
+fn forget_unused_files_drops_what_the_new_scene_did_not_take() {
+    let dir = Dir::new("forget-files");
+    let a = dir.write("a.txt", "а");
+    let b = dir.write("b.txt", "б");
+    let assets = Assets::with_workers(0);
+    let held = assets.load_now::<Text>(&a).unwrap();
+    assets.load_now::<Text>(&b).unwrap();
+    assets.load_now::<Noted>(&b).unwrap();
+    // Первая сцена взяла обе: ничего не забыто, отметки сброшены.
+    assert_eq!(assets.forget_unused_files::<Text>(), 0);
+    // Новая сцена берёт только `a`: `b` забыт, другой читатель того же файла — нет.
+    assets.load_now::<Text>(&a).unwrap();
+    assert_eq!(assets.forget_unused_files::<Text>(), 1);
+    assert_eq!(assets.files_len::<Text>(), 1);
+    assert_eq!(assets.files_len::<Noted>(), 1);
+    // Кто держал значение, держит его и дальше.
+    assert_eq!(held.as_str(), "а");
+}

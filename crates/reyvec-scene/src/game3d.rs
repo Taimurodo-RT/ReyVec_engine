@@ -142,6 +142,13 @@ impl Game3d {
             return false;
         }
         self.set_drawn(space);
+        // Модели прежней сцены, которых новая не взяла, хранилищу больше не нужны (Ар.4г).
+        if let Some(assets) = &self.assets {
+            let gone = reyvec_space::models::forget_unused(assets);
+            if gone > 0 {
+                tracing::info!("Сцена 3D: хранилище забыло моделей {gone}");
+            }
+        }
         true
     }
 

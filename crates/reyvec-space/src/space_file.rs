@@ -2862,7 +2862,7 @@ impl SpaceScene {
         let clay_bricks = bricks.len();
         // Каждый файл модели читается один раз, сколько бы копий ни стояло в сцене, и все
         // файлы — сразу на нескольких ядрах (вместе с заменителями теней и кирпичом поля).
-        let preloaded = preload_models(&file.meshes, dir);
+        let preloaded = preload_models(&file.meshes, dir, assets);
         let mut first_use = std::collections::HashSet::new();
         for (i, m) in file.meshes.iter().enumerate() {
             let label = if m.name.is_empty() {
@@ -4288,6 +4288,7 @@ fn model_key(dir: Option<&Path>, path: &str, scale: f32) -> Result<String, Strin
 fn preload_models(
     meshes: &[MeshEntry],
     dir: Option<&Path>,
+    assets: Option<&reyvec_assets::Assets>,
 ) -> std::collections::HashMap<String, Result<Preloaded, String>> {
     use reyvec_sdf::model3d::{Model, load_turned};
     use std::sync::Arc;
@@ -4340,8 +4341,14 @@ fn preload_models(
         LOAD_DONE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     };
     // Шаг 1: каждый файл читается один раз, в размере 1 (картинки, разбор .glb).
+    // С хранилищем (Ар.4г) — из него: неизменённый файл второй раз не разбирается.
     let read: Vec<Result<Arc<Model>, String>> = in_parallel(&files, |(full, z_up)| {
-        let model = load_turned(full, 1.0, *z_up).map(Arc::new);
+        let model = match assets {
+            Some(assets) => assets
+                .load_now::<crate::models::GltfLoader>(full)
+                .map_err(|e| format!("файл {}: {}", e.file.display(), e.message)),
+            None => load_turned(full, 1.0, *z_up).map(Arc::new),
+        };
         step();
         model
     });
