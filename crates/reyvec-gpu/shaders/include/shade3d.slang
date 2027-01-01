@@ -7,6 +7,8 @@
 #include "mesh.slang"
 // Небо сцены (Кр.2): свет солнца и неба из файла сцены.
 #include "sky.slang"
+// Пробы света (Кр.3): свет неба и отражённый свет из сетки проб.
+#include "probes.slang"
 // Рельеф по карте высот (Кр.1): мостовая.
 #include "relief.slang"
 // Сплошные материалы (0028) — только в варианте raymarch_shade_solid.slang: их код
@@ -491,6 +493,11 @@ float3 shade_surface(float3 p, float3 dir, float t, float mat, float3 n, float4 
     float3 light = sun_color * sun_light;
     float3 ambient = with_sky ? sky_ambient(n)
                               : float3(0.25, 0.30, 0.40) * (0.5 + 0.5 * n.y) + GROUND * (0.5 - 0.5 * n.y);
+    // Пробы (Кр.3): небо, закрытое предметами, и свет, отражённый от освещённого.
+    float3 probe_ambient;
+    float probe_share;
+    if (with_sky && probes_ready() && probe_light(p, n, probe_ambient, probe_share))
+        ambient = lerp(ambient, probe_ambient, probe_share);
     light += ambient * (shadows.y * sm.sky);
     // Лампы: у двух первых тени из прохода «тени 3D», остальные светят без теней.
     float3 h = normalize(sun_dir_here - dir);

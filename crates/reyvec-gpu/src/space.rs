@@ -1425,6 +1425,17 @@ pub(crate) fn set_sky(words: &mut Vec<u32>, sky: Option<&reyvec_sdf::sky::Sky>) 
     }
 }
 
+/// Пробы света (Кр.3): запись сетки [`reyvec_sdf::probes::ProbeGrid::words`] — в конец слов,
+/// её адрес — в слово [`reyvec_sdf::shape3d::SCENE_PROBES`] заголовка. Без проб слово 0.
+pub(crate) fn set_probes(words: &mut Vec<u32>, record: Option<&[u32]>) {
+    let at = reyvec_sdf::shape3d::SCENE_PROBES;
+    words[at] = 0;
+    if let Some(record) = record {
+        words[at] = words.len() as u32;
+        words.extend_from_slice(record);
+    }
+}
+
 /// Режим показа (Ур.8): номер `SpaceView::word` в битах 6–7 слова 11.
 pub(crate) fn set_view(words: &mut [u32], view: u32) {
     words[11] = (words[11] & !(3 << SCENE_VIEW_SHIFT)) | ((view & 3) << SCENE_VIEW_SHIFT);

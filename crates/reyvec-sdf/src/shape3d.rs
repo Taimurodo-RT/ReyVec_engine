@@ -2480,6 +2480,11 @@ const HEADER_WORDS: usize = 20;
 /// неба нет). Его ставит графика после упаковки. Как `SCENE_SKY` в `include/space.slang`.
 pub const SCENE_SKY: usize = 16;
 
+/// Слово заголовка сцены с адресом записи сетки проб света (Кр.3,
+/// [`crate::probes::ProbeGrid::words`]; 0 — проб нет). Как `SCENE_PROBES` в
+/// `include/probes.slang`.
+pub const SCENE_PROBES: usize = 17;
+
 /// Поле уровня (7.18д3): первый объект, который шейдер считает отдельно, до перебора
 /// объектов ([`Program::level_field`]); у 2.5D-вида это поле уровня, но подойдёт и
 /// такое же поле в сцене «3D». В сетку отсева он не идёт.

@@ -890,6 +890,8 @@ pub(crate) struct FrameData {
     space_sun_maps: u32,
     /// Кэш солнца (опыт Р2): печь этого кадра и готова ли карта; `None` — кэша нет.
     space_sun: Option<crate::sun_cache::SunFrame>,
+    /// Пробы света (Кр.3): сетка и печь этого кадра; `None` — проб нет.
+    space_probes: Option<crate::light_probes::ProbeFrame>,
     /// Кусочки моделей (Кл.1): модели из файлов глазу рисуются списком, который пишет
     /// видеокарта; `None` — как раньше, своими вызовами (`model_draws`).
     space_clusters: Option<ClusterFrame>,
@@ -1134,6 +1136,9 @@ pub(crate) struct Space3dPass {
     /// Кэш солнца (опыт Р2, `sun_bake.slang`): карта тени солнца от неподвижного.
     sun_cache: crate::sun_cache::SunCache,
     space_sun_bake: vk::Pipeline,
+    /// Пробы света (Кр.3, `probe_bake.slang`): отражённый свет для сцены с небом.
+    light_probes: crate::light_probes::LightProbes,
+    space_probe_bake: vk::Pipeline,
     /// Кусочки моделей (Кл.1, `model_cull.slang`): какие куски рисовать.
     space_model_cull: vk::Pipeline,
     /// Включены ли кусочки моделей (панель; выключено — как до Кл.1, для сравнения).
@@ -1677,6 +1682,8 @@ impl Demo {
                 space_rt: false,
                 sun_cache: crate::sun_cache::SunCache::new(),
                 space_sun_bake: vk::Pipeline::null(),
+                light_probes: crate::light_probes::LightProbes::new(),
+                space_probe_bake: vk::Pipeline::null(),
                 space_model_cull: vk::Pipeline::null(),
                 model_clusters: true,
                 model_clusters_auto: true,
@@ -1977,6 +1984,11 @@ impl Demo {
                 &ctx.device,
                 res.bindless.pipeline_layout,
                 shaders.compute("sun_bake"),
+            )?;
+            demo.space3d.space_probe_bake = crate::pipeline::compute_pipeline(
+                &ctx.device,
+                res.bindless.pipeline_layout,
+                shaders.compute("probe_bake"),
             )?;
             demo.space3d.space_model_cull = crate::pipeline::compute_pipeline(
                 &ctx.device,
