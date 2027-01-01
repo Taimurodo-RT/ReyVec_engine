@@ -162,6 +162,9 @@ pub struct SpaceStage {
     assets: Option<Arc<reyvec_assets::Assets>>,
     /// По одному на окно сцены: ключ заказанных снимков и готовые снимки.
     rooms: Vec<(Option<u64>, Option<Arc<reyvec_interior::pack::RoomBake>>)>,
+    /// Снимки комнат прошлой сцены по ключу: правка уровня в редакторе принимает сцену
+    /// заново, и те же комнаты не снимаются второй раз.
+    kept: std::collections::HashMap<u64, Arc<reyvec_interior::pack::RoomBake>>,
     /// Земля треугольниками (Тр.3б): куски земли этой сцены, пока их просят.
     terrain: Option<crate::terrain_chunks::TerrainChunker>,
 }
@@ -180,6 +183,10 @@ impl SpaceStage {
         self.look = Arc::new(SpaceLook::of(&scene));
         self.terrain = None;
         self.loaded = LOADED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.kept = std::mem::take(&mut self.rooms)
+            .into_iter()
+            .filter_map(|(key, bake)| Some((key?, bake?)))
+            .collect();
         self.rooms = vec![(None, None); scene.interiors.len()];
         std::mem::replace(&mut self.scene, scene)
     }
@@ -215,7 +222,12 @@ impl SpaceStage {
                     0,
                 )
             });
-            if let Some(bake) = assets.derived_by_key::<crate::interiors::RoomBakeDerive>(key) {
+            let ready = self
+                .kept
+                .get(&key)
+                .cloned()
+                .or_else(|| assets.derived_by_key::<crate::interiors::RoomBakeDerive>(key));
+            if let Some(bake) = ready {
                 slot.1 = Some(bake);
                 changed = true;
             }
@@ -532,6 +544,11 @@ mod tests {
         ));
         assert!(b.mirror && !a.mirror);
         assert_eq!(a.bake.as_ref().unwrap().size, Vec3::ONE);
+        // Уровень приняли заново (правка в редакторе): снимки те же, сразу в первом кадре.
+        stage.replace(SpaceScene::parse_in(level, Some(&dir)).unwrap());
+        let d = stage.draw(0.0, &view(Vec3::new(0.0, 1.0, 5.0)), None);
+        let again = d.look.interiors[0].bake.as_ref().expect("снимки сразу");
+        assert!(Arc::ptr_eq(again, a.bake.as_ref().unwrap()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

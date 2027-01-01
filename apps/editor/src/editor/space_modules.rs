@@ -18,6 +18,8 @@ pub(crate) enum Kind {
     Hero,
     /// Лампа списка `lamps`.
     Lamp,
+    /// Окно с интерьером списка `interiors` (ФИ.2г): стекло, за ним комната из файла.
+    Window,
 }
 
 /// Предмет модуля: имя, материал (имя и цвет), сдвиг от точки модуля и остальное поле
@@ -41,11 +43,12 @@ pub(crate) struct Module3 {
 }
 
 /// Разделы окна по порядку.
-pub(crate) const GROUPS: [&str; 5] = [
+pub(crate) const GROUPS: [&str; 6] = [
     "Начало и цель",
     "Механизмы",
     "Препятствия и опоры",
     "Свет",
+    "Дома",
     "Люди и враги",
 ];
 
@@ -60,6 +63,14 @@ const DOOR_SHAPE: &str =
     "shape: Box(size: (1.18, 2.18, 0.08), round: 0.01), door: (by: (1.22, 0.0, 0.0), time: 0.8)";
 
 pub(crate) const MODULES: &[Module3] = &[
+    Module3 {
+        group: "Дома",
+        title: "Окно с интерьером",
+        icon: "app-window",
+        about: "Стекло, за которым видна комната из другой сцены: мебель объёмная, \
+                а самой комнаты в уровне нет. Ставьте на стену дома",
+        kind: Kind::Window,
+    },
     Module3 {
         group: "Начало и цель",
         title: "Герой",
@@ -353,6 +364,15 @@ pub(crate) fn put(
     };
     match m.kind {
         Kind::Lamp => Ok((space_edit::add_lamp(text, add(at, [0.0, 1.5, 0.0]))?, None)),
+        Kind::Window => {
+            let (t, _) = super::space_windows::add_window(
+                text,
+                add(at, [0.0, 1.7, 0.0]),
+                0.0,
+                super::space_windows::NEW_ROOM,
+            )?;
+            Ok((t, None))
+        }
         Kind::Hero => {
             if !needs_hero(text) {
                 return Err(EditError(
