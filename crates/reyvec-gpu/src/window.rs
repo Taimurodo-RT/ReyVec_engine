@@ -512,7 +512,7 @@ impl WindowRenderer {
 
     /// Общее сцены «3D», которая рисуется (Ар.5в: саму сцену держит мир). `None` —
     /// кадр ещё не готов.
-    pub fn space_look(&self) -> Option<&reyvec_space::SpaceLook> {
+    pub fn space_look(&self) -> Option<&reyvec_space_draw::SpaceLook> {
         self.demo.as_ref().map(Demo::space_look)
     }
 
@@ -620,7 +620,7 @@ impl WindowRenderer {
     /// Экран интерфейса в мире под мышью (И.7б): `cursor` — точка окна в пикселях.
     /// Имя экрана (`ui` у `Screen`) и точка на его картинке в пикселях, если мышь над
     /// экраном сцены «3D» и его ничто не заслоняет.
-    /// Экран ищет мир ([`reyvec_space::SpaceStage::screen_at`], Ар.5в): `find` получает
+    /// Экран ищет мир (`reyvec_space::SpaceStage::screen_at`, Ар.5в): `find` получает
     /// луч из глаза через точку.
     pub fn world_screen_at(
         &self,
@@ -635,11 +635,11 @@ impl WindowRenderer {
     /// Камера «поднести к лицу» (И.7в): прямо перед экраном в мире под мышью `cursor`
     /// (точка окна), а если мышь не над экраном или её нет — под серединой кадра.
     /// `None` — экрана там нет. Где экран под лучом, говорит мир: `find`
-    /// ([`reyvec_space::SpaceStage::screen_face_at`], Ар.5в).
+    /// (`reyvec_space::SpaceStage::screen_face_at`, Ар.5в).
     pub fn close_up_camera(
         &self,
         cursor: Option<[f32; 2]>,
-        find: impl Fn(glam::Vec3, glam::Vec3) -> Option<reyvec_space::ScreenFace>,
+        find: impl Fn(glam::Vec3, glam::Vec3) -> Option<reyvec_space_draw::ScreenFace>,
     ) -> Option<reyvec_sdf::Camera3D> {
         let demo = self.demo.as_ref()?;
         let rect = self.space_rect();

@@ -104,11 +104,26 @@ const LAYERS: &[(&str, u8, &[&str])] = &[
     ("reyvec-shape-doc", 1, &["reyvec-sdf"]),
     // Кукер моделей IsoClay (С.3в): файл модели → готовая модель .rmodel и отчёт.
     ("reyvec-cook", 1, &["reyvec-sdf"]),
+    // Кадр сцены «3D» для рисования (Ар.5д): формы, модели, экраны, эффекты, земля
+    // простыми данными. Собирает сцена, читает графика; файла сцены не знает. Земля для
+    // лучей (`TerrainRays`) — готовые слова раздела из reyvec-terrain.
+    (
+        "reyvec-space-draw",
+        1,
+        &[
+            "reyvec-sdf",
+            "reyvec-frame",
+            "reyvec-interior",
+            "reyvec-terrain",
+        ],
+    ),
     // Сцена «3D»: файл сцены и кадр из форм и земли (Д.7в).
     (
         "reyvec-space",
         1,
         &[
+            // Ар.5д: кадр для рисования — отдельный крейт, сцена его собирает.
+            "reyvec-space-draw",
             "reyvec-files",
             "reyvec-sdf",
             "reyvec-terrain",
@@ -133,7 +148,9 @@ const LAYERS: &[(&str, u8, &[&str])] = &[
             "reyvec-motif",
             "reyvec-text",
             "reyvec-sdf",
-            "reyvec-space",
+            // Ар.5д: кадр сцены «3D» — простые данные; файл сцены (reyvec-space) графика не
+            // знает, он нужен ей только в тестах.
+            "reyvec-space-draw",
             "reyvec-frame",
             // Ар.4в: сетки форм сцены 3D — производные хранилища файлов.
             "reyvec-assets",

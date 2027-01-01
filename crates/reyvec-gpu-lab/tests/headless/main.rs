@@ -65,14 +65,12 @@ fn render_headless_play(
             }
         })
         .collect();
-    let before = SPACE_BEFORE
-        .get()
-        .map(|text| reyvec_space::SpaceScene::parse_in(text, None).expect("прежний файл 3D"));
+    let before = SPACE_BEFORE.get();
     let layers: Vec<_> = layers.iter().map(|(d, a, k)| (d.paint(), *a, *k)).collect();
     let knobs = LabKnobs {
         game_ui: &layers,
         world_ui: &world,
-        space_before: before.as_ref(),
+        space_before: before,
         field_off: FIELD_OFF.get(),
         ao_from_field: AO_FROM_FIELD.get(),
         space_scale: SPACE_SCALE.get(),

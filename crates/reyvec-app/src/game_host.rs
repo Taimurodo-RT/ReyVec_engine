@@ -124,7 +124,7 @@ impl GameHost {
         self.space_dir = files.space_dir.clone();
         let (text, dir) = files.scene_text(example());
         self.load_scene(renderer, text, dir, false);
-        let (text, dir) = files.space_text();
+        let (text, dir) = files.space_text(reyvec_space::space_file::EXAMPLE);
         if background {
             self.pending_space = read_in_background(text, dir, self.space.assets());
         }
@@ -491,8 +491,14 @@ impl GamePort for GameHost {
     fn space_look(&self) -> Option<SpaceDraw> {
         self.space.look_only()
     }
-    fn space_set(&mut self, space: SpaceScene) -> Option<SpaceScene> {
-        self.space.set_drawn(space)
+    fn space_example(&self) -> &'static str {
+        reyvec_space::space_file::EXAMPLE
+    }
+    fn space_draw_other(&mut self, text: &str) -> bool {
+        self.space.draw_other(text, None)
+    }
+    fn space_draw_back(&mut self) {
+        self.space.draw_back();
     }
 }
 

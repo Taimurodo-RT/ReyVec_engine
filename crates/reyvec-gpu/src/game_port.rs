@@ -12,7 +12,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use reyvec_frame::{Accepted, PlayScript, PlayStep, Scene, SceneLoadTime};
-use reyvec_space::{SpaceDraw, SpaceScene, StageView};
+use reyvec_space_draw::{SpaceDraw, StageView};
 use reyvec_vector::ShapeLibrary;
 
 /// Что графике нужно от игры к кадру ([`crate::WindowRenderer::world_ask`]).
@@ -92,9 +92,13 @@ pub trait GamePort {
     /// Общее сцены «3D» без кадра (`SpaceDraw` с пустым кадром): кадры без окна узнают
     /// сцену до первого кадра, чтобы построить сетки форм заранее.
     fn space_look(&self) -> Option<SpaceDraw>;
-    /// Сцена для рисования без новой физики (проверка кадров: кадр «до» правки уровня).
-    /// Прежняя возвращается.
-    fn space_set(&mut self, space: SpaceScene) -> Option<SpaceScene>;
+    /// Пример сцены «3D», когда своего файла нет (текст файла сцены).
+    fn space_example(&self) -> &'static str;
+    /// Рисовать сцену из текста `text` без новой физики (проверка кадров: кадр «до» правки
+    /// уровня), пока не позовут [`Self::space_draw_back`]. `false` — не прочлась.
+    fn space_draw_other(&mut self, text: &str) -> bool;
+    /// Вернуть сцену, которую подменил [`Self::space_draw_other`].
+    fn space_draw_back(&mut self);
 
     /// Мир с объёмом и листом (С.4): где лист стоит в объёме. `None` — обычные сцены
     /// (2D-уровень, сцена «3D» отдельно). Графика узнаёт это один раз, когда хозяин

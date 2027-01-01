@@ -18,7 +18,7 @@ pub struct LabKnobs<'a> {
     pub world_ui: &'a [WorldUi<'a>],
     /// Правка уровня в редакторе: кадры до снимаемого рисуют эту сцену «3D», снимаемый —
     /// сцену из файлов кадра.
-    pub space_before: Option<&'a reyvec_space::SpaceScene>,
+    pub space_before: Option<&'a str>,
     pub field_off: bool,
     /// Кадр с «углами из поля» (7.10г).
     pub ao_from_field: bool,

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use reyvec_frame::{Accepted, PlayScript, PlayStep, Scene, SceneLoadTime};
 use reyvec_scene::{Game2d, Game3d};
-use reyvec_space::{SpaceDraw, SpaceScene, StageView};
+use reyvec_space::{SpaceDraw, StageView};
 use reyvec_vector::ShapeLibrary;
 
 #[derive(Default)]
@@ -57,7 +57,13 @@ impl crate::GamePort for TestGame {
     fn space_look(&self) -> Option<SpaceDraw> {
         self.space.look_only()
     }
-    fn space_set(&mut self, space: SpaceScene) -> Option<SpaceScene> {
-        self.space.set_drawn(space)
+    fn space_example(&self) -> &'static str {
+        reyvec_space::space_file::EXAMPLE
+    }
+    fn space_draw_other(&mut self, text: &str) -> bool {
+        self.space.draw_other(text, None)
+    }
+    fn space_draw_back(&mut self) {
+        self.space.draw_back();
     }
 }

@@ -25,7 +25,10 @@ pub mod space_file;
 pub mod stage;
 pub mod terrain_chunks;
 pub mod terrain_mesh;
-pub mod view3d;
+/// Отсев по взгляду живёт с кадром (Ар.5д).
+pub use reyvec_space_draw::view3d;
+#[cfg(test)]
+mod view3d_tests;
 
 /// Правка земли сцены (10.17), для [`SpaceScene::edit_terrain`].
 pub use reyvec_terrain::{Brush, HeightMap, TerrainEdit};

@@ -413,12 +413,11 @@ impl UserFiles {
         }
     }
 
-    /// Текст сцены «3D» и папка моделей. Своего файла нет — пример `space.rspace`.
-    pub fn space_text(&self) -> (&str, Option<&std::path::Path>) {
+    /// Текст сцены «3D» и папка моделей. Своего файла нет — пример игры `example`
+    /// (формат сцены знает мир, не графика: Ар.5д).
+    pub fn space_text<'a>(&'a self, example: &'a str) -> (&'a str, Option<&'a std::path::Path>) {
         (
-            self.space
-                .as_deref()
-                .unwrap_or(reyvec_space::space_file::EXAMPLE),
+            self.space.as_deref().unwrap_or(example),
             self.space_dir.as_deref(),
         )
     }
@@ -819,7 +818,7 @@ pub(super) struct ModelBuffer {
     id: BufferId,
     /// Для каких частей собран: адреса общих частей моделей ([`ModelPlace::parts`]).
     ///
-    /// [`ModelPlace::parts`]: reyvec_space::space_file::ModelPlace::parts
+    /// [`ModelPlace::parts`]: reyvec_space_draw::ModelPlace::parts
     keys: Vec<usize>,
     /// У каждой модели у каждой части: первая вершина и число вершин в буфере.
     ranges: Vec<Vec<(u32, u32)>>,
@@ -1268,7 +1267,7 @@ pub(crate) struct Space3dPass {
     /// Земля треугольниками (Тр.3б): просить у мира куски сетки земли и рисовать их
     /// вместо земли лучами. Последний полученный набор кусков.
     terrain_triangles: bool,
-    terrain_pieces: Option<std::sync::Arc<reyvec_space::terrain_chunks::TerrainPieces>>,
+    terrain_pieces: Option<std::sync::Arc<reyvec_space_draw::terrain::TerrainPieces>>,
     /// Вызовы рисования сеток этого кадра: первый номер, число номеров, мест, первое
     /// место (+1: место 0 — модели).
     shape_draws: Vec<[u32; 4]>,
@@ -1342,7 +1341,7 @@ pub(crate) struct Space3dPass {
     /// Камера сцены «3D».
     space_camera: reyvec_sdf::Camera3D,
     /// Отсев по взгляду в последнем кадре сцены «3D» (7.6к).
-    space_view: reyvec_space::view3d::ViewCullStats,
+    space_view: reyvec_space_draw::view3d::ViewCullStats,
     /// Сетка отсева последнего кадра сцены «3D» (`None` — сетки не было).
     space_grid: Option<crate::space::GridStats>,
     /// Был ли в последнем кадре сцены «3D» отсев по взгляду (у уровня — всегда).
@@ -1356,7 +1355,7 @@ pub(crate) struct Space3dPass {
     space_buffers: Vec<BufferId>,
     /// Общее сцены «3D», которая рисуется (Ар.5в): сцену держит мир, кадры приходят
     /// от него ([`crate::WorldFeed::space`]).
-    look: std::sync::Arc<reyvec_space::SpaceLook>,
+    look: std::sync::Arc<reyvec_space_draw::SpaceLook>,
     /// Номер принятой миром сцены, чьё общее здесь.
     space_loaded: u64,
 }
@@ -3278,8 +3277,8 @@ fn fountain_at(player: Option<[f64; 2]>, camera: reyvec_vector::Camera2D) -> [f3
 /// Значок, только что вышедший на экран, ждёт своей проверки в том же пределе: до неё
 /// он виден, если был виден раньше.
 fn space_marks(
-    tops: Vec<reyvec_space::ModelTop>,
-    frame: &reyvec_space::SpaceFrame,
+    tops: Vec<reyvec_space_draw::ModelTop>,
+    frame: &reyvec_space_draw::SpaceFrame,
     camera: &reyvec_sdf::Camera3D,
     aspect: f32,
     (before, turn): (&[SpaceMark], usize),

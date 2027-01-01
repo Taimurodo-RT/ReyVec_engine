@@ -218,7 +218,7 @@ impl Demo {
         // Откуда смотрим (Ар.5в): кадр 3D собирает мир. Глаз — без тряски прошлого кадра,
         // новую мир прибавит сам.
         let c = &self.space3d.space_camera;
-        let space_view = space_time.map(|_| reyvec_space::StageView {
+        let space_view = space_time.map(|_| reyvec_space_draw::StageView {
             eye: c.eye - self.space3d.shake_offset,
             right: c.right(),
             up: c.up(),
@@ -462,7 +462,7 @@ impl Demo {
         self.space3d.space_camera.eye -= self.space3d.shake_offset;
         self.space3d.shake_offset = if scene == DemoScene::Space && shake > 0.0 {
             let c = &self.space3d.space_camera;
-            reyvec_space::stage::shake_offset(c.right(), c.up(), time, shake)
+            reyvec_space_draw::shake_offset(c.right(), c.up(), time, shake)
         } else {
             glam::Vec3::ZERO
         };
@@ -730,7 +730,7 @@ impl Demo {
                     &[]
                 };
                 self.space3d.space_view =
-                    reyvec_space::view3d::cull_frame(&mut frame, view_proj, !level, mirrors);
+                    reyvec_space_draw::view3d::cull_frame(&mut frame, view_proj, !level, mirrors);
             }
             space_reflect = self.space3d.reflections
                 && self.space3d.space_reflect != vk::Pipeline::null()
@@ -837,7 +837,7 @@ impl Demo {
                 // Места сеток: сначала видимые глазу, за ними — видимые солнцу и лампам.
                 let mut words = Vec::new();
                 let mut lists = |view: glam::Mat4| {
-                    let frustum = reyvec_space::view3d::Frustum::new(view);
+                    let frustum = reyvec_space_draw::view3d::Frustum::new(view);
                     let mut by_mesh = vec![Vec::new(); buffer.ranges.len()];
                     for (index, place) in &shape_places {
                         let Some(&(c, r)) = buffer.bounds.get(*index) else {
@@ -928,7 +928,7 @@ impl Demo {
                     // Так рисуются модели без кусочков и карты теней; стекло (Мк.3) — вторым
                     // списком и только глазу (`for_eye`).
                     let lists = |words: &mut Vec<u32>, view: glam::Mat4, for_eye: bool| {
-                        let frustum = reyvec_space::view3d::Frustum::new(view);
+                        let frustum = reyvec_space_draw::view3d::Frustum::new(view);
                         // Места по частям: (модель буфера, часть) → номера моделей кадра.
                         let mut by_part: Vec<Vec<Vec<usize>>> = buffer
                             .ranges
@@ -1400,14 +1400,14 @@ impl ModelJobs {
 /// видеокарте (`model_cull.slang`): в кадре те же куски, что при переборе частей здесь.
 pub(super) fn model_jobs(
     buffer: &mut ModelBuffer,
-    models: &[reyvec_space::space_file::ModelPlace],
+    models: &[reyvec_space_draw::ModelPlace],
     index: &[usize],
     view_proj: glam::Mat4,
     eye: glam::Vec3,
     cut_materials: &[bool],
     glass_materials: &[bool],
 ) -> ModelJobs {
-    let frustum = reyvec_space::view3d::Frustum::new(view_proj);
+    let frustum = reyvec_space_draw::view3d::Frustum::new(view_proj);
     // Есть ли у частей модели с какой по какую материал с вырезом (Мк.1): сквозь дыры
     // видна изнанка, конусом такую модель не отбрасывать. Раз на кадр на набор частей.
     let mut cut: std::collections::HashMap<(usize, usize, usize), bool> = Default::default();
@@ -1502,7 +1502,7 @@ pub(super) fn model_jobs(
 /// Треугольников во всех местах моделей кадра (до отсева): по частям `only` каждой.
 fn model_triangles(
     buffer: &ModelBuffer,
-    models: &[reyvec_space::space_file::ModelPlace],
+    models: &[reyvec_space_draw::ModelPlace],
     index: &[usize],
 ) -> u64 {
     models
