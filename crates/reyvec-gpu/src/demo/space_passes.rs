@@ -855,7 +855,11 @@ impl Demo {
                     d.cmd_bind_pipeline(
                         cmd,
                         vk::PipelineBindPoint::COMPUTE,
-                        self.space_shade_for(frame.space_solid, 4),
+                        self.space_shade_for(
+                            frame.space_solid,
+                            frame.space_model_rays.is_some(),
+                            4,
+                        ),
                     );
                     d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::ALL, 0, &push);
                     d.cmd_dispatch(cmd, ext.width.div_ceil(8), ext.height.div_ceil(8), 1);
@@ -1221,9 +1225,14 @@ impl Demo {
                             &vk::DependencyInfo::default().memory_barriers(&marched),
                         );
                     }
-                    let pipeline = frame
-                        .space_counters
-                        .map_or(self.space_shade_for(frame.space_solid, 3), |c| c.0.edges);
+                    let pipeline = frame.space_counters.map_or(
+                        self.space_shade_for(
+                            frame.space_solid,
+                            frame.space_model_rays.is_some(),
+                            3,
+                        ),
+                        |c| c.0.edges,
+                    );
                     d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, pipeline);
                     d.cmd_dispatch_indirect(cmd, list_buffer, 0);
                 }
@@ -1296,10 +1305,21 @@ impl Demo {
                 }
                 let (pipeline, dither) = match window {
                     Some(_) => (
-                        self.space_shade_for(frame.space_solid, 2),
+                        self.space_shade_for(
+                            frame.space_solid,
+                            frame.space_model_rays.is_some(),
+                            2,
+                        ),
                         u32::from(self.light2d.dither) * SPACE_FLAG_DITHER,
                     ),
-                    None => (self.space_shade_for(frame.space_solid, 1), 0),
+                    None => (
+                        self.space_shade_for(
+                            frame.space_solid,
+                            frame.space_model_rays.is_some(),
+                            1,
+                        ),
+                        0,
+                    ),
                 };
                 graph.add_pass("освещение 3D", &uses, move |p| {
                     let push = space_push(
