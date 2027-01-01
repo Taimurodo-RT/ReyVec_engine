@@ -100,6 +100,43 @@ fn mark_at(text: &str, m: Mark) -> Option<Vec3> {
     }
 }
 
+/// Окно с интерьером, в стекло которого попадает луч `o + d·t` раньше стены (`wall` —
+/// расстояние до первой поверхности сцены; стекло стоит на стене, поэтому запас 10 см).
+fn window_under(
+    text: &str,
+    root: &std::path::Path,
+    o: Vec3,
+    d: Vec3,
+    wall: Option<f32>,
+) -> Option<usize> {
+    let windows = crate::editor::space_windows::windows(text);
+    let mut best: Option<(f32, usize)> = None;
+    for (i, w) in windows.iter().enumerate() {
+        let Some(w) = w else { continue };
+        let c = Vec3::from(w.at);
+        let (right, up) = w.axes();
+        let normal = right.cross(up);
+        let denom = d.dot(normal);
+        if denom.abs() < 1e-6 {
+            continue;
+        }
+        let t = (c - o).dot(normal) / denom;
+        if t <= 0.0 || wall.is_some_and(|wall| t > wall + 0.1) {
+            continue;
+        }
+        let size = crate::editor::space_windows::room_cached(root, &w.room)
+            .map_or([1.4, 1.6], |r| r.window.size);
+        let q = o + d * t - c;
+        if q.dot(right).abs() <= size[0] * 0.5
+            && q.dot(up).abs() <= size[1] * 0.5
+            && best.is_none_or(|(bt, _)| t < bt)
+        {
+            best = Some((t, i));
+        }
+    }
+    best.map(|(_, i)| i)
+}
+
 /// Поставить метку на место `at`.
 fn move_mark(text: &str, m: Mark, at: [f64; 3]) -> Result<String, EditError> {
     match m {
@@ -649,6 +686,11 @@ impl EditorUi {
             };
             let c = Vec3::from(w.at);
             let (right, up) = w.axes();
+            // Стекло спиной к камере (с тыльной стороны дома) не рисуется: иначе сетка
+            // рамок сквозь стену.
+            if !selected && (eye - c).dot(right.cross(up)) <= 0.0 {
+                continue;
+            }
             let size = crate::editor::space_windows::room_cached(shape.root, &w.room)
                 .map_or([1.4, 1.6], |r| r.window.size);
             let (r, u) = (right * size[0] * 0.5, up * size[1] * 0.5);
@@ -770,6 +812,20 @@ impl EditorUi {
             self.world.space.mark = Some(m);
             self.world.shape_selected.clear();
             return true;
+        }
+        // Щелчок по стеклу окна с интерьером выбирает окно, а не стену за ним (значки
+        // есть только у ближних окон).
+        if response.clicked_by(egui::PointerButton::Primary)
+            && let Some(pos) = response.interact_pointer_pos()
+        {
+            let (o, d) = self.scene_ray(ui, shape, pos);
+            let wall = shapes::hit(shape.text, shape.hidden, o, d, shape.camera.far)
+                .map(|p| (p - o).length());
+            if let Some(i) = window_under(shape.text, shape.root, o, d, wall) {
+                self.world.space.mark = Some(Mark::Window(i));
+                self.world.shape_selected.clear();
+                return true;
+            }
         }
         false
     }
@@ -1823,5 +1879,40 @@ mod tests {
         let d = LampDrag::new(Mark::Lamp(0), String::new(), lamp, false, eye, ray(lamp));
         let at = d.at(eye, ray(Vec3::new(0.5, 2.2, 0.0))).unwrap();
         assert!((at - Vec3::new(0.5, 2.0, 0.0)).length() < 1e-4, "{at}");
+    }
+}
+
+#[cfg(test)]
+mod window_pick_tests {
+    use super::*;
+
+    /// Щелчок по стеклу выбирает окно; стекло за стеной (дальше поверхности) — нет.
+    #[test]
+    fn click_on_glass_picks_the_window() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/3d");
+        let text = r#"(format: "reyvec-space", version: 1, interiors: [
+            (room: "rooms/kvartira-gostinaya.rspace", at: (0, 1.7, 0)),
+            (room: "rooms/kvartira-gostinaya.rspace", at: (3, 1.7, 0), turn: 180)])"#;
+        let eye = Vec3::new(0.2, 1.8, 5.0);
+        let to = |p: Vec3| (p - eye).normalize();
+        assert_eq!(
+            window_under(text, &root, eye, to(Vec3::new(0.0, 1.7, 0.0)), None),
+            Some(0)
+        );
+        // Мимо стекла (окно 1,4 м шириной).
+        assert_eq!(
+            window_under(text, &root, eye, to(Vec3::new(1.2, 1.7, 0.0)), None),
+            None
+        );
+        // Стена ближе стекла: окно не выбирается.
+        assert_eq!(
+            window_under(text, &root, eye, to(Vec3::new(0.0, 1.7, 0.0)), Some(2.0)),
+            None
+        );
+        // Второе окно повёрнуто спиной, но плоскость та же: щелчок тоже попадает.
+        assert_eq!(
+            window_under(text, &root, eye, to(Vec3::new(3.0, 1.7, 0.0)), None),
+            Some(1)
+        );
     }
 }
