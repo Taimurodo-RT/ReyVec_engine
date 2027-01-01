@@ -70,6 +70,29 @@ impl MeshSettings {
     }
 }
 
+/// Поле расстояний, по которому строится сетка (Тр.3): программа формы ([`Program`]) или
+/// другое поле — например, поле копаемой земли из кирпичей. Расстояние не должно
+/// завышать настоящее (на этом держатся отсев пустых кусков и проверки упрощения).
+pub trait Field3: Sync {
+    /// Расстояние до поверхности (минус — внутри) и материал ближайшей части.
+    fn distance(&self, p: Vec3) -> (f32, u32);
+
+    /// Коробка, в которой лежит вся поверхность; `None` — не ограничена.
+    fn bounds(&self) -> Option<(Vec3, Vec3)> {
+        None
+    }
+}
+
+impl Field3 for Program {
+    fn distance(&self, p: Vec3) -> (f32, u32) {
+        Program::distance(self, p)
+    }
+
+    fn bounds(&self) -> Option<(Vec3, Vec3)> {
+        self.bounds_box
+    }
+}
+
 /// Сетка формы в её координатах.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ShapeMesh {
@@ -91,7 +114,7 @@ impl ShapeMesh {
 
     /// Наибольшее расстояние от сетки до поверхности формы: по вершинам и серединам
     /// треугольников (`program` — та же форма, в тех же координатах).
-    pub fn max_error(&self, program: &Program) -> f32 {
+    pub fn max_error<F: Field3 + ?Sized>(&self, program: &F) -> f32 {
         let d = |p: Vec3| program.distance(p).0.abs();
         let at_vertices = self.positions.iter().map(|&p| d(p)).fold(0.0, f32::max);
         self.indices
@@ -165,7 +188,7 @@ impl Grid {
 }
 
 /// Расстояния во всех узлах: слои по Z делятся между потоками процессора.
-pub(crate) fn sample(program: &Program, grid: &Grid) -> Vec<f32> {
+pub(crate) fn sample<F: Field3 + ?Sized>(program: &F, grid: &Grid) -> Vec<f32> {
     let [nx, ny, nz] = grid.n;
     let layer = nx * ny;
     let mut values = vec![0.0f32; layer * nz];
@@ -188,7 +211,7 @@ pub(crate) fn sample(program: &Program, grid: &Grid) -> Vec<f32> {
 }
 
 /// Наклон поля в точке (не нормированный): четыре выборки по вершинам тетраэдра.
-fn gradient(program: &Program, p: Vec3, h: f32) -> Vec3 {
+fn gradient<F: Field3 + ?Sized>(program: &F, p: Vec3, h: f32) -> Vec3 {
     let k = [
         Vec3::new(1.0, -1.0, -1.0),
         Vec3::new(-1.0, -1.0, 1.0),
@@ -200,7 +223,7 @@ fn gradient(program: &Program, p: Vec3, h: f32) -> Vec3 {
         .fold(Vec3::ZERO, |a, b| a + b)
 }
 
-fn normal_at(program: &Program, p: Vec3, h: f32) -> Vec3 {
+fn normal_at<F: Field3 + ?Sized>(program: &F, p: Vec3, h: f32) -> Vec3 {
     gradient(program, p, h).try_normalize().unwrap_or(Vec3::Y)
 }
 
@@ -238,8 +261,8 @@ const EDGES: [[usize; 2]; 12] = [
 /// на ребре, первый узел которого по всем осям лежит в `owned[0]..owned[1]` (номера узлов
 /// этой сетки), — так ребро на границе двух кусков достаётся ровно одному из них.
 /// Вершины, которые ни один четырёхугольник не взял, выбрасываются.
-pub(crate) fn contour(
-    program: &Program,
+pub(crate) fn contour<F: Field3 + ?Sized>(
+    program: &F,
     grid: &Grid,
     values: &[f32],
     owned: Option<[usize; 2]>,
