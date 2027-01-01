@@ -30,6 +30,10 @@ pub struct GameHost {
     /// Первая сцена «3D», которая читается в фоне ([`Self::start_in_background`]):
     /// окно уже рисует, ответ принимается в [`Self::poll_space`].
     pending_space: Option<std::sync::mpsc::Receiver<Result<SpaceScene, String>>>,
+    /// Папка файла 2D-сцены: от неё считаются пути в сцене (скрипты, картинки).
+    scene_dir: Option<std::path::PathBuf>,
+    /// Папка файла сцены «3D»: там ищутся `models/` и файлы моделей (М.2).
+    space_dir: Option<std::path::PathBuf>,
 }
 
 impl std::ops::Deref for GameHost {
@@ -50,6 +54,8 @@ impl GameHost {
         Self {
             world: Game::new(),
             pending_space: None,
+            scene_dir: None,
+            space_dir: None,
         }
     }
 
@@ -91,21 +97,31 @@ impl GameHost {
 
     /// Первые файлы сцен из настроек окна (или примеры) и потоки: зовётся сразу после
     /// [`WindowRenderer::new`]. Файлы читает игра, графика получает готовое (Д.7в).
-    pub fn start(&mut self, renderer: &mut WindowRenderer) {
-        self.start_with(renderer, false);
+    pub fn start(&mut self, renderer: &mut WindowRenderer, files: &reyvec_gpu::UserFiles) {
+        self.start_with(renderer, files, false);
     }
 
     /// Как [`Self::start`], но сцена «3D» читается в фоновом потоке: окно открывается
     /// и рисует сразу (с ходом загрузки в заголовке, [`Self::space_loading`]), а сцена
     /// появляется, когда готова ([`Self::poll_space`]). Для окна, где сидит человек;
     /// сценарии и замеры читают сцену до первого кадра, как раньше.
-    pub fn start_in_background(&mut self, renderer: &mut WindowRenderer) {
-        self.start_with(renderer, true);
+    pub fn start_in_background(
+        &mut self,
+        renderer: &mut WindowRenderer,
+        files: &reyvec_gpu::UserFiles,
+    ) {
+        self.start_with(renderer, files, true);
     }
 
-    fn start_with(&mut self, renderer: &mut WindowRenderer, background: bool) {
+    fn start_with(
+        &mut self,
+        renderer: &mut WindowRenderer,
+        files: &reyvec_gpu::UserFiles,
+        background: bool,
+    ) {
         renderer.set_assets(self.space.assets());
-        let files = renderer.files().clone();
+        self.scene_dir = files.scene_dir.clone();
+        self.space_dir = files.space_dir.clone();
         let (text, dir) = files.scene_text(example());
         self.load_scene(renderer, text, dir, false);
         let (text, dir) = files.space_text();
@@ -142,27 +158,31 @@ impl GameHost {
         renderer.accept_world(accepted);
     }
 
+    /// Папка, от которой считаются пути 2D-сцены (скрипты, картинки): редактор открывает
+    /// сцену из другой папки проекта. Действует со следующего [`Self::switch_scene_file`]
+    /// или [`Self::set_scene_file`].
+    pub fn set_scene_dir(&mut self, dir: Option<std::path::PathBuf>) {
+        self.scene_dir = dir;
+    }
+
     /// Новый текст файла 2D-сцены (после сохранения файла). Ошибка — в
     /// [`Self::scene_error`], рисуется прошлая сцена.
     pub fn set_scene_file(&mut self, renderer: &mut WindowRenderer, text: &str) {
-        renderer.note_scene_file(text);
-        let dir = renderer.files().scene_dir.clone();
+        let dir = self.scene_dir.clone();
         self.load_scene(renderer, text, dir.as_deref(), false);
     }
 
     /// Другой файл 2D-сцены той же папки (N, 6.13): герой встаёт на место из нового
     /// файла.
     pub fn switch_scene_file(&mut self, renderer: &mut WindowRenderer, text: &str) {
-        renderer.note_scene_file(text);
-        let dir = renderer.files().scene_dir.clone();
+        let dir = self.scene_dir.clone();
         self.load_scene(renderer, text, dir.as_deref(), true);
     }
 
     /// Другой уровень, на который герой пришёл через выход (Пр.2): в нём он появляется
     /// у предмета `point` (пусто — на точке появления уровня).
     pub fn travel_scene_file(&mut self, renderer: &mut WindowRenderer, text: &str, point: &str) {
-        renderer.note_scene_file(text);
-        let dir = renderer.files().scene_dir.clone();
+        let dir = self.scene_dir.clone();
         let Some(library) = renderer.shapes_mut() else {
             return;
         };
@@ -177,8 +197,7 @@ impl GameHost {
         save: reyvec_scene::GameSave,
         text: &str,
     ) {
-        renderer.note_scene_file(text);
-        let dir = renderer.files().scene_dir.clone();
+        let dir = self.scene_dir.clone();
         let Some(library) = renderer.shapes_mut() else {
             return;
         };
@@ -222,11 +241,10 @@ impl GameHost {
 
     /// Новый текст файла сцены «3D» (после сохранения файла). Ошибка — в
     /// [`Self::space_error`], рисуется прошлая сцена.
-    pub fn set_space_file(&mut self, renderer: &mut WindowRenderer, text: &str) {
+    pub fn set_space_file(&mut self, text: &str) {
         // Новый текст важнее первой сцены, которая ещё читается в фоне.
         self.pending_space = None;
-        renderer.note_space_file(text);
-        let dir = renderer.files().space_dir.clone();
+        let dir = self.space_dir.clone();
         self.space.load(text, dir.as_deref());
     }
 
@@ -257,29 +275,21 @@ impl GameHost {
 
     /// Текст сцены «3D» из папки `dir` (там ищутся `models/` и файлы моделей): так
     /// редактор показывает модель формы на подставке (М.2).
-    pub fn set_space_file_in(
-        &mut self,
-        renderer: &mut WindowRenderer,
-        text: &str,
-        dir: Option<std::path::PathBuf>,
-    ) {
-        renderer.set_space_dir(dir);
-        self.set_space_file(renderer, text);
+    pub fn set_space_file_in(&mut self, text: &str, dir: Option<std::path::PathBuf>) {
+        self.space_dir = dir;
+        self.set_space_file(text);
     }
 
-    /// Сцена «3D» из папки `dir`, которую уже разобрали (`SpaceScene::parse_in` того же
-    /// `text`) в другом потоке: так редактор читает большой уровень в фоне, не замирая,
-    /// и не разбирает его второй раз. Ошибка — как у [`Self::set_space_file`].
+    /// Сцена «3D» из папки `dir`, которую уже разобрали (`SpaceScene::parse_in`) в
+    /// другом потоке: так редактор читает большой уровень в фоне, не замирая, и не
+    /// разбирает его второй раз. Ошибка — как у [`Self::set_space_file`].
     pub fn set_space_parsed(
         &mut self,
-        renderer: &mut WindowRenderer,
-        text: &str,
         dir: Option<std::path::PathBuf>,
         parsed: Result<SpaceScene, String>,
     ) {
         self.pending_space = None;
-        renderer.set_space_dir(dir);
-        renderer.note_space_file(text);
+        self.space_dir = dir;
         self.space.loaded(parsed);
     }
 

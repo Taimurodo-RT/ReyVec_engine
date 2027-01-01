@@ -848,8 +848,8 @@ impl Editor {
             return;
         };
         match shape.finish_scene_load(load) {
-            Some((text, parsed)) => {
-                r.set_space_parsed(&text, Some(shape.root.clone()), parsed);
+            Some((_text, parsed)) => {
+                r.set_space_parsed(Some(shape.root.clone()), parsed);
                 r.set_space_camera(shape.camera());
                 tracing::info!(
                     "Уровень 3D загружен за {:.1} с, окно нарисовало за это время {} кадров",
@@ -1267,7 +1267,7 @@ impl Editor {
         match shape.edit(text) {
             Some(scene) => match shape.take_parsed(&scene) {
                 // Уровень 3D уже разобран редактором: движок не разбирает его второй раз.
-                Some(parsed) => r.set_space_parsed(&scene, Some(shape.root.clone()), Ok(parsed)),
+                Some(parsed) => r.set_space_parsed(Some(shape.root.clone()), Ok(parsed)),
                 None => r.set_space_file_in(&scene, Some(shape.root.clone())),
             },
             None => tracing::warn!(

@@ -161,7 +161,7 @@ impl IsoClay {
                 files: UserFiles::default(),
             },
         )?;
-        self.game.start(&mut renderer);
+        self.game.start(&mut renderer, &UserFiles::default());
         let msaa = renderer.msaa_default();
         renderer.set_msaa(msaa);
         renderer.set_scene(DemoScene::Space);
@@ -466,7 +466,7 @@ impl IsoClay {
 
     /// Документ поменялся: новая сцена подставки (не чаще [`RESEND_EVERY`]).
     fn send_stand(&mut self) {
-        let (Some(m), Some(r)) = (self.model.as_mut(), self.renderer.as_mut()) else {
+        let (Some(m), Some(_)) = (self.model.as_mut(), self.renderer.as_mut()) else {
             return;
         };
         if !m.changed || self.sent_at.elapsed() < RESEND_EVERY {
@@ -490,14 +490,14 @@ impl IsoClay {
             }
         }
         let text = stand::scene_text(&m.shown(), m.doc.materials(), &m.at);
-        self.game.set_space_file_in(r, &text, Some(m.root()));
+        self.game.set_space_file_in(&text, Some(m.root()));
         self.sent_at = Instant::now();
     }
 
     /// Сцена подставки с треугольной моделью: после открытия, другой анимации и нового
     /// сохранения файла.
     fn send_mesh(&mut self) {
-        let (Some(m), Some(r)) = (self.mesh.as_mut(), self.renderer.as_mut()) else {
+        let (Some(m), Some(_)) = (self.mesh.as_mut(), self.renderer.as_mut()) else {
             return;
         };
         match m.reload_if_saved() {
@@ -523,7 +523,7 @@ impl IsoClay {
         let play = m.clip.map(|c| m.clips[c].0.as_str());
         let text = stand::mesh_scene_text(&m.name(), m.view_scale, play, &m.at);
         let dir = m.path.parent().map(std::path::Path::to_path_buf);
-        self.game.set_space_file_in(r, &text, dir);
+        self.game.set_space_file_in(&text, dir);
     }
 
     fn close(&mut self, event_loop: &ActiveEventLoop) {

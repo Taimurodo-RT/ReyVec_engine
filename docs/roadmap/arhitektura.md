@@ -90,8 +90,10 @@ https://claude.ai/artifact/JjoMc1mVXzJ8rCoNjr47nU. Карта устройств
     места эффектов, спрятанное, тряску, верх моделей для значков и общее `Arc<SpaceLook>` (материалы,
     картинки, кирпичи поля, экраны, эффекты, формы для сеток). `set_space`/`space_scene` у графики
     больше нет; мышь по экранам, «поднести к лицу», взрыв и правка земли — у `GameHost`.
-  - [ ] **Ар.5в-2** Графика не держит текст сцены (`UserFiles::space`: замеры, сценарии) — тогда сцена
-    становится записью хранилища (Ар.4г). `SpaceFrame::proxy_on_gpu` — в описание кадра.
+  - [x] **Ар.5в-2** Графика не держит тексты сцен: `WindowRenderer` хранит из `UserFiles` только «SVG» и
+    «Motif», тексты и папки сцен берёт `GameHost::start(renderer, &files)` (`set_scene_dir`,
+    `set_space_file_in`, `set_space_parsed` без графики). `SpaceFrame::proxy_on_gpu` уже едет в описании
+    кадра (`SpaceDraw::frame`, Ар.5в-1). Дальше сцена может стать записью хранилища (Ар.4г).
   - [ ] **Ар.5г** Земля и интерфейс: типы для рисования из `reyvec-terrain`/`reyvec-ui` — в `reyvec-frame`.
     Оставшиеся проверки с файлами внутри графики (`space.rs`, `level3d.rs`, `game_ui_fx.rs`) — в стенд.
   - [ ] **Ар.5д** Убрать `reyvec-space`, `reyvec-ui`, `reyvec-terrain` из зависимостей графики, тест-запрет.

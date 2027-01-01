@@ -368,7 +368,7 @@ App (каждый кадр окна):
 | Что | Как сейчас | Где |
 |---|---|---|
 | Рисует кадр | `WindowRenderer::render`, `set_view_rect`, `set_scene_backdrop`, `set_msaa`, `set_post_aa`, `space_scale`, снимок | `editor/mod.rs`, `ui.rs` |
-| **Играет уровень** («Мир», F5) | `set_scene(File)`, `set_scene_file`, `set_scene_dir`, `set_follow`, `set_game_paused`, `game_custom`, `file_actions` — то есть запускает игру **внутри кадра песочницы** | `editor/mod.rs` |
+| **Играет уровень** («Мир», F5) | `set_scene(File)`, `set_scene_file`, `set_scene_dir` (у игры, `GameHost`), `set_follow`, `set_game_paused`, `game_custom`, `file_actions` — то есть запускает игру **внутри кадра песочницы** | `editor/mod.rs` |
 | Управляет игрой | `renderer.scene_logic()` → `set_paused`, `step`, `set_time_scale`, `set_debug_paused`, `debug_view` | `editor/mod.rs` (10 мест) |
 | Читает и пишет файлы | `reyvec_scene::SceneFile`, `reyvec_sdf::space_file::SpaceFile`, `reyvec_sdf::shape_model::ModelFile`, `clay`, `shape_param` | 29 файлов редактора |
 | Окно, кнопки, шрифты, отладочный показ | `reyvec_app::for_editor` | по всему редактору |

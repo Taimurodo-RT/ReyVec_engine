@@ -619,9 +619,10 @@ impl App {
             || self.config.max_seconds.is_some();
         renderer.set_background_uploads(!measured);
         if measured {
-            self.game.start(&mut renderer);
+            self.game.start(&mut renderer, &self.config.files);
         } else {
-            self.game.start_in_background(&mut renderer);
+            self.game
+                .start_in_background(&mut renderer, &self.config.files);
         }
         self.stats.adapter = renderer.adapter().name.clone();
         self.stats.mode = renderer.present_mode_name();
@@ -1277,7 +1278,7 @@ impl App {
             match watcher.poll() {
                 Some(Ok(text)) => {
                     tracing::info!("Файл сцены 3D сохранён, читаю заново");
-                    self.game.set_space_file(renderer, &text);
+                    self.game.set_space_file(&text);
                 }
                 Some(Err(e)) => tracing::warn!("Файл сцены 3D: {e}"),
                 None => {}
@@ -2611,11 +2612,8 @@ impl App {
                 self.fly.release();
                 // Папка файла: от неё скрипты, модели и таблица предметов проекта (оружие
                 // героя), а не от прошлой сцены 3D.
-                self.game.set_space_file_in(
-                    r,
-                    &text,
-                    path.parent().map(std::path::Path::to_path_buf),
-                );
+                self.game
+                    .set_space_file_in(&text, path.parent().map(std::path::Path::to_path_buf));
                 r.set_scene(DemoScene::Space);
                 true
             }
@@ -2765,8 +2763,9 @@ impl App {
             }
             Err(e) => tracing::warn!("Не удалось следить за файлом {}: {e}", next.display()),
         }
+        self.game
+            .set_scene_dir(next.parent().map(std::path::Path::to_path_buf));
         if let Some(r) = self.renderer.as_mut() {
-            r.set_scene_dir(next.parent().map(std::path::Path::to_path_buf));
             self.game
                 .flat
                 .name_level(&key.clone().unwrap_or_else(|| level_key(&next)));
