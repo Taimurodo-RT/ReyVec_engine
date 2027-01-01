@@ -61,6 +61,14 @@ pub fn ease_zone(prev: Option<(f32, f32)>, target: (f32, f32), dt: f32) -> (f32,
 /// Сколько кадр ведомых часов ждёт физику 3D (Бп.1).
 const LOCKSTEP_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
+/// Имя файла для ошибки: только имя, путь целиком длинный (он виден в панели рядом).
+fn file_name(file: &std::path::Path) -> String {
+    file.file_name()
+        .unwrap_or(file.as_os_str())
+        .to_string_lossy()
+        .into_owned()
+}
+
 /// Игра сцены «3D»: поток физики и логики, если в сцене есть тела (или человечек
 /// попросил мир столкновений), и ошибка последнего файла.
 #[derive(Default)]
@@ -70,6 +78,8 @@ pub struct Game3d {
     /// поменялись на диске. Создаётся при первой загрузке.
     assets: Option<std::sync::Arc<reyvec_assets::Assets>>,
     error: Option<String>,
+    /// Файл сцены, если хозяин его знает (Ар.7б): ошибка начинается с его имени.
+    file: Option<std::path::PathBuf>,
     /// Ящик объёма на почте частей мира (шаг С.2): его получает каждая новая физика.
     mail: Option<crate::bridge::Mailbox>,
     /// Лист стоит в объёме (С.3): физике уходит связь, и строится она даже без тел.
@@ -281,8 +291,18 @@ impl Game3d {
         self.sheet = link;
     }
 
+    /// Какой файл сейчас читается (Ар.7б): его имя встаёт в начало ошибки. `None` — текст
+    /// пришёл не из файла (редактор отдаёт несохранённое) или файл неизвестен.
+    pub fn set_file(&mut self, file: Option<std::path::PathBuf>) {
+        self.file = file;
+    }
+
     /// Файл сцены не принят (не прочёлся или физика не собралась): игра прежняя.
     pub fn reject(&mut self, error: String) {
+        let error = match &self.file {
+            Some(file) => format!("{}: {error}", file_name(file)),
+            None => error,
+        };
         tracing::warn!("Файл сцены 3D не принят: {error}");
         self.error = Some(error);
     }
@@ -673,5 +693,26 @@ mod tests {
         game.reject("сломано".into());
         assert_eq!(game.error(), Some("сломано"));
         assert!(game.running());
+    }
+
+    #[test]
+    fn the_error_names_the_scene_file() {
+        let mut game = Game3d::new();
+        game.set_file(Some("уровни/склад.rspace".into()));
+        assert!(!game.load(
+            "(format: \"reyvec-space\",\n  version: 1,\n  objects: [,],)",
+            None
+        ));
+        let error = game.error().expect("ошибка");
+        assert!(
+            error.starts_with("склад.rspace: строка 3, столбец"),
+            "{error}"
+        );
+        game.set_file(None);
+        assert!(!game.load("(format: \"нет\", version: 1)", None));
+        assert_eq!(
+            game.error(),
+            Some("format: \"нет\", а нужен \"reyvec-space\"")
+        );
     }
 }

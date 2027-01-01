@@ -276,8 +276,23 @@ impl GameHost {
     /// Текст сцены «3D» из папки `dir` (там ищутся `models/` и файлы моделей): так
     /// редактор показывает модель формы на подставке (М.2).
     pub fn set_space_file_in(&mut self, text: &str, dir: Option<std::path::PathBuf>) {
+        self.space.set_file(None);
         self.space_dir = dir;
         self.set_space_file(text);
+    }
+
+    /// Файл сцены «3D» с диска (Ар.7б): папка — от него, а ошибка начинается с его имени.
+    /// Так же, как [`Self::set_space_file_in`].
+    pub fn set_space_file_at(&mut self, text: &str, path: &std::path::Path) {
+        self.space_dir = path.parent().map(std::path::Path::to_path_buf);
+        self.space.set_file(Some(path.to_path_buf()));
+        self.set_space_file(text);
+    }
+
+    /// Имя файла сцены «3D» для ошибок (Ар.7б), если сцена пришла из файла: первая
+    /// сцена окна и перечитывание после сохранения.
+    pub fn set_space_path(&mut self, path: Option<std::path::PathBuf>) {
+        self.space.set_file(path);
     }
 
     /// Сцена «3D» из папки `dir`, которую уже разобрали (`SpaceScene::parse_in`) в
@@ -289,6 +304,7 @@ impl GameHost {
         parsed: Result<SpaceScene, String>,
     ) {
         self.pending_space = None;
+        self.space.set_file(None);
         self.space_dir = dir;
         self.space.loaded(parsed);
     }
