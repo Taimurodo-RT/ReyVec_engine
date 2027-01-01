@@ -142,6 +142,13 @@ impl LoadCx<'_> {
         Ok(out)
     }
 
+    /// Файл, от которого зависит результат, но который читатель прочёл сам (внешние
+    /// буферы и картинки модели) или которого может не быть (записка с настройками):
+    /// запоминается только отметка. Появился, пропал или поменялся — запись устарела.
+    pub fn depend(&mut self, path: &Path) {
+        self.deps.push((path.to_owned(), Stamp::of(path)));
+    }
+
     /// Сырые байты другого файла без своего читателя (картинка, текст рецепта);
     /// запоминается как связь.
     pub fn read(&mut self, path: &Path) -> Result<Vec<u8>, LoadError> {
@@ -183,6 +190,8 @@ struct Entry {
     stamps: Stamps,
     /// Отмечена устаревшей ([`Assets::invalidate`]): перечитать при следующей просьбе.
     stale: bool,
+    /// Просили с прошлого [`Assets::forget_unused_files`].
+    used: bool,
 }
 
 impl Entry {
@@ -335,10 +344,11 @@ impl Assets {
         }
         let key = (id, TypeId::of::<L>());
         {
-            let inner = self.lock();
-            if let Some(e) = inner.entries.get(&key)
+            let mut inner = self.lock();
+            if let Some(e) = inner.entries.get_mut(&key)
                 && e.fresh()
             {
+                e.used = true;
                 return typed::<L>(&e.result, path).map(|v| (v, e.stamps.clone()));
             }
         }
@@ -366,6 +376,7 @@ impl Assets {
                 version,
                 stamps,
                 stale: false,
+                used: true,
             },
         );
     }
@@ -444,8 +455,9 @@ impl Assets {
     /// Готовый результат по ручке: `None`, пока файл в очереди; ошибка чтения —
     /// `Some(Err)`.
     pub fn get<L: Loader>(&self, handle: &Handle<L>) -> Option<Result<Arc<L::Out>, LoadError>> {
-        let inner = self.lock();
-        let e = inner.entries.get(&(handle.id, TypeId::of::<L>()))?;
+        let mut inner = self.lock();
+        let e = inner.entries.get_mut(&(handle.id, TypeId::of::<L>()))?;
+        e.used = true;
         Some(typed::<L>(&e.result, &handle.path))
     }
 
@@ -497,6 +509,34 @@ impl Assets {
                 out
             })
             .unwrap_or_default()
+    }
+
+    /// Забыть файлы читателя `L`, которые не просили с прошлого вызова: новая сцена
+    /// прочитана и поставлена, модели прежней, которых она не взяла, больше не нужны.
+    /// Кто ещё держит значение (`Arc`), держит его и дальше; хранилище лишь не отдаст
+    /// его снова. Возвращает, сколько забыто. Так хранилище держит не больше, чем
+    /// нужно текущей сцене, и отдельного потолка памяти не нужно (Ар.4г).
+    pub fn forget_unused_files<L: Loader>(&self) -> usize {
+        let kind = TypeId::of::<L>();
+        let mut inner = self.lock();
+        let before = inner.entries.len();
+        inner.entries.retain(|(_, k), e| *k != kind || e.used);
+        for ((_, k), e) in inner.entries.iter_mut() {
+            if *k == kind {
+                e.used = false;
+            }
+        }
+        before - inner.entries.len()
+    }
+
+    /// Сколько записей читателя `L` в хранилище.
+    pub fn files_len<L: Loader>(&self) -> usize {
+        let kind = TypeId::of::<L>();
+        self.lock()
+            .entries
+            .keys()
+            .filter(|(_, k)| *k == kind)
+            .count()
     }
 
     /// Сколько записей в хранилище (для панели и тестов).

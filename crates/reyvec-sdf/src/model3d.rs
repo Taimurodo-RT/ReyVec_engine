@@ -515,6 +515,32 @@ pub fn load_turned(path: &Path, scale: f32, z_up: bool) -> Result<Model, String>
         .map_err(|e| format!("файл {}: {e}", path.display()))
 }
 
+/// Внешние файлы модели: буферы `.bin` и картинки рядом с `.gltf` (у `.glb` обычно
+/// нет ни одного). Хранилище следит за ними: поменялась картинка — модель устарела.
+/// Файл, который не разбирается, внешних файлов не даёт (ошибку покажет чтение).
+pub fn external_files(data: &[u8], dir: Option<&Path>) -> Vec<std::path::PathBuf> {
+    let Ok(gltf) = gltf::Gltf::from_slice(data) else {
+        return Vec::new();
+    };
+    let dir = dir.unwrap_or(Path::new("."));
+    let mut out = Vec::new();
+    for buffer in gltf.document.buffers() {
+        if let gltf::buffer::Source::Uri(uri) = buffer.source()
+            && !uri.starts_with("data:")
+        {
+            out.push(dir.join(uri));
+        }
+    }
+    for image in gltf.document.images() {
+        if let gltf::image::Source::Uri { uri, .. } = image.source()
+            && !uri.starts_with("data:")
+        {
+            out.push(dir.join(uri));
+        }
+    }
+    out
+}
+
 /// Читает модель из содержимого файла; `dir` — откуда брать файлы `.bin` для `.gltf`.
 pub fn from_bytes(data: &[u8], dir: Option<&Path>, scale: f32) -> Result<Model, String> {
     from_bytes_turned(data, dir, scale, false)
