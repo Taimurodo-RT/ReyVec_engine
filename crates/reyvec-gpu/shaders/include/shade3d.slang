@@ -5,6 +5,8 @@
 // цвет текстур полигонов — mesh_tint (mesh.slang, 8.14б2).
 
 #include "mesh.slang"
+// Небо сцены (Кр.2): свет солнца и неба из файла сцены.
+#include "sky.slang"
 // Рельеф по карте высот (Кр.1): мостовая.
 #include "relief.slang"
 // Сплошные материалы (0028) — только в варианте raymarch_shade_solid.slang: их код
@@ -29,11 +31,21 @@ float haze_at(float t)
     return saturate(1.0 - exp(-x * x));
 }
 
-// Небо: к горизонту светлее.
+// Небо: к горизонту светлее. У сцены с небом (Кр.2) — по формуле неба, без диска солнца.
 float3 sky(float3 dir)
 {
+    if (sky_on())
+        return sky_radiance(dir);
     float t = saturate(dir.y * 0.5 + 0.5);
     return lerp(float3(0.30, 0.32, 0.36), float3(0.05, 0.09, 0.18), t);
+}
+
+// Небо за сценой: с диском солнца, если у сцены есть небо, и уже с переходом к белому.
+float3 sky_behind(float3 dir)
+{
+    if (sky_on())
+        return sky_aces(sky_radiance(dir) + sky_sun_disk(dir));
+    return sky(dir);
 }
 
 // Линии сетки на полу: доля пикселя, закрытая линией шириной `width` метров через
@@ -471,13 +483,20 @@ float3 shade_surface(float3 p, float3 dir, float t, float mat, float3 n, float4 
     }
 
     // Солнце с мягкой тенью; свет неба сверху и отражённый от пола снизу, их затеняют углы.
-    float sun_light = saturate(dot(n, SUN)) * shadows.x * sm.sun;
-    float3 light = float3(1.0, 0.95, 0.85) * sun_light;
-    float3 ambient = float3(0.25, 0.30, 0.40) * (0.5 + 0.5 * n.y) + GROUND * (0.5 - 0.5 * n.y);
+    // У сцены с небом (Кр.2) цвет и сила солнца и свет неба — из записи неба.
+    bool with_sky = sky_on();
+    float3 sun_dir_here = SUN;
+    float3 sun_color = with_sky ? sky_float3(SKY_SUN_LIGHT) : float3(1.0, 0.95, 0.85);
+    float sun_light = saturate(dot(n, sun_dir_here)) * shadows.x * sm.sun;
+    float3 light = sun_color * sun_light;
+    float3 ambient = with_sky ? sky_ambient(n)
+                              : float3(0.25, 0.30, 0.40) * (0.5 + 0.5 * n.y) + GROUND * (0.5 - 0.5 * n.y);
     light += ambient * (shadows.y * sm.sky);
     // Лампы: у двух первых тени из прохода «тени 3D», остальные светят без теней.
-    float3 h = normalize(SUN - dir);
-    float specular = pow(saturate(dot(n, h)), 48.0) * shadows.x * sm.sun;
+    float3 h = normalize(sun_dir_here - dir);
+    // Без неба блик белый, как прежде (эталонные кадры не меняются).
+    float3 spec_sun = with_sky ? sun_color : float3(1.0, 1.0, 1.0);
+    float3 specular = spec_sun * (pow(saturate(dot(n, h)), 48.0) * shadows.x * sm.sun);
     uint lamps = lamp_count();
     for (uint i = 0; i < lamps; i++)
     {
@@ -488,7 +507,7 @@ float3 shade_surface(float3 p, float3 dir, float t, float mat, float3 n, float4 
         float shadow = i == 0 ? shadows.z : (i == 1 ? shadows.w : 1.0);
         float amount = lamp_falloff(l, distance) * saturate(dot(n, ldir)) * shadow;
         light += l.color * amount;
-        specular += amount * pow(saturate(dot(n, normalize(ldir - dir))), 48.0);
+        specular += (with_sky ? l.color : float3(1.0, 1.0, 1.0)) * (amount * pow(saturate(dot(n, normalize(ldir - dir))), 48.0));
     }
     float3 color = albedo * light;
     if (view == SCENE_VIEW_LIGHT)
@@ -529,7 +548,7 @@ float3 shade_lit(float2 screen, float4 g, float4 shadows, int2 px, int sub)
     Ray ray = screen_ray(screen);
     float t = g.x;
     if (t < 0.0)
-        return sky(ray.dir);
+        return sky_behind(ray.dir);
     // Как меняется луч к соседнему пикселю: лучи через соседние точки экрана. Не ddx:
     // так же считается и в вычислительном шейдере краёв, где производных нет.
     float2 size = float2(round(pc.aspect * pc.height), pc.height);
@@ -538,7 +557,7 @@ float3 shade_lit(float2 screen, float4 g, float4 shadows, int2 px, int sub)
     float3 ax = rx.origin - ray.origin + (rx.dir - ray.dir) * t;
     float3 ay = ry.origin - ray.origin + (ry.dir - ray.dir) * t;
     float3 p = ray.origin + ray.dir * t;
-    return shade_surface(p, ray.dir, t, g.y, oct_decode(g.zw), shadows, ax, ay, px, sub, true);
+    return sky_finish(shade_surface(p, ray.dir, t, g.y, oct_decode(g.zw), shadows, ax, ay, px, sub, true));
 }
 
 // Цвет точки буфера геометрии `g`, полученной лучом через точку экрана `screen`
@@ -546,7 +565,7 @@ float3 shade_lit(float2 screen, float4 g, float4 shadows, int2 px, int sub)
 float3 shade_point(float2 screen, float4 g, int2 px)
 {
     if (g.x < 0.0)
-        return sky(screen_ray(screen).dir);
+        return sky_behind(screen_ray(screen).dir);
     return shade_lit(screen, g, upsampled_shadows(px, g.x, oct_decode(g.zw)), px, -1);
 }
 

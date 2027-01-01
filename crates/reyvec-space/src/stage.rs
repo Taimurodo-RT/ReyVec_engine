@@ -37,6 +37,7 @@ fn look_with_meshes(
         home_camera: scene.home_camera(),
         compute: scene.compute,
         haze: scene.haze,
+        sky: scene.sky.clone(),
         culling_off: scene.culling_off,
         view_culling_off: scene.view_culling_off,
         materials: scene.materials.clone(),

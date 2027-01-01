@@ -799,6 +799,11 @@ pub struct SpaceFile {
     /// большого мира её ставят больше (8.10), иначе город тонет в дымке.
     #[serde(default = "haze")]
     pub haze: f32,
+    /// Небо и солнце (Кр.2, [`reyvec_sdf::sky`]): `sky: (sun_height: 25, sun_turn: 210)`.
+    /// Солнце там, где сказано, небо по формуле, свет неба из него, переход к белому как
+    /// у фото. Без поля — прежний вид: солнце одно на все сцены, небо — градиент.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sky: Option<reyvec_sdf::sky::SkyEntry>,
     /// Акустика сцены (Зф.2): эхо и глухота звуков игры, как у листа —
     /// `acoustics: "cave"` или `(like: "hall", echo: 0.5)`. Без поля — открытое место.
     #[serde(default)]
@@ -2263,6 +2268,8 @@ pub struct SpaceScene {
     pub compute: bool,
     /// Дальность дымки, м ([`SpaceFile::haze`]).
     pub haze: f32,
+    /// Небо и солнце (Кр.2, [`SpaceFile::sky`]); `None` — прежний вид.
+    pub sky: Option<reyvec_sdf::sky::Sky>,
     /// Акустика сцены и её зоны (Зф.2).
     pub acoustics: reyvec_frame::Acoustics,
     pub sound_zones: Vec<SoundZone3>,
@@ -3371,6 +3378,13 @@ impl SpaceScene {
                 materials.len()
             ));
         }
+        let sky = match &file.sky {
+            Some(e) => {
+                e.check()?;
+                Some(e.resolve())
+            }
+            None => None,
+        };
         let acoustics = match &file.acoustics {
             Some(a) => a.resolve().map_err(|e| format!("acoustics: {e}"))?,
             None => reyvec_frame::Acoustics::OPEN,
@@ -3445,6 +3459,7 @@ impl SpaceScene {
             } else {
                 HAZE
             },
+            sky,
             acoustics,
             sound_zones,
             model_files,

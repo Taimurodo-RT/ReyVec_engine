@@ -41,6 +41,7 @@ pub mod shape3d;
 pub mod shape_mesh;
 pub mod shape_model;
 pub mod shape_param;
+pub mod sky;
 pub mod solid_material;
 #[cfg(test)]
 mod stack_tests;

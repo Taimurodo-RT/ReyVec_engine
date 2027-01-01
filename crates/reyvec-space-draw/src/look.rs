@@ -9,6 +9,13 @@ use reyvec_sdf::shape3d::Material3;
 use crate::effects::SceneEffect;
 use crate::frame::{CameraEntry, ModelTop, SpaceFrame, WorldScreen};
 
+impl SpaceLook {
+    /// Направление на солнце: из неба сцены или прежнее общее.
+    pub fn sun(&self) -> Vec3 {
+        self.sky.as_ref().map_or(crate::view3d::SUN, |s| s.sun)
+    }
+}
+
 /// Откуда рисование смотрит на сцену в этом кадре: это графика говорит миру до кадра.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StageView {
@@ -53,6 +60,8 @@ pub struct SpaceLook {
     pub home_camera: reyvec_sdf::Camera3D,
     pub compute: bool,
     pub haze: f32,
+    /// Небо и солнце (Кр.2); `None` — прежний вид.
+    pub sky: Option<reyvec_sdf::sky::Sky>,
     pub culling_off: bool,
     pub view_culling_off: bool,
     pub materials: Vec<Material3>,

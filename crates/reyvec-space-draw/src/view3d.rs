@@ -181,7 +181,7 @@ impl Mirrors {
     }
 
     /// Может ли объект с шаром (c, r) или его тень попасть в отражение.
-    fn shows(&self, frustum: &Frustum, sun: bool, c: Vec3, r: f32) -> bool {
+    fn shows(&self, frustum: &Frustum, sun: Option<Vec3>, c: Vec3, r: f32) -> bool {
         self.all
             || self
                 .reach
@@ -193,12 +193,13 @@ impl Mirrors {
                 // что у прямого взгляда, тоже отражённая.
                 let flip = |p: Vec3| p - 2.0 * (n.dot(p) + d) * n;
                 frustum.sphere(flip(c), r + AO_MARGIN)
-                    || sun
-                        && frustum.capsule(
+                    || sun.is_some_and(|sun| {
+                        frustum.capsule(
                             flip(c),
-                            flip(c - SUN * SUN_FAR),
+                            flip(c - sun * SUN_FAR),
                             r + SUN_FAR / SUN_HARDNESS,
                         )
+                    })
             })
     }
 }
@@ -206,8 +207,9 @@ impl Mirrors {
 /// Что известно о сцене кадра для проверки теней.
 struct Shadows<'a> {
     lamps: &'a [Lamp3],
-    /// Есть ли солнце. У 2.5D-уровня его нет (SCENE_NO_SUN), и заслонки солнца не нужны.
-    sun: bool,
+    /// Направление на солнце, если оно есть. У 2.5D-уровня его нет (SCENE_NO_SUN), и
+    /// заслонки солнца не нужны.
+    sun: Option<Vec3>,
     /// Ниже этой высоты видимых точек нет (весь мир над полом), или `None`.
     floor: Option<f32>,
 }
@@ -218,12 +220,12 @@ impl Shadows<'_> {
         // Солнце: луч от видимой точки p идёт к солнцу, объект на нём — p = c − SUN·t.
         // Над самым нижним видимым местом луч поднимается, поэтому тень не длиннее
         // подъёма от пола до верха объекта.
-        let sun = self.sun && {
-            let length = self
-                .floor
-                .map_or(SUN_FAR, |y| ((c.y + r - y) / SUN.y).clamp(0.0, SUN_FAR));
-            frustum.capsule(c, c - SUN * length, r + length / SUN_HARDNESS)
-        };
+        let sun = self.sun.is_some_and(|sun| {
+            let length = self.floor.map_or(SUN_FAR, |y| {
+                ((c.y + r - y) / sun.y.max(0.05)).clamp(0.0, SUN_FAR)
+            });
+            frustum.capsule(c, c - sun * length, r + length / SUN_HARDNESS)
+        });
         sun || self.lamps.iter().take(SHADOW_LAMPS).any(|l| {
             let at = Vec3::from(l.at);
             let d = c.distance(at);
@@ -248,8 +250,8 @@ pub struct ViewCullStats {
     pub kept: usize,
 }
 
-/// Убирает из кадра объекты, не влияющие на картинку камеры `view_proj`. `sun` — есть ли
-/// солнце: без него (2.5D-уровень, SCENE_NO_SUN) объект остаётся только ради взгляда и
+/// Убирает из кадра объекты, не влияющие на картинку камеры `view_proj`. `sun` —
+/// направление на солнце, если оно есть: без него (2.5D-уровень, SCENE_NO_SUN) объект остаётся только ради взгляда и
 /// ламп. Раньше уровень отсеивался как сцена с солнцем, а в нём есть стена, и
 /// [`lowest_visible`] не знал нижней границы: каждый объект проверялся как заслонка
 /// солнца конусом в 30 м, и в кадр комнаты попадали десятки объектов коридора.
@@ -259,12 +261,16 @@ pub struct ViewCullStats {
 pub fn cull_frame(
     frame: &mut SpaceFrame,
     view_proj: Mat4,
-    sun: bool,
+    sun: Option<Vec3>,
     materials: &[Material3],
 ) -> ViewCullStats {
     let frustum = Frustum::new(view_proj);
     let mirrors = Mirrors::new(frame, &frustum, materials);
-    let floor = if sun { lowest_visible(frame) } else { None };
+    let floor = if sun.is_some() {
+        lowest_visible(frame)
+    } else {
+        None
+    };
     let shadows = Shadows {
         lamps: &frame.lamps,
         sun,
@@ -296,7 +302,7 @@ pub fn cull_frame(
     // Теней светящиеся не дают: нужны, только если их видно.
     frame.glows.retain(|s| {
         s.bounds()
-            .is_none_or(|(c, r)| frustum.sphere(c, r) || mirrors.shows(&frustum, false, c, r))
+            .is_none_or(|(c, r)| frustum.sphere(c, r) || mirrors.shows(&frustum, None, c, r))
     });
     ViewCullStats {
         total,
@@ -401,7 +407,7 @@ mod tests {
         let materials = [dull, glossy];
         let kept = |mirror, floor, materials: &[Material3]| {
             let mut f = frame(mirror, floor);
-            cull_frame(&mut f, view_proj, false, materials).kept
+            cull_frame(&mut f, view_proj, None, materials).kept
         };
         assert_eq!(kept(0, 0, &materials), 2, "без блеска шар за спиной лишний");
         assert_eq!(kept(1, 0, &materials), 3, "зеркало на стене его показывает");
@@ -415,8 +421,8 @@ mod tests {
         plain.shapes[2] = f.shapes[2].clone();
         let down = Camera3D::looking_at(Vec3::new(0.0, 1.0, 1.0), Vec3::new(0.0, 0.0, -1.0));
         let vp = down.view_proj(16.0 / 9.0);
-        assert_eq!(cull_frame(&mut plain, vp, false, &materials).kept, 2);
-        assert_eq!(cull_frame(&mut f, vp, false, &materials).kept, 3);
+        assert_eq!(cull_frame(&mut plain, vp, None, &materials).kept, 2);
+        assert_eq!(cull_frame(&mut f, vp, None, &materials).kept, 3);
     }
 
     /// Без солнца (2.5D-уровень) объект, который держался в кадре только как заслонка
@@ -450,13 +456,13 @@ mod tests {
         };
         let mut with_sun = frame();
         assert_eq!(
-            cull_frame(&mut with_sun, view_proj, true, &[]).kept,
+            cull_frame(&mut with_sun, view_proj, Some(SUN), &[]).kept,
             3,
             "с солнцем заслонка нужна"
         );
         let mut no_sun = frame();
         assert_eq!(
-            cull_frame(&mut no_sun, view_proj, false, &[]).kept,
+            cull_frame(&mut no_sun, view_proj, None, &[]).kept,
             2,
             "без солнца она лишняя"
         );

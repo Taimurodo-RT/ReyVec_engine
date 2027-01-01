@@ -1125,9 +1125,9 @@ pub(crate) fn sun_view_proj(
     from: f32,
     to: f32,
     side: u32,
+    sun: glam::Vec3,
 ) -> glam::Mat4 {
     use glam::{Mat4, Vec3};
-    let sun = reyvec_space_draw::view3d::SUN;
     let up = if sun.y.abs() > 0.99 { Vec3::Z } else { Vec3::Y };
     let view = Mat4::look_at_rh(Vec3::ZERO, -sun, up);
     let (f, r, u) = (camera.forward(), camera.right(), camera.up());
@@ -1224,12 +1224,12 @@ pub(crate) fn dirty_tiles(
     view_proj: glam::Mat4,
     full: (u32, u32),
     floor: f32,
+    sun: Vec3,
 ) -> Option<(u32, Vec<u32>)> {
     let half = (full.0.div_ceil(2), full.1.div_ceil(2));
     let across = half.0.div_ceil(DIRTY_TILE);
     let down = half.1.div_ceil(DIRTY_TILE);
     let mut bits = vec![0u32; (across * down).div_ceil(32) as usize];
-    let sun = reyvec_space_draw::view3d::SUN;
     // Затенение в углах дотягивается на 0,4 м (пробы ambient_occlusion), запас — до метра.
     const NEAR: f32 = 1.0;
     let corners = |a: Vec3, b: Vec3| {
@@ -1366,9 +1366,8 @@ pub(crate) fn same_still(frame: &SpaceFrame, still: &SpaceFrame) -> bool {
 /// тенью из `programs` (плоскости — нет: их живой луч считает формулой), глубина обратная
 /// (ближе к солнцу — 1), как у [`sun_view_proj`]. Квадрат карты накрывает их коробки с
 /// запасом в метр. `None` — таких предметов нет или у одного нет границы.
-pub(crate) fn sun_cache_view_proj(programs: &[Program]) -> Option<glam::Mat4> {
+pub(crate) fn sun_cache_view_proj(programs: &[Program], sun: Vec3) -> Option<glam::Mat4> {
     use glam::Mat4;
-    let sun = reyvec_space_draw::view3d::SUN;
     let up = if sun.y.abs() > 0.99 { Vec3::Z } else { Vec3::Y };
     let view = Mat4::look_at_rh(Vec3::ZERO, -sun, up);
     let boxes = ray_boxes(programs)?;
@@ -1412,6 +1411,18 @@ pub(crate) fn set_ao_field_only(words: &mut [u32]) {
 /// Дальность дымки сцены, м (слово 14 заголовка; 0 — обычная, `HAZE` в шейдере).
 pub(crate) fn set_haze(words: &mut [u32], meters: f32) {
     words[14] = meters.to_bits();
+}
+
+/// Небо сцены (Кр.2): запись [`reyvec_sdf::sky::Sky::words`] — в конец слов, её адрес — в
+/// слово [`reyvec_sdf::shape3d::SCENE_SKY`] заголовка. Без неба слово 0: шейдер светит
+/// прежним солнцем и небом.
+pub(crate) fn set_sky(words: &mut Vec<u32>, sky: Option<&reyvec_sdf::sky::Sky>) {
+    let at = reyvec_sdf::shape3d::SCENE_SKY;
+    words[at] = 0;
+    if let Some(sky) = sky {
+        words[at] = words.len() as u32;
+        words.extend(sky.words());
+    }
 }
 
 /// Режим показа (Ур.8): номер `SpaceView::word` в битах 6–7 слова 11.
@@ -1628,7 +1639,14 @@ mod tests {
         let aspect = 1.9;
         for k in 0..SUN_CASCADES {
             let (from, to) = (SUN_SPLITS[k], SUN_SPLITS[k + 1]);
-            let m = sun_view_proj(&camera, aspect, from, to, 1024);
+            let m = sun_view_proj(
+                &camera,
+                aspect,
+                from,
+                to,
+                1024,
+                reyvec_space_draw::view3d::SUN,
+            );
             // Середина куска взгляда — на карте, точка выше к солнцу — ближе (глубина
             // больше) и тоже в пределах глубины.
             let mid = camera.eye + camera.forward() * (from + to) * 0.5;
@@ -1642,7 +1660,17 @@ mod tests {
             // Сдвиг камеры меньше точки карты матрицу не меняет.
             let mut moved = camera;
             moved.eye += Vec3::X * 0.001;
-            assert_eq!(m, sun_view_proj(&moved, aspect, from, to, 1024));
+            assert_eq!(
+                m,
+                sun_view_proj(
+                    &moved,
+                    aspect,
+                    from,
+                    to,
+                    1024,
+                    reyvec_space_draw::view3d::SUN
+                )
+            );
         }
     }
 
@@ -1802,7 +1830,7 @@ mod tests {
                     reyvec_space_draw::view3d::cull_frame(
                         &mut frame,
                         cam.view_proj(16.0 / 9.0),
-                        true,
+                        Some(reyvec_space_draw::view3d::SUN),
                         &scene.materials,
                     );
                 }
@@ -2144,7 +2172,8 @@ mod tests {
             [flags(0), flags(1), flags(2)].map(|f| f & still_flag),
             [still_flag, 0, still_flag]
         );
-        let m = sun_cache_view_proj(&programs(&still)).expect("карта");
+        let m =
+            sun_cache_view_proj(&programs(&still), reyvec_space_draw::view3d::SUN).expect("карта");
         for x in [-5.0, 7.0] {
             let c = m * glam::Vec4::new(x, 0.5, 0.0, 1.0);
             assert!(
@@ -2167,8 +2196,16 @@ mod tests {
         let view_proj = camera.view_proj(16.0 / 9.0);
         let full = (960, 540);
         let mover = (Vec3::new(-0.2, 0.0, -0.2), Vec3::new(0.2, 0.4, 0.2));
-        let (across, bits) =
-            dirty_tiles(&[mover], &[], &[], view_proj, full, 0.0).expect("в кадре");
+        let (across, bits) = dirty_tiles(
+            &[mover],
+            &[],
+            &[],
+            view_proj,
+            full,
+            0.0,
+            reyvec_space_draw::view3d::SUN,
+        )
+        .expect("в кадре");
         let ones: u32 = bits.iter().map(|w| w.count_ones()).sum();
         let total = across * 270u32.div_ceil(DIRTY_TILE);
         assert!(ones > 0 && ones * 4 < total, "{ones} из {total}");
@@ -2177,9 +2214,29 @@ mod tests {
         let i = y * across + x;
         assert_eq!((bits[(i / 32) as usize] >> (i % 32)) & 1, 1);
         let behind = (Vec3::new(-0.2, 9.8, 16.0), Vec3::new(0.2, 10.2, 16.5));
-        assert!(dirty_tiles(&[behind], &[], &[], view_proj, full, 0.0).is_none());
+        assert!(
+            dirty_tiles(
+                &[behind],
+                &[],
+                &[],
+                view_proj,
+                full,
+                0.0,
+                reyvec_space_draw::view3d::SUN
+            )
+            .is_none()
+        );
         let far_lamp = [(Vec3::new(500.0, 4.0, 0.0), 5.0)];
-        let (_, none) = dirty_tiles(&[], &[], &far_lamp, view_proj, full, 0.0).expect("в кадре");
+        let (_, none) = dirty_tiles(
+            &[],
+            &[],
+            &far_lamp,
+            view_proj,
+            full,
+            0.0,
+            reyvec_space_draw::view3d::SUN,
+        )
+        .expect("в кадре");
         assert!(none.iter().all(|&w| w == 0));
     }
 

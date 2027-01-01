@@ -81,6 +81,8 @@ pub(crate) struct SunCache {
     /// Неподвижное, по которому печётся карта.
     source: Option<SpaceFrame>,
     matrix: Option<glam::Mat4>,
+    /// Солнце, по которому испечена карта: другое солнце — печь заново.
+    sun: glam::Vec3,
     scene: Option<BufferId>,
     texture: Option<TextureId>,
     /// Буферы на всю карту: глубины, два промежуточных для запаса, запас.
@@ -100,6 +102,7 @@ impl SunCache {
             per_frame: TILES_PER_FRAME,
             source: None,
             matrix: None,
+            sun: reyvec_space_draw::view3d::SUN,
             scene: None,
             texture: None,
             work: None,
@@ -121,6 +124,7 @@ impl SunCache {
         res: &mut GpuResources,
         frame: &SpaceFrame,
         materials: &[Material3],
+        sun: glam::Vec3,
     ) -> Option<SunFrame> {
         if !self.enabled {
             if self.source.is_some() || self.texture.is_some() {
@@ -131,8 +135,10 @@ impl SunCache {
         let changed = self
             .source
             .as_ref()
-            .is_none_or(|s| !crate::space::same_still(frame, s));
+            .is_none_or(|s| !crate::space::same_still(frame, s))
+            || sun != self.sun;
         if changed {
+            self.sun = sun;
             self.rebuild(ctx, res, crate::space::still_frame(frame), materials);
         }
         let matrix = self.matrix?;
@@ -243,9 +249,9 @@ impl SunCache {
         self.done = 0;
         self.enveloped = false;
         let programs = crate::space::programs(&still);
-        self.matrix = crate::space::sun_cache_view_proj(&programs);
+        self.matrix = crate::space::sun_cache_view_proj(&programs, self.sun);
         if self.matrix.is_some() {
-            let packed = crate::space::pack_cached(
+            let mut packed = crate::space::pack_cached(
                 &still,
                 materials,
                 true,
@@ -253,6 +259,15 @@ impl SunCache {
                 reyvec_sdf::grid3d::GridOptions::default(),
                 &mut crate::space::PackCache::default(),
             );
+            // Печь читает только направление на солнце (первые слова записи неба).
+            if self.sun != reyvec_space_draw::view3d::SUN {
+                let at = reyvec_sdf::shape3d::SCENE_SKY;
+                packed.words[at] = packed.words.len() as u32;
+                packed.words.extend(self.sun.to_array().map(f32::to_bits));
+                packed
+                    .words
+                    .resize(packed.words.len() - 3 + reyvec_sdf::sky::SKY_WORDS, 0);
+            }
             if packed.overflow.is_none() {
                 match res.create_buffer(
                     ctx,
@@ -476,13 +491,9 @@ impl SunCache {
 /// полутень от самого высокого неподвижного может дотянуться дальше него.
 fn envelope_passes(matrix: glam::Mat4, side: u32) -> (u32, f32) {
     let inverse = matrix.inverse();
-    let sun = reyvec_space_draw::view3d::SUN;
-    let depth = |z: f32| {
-        -inverse
-            .project_point3(glam::Vec3::new(0.0, 0.0, z))
-            .dot(sun)
-    };
-    let range = (depth(0.0) - depth(1.0)).abs();
+    // Глубина карты идёт вдоль солнца: толщина — расстояние между точками глубин 0 и 1.
+    let at = |z: f32| inverse.project_point3(glam::Vec3::new(0.0, 0.0, z));
+    let range = (at(0.0) - at(1.0)).length();
     let texel = 2.0 / (matrix.row(0).truncate().length() * side as f32);
     let cone_texel = CONE * texel;
     let reach = (range / cone_texel.max(1e-9)).min(side as f32);
