@@ -38,7 +38,7 @@ fn pieces_cover_the_land_finer_near_the_eye() {
     let lods: HashSet<u8> = out.pieces.iter().map(|p| p.lod).collect();
     assert!(lods.contains(&0) && lods.len() > 1, "уровни {lods:?}");
     // Тот же глаз — тот же набор, без новой постройки.
-    let again = chunks.update(eye).unwrap();
+    let again = chunks.update(eye, None).unwrap();
     assert!(Arc::ptr_eq(&out, &again));
 }
 
@@ -103,6 +103,6 @@ fn old_pieces_stay_until_new_ones_are_built() {
     map.take_dirty();
     chunks.edit(&edit, &map);
     // Сразу после правки постройка только заказана: в кадре прежний набор целиком.
-    let now = chunks.update(eye).unwrap();
+    let now = chunks.update(eye, None).unwrap();
     assert!(Arc::ptr_eq(&now, &before));
 }

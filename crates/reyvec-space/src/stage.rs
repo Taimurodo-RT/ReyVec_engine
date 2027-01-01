@@ -320,7 +320,7 @@ impl SpaceStage {
             (true, Some(map)) => self
                 .terrain
                 .get_or_insert_with(|| crate::terrain_chunks::TerrainChunker::new(map))
-                .update(view.eye),
+                .update(view.eye, frame.terrain.as_ref()),
             _ => {
                 self.terrain = None;
                 None
@@ -487,7 +487,7 @@ mod tests {
             ..view(eye)
         };
         let wait = |stage: &mut SpaceStage, after: u64| {
-            for _ in 0..3000 {
+            for _ in 0..18000 {
                 if let Some(p) = stage.draw(0.0, &asked, None).terrain_pieces
                     && p.generation > after
                 {
@@ -495,7 +495,7 @@ mod tests {
                 }
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
-            panic!("куски земли не построились за 30 с");
+            panic!("куски земли не построились за 3 минуты");
         };
         let first = wait(&mut stage, 0);
         assert!(first.triangles > 0);

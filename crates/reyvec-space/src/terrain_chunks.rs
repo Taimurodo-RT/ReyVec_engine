@@ -20,7 +20,7 @@ use std::sync::mpsc;
 use glam::{IVec3, Vec3};
 use reyvec_sdf::chunk_mesh::{ChunkKey, ChunkSettings, chunks_for_view, coarser_faces};
 use reyvec_sdf::shape_mesh::ShapeMesh;
-use reyvec_terrain::{HeightMap, TerrainEdit, TerrainVolume};
+use reyvec_terrain::{HeightMap, TerrainEdit, TerrainRays, TerrainVolume};
 
 use crate::terrain_mesh::{dirty_chunks, mesh_terrain_chunk, terrain_chunking};
 
@@ -51,6 +51,9 @@ type Built = Vec<(Job, Option<Arc<ShapeMesh>>)>;
 /// Куски земли сцены: строит и держит сетки, отдаёт набор для взгляда.
 pub struct TerrainChunker {
     volume: Arc<TerrainVolume>,
+    /// Раздел земли для лучей: по нему вершины берут материал сцены, как у земли лучами
+    /// (слой, крутизна, стенки вырезов). `None` — у вершин номер слоя.
+    rays: Option<Arc<TerrainRays>>,
     settings: ChunkSettings,
     /// Коробка земли: куски только внутри неё.
     bounds: (Vec3, Vec3),
@@ -80,6 +83,7 @@ impl TerrainChunker {
         Self {
             bounds: land_box(map, &settings),
             volume: Arc::new(volume),
+            rays: None,
             settings,
             cache: HashMap::new(),
             version: 0,
@@ -112,8 +116,14 @@ impl TerrainChunker {
     }
 
     /// Набор кусков для глаза `eye`: забирает готовое из фона, заказывает недостающее.
-    /// `None` — ещё ни один набор не достроен.
-    pub fn update(&mut self, eye: Vec3) -> Option<Arc<TerrainPieces>> {
+    /// `rays` — раздел земли этого кадра (материалы вершин). `None` — ещё ни один набор
+    /// не достроен.
+    pub fn update(
+        &mut self,
+        eye: Vec3,
+        rays: Option<&Arc<TerrainRays>>,
+    ) -> Option<Arc<TerrainPieces>> {
+        self.rays = rays.cloned();
         self.take_built();
         // Куски выбираются заново, когда глаз ушёл на четверть мелкого куска.
         let step = self.settings.size_at(0) * 0.25;
@@ -144,7 +154,8 @@ impl TerrainChunker {
     /// Ждёт, пока набор для глаза `eye` не будет достроен (для проверок и снимков).
     pub fn update_blocking(&mut self, eye: Vec3) -> Option<Arc<TerrainPieces>> {
         loop {
-            let out = self.update(eye);
+            let rays = self.rays.clone();
+            let out = self.update(eye, rays.as_ref());
             if self.busy.is_none() && self.shown.as_ref().is_some_and(|s| s.1 == self.version) {
                 return out;
             }
@@ -186,12 +197,13 @@ impl TerrainChunker {
 
     fn start(&mut self, jobs: Vec<Job>) {
         let volume = self.volume.clone();
+        let rays = self.rays.clone();
         let settings = self.settings;
         let (tx, rx) = mpsc::channel();
         let spawned = std::thread::Builder::new()
             .name("земля кусками".into())
             .spawn(move || {
-                let _ = tx.send(build(&volume, &settings, &jobs));
+                let _ = tx.send(build(&volume, rays.as_deref(), &settings, &jobs));
             });
         match spawned {
             Ok(_) => self.busy = Some((self.version, rx)),
@@ -236,7 +248,12 @@ impl TerrainChunker {
 }
 
 /// Сетки кусков `jobs` на всех ядрах.
-fn build(volume: &TerrainVolume, settings: &ChunkSettings, jobs: &[Job]) -> Built {
+fn build(
+    volume: &TerrainVolume,
+    rays: Option<&TerrainRays>,
+    settings: &ChunkSettings,
+    jobs: &[Job],
+) -> Built {
     let threads = std::thread::available_parallelism()
         .map_or(1, |n| n.get())
         .min(jobs.len())
@@ -251,7 +268,12 @@ fn build(volume: &TerrainVolume, settings: &ChunkSettings, jobs: &[Job]) -> Buil
                         .map(|&(key, skirts)| {
                             let mesh = mesh_terrain_chunk(volume, key, settings, skirts)
                                 .filter(|m| !m.indices.is_empty())
-                                .map(Arc::new);
+                                .map(|mut m| {
+                                    if let Some(rays) = rays {
+                                        scene_materials(&mut m, rays);
+                                    }
+                                    Arc::new(m)
+                                });
                             ((key, skirts), mesh)
                         })
                         .collect::<Built>()
@@ -263,6 +285,18 @@ fn build(volume: &TerrainVolume, settings: &ChunkSettings, jobs: &[Job]) -> Buil
             .flat_map(|p| p.join().unwrap_or_default())
             .collect()
     })
+}
+
+/// Материалы вершин — материалы сцены, как у земли лучами в той же точке.
+fn scene_materials(mesh: &mut ShapeMesh, rays: &TerrainRays) {
+    for ((m, p), n) in mesh
+        .materials
+        .iter_mut()
+        .zip(&mesh.positions)
+        .zip(&mesh.normals)
+    {
+        *m = rays.material_at(p.to_array(), n.to_array());
+    }
 }
 
 /// Коробка земли: по карте, по высоте от низа вырезов до верха карты, с запасом в две
