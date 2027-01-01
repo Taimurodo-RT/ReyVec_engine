@@ -1192,8 +1192,8 @@ pub(super) fn load_effect(
     }
     Ok(reyvec_frame::FlatEffectFile {
         path: fx.fx.clone(),
+        look: reyvec_fx::look(&source, &fx.args),
         source: source.into(),
-        args: fx.args.clone(),
         glow: fx.glow,
         fade: fx.fade,
         size: [fx.size.0 as f32, fx.size.1 as f32],

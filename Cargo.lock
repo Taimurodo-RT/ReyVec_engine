@@ -4980,6 +4980,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "reyvec-fx"
+version = "0.1.0"
+dependencies = [
+ "reyvec-frame",
+ "reyvec-vector",
+]
+
+[[package]]
 name = "reyvec-game"
 version = "0.1.0"
 dependencies = [
@@ -5110,6 +5118,7 @@ dependencies = [
  "reyvec-dialog",
  "reyvec-files",
  "reyvec-frame",
+ "reyvec-fx",
  "reyvec-game",
  "reyvec-motif",
  "reyvec-script",
@@ -5182,6 +5191,7 @@ dependencies = [
  "reyvec-blocks",
  "reyvec-files",
  "reyvec-frame",
+ "reyvec-fx",
  "reyvec-sdf",
  "reyvec-terrain",
  "ron",
@@ -5250,6 +5260,7 @@ dependencies = [
  "resvg",
  "reyvec-ease",
  "reyvec-files",
+ "reyvec-fx",
  "reyvec-icons",
  "reyvec-text",
  "reyvec-vector",

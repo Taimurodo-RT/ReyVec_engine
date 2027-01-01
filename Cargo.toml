@@ -17,6 +17,7 @@ reyvec-app = { path = "crates/reyvec-app" }
 reyvec-gpu = { path = "crates/reyvec-gpu" }
 reyvec-gpu-lab = { path = "crates/reyvec-gpu-lab" }
 reyvec-frame = { path = "crates/reyvec-frame" }
+reyvec-fx = { path = "crates/reyvec-fx" }
 reyvec-files = { path = "crates/reyvec-files" }
 reyvec-assets = { path = "crates/reyvec-assets" }
 reyvec-vector = { path = "crates/reyvec-vector" }

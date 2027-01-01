@@ -11,6 +11,7 @@ publish.workspace = true
 [dependencies]
 reyvec-files.workspace = true
 reyvec-frame.workspace = true
+reyvec-fx.workspace = true
 bevy_ecs.workspace = true
 ron.workspace = true
 reyvec-motif.workspace = true

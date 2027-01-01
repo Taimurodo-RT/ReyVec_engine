@@ -95,6 +95,8 @@ pub struct SceneEffect {
     pub file: PathBuf,
     /// Текст файла эффекта.
     pub source: Arc<str>,
+    /// Шапка файла разобрана, настройки записи легли поверх (Ар.5б).
+    pub look: reyvec_frame::EffectLook,
     /// Номер предмета, за которым едет эффект (`on`).
     pub object: Option<usize>,
 }
@@ -129,6 +131,7 @@ impl SceneEffect {
             ));
         }
         Ok(Self {
+            look: reyvec_fx::look(&source, &entry.args),
             entry: entry.clone(),
             path: entry.fx.clone(),
             file,
@@ -200,6 +203,7 @@ mod tests {
             path: "fx.slang".into(),
             file: PathBuf::new(),
             source: "".into(),
+            look: Default::default(),
             object: None,
         }
     }

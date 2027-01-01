@@ -2,18 +2,18 @@
 //!
 //! Сцена (`reyvec_space::effects`) отдаёт записи эффектов с текстом их файлов. Здесь
 //! каждый файл собирается в свою программу (`game_ui_fx::compile_world`, один раз на
-//! текст файла), шапка с настройками разбирается тем же `reyvec_ui::effect`, что у
-//! живых фонов, а каждый кадр эффекты ложатся словами в конец слов сцены
+//! текст файла). Шапку с настройками разобрал тот, кто читал сцену (`reyvec_fx::look`,
+//! Ар.5б): сюда приходят готовые строки `#define`, числа и цвет. Каждый кадр эффекты ложатся словами в конец слов сцены
 //! ([`words`]): матрица камеры и по [`WORDS`] на эффект. Проход «эффекты 3D»
 //! (`demo/space_passes.rs`) рисует их прямоугольниками поверх освещённого кадра.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use ash::vk;
 use glam::{Mat3, Mat4, Vec3};
-use reyvec_space::effects::{EffectArg, EffectQuad, SceneEffect};
-use reyvec_ui::effect::{EffectArgs, EffectSpec, NamedArg};
+use reyvec_frame::EffectLook;
+use reyvec_space::effects::{EffectQuad, SceneEffect};
 
 use crate::GpuError;
 use crate::context::GpuContext;
@@ -32,10 +32,9 @@ pub const FLAT: u32 = 1;
 /// Больше эффектов в кадре не рисуется.
 pub const MAX_EFFECTS: usize = 256;
 
-/// Собранная программа файла эффекта и его шапка.
+/// Собранная программа файла эффекта.
 struct Program {
     pipeline: Option<vk::Pipeline>,
-    spec: EffectSpec,
 }
 
 /// Программы эффектов по тексту файла и то, что сказано про их настройки.
@@ -60,7 +59,8 @@ pub struct FxItem<'a> {
     /// Путь, как в файле сцены: для сообщений и ключа программы.
     pub path: &'a str,
     pub source: &'a Arc<str>,
-    pub args: &'a BTreeMap<String, EffectArg>,
+    /// Шапка разобрана, настройки легли поверх.
+    pub look: &'a EffectLook,
     pub quad: EffectQuad,
     /// Размер в «пикселях» эффекта: `size` в его функции `effect(uv, size, time)`.
     pub pixels: [f32; 2],
@@ -92,7 +92,7 @@ fn space_item(fx: &SceneEffect, quad: EffectQuad) -> FxItem<'_> {
     FxItem {
         path: &fx.path,
         source: &fx.source,
-        args: &e.args,
+        look: &fx.look,
         quad,
         pixels: [e.size[0] * PIXELS_PER_METER, e.size[1] * PIXELS_PER_METER],
         glow: e.glow,
@@ -119,7 +119,7 @@ pub fn flat_items(effects: &[reyvec_frame::FlatEffect]) -> Vec<FxItem<'_>> {
             FxItem {
                 path: &f.path,
                 source: &f.source,
-                args: &f.args,
+                look: &f.look,
                 quad: EffectQuad {
                     center: v(e.center),
                     right: v(e.right),
@@ -200,11 +200,12 @@ impl WorldFx {
             let Some(pipeline) = program.pipeline else {
                 continue;
             };
-            let (numbers, tint, notes) = resolve(&program.spec, fx.args);
+            let notes = &fx.look.notes;
             if !notes.is_empty() && self.warned.insert(format!("{}|{}", fx.path, k.1)) {
                 tracing::warn!("эффект {} в сцене: {}", fx.path, notes.join("; "));
             }
-            out.words.extend(effect_words(fx, numbers, tint));
+            out.words
+                .extend(effect_words(fx, fx.look.numbers, fx.look.tint));
             out.pipelines.push(pipeline);
         }
         if out.pipelines.is_empty() {
@@ -220,15 +221,8 @@ impl WorldFx {
         fx: &FxItem,
         format: vk::Format,
     ) -> Program {
-        let spec = match EffectSpec::parse(fx.source) {
-            Ok(s) => s,
-            Err(e) => {
-                tracing::warn!("эффект {}: шапка: {e}", fx.path);
-                EffectSpec::default()
-            }
-        };
-        let prelude = reyvec_ui::effect::prelude(&spec);
-        let pipeline = match crate::game_ui_fx::compile_world(fx.path, &prelude, fx.source) {
+        let pipeline = match crate::game_ui_fx::compile_world(fx.path, &fx.look.prelude, fx.source)
+        {
             Ok((vs, fs)) => match pipeline(ctx, res, &vs, &fs, format) {
                 Ok(p) => Some(p),
                 Err(e) => {
@@ -241,7 +235,7 @@ impl WorldFx {
                 None
             }
         };
-        Program { pipeline, spec }
+        Program { pipeline }
     }
 
     /// Уничтожает программы. Видеокарта не должна их рисовать.
@@ -253,23 +247,6 @@ impl WorldFx {
             }
         }
     }
-}
-
-/// Настройки эффекта: по умолчанию из шапки, поверх — записанные в сцене.
-fn resolve(
-    spec: &EffectSpec,
-    args: &BTreeMap<String, EffectArg>,
-) -> ([f32; 6], [f32; 3], Vec<String>) {
-    let (args, mut bad) = EffectArgs::named(args.iter().map(|(name, v)| {
-        let v = match v {
-            EffectArg::Number(n) => NamedArg::Number(*n),
-            EffectArg::Text(t) => NamedArg::Text(t),
-        };
-        (name.as_str(), v)
-    }));
-    let (numbers, tint, unknown) = spec.resolve(&args);
-    bad.extend(unknown.into_iter().map(|u| format!("нет настройки «{u}»")));
-    (numbers, tint, bad)
 }
 
 /// Слова одного эффекта, как их читает `world_fx.slang`: середина и яркость, половина
@@ -339,7 +316,7 @@ mod tests {
 float4 effect(float2 uv, float2 size, float time) { return 1; }
 "#;
 
-    fn fx(args: &[(&str, EffectArg)]) -> SceneEffect {
+    fn fx() -> SceneEffect {
         SceneEffect {
             entry: EffectEntry {
                 name: String::new(),
@@ -349,10 +326,7 @@ float4 effect(float2 uv, float2 size, float time) { return 1; }
                 size: [2.0, 1.0],
                 face: EffectFace::Fixed,
                 turn: [0.0; 3],
-                args: args
-                    .iter()
-                    .map(|(k, v)| ((*k).to_owned(), v.clone()))
-                    .collect::<BTreeMap<_, _>>(),
+                args: BTreeMap::new(),
                 glow: 2.0,
                 soft: 0.3,
                 fade: 0.25,
@@ -360,36 +334,16 @@ float4 effect(float2 uv, float2 size, float time) { return 1; }
             path: "fx/a.slang".into(),
             file: Default::default(),
             source: FILE.into(),
+            look: Default::default(),
             object: None,
         }
-    }
-
-    /// Настройки из сцены ложатся поверх шапки, слово выбора — номером варианта, цвет —
-    /// линейным.
-    #[test]
-    fn scene_args_override_the_header() {
-        let spec = EffectSpec::parse(FILE).unwrap();
-        let f = fx(&[
-            ("speed", EffectArg::Number(2.5)),
-            ("shape", EffectArg::Text("Линия".into())),
-            ("tint", EffectArg::Text("#FFFFFF".into())),
-            ("nope", EffectArg::Number(1.0)),
-        ]);
-        let (numbers, tint, notes) = resolve(&spec, &f.entry.args);
-        assert_eq!(numbers[..2], [2.5, 0.0]);
-        assert!(tint.iter().all(|&c| (c - 1.0).abs() < 1e-4), "{tint:?}");
-        assert_eq!(notes, ["нет настройки «nope»"]);
-        let (numbers, tint, notes) = resolve(&spec, &fx(&[]).entry.args);
-        assert_eq!(numbers[..2], [1.0, 1.0]);
-        assert!(tint[0] > 0.99 && tint[1] < 0.01, "{tint:?}");
-        assert!(notes.is_empty());
     }
 
     /// Слова эффекта — как их читает шейдер: середина, яркость, стороны, мягкость,
     /// настройки, «пиксели», цвет.
     #[test]
     fn words_follow_the_shader_layout() {
-        let f = fx(&[]);
+        let f = fx();
         let w = effect_words(
             &space_item(&f, f.quad(Vec3::new(0.0, 1.0, 5.0))),
             [1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
@@ -428,7 +382,7 @@ float4 effect(float2 uv, float2 size, float time) { return 1; }
         let file = std::sync::Arc::new(reyvec_frame::FlatEffectFile {
             path: "engine:/fx/ogon.slang".into(),
             source: FILE.into(),
-            args: BTreeMap::new(),
+            look: Default::default(),
             glow: 2.0,
             fade: 0.2,
             size: [0.5, 1.0],
