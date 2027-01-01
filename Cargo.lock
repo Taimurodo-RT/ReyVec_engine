@@ -5020,7 +5020,6 @@ dependencies = [
  "reyvec-sdf",
  "reyvec-space",
  "reyvec-svg",
- "reyvec-terrain",
  "reyvec-text",
  "reyvec-ui",
  "reyvec-vector",
@@ -5226,6 +5225,7 @@ dependencies = [
 name = "reyvec-terrain"
 version = "0.1.0"
 dependencies = [
+ "reyvec-frame",
  "ron",
  "serde",
 ]
