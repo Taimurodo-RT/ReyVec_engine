@@ -29,7 +29,12 @@ fn culling_keeps_the_picture() {
     for (k, cam) in cameras.iter().enumerate() {
         let full = scene.frame(1.3);
         let mut part = scene.frame(1.3);
-        let stats = cull_frame(&mut part, cam.view_proj(aspect), true, &[]);
+        let stats = cull_frame(
+            &mut part,
+            cam.view_proj(aspect),
+            Some(reyvec_space_draw::view3d::SUN),
+            &[],
+        );
         culled_any |= stats.kept < stats.total;
         let progs = |f: &SpaceFrame| -> Vec<Program> {
             f.shapes.iter().map(|s| compile(s).unwrap()).collect()

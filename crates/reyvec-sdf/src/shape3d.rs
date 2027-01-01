@@ -2474,7 +2474,11 @@ pub const MAX_PLANES: usize = 8;
 /// и так 16 бит, а в кадре столько объектов бывает, только когда камера видит весь цех.
 pub const MAX_OBJECTS: usize = 4096;
 /// Слов в заголовке сцены.
-const HEADER_WORDS: usize = 16;
+const HEADER_WORDS: usize = 20;
+
+/// Слово заголовка сцены с адресом записи неба (Кр.2, [`crate::sky::Sky::words`]; 0 —
+/// неба нет). Его ставит графика после упаковки. Как `SCENE_SKY` в `include/space.slang`.
+pub const SCENE_SKY: usize = 16;
 
 /// Поле уровня (7.18д3): первый объект, который шейдер считает отдельно, до перебора
 /// объектов ([`Program::level_field`]); у 2.5D-вида это поле уровня, но подойдёт и
@@ -2570,6 +2574,10 @@ pub fn pack_scene_cached(
         materials.len() as u32,
         lamps_at as u32,
         lamps.len() as u32,
+        0,
+        0,
+        0,
+        0,
         0,
         0,
         0,
@@ -3241,7 +3249,7 @@ mod tests {
         .unwrap();
         let w = pack_scene(&[a.clone(), b.clone(), floor.clone()], &materials, &lamps);
         let o = |i: usize| HEADER_WORDS + 8 * i;
-        assert_eq!(&w[..6], &[3, 16, 40, 1, 60, 1]);
+        assert_eq!(&w[..6], &[3, 20, 44, 1, 64, 1]);
         assert_eq!(&w[12..14], &[0, 0], "поля уровня нет");
         let (start_b, len_b) = (w[o(1)] as usize, w[o(1) + 1] as usize);
         assert_eq!(len_b, b.words.len());

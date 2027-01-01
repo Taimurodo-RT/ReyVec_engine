@@ -317,7 +317,7 @@ void cs_main(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
         }
 #endif
         if (g.x < 0.0)
-            color = sky(screen_ray(screen).dir);
+            color = sky_behind(screen_ray(screen).dir);
         else
         {
             float3 n = oct_decode(g.zw);

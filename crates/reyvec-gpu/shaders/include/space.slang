@@ -798,8 +798,20 @@ float lamp_falloff(Lamp l, float distance)
     return l.power * fade * fade / (distance * distance + 1.0);
 }
 
-// Солнце: сбоку сверху.
-static const float3 SUN = float3(0.4969, 0.7950, 0.3478); // normalize(0.5, 0.8, 0.35); как view3d::SUN
+// Солнце: сбоку сверху, если у сцены нет неба (Кр.2); иначе — из записи неба.
+static const float3 SUN_DEFAULT = float3(0.4969, 0.7950, 0.3478); // normalize(0.5, 0.8, 0.35); как view3d::SUN
+// Слово заголовка сцены с адресом записи неба (sky::Sky::words, 0 — неба нет). Как
+// shape3d::SCENE_SKY.
+static const uint SCENE_SKY = 16;
+
+float3 sun_dir()
+{
+    uint a = pc.scene[SCENE_SKY];
+    if (a == 0)
+        return SUN_DEFAULT;
+    return float3(asfloat(pc.scene[a]), asfloat(pc.scene[a + 1]), asfloat(pc.scene[a + 2]));
+}
+#define SUN sun_dir()
 
 // Точка сетки из формы (8.20б): номер `vertex` — место в списке номеров вершин буфера
 // сеток, место сетки — `instance` − 1. Общая для «полигонов 3D» и карт теней (8.20в).

@@ -659,6 +659,7 @@ impl Demo {
                     world_materials
                         .as_deref()
                         .unwrap_or(&self.space3d.look.materials),
+                    self.space3d.look.sun(),
                 );
             }
             // Тени из прошлого кадра (опыт Р3): неподвижное сверяется до отсева.
@@ -737,8 +738,9 @@ impl Demo {
                 } else {
                     &[]
                 };
+                let sun = (!level).then(|| self.space3d.look.sun());
                 self.space3d.space_view =
-                    reyvec_space_draw::view3d::cull_frame(&mut frame, view_proj, !level, mirrors);
+                    reyvec_space_draw::view3d::cull_frame(&mut frame, view_proj, sun, mirrors);
             }
             space_reflect = self.space3d.reflections
                 && self.space3d.space_reflect != vk::Pipeline::null()
@@ -781,6 +783,7 @@ impl Demo {
             crate::space::set_view_proj(&mut packed.words, view_proj);
             if !level {
                 crate::space::set_haze(&mut packed.words, self.space3d.look.haze);
+                crate::space::set_sky(&mut packed.words, self.space3d.look.sky.as_ref());
             }
             crate::space::set_field(
                 &mut packed.words,
@@ -817,6 +820,7 @@ impl Demo {
                             w[0],
                             w[1],
                             SHADOW_MAP_SIZE,
+                            self.space3d.look.sun(),
                         )
                     })
                     .collect()
@@ -1180,6 +1184,7 @@ impl Demo {
                             .terrain
                             .as_ref()
                             .map_or(packed.floor, |t| packed.floor.min(t.lowest())),
+                        self.space3d.look.sun(),
                     )
                 });
                 let half = vk::Extent2D {
