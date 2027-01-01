@@ -354,7 +354,7 @@ fn render(
     };
     let extent = vk::Extent2D { width, height };
     let aspect = width as f32 / height.max(1) as f32;
-    let mut space_after: Option<reyvec_space::SpaceScene> = None;
+    let mut space_swapped = false;
     let (mut mesh_samples, mut uploads) = (0, false);
     let size = u64::from(width) * u64::from(height) * 4;
     let no_memory = GpuError::Vulkan {
@@ -452,12 +452,12 @@ fn render(
             let (text, dir) = scene.files.scene_text(game.example_file());
             let accepted = game.set_file(text, dir, demo.shapes_mut());
             demo.accept_world(accepted, None);
-            let (text, dir) = scene.files.space_text();
+            let (text, dir) = scene.files.space_text(game.space_example());
             game.space_load(text, dir);
             // Правка уровня в редакторе (перенос предмета): кадры до снимаемого рисуют
             // прежний файл, снимаемый — новый.
             if let Some(before) = lab.and_then(|k| k.space_before) {
-                space_after = game.space_set(before.clone());
+                space_swapped = game.space_draw_other(before);
             }
             // Мир с объёмом и листом (С.4): лист — в кадре объёма.
             demo.set_world_sheet(game.sheet());
@@ -694,8 +694,8 @@ fn render(
             d.reset_command_pool(r.pool, vk::CommandPoolResetFlags::empty())
                 .ctx("командный пул")?;
         }
-        if let Some(space) = space_after.take() {
-            game.space_set(space);
+        if std::mem::take(&mut space_swapped) {
+            game.space_draw_back();
         }
         d.begin_command_buffer(
             cmd,

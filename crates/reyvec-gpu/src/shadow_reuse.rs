@@ -13,7 +13,7 @@
 
 use ash::vk;
 use reyvec_sdf::shape3d::Lamp3;
-use reyvec_space::SpaceFrame;
+use reyvec_space_draw::SpaceFrame;
 
 use crate::context::GpuContext;
 use crate::resources::{GpuResources, TextureId};

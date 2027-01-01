@@ -20,6 +20,7 @@ reyvec-interior.workspace = true
 reyvec-sdf.workspace = true
 reyvec-assets.workspace = true
 reyvec-terrain.workspace = true
+reyvec-space-draw.workspace = true
 serde.workspace = true
 tracing.workspace = true
 

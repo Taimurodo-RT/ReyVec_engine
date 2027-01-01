@@ -5029,6 +5029,7 @@ dependencies = [
  "reyvec-scene",
  "reyvec-sdf",
  "reyvec-space",
+ "reyvec-space-draw",
  "reyvec-svg",
  "reyvec-text",
  "reyvec-ui",
@@ -5204,10 +5205,24 @@ dependencies = [
  "reyvec-fx",
  "reyvec-interior",
  "reyvec-sdf",
+ "reyvec-space-draw",
  "reyvec-terrain",
  "ron",
  "serde",
  "tracing",
+]
+
+[[package]]
+name = "reyvec-space-draw"
+version = "0.1.0"
+dependencies = [
+ "glam 0.30.10",
+ "reyvec-frame",
+ "reyvec-interior",
+ "reyvec-sdf",
+ "reyvec-terrain",
+ "ron",
+ "serde",
 ]
 
 [[package]]

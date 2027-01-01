@@ -68,7 +68,7 @@ https://claude.ai/artifact/JjoMc1mVXzJ8rCoNjr47nU. Карта устройств
     6. Сетки для столкновений: отдельный `Derive` с другими настройками (договорено с Тр.).
     7. Редактор читает файлы сам; доступ к хранилищу — через `for_editor`, когда понадобится.
   - [ ] **Ар.4д** Сборка игры по графу связей, кэш производных на диске.
-- [ ] **Ар.5** Графика без форматов файлов: `reyvec-gpu` не зависит от `reyvec-space`, `reyvec-ui`,
+- [x] **Ар.5** Графика без форматов файлов: `reyvec-gpu` не зависит от `reyvec-space`, `reyvec-ui`,
   `reyvec-terrain`; демо-сцены и стенд кадров без окна — в `reyvec-gpu-lab`.
   - [x] **Ар.5а** Проверки кадров без окна (59 тестов из `headless.rs`, `test_game.rs`, правки уровня,
     тени моделей) переехали в крейт `reyvec-gpu-lab` (`tests/headless/`: `level`, `space`, `space_light`,
@@ -103,9 +103,20 @@ https://claude.ai/artifact/JjoMc1mVXzJ8rCoNjr47nU. Карта устройств
     `reyvec-ui` отдаёт их через `pub use`, у живого фона — `UiEffect::shader`, у списка — `UiDraw::paint()`;
     `UiImage::decode_png` стал `image::decode_png`. Графика берёт `UiPaint` (`set_game_ui`, `WorldUi::draw`,
     `LabKnobs::game_ui`); `reyvec-ui` убран из её `[dependencies]` (в проверках — `[dev-dependencies]`).
-  - [ ] **Ар.5г-3** Оставшиеся проверки с файлами внутри графики (`space.rs`, `level3d.rs`) — в стенд.
-  - [ ] **Ар.5д** Убрать `reyvec-space` из зависимостей графики (кадр `SpaceDraw`, `SpaceFrame`, `SpaceLook`,
-    `MeshFrame`, `ModelPlace` — в данные для рисования), тест-запрет. `reyvec-terrain` и `reyvec-ui` уже убраны.
+  - [x] **Ар.5г-3** Отдельным шагом не делается: проверки с файлами в `space.rs`, `level3d.rs` проверяют
+    упаковку слов, а она `pub(crate)`. Они остаются в графике, файл сцены им даёт `reyvec-space` из
+    `[dev-dependencies]` (Ар.5д).
+  - [x] **Ар.5д** Кадр сцены «3D» — отдельный крейт `reyvec-space-draw` (слой 1: `reyvec-sdf`, `reyvec-frame`,
+    `reyvec-interior`, `reyvec-terrain`): `SpaceFrame`, `MeshFrame`, `ModelPlace`, `ModelTop`, `ScreenFace`,
+    `WorldScreen`, `CameraEntry`, `Sight` (`frame.rs`); `StageView`, `SpaceLook`, `SpaceDraw`, `FxPose`,
+    `shake_offset` (`look.rs`); запись эффекта и его прямоугольник (`effects.rs`); куски земли треугольниками
+    (`terrain.rs`); отсев по взгляду `view3d.rs` целиком. `reyvec-space` отдаёт всё это через `pub use` по
+    прежним путям; что требует файла сцены, осталось у него свободными функциями (`stage::look_of`,
+    `effects::load`). Графика зависит от `reyvec-space-draw`, а `reyvec-space` у неё только в
+    `[dev-dependencies]`. Кадр «до» правки уровня в стенде графика просит текстом
+    (`GamePort::space_draw_other` / `space_draw_back`, у мира `Game3d::draw_other` / `draw_back`), пример сцены
+    без своего файла — `GamePort::space_example`. Слова земли для лучей едут как `reyvec_terrain::TerrainRays`
+    (слова и шаг), поэтому `reyvec-terrain` в дереве графики остался, но только через данные кадра.
 - [ ] **Ар.6** Один мир 2D и 3D на `bevy_ecs` (после демо): системы `space_*.rs` переезжают в `world/` —
   зоны, сохранение, скрипты, арена, потом физика; старый и новый путь сравниваются по отпечаткам повтора.
 - [ ] **Ар.7** Понятные ошибки загрузки («файл, строка, что не так») вместо паник; `unwrap` в загрузчиках

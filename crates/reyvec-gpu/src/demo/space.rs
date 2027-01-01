@@ -18,7 +18,7 @@ impl Demo {
     /// Общее сцены «3D» из кадра мира (Ар.5в). Сцена принята заново — камера из файла
     /// ставится, когда её запись поменялась (или появилась): правка остального файла не
     /// сбивает полёт; сетки форм строятся заново, когда понадобятся.
-    pub(crate) fn take_space_look(&mut self, draw: &reyvec_space::SpaceDraw) {
+    pub(crate) fn take_space_look(&mut self, draw: &reyvec_space_draw::SpaceDraw) {
         if draw.loaded != self.space3d.space_loaded {
             self.space3d.space_loaded = draw.loaded;
             if draw.look.camera != self.space3d.look.camera {
@@ -35,7 +35,7 @@ impl Demo {
     }
 
     /// Общее сцены «3D», которая рисуется: материалы, картинки, экраны, эффекты.
-    pub fn space_look(&self) -> &reyvec_space::SpaceLook {
+    pub fn space_look(&self) -> &reyvec_space_draw::SpaceLook {
         &self.space3d.look
     }
 
@@ -221,11 +221,11 @@ impl Demo {
         &mut self,
         ctx: &GpuContext,
         res: &mut GpuResources,
-        models: &[reyvec_space::space_file::ModelPlace],
+        models: &[reyvec_space_draw::ModelPlace],
     ) -> Vec<usize> {
         // Разные части по порядку первого появления; у каждой модели кадра — номер в них.
         let mut keys: Vec<usize> = Vec::new();
-        let mut parts: Vec<&[reyvec_space::space_file::MeshFrame]> = Vec::new();
+        let mut parts: Vec<&[reyvec_space_draw::MeshFrame]> = Vec::new();
         let index: Vec<usize> = models
             .iter()
             .map(|m| {
@@ -259,7 +259,7 @@ impl Demo {
             // Слова тысяч моделей (куски, вершины) — секунды на процессоре: в фоне, а
             // кадры тем временем идут без моделей из файлов.
             if self.space3d.model_words_job.as_ref().map(|j| &j.0) != Some(&keys) {
-                let owned: Vec<std::sync::Arc<Vec<reyvec_space::space_file::MeshFrame>>> = {
+                let owned: Vec<std::sync::Arc<Vec<reyvec_space_draw::MeshFrame>>> = {
                     let mut seen: Vec<usize> = Vec::new();
                     models
                         .iter()
@@ -276,7 +276,7 @@ impl Demo {
                 let job = std::thread::Builder::new()
                     .name("модели 3D на видеокарту".into())
                     .spawn(move || {
-                        let parts: Vec<&[reyvec_space::space_file::MeshFrame]> =
+                        let parts: Vec<&[reyvec_space_draw::MeshFrame]> =
                             owned.iter().map(|p| p.as_slice()).collect();
                         crate::space::model_mesh_words(&parts)
                     });
@@ -1172,7 +1172,7 @@ impl Demo {
         res: &GpuResources,
         words: &mut [u32],
         slot: usize,
-        models: &[reyvec_space::space_file::ModelPlace],
+        models: &[reyvec_space_draw::ModelPlace],
         index: &[usize],
         (glass, cutout): (&[bool], &[bool]),
     ) -> Option<usize> {
@@ -1625,7 +1625,7 @@ impl Demo {
 
     /// Отсев по взгляду в последнем кадре сцены «3D»: сколько объектов осталось из
     /// скольких (`None` — выключен, `view_culling: false`).
-    pub fn space_in_view(&self) -> Option<reyvec_space::view3d::ViewCullStats> {
+    pub fn space_in_view(&self) -> Option<reyvec_space_draw::view3d::ViewCullStats> {
         self.space3d
             .space_view_culled
             .then_some(self.space3d.space_view)
