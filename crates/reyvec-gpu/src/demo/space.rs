@@ -62,6 +62,14 @@ impl Demo {
             &look.draw_wishes,
             self.space3d.space_by_object,
         );
+        // Тр.4б: «авто» у тех, кто не просил ни лучи, ни сетку, — только в «По предметам».
+        let auto: Vec<bool> = if self.space3d.space_by_object {
+            (0..shapes.len())
+                .map(|i| look.draw_wishes.get(i).copied().flatten().is_none())
+                .collect()
+        } else {
+            Vec::new()
+        };
         self.space3d.space_meshes = None;
         let assets = self.space3d.space_assets.clone();
         self.space3d.space_meshes_job = std::thread::Builder::new()
@@ -69,12 +77,18 @@ impl Demo {
             .spawn(move || {
                 let started = std::time::Instant::now();
                 let settings = reyvec_sdf::shape_mesh::MeshSettings::default();
-                let meshes = reyvec_sdf::shape_mesh::mesh_shapes_in(
+                let mut meshes = reyvec_sdf::shape_mesh::mesh_shapes_in(
                     &shapes,
                     &settings,
                     &skip,
                     assets.as_deref(),
                 );
+                let to_rays = auto_to_rays(&mut meshes, &shapes, &auto, &settings);
+                if to_rays > 0 {
+                    tracing::info!(
+                        "Сетки 3D: «авто» оставило лучам {to_rays} форм (сетка теряет детали)"
+                    );
+                }
                 tracing::info!(
                     "Сетки 3D: форм {}, с сеткой {}, разных сеток {}, треугольников {} ({:.0} мс)",
                     shapes.len(),
@@ -1672,6 +1686,56 @@ impl Demo {
             self.space3d.space_compute_running,
         )
     }
+}
+
+/// Правило «авто» (Тр.4б): форма с `draw: Auto`, чья сетка теряет детали (большая форма с
+/// клеткой крупнее обычной, тонкие части проходят между узлами —
+/// [`reyvec_sdf::shape_mesh::loses_detail`]), остаётся лучам: её сетка выбрасывается, а
+/// ненужные разные сетки убираются из списка. Ответ — сколько форм ушло к лучам. По
+/// скорости сетка на 5080 выигрывает почти везде (замер Тр.0), поэтому остальное «авто»
+/// рисуют треугольники.
+pub(crate) fn auto_to_rays(
+    meshes: &mut reyvec_sdf::shape_mesh::SceneMeshes,
+    shapes: &[reyvec_sdf::shape3d::Shape3],
+    auto: &[bool],
+    settings: &reyvec_sdf::shape_mesh::MeshSettings,
+) -> usize {
+    use reyvec_sdf::shape_mesh::{loses_detail, split_rigid};
+    let mut verdict: std::collections::HashMap<usize, bool> = Default::default();
+    let mut dropped = 0;
+    for (i, slot) in meshes.instances.iter_mut().enumerate() {
+        let Some(instance) = slot else { continue };
+        if !auto.get(i).copied().unwrap_or(false) || instance.mesh.cell <= settings.max_cell * 1.01
+        {
+            continue;
+        }
+        let lose = *verdict.entry(instance.index).or_insert_with(|| {
+            shapes.get(i).is_some_and(|shape| {
+                reyvec_sdf::shape3d::compile(&split_rigid(shape).1)
+                    .is_ok_and(|program| loses_detail(&program, settings))
+            })
+        });
+        if lose {
+            *slot = None;
+            dropped += 1;
+        }
+    }
+    if dropped > 0 {
+        // Номера оставшихся разных сеток — подряд.
+        let mut renumber = vec![None; meshes.meshes.len()];
+        let mut kept = Vec::new();
+        for instance in meshes.instances.iter_mut().flatten() {
+            let new = *renumber[instance.index].get_or_insert_with(|| {
+                kept.push(meshes.meshes[instance.index].clone());
+                kept.len() - 1
+            });
+            instance.index = new;
+        }
+        meshes.triangles = kept.iter().map(|m| m.triangle_count()).sum();
+        meshes.unique = kept.len();
+        meshes.meshes = kept;
+    }
+    dropped
 }
 
 /// Какие формы остаются лучам в режиме «треугольники» (Тр.4): меняющиеся во времени

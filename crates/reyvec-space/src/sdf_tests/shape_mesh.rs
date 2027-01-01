@@ -349,3 +349,71 @@ fn parallel_meshes_match_one_by_one() {
         }
     }
 }
+
+/// Тр.4б: у большой формы клетка сетки крупнее обычной, и прут толщиной 1 см проходит
+/// между узлами — `loses_detail` это видит; та же форма без прута деталей не теряет.
+#[test]
+fn big_shape_with_thin_rod_loses_detail() {
+    let big = Shape3::Box {
+        size: [30.0, 10.0, 30.0],
+        round: 0.0,
+    };
+    let rod = Shape3::Move {
+        at: [0.0, 8.0, 0.0],
+        turn: [0.0, 0.0, 0.0],
+        scale: 1.0,
+        shape: Box::new(Shape3::Box {
+            size: [0.01, 6.0, 0.01],
+            round: 0.0,
+        }),
+    };
+    let settings = MeshSettings::default();
+    let plain = compile(&big).unwrap();
+    assert!(!loses_detail(&plain, &settings), "гладкая коробка");
+    let with_rod = compile(&Shape3::Union {
+        smooth: 0.0,
+        shapes: vec![big, rod],
+    })
+    .unwrap();
+    assert!(loses_detail(&with_rod, &settings), "прут между узлами");
+}
+
+/// Упрощение не тянет треугольники через границу материалов (белые «шипы» на стенах
+/// домов, 2027-01-01): у треугольника с разными материалами вершин рёбра не длиннее
+/// трёх клеток (до правки — до 35).
+#[test]
+fn simplify_keeps_material_borders_fine() {
+    let text = include_str!("../../../../scenes/3d/houses.rspace");
+    let scene = crate::space_file::SpaceScene::parse_in(
+        text,
+        Some(std::path::Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../scenes/3d"
+        ))),
+    )
+    .expect("сцена");
+    let names: Vec<&str> = scene.objects().iter().map(|o| o.name.as_str()).collect();
+    let i = names
+        .iter()
+        .position(|n| *n == "дом 1: окно 1.1")
+        .expect("окно");
+    let shape = &scene.frame(0.0).shapes[i];
+    let (program, m) = mesh(&split_rigid(shape).1);
+    let _ = program;
+    for t in m.indices.chunks_exact(3) {
+        let k = [t[0] as usize, t[1] as usize, t[2] as usize];
+        if m.materials[k[0]] == m.materials[k[1]] && m.materials[k[1]] == m.materials[k[2]] {
+            continue;
+        }
+        let p = k.map(|k| m.positions[k]);
+        let e = (p[0] - p[1])
+            .length()
+            .max((p[1] - p[2]).length())
+            .max((p[2] - p[0]).length());
+        assert!(
+            e <= 3.0 * m.cell,
+            "ребро через границу {e} при клетке {}",
+            m.cell
+        );
+    }
+}
