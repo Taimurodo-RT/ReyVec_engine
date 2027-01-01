@@ -5202,6 +5202,7 @@ dependencies = [
  "reyvec-files",
  "reyvec-frame",
  "reyvec-fx",
+ "reyvec-interior",
  "reyvec-sdf",
  "reyvec-terrain",
  "ron",
