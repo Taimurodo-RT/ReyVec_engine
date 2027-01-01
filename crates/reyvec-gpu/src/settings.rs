@@ -80,6 +80,8 @@ pub struct RenderSettings {
     /// Тени моделей картами (Тр.1): в сцене только из моделей файлов — карты теней
     /// солнца и ламп по треугольникам вместо лучей по кирпичам.
     pub model_shadow_maps: bool,
+    /// Земля из карты высот треугольниками (Тр.3б): куски сетки вместо земли лучами.
+    pub terrain_triangles: bool,
     /// Фейковые интерьеры за окнами (проба, сцена `interery.rspace`): `None` — выключены.
     pub interiors: Option<crate::InteriorMode>,
     /// Лучевые ядра видеокарты для теней (опыт; где их нет — выключено).
@@ -163,6 +165,7 @@ impl RenderSettings {
             // Роман, 2027-01-01: тени моделей из файлов — RT-ядрами (`model_rt_shadows`),
             // а где ядер нет — картами.
             model_shadow_maps: true,
+            terrain_triangles: false,
             interiors: None,
             space_rt: false,
             model_rt_shadows: true,
@@ -296,6 +299,9 @@ impl crate::demo::Demo {
         }
         if changed!(model_shadow_maps) {
             self.set_model_shadow_maps(s.model_shadow_maps);
+        }
+        if changed!(terrain_triangles) {
+            self.set_terrain_triangles(s.terrain_triangles);
         }
         if changed!(interiors) {
             self.set_interiors(s.interiors);

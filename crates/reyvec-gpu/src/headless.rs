@@ -311,7 +311,21 @@ fn world_for(
     aspect: f32,
 ) -> crate::WorldFeed {
     let ask = demo.world_ask(scene, time, aspect);
-    game.world(&ask, demo.shapes_mut())
+    let mut feed = game.world(&ask, demo.shapes_mut());
+    // Земля треугольниками (Тр.3б): куски строятся в фоне, а снимок — один кадр. Ждём
+    // первый набор (не дольше трёх минут), чтобы снимок был с треугольниками.
+    let started = std::time::Instant::now();
+    while demo.terrain_triangles()
+        && feed
+            .space
+            .as_ref()
+            .is_some_and(|s| s.frame.terrain.is_some() && s.terrain_pieces.is_none())
+        && started.elapsed() < std::time::Duration::from_secs(180)
+    {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        feed = game.world(&ask, demo.shapes_mut());
+    }
+    feed
 }
 
 fn render(
@@ -588,6 +602,7 @@ fn render(
             demo.set_plane_shadows(k.plane_shadows);
             demo.set_model_shadow_maps(k.model_shadow_maps);
             demo.set_model_rt_shadows(k.model_rt_shadows);
+            demo.set_terrain_triangles(k.terrain_triangles);
             demo.set_models_per_frame(k.models_per_frame);
             demo.set_model_clusters(k.model_clusters);
             // Тестовые сцены маленькие: кусочки в них проверяются всегда, а не по порогу.

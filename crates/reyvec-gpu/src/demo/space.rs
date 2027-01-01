@@ -122,25 +122,46 @@ impl Demo {
     }
 
     /// Буфер сеток из форм на видеокарте: убирает прежний, если сетки сменились, и
-    /// грузит новые, когда они построены.
+    /// грузит новые, когда они построены. За сетками форм в том же буфере — куски земли
+    /// (Тр.3б), если землю рисуют треугольники.
     pub(super) fn sync_shape_buffer(&mut self, ctx: &GpuContext, res: &mut GpuResources) {
-        let current = self
-            .space3d
-            .space_meshes
-            .as_ref()
-            .map(|_| self.space3d.space_meshes_generation);
-        if self.space3d.shape_buffer.as_ref().map(|b| b.source) != current
+        let terrain = self.terrain_drawn().cloned();
+        let current = (
+            self.space3d
+                .space_meshes
+                .as_ref()
+                .map(|_| self.space3d.space_meshes_generation),
+            terrain.as_ref().map(|t| t.generation),
+        );
+        if self.space3d.shape_buffer.as_ref().map(|b| b.source) != Some(current)
             && let Some(old) = self.space3d.shape_buffer.take()
         {
             res.destroy_buffer(old.id);
         }
-        let Some(meshes) = self.space3d.space_meshes.as_ref() else {
-            return;
-        };
-        if self.space3d.shape_buffer.is_some() || meshes.meshes.is_empty() {
+        if self.space3d.shape_buffer.is_some()
+            || current == (None, None)
+            || self.space3d.shape_buffer_failed == Some(current)
+        {
             return;
         }
-        let (words, ranges) = crate::space::shape_mesh_words(&meshes.meshes);
+        let mut meshes: Vec<std::sync::Arc<reyvec_sdf::shape_mesh::ShapeMesh>> = self
+            .space3d
+            .space_meshes
+            .as_ref()
+            .map(|m| m.meshes.clone())
+            .unwrap_or_default();
+        let shape_count = meshes.len();
+        if let Some(t) = &terrain {
+            meshes.extend(
+                t.pieces
+                    .iter()
+                    .map(|p| super::space_terrain::piece_mesh(&p.mesh)),
+            );
+        }
+        if meshes.is_empty() {
+            return;
+        }
+        let (words, ranges) = crate::space::shape_mesh_words(&meshes);
         let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
         let made = res
             .create_buffer(
@@ -162,7 +183,6 @@ impl Demo {
         match made {
             Ok(id) => {
                 let bounds = meshes
-                    .meshes
                     .iter()
                     .map(|m| {
                         let (lo, hi) = m.positions.iter().fold(
@@ -177,13 +197,14 @@ impl Demo {
                     id,
                     ranges,
                     bounds,
-                    source: current.unwrap_or(0),
+                    source: current,
+                    shape_count,
                 });
             }
             Err(e) => {
+                // Не пытаться каждый кадр: до новых сеток или нового набора кусков.
                 tracing::warn!("Сетки 3D: буфер не создан: {e}");
-                // Не пытаться каждый кадр: сетки забываются до следующей сцены.
-                self.space3d.space_meshes = None;
+                self.space3d.shape_buffer_failed = Some(current);
             }
         }
     }

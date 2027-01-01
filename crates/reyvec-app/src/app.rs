@@ -886,6 +886,17 @@ impl App {
                 r.settings_mut().model_shadow_maps = on;
                 tracing::info!("Тени моделей картами {}", if on { "вкл" } else { "выкл" });
             }
+            PanelAction::TerrainTriangles(on) => {
+                r.settings_mut().terrain_triangles = on;
+                tracing::info!(
+                    "Земля {}",
+                    if on {
+                        "треугольниками"
+                    } else {
+                        "лучами"
+                    }
+                );
+            }
             PanelAction::EdgeFar(on) => {
                 r.settings_mut().set_edge_far_on(on);
                 tracing::info!(
@@ -1644,6 +1655,7 @@ impl App {
                 edge_probe: renderer.edge_probe(),
                 edge_far: renderer.edge_far(),
                 model_shadow_maps: renderer.model_shadow_maps(),
+                terrain_triangles: renderer.terrain_triangles(),
                 interiors: renderer.interiors(),
                 solid_materials: reyvec_sdf::solid_material::solid_materials(),
                 brick_lists: reyvec_sdf::brick_lists::brick_lists(),
@@ -3385,6 +3397,20 @@ impl App {
                         tracing::info!(
                             "Сценарий: тени моделей {}",
                             if on { "картами" } else { "лучами" }
+                        );
+                    }
+                    continue;
+                }
+                Act::TerrainMesh(on) => {
+                    if let Some(r) = self.renderer.as_mut() {
+                        r.settings_mut().terrain_triangles = on;
+                        tracing::info!(
+                            "Сценарий: земля {}",
+                            if on {
+                                "треугольниками"
+                            } else {
+                                "лучами"
+                            }
                         );
                     }
                     continue;

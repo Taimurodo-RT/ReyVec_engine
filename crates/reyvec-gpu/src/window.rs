@@ -803,6 +803,11 @@ impl WindowRenderer {
         self.demo.as_ref().is_some_and(|d| d.model_shadow_maps())
     }
 
+    /// Земля треугольниками (Тр.3б): включена ли.
+    pub fn terrain_triangles(&self) -> bool {
+        self.demo.as_ref().is_some_and(|d| d.terrain_triangles())
+    }
+
     /// Тени моделей от кирпичей поля (8.15): включено ли.
     pub fn brick_shadows(&self) -> bool {
         self.demo.as_ref().is_none_or(|d| !d.plane_shadows())

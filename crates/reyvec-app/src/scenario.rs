@@ -32,6 +32,8 @@
 //! ждать сетки                пока сетки форм режима «треугольники» не построятся
 //! тени картами              тени моделей из файлов картами (Тр.1; «тени ядрами» — по
 //!                           треугольникам через RT-ядра, Тр.1б; «тени лучами» — лучами по кирпичам; обычный режим — ядрами, без них картами)
+//! земля треугольниками      земля карты высот кусками сетки (Тр.3б; «земля лучами» — как
+//!                            обычно)
 //! интерьеры смешанно         фейковые интерьеры за окнами (проба; «коробка», «снимки»,
 //!                            «выкл»), сцена interery.rspace
 //! ```
@@ -148,6 +150,8 @@ pub(crate) enum Act {
     ModelMaps(bool),
     /// Включить или выключить тени моделей через RT-ядра (Тр.1б).
     ModelRt(bool),
+    /// Земля треугольниками (`true`, Тр.3б) или лучами.
+    TerrainMesh(bool),
     /// Фейковые интерьеры (проба): режим или `None` — выключить.
     Interiors(Option<reyvec_gpu::InteriorMode>),
 }
@@ -202,6 +206,8 @@ enum Cmd {
         rt: bool,
     },
     Interiors(Option<reyvec_gpu::InteriorMode>),
+    /// Земля треугольниками (Тр.3б) или лучами.
+    Terrain(bool),
     Meshes,
 }
 
@@ -431,6 +437,13 @@ fn command(text: &str) -> Result<Cmd, String> {
             }),
             _ => Err(format!(
                 "«{rest}»: тени бывают «картами», «ядрами» или «лучами»"
+            )),
+        },
+        "земля" => match rest {
+            "треугольниками" => Ok(Cmd::Terrain(true)),
+            "лучами" => Ok(Cmd::Terrain(false)),
+            _ => Err(format!(
+                "«{rest}»: земля бывает «треугольниками» или «лучами»"
             )),
         },
         "интерьеры" => {
@@ -819,6 +832,10 @@ impl Scenario {
             }
             Cmd::Interiors(mode) => {
                 self.queue.push_back(vec![Act::Interiors(*mode)]);
+                Outcome::Done
+            }
+            Cmd::Terrain(on) => {
+                self.queue.push_back(vec![Act::TerrainMesh(*on)]);
                 Outcome::Done
             }
             Cmd::Meshes if seen.meshes_ready => Outcome::Done,
@@ -1248,9 +1265,10 @@ mod tests {
         let mut maps = Vec::new();
         let mut rts = Vec::new();
         let mut inner = Vec::new();
+        let mut land = Vec::new();
         let s = run(
             "камера 1,2,3 90 -10\nрежим треугольники\nждать сетки\nтени картами\nтени ядрами\n\
-             интерьеры снимки\nинтерьеры выкл\nкамера дом\nполёт 1 вперёд 10 поворот 90 облёт",
+             интерьеры снимки\nинтерьеры выкл\nземля треугольниками\nкамера дом\nполёт 1 вперёд 10 поворот 90 облёт",
             &dir,
             seen,
             |a, _, seen| match a {
@@ -1266,6 +1284,7 @@ mod tests {
                 Act::ModelMaps(on) => maps.push(*on),
                 Act::ModelRt(on) => rts.push(*on),
                 Act::Interiors(m) => inner.push(*m),
+                Act::TerrainMesh(on) => land.push(*on),
                 _ => {}
             },
         );
@@ -1274,6 +1293,7 @@ mod tests {
         assert_eq!(maps, [true, false]);
         assert_eq!(rts, [false, true]);
         assert_eq!(inner, [Some(reyvec_gpu::InteriorMode::Views), None]);
+        assert_eq!(land, [true]);
         let first = cams[0];
         assert_eq!(first.eye, [1.0, 2.0, 3.0]);
         assert!((first.yaw - std::f32::consts::FRAC_PI_2).abs() < 1e-6);
