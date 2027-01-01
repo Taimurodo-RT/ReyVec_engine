@@ -1652,7 +1652,7 @@ impl Demo {
                 space_mark_turn: 0,
                 space_bricks: Vec::new(),
                 space_plane_shadows: false,
-                model_shadow_maps: false,
+                model_shadow_maps: true,
                 model_rt_shadows: false,
                 model_rays: None,
                 mesh_counts,

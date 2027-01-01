@@ -564,11 +564,6 @@ impl Demo {
             // и тени не бросают: они не в счёт.
             let bulbs = self.space3d.look.bulbs;
             let solid = frame.shapes.len().saturating_sub(bulbs);
-            let model_maps = self.space3d.model_shadow_maps
-                && !level
-                && shape_places.is_empty()
-                && !frame.models.is_empty()
-                && frame.shapes[..solid].iter().all(|s| s.bounds().is_none());
             // Тени моделей по треугольникам через RT-ядра (Тр.1б): кирпичи-заменители
             // моделей не нужны, тени даёт дерево треугольников (строится ниже, у буфера
             // моделей; пока его нет, нет и самих моделей в кадре). Модели, собранные в кадре
@@ -578,6 +573,14 @@ impl Demo {
                 && self.space3d.space_shadow_rt != vk::Pipeline::null()
                 && !frame.models.is_empty()
                 && frame.proxy_on_gpu.len() == frame.proxies.len();
+            // Ядра главнее карт (Роман, 2027-01-01: обычный режим — ядра, без них — карты):
+            // когда тени дают ядра, карты моделей не строятся.
+            let model_maps = self.space3d.model_shadow_maps
+                && !model_rays_on
+                && !level
+                && shape_places.is_empty()
+                && !frame.models.is_empty()
+                && frame.shapes[..solid].iter().all(|s| s.bounds().is_none());
             if model_rays_on {
                 let shapes = frame.shapes.len();
                 let with_still = frame.still.len() == shapes + frame.proxies.len();
