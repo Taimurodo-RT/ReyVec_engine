@@ -20,6 +20,7 @@
 
 pub mod bake;
 pub mod facade;
+pub mod pack;
 pub mod room;
 pub mod sample;
 
