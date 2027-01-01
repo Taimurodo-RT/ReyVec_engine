@@ -758,6 +758,11 @@ impl WindowRenderer {
         self.demo.as_ref().is_some_and(|d| d.space_meshes_ready())
     }
 
+    /// Снимки всех комнат за окнами сцены «3D» пришли (или окон нет).
+    pub fn space_rooms_ready(&self) -> bool {
+        self.demo.as_ref().is_none_or(|d| d.space_rooms_ready())
+    }
+
     /// Сглаживание 3D по картинке вместо лучей краёв (8.12а).
     pub fn post_aa(&self) -> bool {
         self.demo.as_ref().is_some_and(|d| d.post_aa())
@@ -794,7 +799,7 @@ impl WindowRenderer {
 
     /// Фейковые интерьеры (проба): режим (`None` — выключены) и, если снимки уже
     /// запечены, их байты на видеокарте и секунды запекания.
-    pub fn interiors(&self) -> (Option<crate::InteriorMode>, Option<(usize, f32)>) {
+    pub fn interiors(&self) -> (Option<crate::InteriorMode>, Option<(usize, usize)>) {
         self.demo.as_ref().map_or((None, None), |d| d.interiors())
     }
 

@@ -2341,7 +2341,7 @@ pub struct SpaceScene {
     pub effects: Vec<crate::effects::SceneEffect>,
     /// Комната за окном и окна с интерьером (ФИ.2) — как в файле.
     pub room: Option<crate::interiors::RoomEntry>,
-    pub interiors: Vec<crate::interiors::InteriorEntry>,
+    pub interiors: Vec<crate::interiors::Interior>,
 }
 
 /// Камера и руки для моделей «в руке» (И.7г, [`MeshEntry::held`]).
@@ -3626,6 +3626,9 @@ impl SpaceScene {
             }
             effects.push(fx);
         }
+        // Окна с интерьером (ФИ.2): файлы комнат читаются сейчас, как эффекты.
+        let interiors =
+            crate::interiors::load(std::mem::take(&mut file.interiors), dir, &mut model_files)?;
         let mut scene = Self {
             materials,
             lamps: file.lamps,
@@ -3672,7 +3675,7 @@ impl SpaceScene {
             mark_holes: Vec::new(),
             effects,
             room: file.room.take(),
-            interiors: crate::interiors::checked(std::mem::take(&mut file.interiors))?,
+            interiors,
         };
         scene.check_hero_model()?;
         scene.hero_idle();

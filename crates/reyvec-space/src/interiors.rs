@@ -128,6 +128,17 @@ fn one() -> f32 {
     1.0
 }
 
+impl InteriorMethod {
+    pub fn to_draw(self) -> reyvec_interior::draw::Method {
+        use reyvec_interior::draw::Method;
+        match self {
+            InteriorMethod::Auto => Method::Auto,
+            InteriorMethod::Views => Method::Views,
+            InteriorMethod::Box => Method::Box,
+        }
+    }
+}
+
 impl InteriorEntry {
     /// Единичные «вправо» и «вверх» по стеклу снаружи; вглубь — `up × right`.
     pub fn axes(&self) -> (Vec3, Vec3) {
@@ -136,8 +147,48 @@ impl InteriorEntry {
     }
 }
 
-/// Проверка окон при чтении сцены: понятная ошибка вместо странного кадра.
-pub(crate) fn checked(list: Vec<InteriorEntry>) -> Result<Vec<InteriorEntry>, String> {
+/// Окно уровня с прочитанной комнатой.
+#[derive(Clone)]
+pub struct Interior {
+    pub entry: InteriorEntry,
+    /// Комната из файла; ошибка — словами для автора (окно тогда не рисуется).
+    pub room: Result<Arc<SdfRoom>, String>,
+}
+
+impl std::fmt::Debug for Interior {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Interior")
+            .field("entry", &self.entry)
+            .field("room", &self.room.as_ref().map(|r| r.fingerprint()))
+            .finish()
+    }
+}
+
+impl PartialEq for Interior {
+    fn eq(&self, other: &Self) -> bool {
+        self.entry == other.entry
+            && match (&self.room, &other.room) {
+                (Ok(a), Ok(b)) => a.fingerprint() == b.fingerprint(),
+                (Err(a), Err(b)) => a == b,
+                _ => false,
+            }
+    }
+}
+
+thread_local! {
+    /// Читается ли сейчас комната: окна внутри комнаты не читают своих комнат (иначе
+    /// комната с окном на саму себя читалась бы без конца).
+    static IN_ROOM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Проверяет окна и читает их комнаты (пути — от папки сцены `dir`). Каждый файл
+/// комнаты читается один раз и попадает в `files` (правка файла перечитывает сцену, как
+/// правка модели).
+pub(crate) fn load(
+    list: Vec<InteriorEntry>,
+    dir: Option<&std::path::Path>,
+    files: &mut Vec<std::path::PathBuf>,
+) -> Result<Vec<Interior>, String> {
     for (i, w) in list.iter().enumerate() {
         if w.room.trim().is_empty() {
             return Err(format!("interiors[{i}]: не указан файл комнаты (room)"));
@@ -149,7 +200,38 @@ pub(crate) fn checked(list: Vec<InteriorEntry>) -> Result<Vec<InteriorEntry>, St
             ));
         }
     }
-    Ok(list)
+    let nested = IN_ROOM.with(|c| c.get());
+    let mut rooms: std::collections::HashMap<String, Result<Arc<SdfRoom>, String>> =
+        std::collections::HashMap::new();
+    let mut out = Vec::with_capacity(list.len());
+    for entry in list {
+        let room = rooms
+            .entry(entry.room.clone())
+            .or_insert_with(|| {
+                if nested {
+                    return Err("окна внутри комнаты не показываются".to_string());
+                }
+                let path = reyvec_files::path_of(dir, &entry.room);
+                if !files.contains(&path) {
+                    files.push(path.clone());
+                }
+                read_room(&path).map(Arc::new)
+            })
+            .clone();
+        out.push(Interior { entry, room });
+    }
+    Ok(out)
+}
+
+/// Читает файл комнаты.
+pub fn read_room(path: &std::path::Path) -> Result<SdfRoom, String> {
+    let text =
+        std::fs::read_to_string(path).map_err(|e| format!("комната {}: {e}", path.display()))?;
+    IN_ROOM.with(|c| c.set(true));
+    let scene = SpaceScene::parse_in(&text, path.parent());
+    IN_ROOM.with(|c| c.set(false));
+    let scene = scene.map_err(|e| format!("комната {}: {e}", path.display()))?;
+    SdfRoom::from_scene(&scene).map_err(|e| format!("комната {}: {e}", path.display()))
 }
 
 /// Форма комнаты: программа, шар вокруг неё, светится ли.
@@ -414,6 +496,38 @@ impl reyvec_interior::Scene for SdfRoom {
     }
 }
 
+/// Точек в снимке коробки комнаты.
+pub const BOX_PHOTO: u32 = 256;
+
+/// Окна сцены для рисования: места, способы и готовые снимки (`bakes` — по одному на
+/// окно, `None` — ещё снимается).
+pub fn draws(
+    interiors: &[Interior],
+    bakes: &[Option<Arc<RoomBake>>],
+) -> Vec<reyvec_interior::draw::InteriorDraw> {
+    interiors
+        .iter()
+        .enumerate()
+        .filter_map(|(i, w)| {
+            let room = w.room.as_ref().ok()?;
+            let e = room.entry();
+            let (right, up) = w.entry.axes();
+            Some(reyvec_interior::draw::InteriorDraw {
+                center: Vec3::from(w.entry.at),
+                right,
+                up,
+                size: e.size(),
+                pane: e.pane(),
+                method: w.entry.method.to_draw(),
+                light: w.entry.light,
+                mirror: w.entry.mirror,
+                blinds: w.entry.blinds,
+                bake: bakes.get(i).cloned().flatten(),
+            })
+        })
+        .collect()
+}
+
 /// Что снимать: комната и размеры снимков.
 #[derive(Clone)]
 pub struct RoomInput {
@@ -526,9 +640,10 @@ mod tests {
         )"#;
         let scene = SpaceScene::parse(text).expect("сцена");
         assert_eq!(scene.interiors.len(), 2);
-        assert_eq!(scene.interiors[0].method, InteriorMethod::Auto);
-        assert_eq!(scene.interiors[0].light, 1.0);
-        let (right, _) = scene.interiors[1].axes();
+        assert_eq!(scene.interiors[0].entry.method, InteriorMethod::Auto);
+        assert!(scene.interiors[0].room.is_err(), "файла комнаты нет");
+        assert_eq!(scene.interiors[0].entry.light, 1.0);
+        let (right, _) = scene.interiors[1].entry.axes();
         assert!((right - Vec3::NEG_Z).length() < 1e-6, "{right}");
         let bad = text.replace("blinds: 0.3", "blinds: 3");
         assert!(SpaceScene::parse(&bad).unwrap_err().contains("blinds"));

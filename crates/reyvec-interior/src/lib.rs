@@ -19,6 +19,7 @@
 //! способа — комната и её свет неподвижны (снимки запечены).
 
 pub mod bake;
+pub mod draw;
 pub mod facade;
 pub mod pack;
 pub mod room;

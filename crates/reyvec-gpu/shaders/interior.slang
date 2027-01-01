@@ -38,9 +38,9 @@ struct Push
 [[vk::binding(0, 0)]] Texture2D<uint4> textures_u[];
 [[vk::binding(1, 0)]] SamplerState samplers[2];
 
-// Шапка (interior::HEADER): 0–15 матрица «мир → экран» столбцами, 16 картинка коробок,
-// 17–18 клеток в ряд и рядов, 19–20 её ширина и высота в точках, 21 последний уровень
-// уменьшения, 22–23 расстояния смешанного способа (ближе 22 — снимки, дальше 23 —
+// Шапка (interior::HEADER): 0–15 матрица «мир → экран» столбцами, 16–18 не заняты,
+// 19–20 ширина и высота снимка коробки в точках (у всех комнат один), 21 его последний
+// уровень уменьшения, 22–23 расстояния смешанного способа (ближе 22 — снимки, дальше 23 —
 // коробка).
 static const uint INTERIOR_HEADER = 32;
 // Слов на окно (interior::WORDS).
@@ -74,7 +74,7 @@ static const float2 CORNERS[6] = {
 };
 
 // Окно: 0–2 середина стекла, 4–6 половина ширины вдоль «вправо», 8–10 половина высоты
-// вдоль «вверх», 3 способ (0 — коробка, 1 — снимки, 2 — по расстоянию), 7 клетка снимка
+// вдоль «вверх», 3 способ (0 — коробка, 1 — снимки, 2 — по расстоянию), 7 картинка снимка
 // коробки, 11 яркость, 12–14 комната (ширина, высота, глубина), 15 флаги (1 — отражена,
 // 2 — рама с переплётом), 16–17 левый нижний угол окна на передней стене комнаты,
 // 18 штора (доля высоты сверху), 19–20 картинки 25 снимков (цвет, глубина), 21 размер
@@ -406,15 +406,13 @@ float4 fs_main(VertexOut input) : SV_Target
     if (box_share > 0.0)
     {
         float2 q = box_q(room, from, dir);
-        uint cell = pc.words[at + 7];
-        uint columns = pc.words[17], rows = pc.words[18];
-        float2 cell_size = float2(1.0 / float(columns), 1.0 / float(rows));
-        float2 cell_at = float2(float(cell % columns), float(cell / columns)) * cell_size;
+        // Снимок коробки — своя картинка у каждой комнаты (слово 7 окна), целиком.
         float2 atlas = float2(float(pc.words[19]), float(pc.words[20]));
+        float2 cell_size = float2(1.0, 1.0);
         // Уровень уменьшения по размеру окна в пикселях: точек снимка на пиксель.
-        float texels = max(du.x * atlas.x * cell_size.x, du.y * atlas.y * cell_size.y);
+        float texels = max(du.x * atlas.x, du.y * atlas.y);
         float lod = clamp(log2(max(texels, 1e-6)), 0.0, word(21));
-        color += cell_color(pc.words[16], atlas, cell_at, cell_size, q, lod) * box_share;
+        color += cell_color(pc.words[at + 7], atlas, float2(0.0, 0.0), cell_size, q, lod) * box_share;
     }
     color *= word(at + 11);
     // Штора сверху: светлая ткань с горизонтальными складками.

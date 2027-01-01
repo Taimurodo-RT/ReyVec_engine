@@ -145,13 +145,13 @@ impl Game3d {
     /// Сцена для рисования без новой физики: так проверка кадров подменяет её на время
     /// (правка уровня — кадр «до»). Прежняя возвращается.
     pub fn set_drawn(&mut self, space: SpaceScene) -> Option<SpaceScene> {
-        match &mut self.stage {
-            Some(stage) => Some(stage.replace(space)),
-            None => {
-                self.stage = Some(SpaceStage::new(space));
-                None
-            }
-        }
+        let assets = self.assets();
+        let had = self.stage.is_some();
+        let stage = self.stage.get_or_insert_with(SpaceStage::default);
+        // Снимки комнат за окнами (ФИ.2в) — производные хранилища.
+        stage.set_assets(assets);
+        let old = stage.replace(space);
+        had.then_some(old)
     }
 
     /// Копия сцены для рисования (Ар.5в). `None` — сцену ещё не принимали.

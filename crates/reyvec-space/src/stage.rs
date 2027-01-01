@@ -76,11 +76,13 @@ pub struct SpaceLook {
     pub morphing: Vec<bool>,
     /// Файлы, которые сцена прочла (модели, эффекты): за ними следит хозяин.
     pub model_files: Vec<std::path::PathBuf>,
+    /// Окна с интерьером (ФИ.2в) и их готовые снимки.
+    pub interiors: Vec<reyvec_interior::draw::InteriorDraw>,
 }
 
 impl SpaceLook {
     pub fn of(scene: &SpaceScene) -> Self {
-        Self::with_meshes(scene, scene.frame(0.0).shapes, scene.morphing())
+        Self::with_meshes(scene, scene.frame(0.0).shapes, scene.morphing(), &[])
     }
 
     /// Как [`Self::of`], но формы для сеток — уже взятые: после правок скриптов сетки
@@ -89,6 +91,7 @@ impl SpaceLook {
         scene: &SpaceScene,
         mesh_shapes: Vec<reyvec_sdf::shape3d::Shape3>,
         morphing: Vec<bool>,
+        bakes: &[Option<Arc<reyvec_interior::pack::RoomBake>>],
     ) -> Self {
         Self {
             camera: scene.camera,
@@ -109,6 +112,7 @@ impl SpaceLook {
             mesh_shapes,
             morphing,
             model_files: scene.model_files.clone(),
+            interiors: crate::interiors::draws(&scene.interiors, bakes),
         }
     }
 }
@@ -147,6 +151,10 @@ pub struct SpaceStage {
     /// Какая сцена и с какой камерой файла рисовалась в прошлом кадре: графика ставит
     /// камеру из файла, когда запись камеры у новой сцены другая ([`Self::draw`]).
     drawn: (u64, Option<crate::space_file::CameraEntry>),
+    /// Хранилище файлов игры: снимки комнат за окнами — его производные (ФИ.2в).
+    assets: Option<Arc<reyvec_assets::Assets>>,
+    /// По одному на окно сцены: ключ заказанных снимков и готовые снимки.
+    rooms: Vec<(Option<u64>, Option<Arc<reyvec_interior::pack::RoomBake>>)>,
 }
 
 impl SpaceStage {
@@ -162,7 +170,47 @@ impl SpaceStage {
         static LOADED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         self.look = Arc::new(SpaceLook::of(&scene));
         self.loaded = LOADED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.rooms = vec![(None, None); scene.interiors.len()];
         std::mem::replace(&mut self.scene, scene)
+    }
+
+    /// Хранилище, в котором снимаются комнаты за окнами. Без него окна не рисуются.
+    pub fn set_assets(&mut self, assets: Arc<reyvec_assets::Assets>) {
+        self.assets = Some(assets);
+    }
+
+    /// Заказывает снимки комнат за окнами и забирает готовые (ключи проверяются по
+    /// одному, общий список готового у хранилища не трогается: его читают сетки). Пришло
+    /// новое — `true`.
+    fn poll_rooms(&mut self) -> bool {
+        let Some(assets) = &self.assets else {
+            return false;
+        };
+        let mut changed = false;
+        for (i, w) in self.scene.interiors.iter().enumerate() {
+            let Some(slot) = self.rooms.get_mut(i) else {
+                break;
+            };
+            if slot.1.is_some() {
+                continue;
+            }
+            let Ok(room) = &w.room else { continue };
+            let key = *slot.0.get_or_insert_with(|| {
+                assets.request_derived(
+                    Arc::new(crate::interiors::RoomBakeDerive),
+                    crate::interiors::RoomInput {
+                        room: room.clone(),
+                        photo: crate::interiors::BOX_PHOTO,
+                    },
+                    0,
+                )
+            });
+            if let Some(bake) = assets.derived_by_key::<crate::interiors::RoomBakeDerive>(key) {
+                slot.1 = Some(bake);
+                changed = true;
+            }
+        }
+        changed
     }
 
     pub fn scene(&self) -> &SpaceScene {
@@ -229,7 +277,8 @@ impl SpaceStage {
         });
         let mut fx_poses = Vec::new();
         let mut fx_hidden = Vec::new();
-        let mut look_changed = false;
+        let mut look_changed = self.poll_rooms();
+        let scene = &mut self.scene;
         let (frame, gone) = match motion {
             Some(game) => {
                 // Правки земли из скриптов (10.17): поток уже перестроил свою физику,
@@ -286,10 +335,12 @@ impl SpaceStage {
             .unwrap_or_default();
         if look_changed {
             let old = &self.look;
+            let bakes: Vec<_> = self.rooms.iter().map(|r| r.1.clone()).collect();
             self.look = Arc::new(SpaceLook::with_meshes(
                 &self.scene,
                 old.mesh_shapes.clone(),
                 old.morphing.clone(),
+                &bakes,
             ));
         }
         self.time = Some(time);
@@ -399,6 +450,54 @@ mod tests {
             models_per_frame: false,
             marks: None,
         }
+    }
+
+    /// Окна с интерьером (ФИ.2в): сцена заказывает снимки комнаты у хранилища, и когда
+    /// они готовы, описание сцены для графики приходит заново — уже со снимками у окон.
+    #[test]
+    fn room_pictures_arrive_in_the_look() {
+        let dir = std::env::temp_dir().join(format!("reyvec-stage-room-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("komnata.rspace"),
+            r#"(format: "reyvec-space", version: 1,
+                room: (size: (1, 1, 1), window: (min: (0.25, 0.25), size: (0.5, 0.5))),
+                materials: [(name: "стены", color: (0.6, 0.5, 0.4))],
+                lamps: [(at: (0.5, 0.8, -0.5), color: (1, 1, 1), power: 3, range: 4)],
+                objects: [(name: "стол", material: "стены", at: (0.5, 0.2, -0.6),
+                           shape: Box(size: (0.4, 0.4, 0.4)))])"#,
+        )
+        .unwrap();
+        let level = r#"(format: "reyvec-space", version: 1,
+            interiors: [(room: "komnata.rspace", at: (0, 1, 0)),
+                        (room: "komnata.rspace", at: (2, 1, 0), mirror: true)])"#;
+        let scene = SpaceScene::parse_in(level, Some(&dir)).unwrap();
+        let mut stage = SpaceStage::default();
+        stage.set_assets(reyvec_assets::Assets::new());
+        stage.replace(scene);
+        assert_eq!(stage.look().interiors.len(), 2);
+        assert!(stage.look().interiors.iter().all(|w| w.bake.is_none()));
+        let started = std::time::Instant::now();
+        let look = loop {
+            let d = stage.draw(0.0, &view(Vec3::new(0.0, 1.0, 5.0)), None);
+            if d.look.interiors.iter().all(|w| w.bake.is_some()) {
+                break d.look;
+            }
+            assert!(
+                started.elapsed().as_secs() < 120,
+                "снимки комнаты не пришли"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        // Одна комната — одни снимки на оба окна.
+        let (a, b) = (&look.interiors[0], &look.interiors[1]);
+        assert!(Arc::ptr_eq(
+            a.bake.as_ref().unwrap(),
+            b.bake.as_ref().unwrap()
+        ));
+        assert!(b.mirror && !a.mirror);
+        assert_eq!(a.bake.as_ref().unwrap().size, Vec3::ONE);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Без физики кадр — как у самой сцены; номер сцены новый при каждом приёме.

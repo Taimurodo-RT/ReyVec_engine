@@ -18,6 +18,36 @@ fn load(name: &str) -> SdfRoom {
     SdfRoom::from_scene(&scene).expect("комната")
 }
 
+/// Уровень-образец: все окна нашли свои комнаты, каждый файл комнаты прочитан один раз и
+/// попал в список файлов, за которыми следит хозяин.
+#[test]
+fn level_windows_find_their_rooms() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/3d/interery.rspace");
+    let text = std::fs::read_to_string(&path).expect("файл уровня");
+    let scene = SpaceScene::parse_in(&text, path.parent()).expect("уровень");
+    assert_eq!(scene.interiors.len(), 160 + 4 + 140);
+    for w in &scene.interiors {
+        assert!(
+            w.room.is_ok(),
+            "{}: {:?}",
+            w.entry.room,
+            w.room.as_ref().err()
+        );
+    }
+    let rooms: Vec<_> = scene
+        .model_files
+        .iter()
+        .filter(|f| f.to_string_lossy().contains("rooms"))
+        .collect();
+    assert_eq!(rooms.len(), 3, "{rooms:?}");
+    let draws = reyvec_space::interiors::draws(&scene.interiors, &[]);
+    assert_eq!(draws.len(), scene.interiors.len());
+    // Дом Б повёрнут: вглубь — к +z.
+    let last = draws.last().unwrap();
+    assert!((last.up.cross(last.right) - Vec3::Z).length() < 1e-4);
+    assert!(draws.iter().all(|d| d.bake.is_none()));
+}
+
 #[test]
 fn rooms_read_and_see_inside() {
     for name in [
