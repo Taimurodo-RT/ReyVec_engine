@@ -70,6 +70,7 @@ flowchart LR
 | Шлюзы, насосы, датчики: `apply_gates`, `pump`, `wet_share` | `crates/reyvec-scene/src/world/water.rs` |
 | Сцена «Шлюзы» (собрана скриптом) | `scenes/sluices.py` → `scenes/sluices.rscene` |
 | Карта высот 3D: `HeightMap`, `HeightDesc`, `LayerRule` | `crates/reyvec-terrain/src/height.rs` |
+| Слово «где текущая вода» в разделе земли — договор с графикой (Ар.5г): графика берёт только слова раздела | `crates/reyvec-frame/src/lib.rs` (`TERRAIN_FLOW_WORD`) |
 | Объёмное поле копаемой земли (Тр.3а): `TerrainVolume` — расстояния в узлах решётки; нетронутые узлы берутся из начального поля (карта высот с вырезами, `from_height`), правка (`dig`, `fill`) один раз заполняет кирпич 8³ узлов и пишет в него; между узлами трилинейно; правка отвечает коробкой изменений | `crates/reyvec-terrain/src/volume.rs` |
 | Сетка копаемой земли кусками (Тр.3а): `VolumeField` даёт поле сборщику кусков форм (`reyvec-sdf` `chunk_mesh`, трейт `Field3`), узлы мелкого уровня совпадают с узлами поля; `dirty_chunks` — куски всех уровней, задетые коробкой правки. В сцену и графику пока не подключено | `crates/reyvec-space/src/terrain_mesh.rs` |
 | Земля в файле 3D-сцены: `TerrainEntry`, `SpaceScene::terrain` | `crates/reyvec-space/src/space_file.rs` |

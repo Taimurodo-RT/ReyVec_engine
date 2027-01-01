@@ -786,18 +786,15 @@ pub(crate) fn set_field(
 /// предупреждением в журнале.
 ///
 /// Текущая вода (10.20) — второй раздел того же вида сразу за землёй; слово
-/// [`reyvec_terrain::FLOW_WORD`] раздела земли — где он (от начала раздела земли).
-pub(crate) fn set_terrain(
-    words: &mut Vec<u32>,
-    terrain: Option<&reyvec_terrain::TerrainRays>,
-    flow: Option<&reyvec_terrain::TerrainRays>,
-) {
+/// [`reyvec_frame::TERRAIN_FLOW_WORD`] раздела земли — где он (от начала раздела земли).
+/// Оба раздела — готовые слова (`TerrainRays::words` у мира).
+pub(crate) fn set_terrain(words: &mut Vec<u32>, terrain: Option<&[u32]>, flow: Option<&[u32]>) {
     words[15] = 0;
     let Some(t) = terrain else {
         return;
     };
-    let flow_words = flow.map_or(0, |f| f.words.len());
-    let needed = words.len() + t.words.len() + flow_words;
+    let flow_words = flow.map_or(0, <[u32]>::len);
+    let needed = words.len() + t.len() + flow_words;
     warn_once(&WARNED_TERRAIN, needed > MAX_WORDS, || {
         format!("земля не помещается в буфер сцены ({needed} слов из {MAX_WORDS}), рисую без неё")
     });
@@ -806,11 +803,11 @@ pub(crate) fn set_terrain(
     }
     let base = words.len();
     words[15] = base as u32;
-    words.extend_from_slice(&t.words);
-    words[base + reyvec_terrain::FLOW_WORD] = 0;
+    words.extend_from_slice(t);
+    words[base + reyvec_frame::TERRAIN_FLOW_WORD] = 0;
     if let Some(f) = flow {
-        words[base + reyvec_terrain::FLOW_WORD] = t.words.len() as u32;
-        words.extend_from_slice(&f.words);
+        words[base + reyvec_frame::TERRAIN_FLOW_WORD] = t.len() as u32;
+        words.extend_from_slice(f);
     }
 }
 
