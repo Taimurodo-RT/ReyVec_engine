@@ -1398,10 +1398,12 @@ impl Demo {
 
     /// Конвейер освещения «3D»: `which` 0 — в «сцену», 1 — в картинку «цвет 3D», 2 —
     /// прямо в окно, 3 — «края 3D», 4 — «отражения 3D». Со сплошными материалами (0028),
-    /// если они в кадре и собраны.
-    pub(super) fn space_shade_for(&self, solid: bool, which: usize) -> vk::Pipeline {
-        match self.space3d.space_shade_solid {
-            Some(set) if solid => set[which],
+    /// если они в кадре и собраны; иначе при тенях моделей через RT-ядра (`rt`) —
+    /// с краем тени в полном разрешении (Тр.1в), если собран.
+    pub(super) fn space_shade_for(&self, solid: bool, rt: bool, which: usize) -> vk::Pipeline {
+        match (self.space3d.space_shade_solid, self.space3d.space_shade_rt) {
+            (Some(set), _) if solid => set[which],
+            (_, Some(set)) if rt && which < 3 => set[which],
             _ => [
                 self.space3d.space_shade,
                 self.space3d.space_shade_small,
@@ -1432,6 +1434,7 @@ impl Demo {
         shaders: &ShaderLibrary,
         frame: &FrameData,
     ) {
+        self.ensure_rt_shade(ctx, res, shaders, frame);
         if !frame.space_solid
             || self.space3d.space_shade_solid.is_some()
             || self.space3d.space_shade_solid_failed
@@ -1500,10 +1503,66 @@ impl Demo {
             Some([made[0], made[1], made[2], made[3], made[4], made[5]]);
     }
 
-    /// Убирает конвейеры освещения со сплошными материалами: при следующем кадре с ними
-    /// они соберутся заново (после смены шейдера, MSAA или формата). Вызывать, когда
-    /// видеокарта их не использует.
+    /// Собирает конвейеры освещения с краем тени моделей в полном разрешении (Тр.1в),
+    /// если тени моделей в кадре `frame` идут через RT-ядра, а конвейеров ещё нет. Не
+    /// собрались — освещение обычное (край из половинного размера), ошибка в журнале.
+    fn ensure_rt_shade(
+        &mut self,
+        ctx: &GpuContext,
+        res: &GpuResources,
+        shaders: &ShaderLibrary,
+        frame: &FrameData,
+    ) {
+        if frame.space_model_rays.is_none()
+            || !ctx.ray_query
+            || self.space3d.space_shade_rt.is_some()
+            || self.space3d.space_shade_rt_failed
+        {
+            return;
+        }
+        let stencil = Some(self.vector2d.stencil_format);
+        let wanted = [
+            (self.scene_format, self.msaa, stencil),
+            (SPACE_COLOR_FORMAT, Msaa::Off, None),
+            (self.format, Msaa::Off, None),
+        ];
+        let mut made = Vec::with_capacity(3);
+        for (format, msaa, stencil) in wanted {
+            match build(
+                ctx,
+                res,
+                shaders,
+                "raymarch_shade_rt",
+                format,
+                msaa,
+                stencil,
+            ) {
+                Ok(p) => made.push(p),
+                Err(e) => {
+                    tracing::error!("освещение с краем тени моделей не собралось: {e}");
+                    // SAFETY: конвейеры только что созданы и нигде не используются.
+                    for p in made {
+                        unsafe { ctx.device.destroy_pipeline(p, None) };
+                    }
+                    self.space3d.space_shade_rt_failed = true;
+                    return;
+                }
+            }
+        }
+        self.space3d.space_shade_rt = Some([made[0], made[1], made[2]]);
+    }
+
+    /// Убирает конвейеры освещения со сплошными материалами и с краем тени моделей: при
+    /// следующем кадре с ними они соберутся заново (после смены шейдера, MSAA или
+    /// формата). Вызывать, когда видеокарта их не использует.
     pub(super) fn drop_solid_shade(&mut self, ctx: &GpuContext) {
+        if let Some(set) = self.space3d.space_shade_rt.take() {
+            // SAFETY: условие функции; кадры с этими конвейерами дождались.
+            for p in set {
+                unsafe { ctx.device.destroy_pipeline(p, None) };
+            }
+        }
+        self.space3d.space_shade_rt_failed = false;
         if let Some(set) = self.space3d.space_shade_solid.take() {
             // SAFETY: условие функции; кадры с этими конвейерами дождались.
             for p in set {

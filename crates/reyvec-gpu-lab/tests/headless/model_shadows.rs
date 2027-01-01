@@ -143,6 +143,11 @@ fn model_rt_shadows_match_maps() {
             .filter(|(x, y)| x[..3].iter().zip(&y[..3]).any(|(p, q)| p.abs_diff(*q) > 16))
             .count()
     };
+    if let Ok(dir) = std::env::var("REYVEC_DUMP") {
+        for (name, f) in [("rays", &rays), ("rt", &rt), ("maps", &maps)] {
+            std::fs::write(format!("{dir}/models-{name}.rgba"), &f.image.rgba).ok();
+        }
+    }
     let rt_vs_maps = differ(&rt.image.rgba, &maps.image.rgba);
     let rt_vs_rays = differ(&rt.image.rgba, &rays.image.rgba);
     let none_vs_rays = differ(&none.image.rgba, &rays.image.rgba);
