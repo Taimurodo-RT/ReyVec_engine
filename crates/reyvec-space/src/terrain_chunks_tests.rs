@@ -67,7 +67,7 @@ fn digging_rebuilds_only_touched_pieces() {
         .any(|v| v.y < 0.5 && (v.x - 4.0).abs() < 1.5 && (v.z - 4.0).abs() < 1.5);
     assert!(deep, "дно ямы в сетке");
     // Куски вдали от ямы — те же сетки, не перестроенные.
-    let old: HashMap<([i32; 3], u8), &Arc<ShapeMesh>> = before
+    let old: HashMap<([i32; 3], u8), &Arc<TerrainMesh>> = before
         .pieces
         .iter()
         .map(|p| ((p.at, p.lod), &p.mesh))

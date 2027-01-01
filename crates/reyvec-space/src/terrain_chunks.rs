@@ -11,7 +11,8 @@
 //! прежние их сетки рисуются до тех пор, пока не будут готовы новые.
 //!
 //! Графике земля отдаётся простыми данными ([`TerrainPieces`]: место куска, уровень и
-//! сетка), без типов земли: графика от `reyvec-terrain` не зависит.
+//! сетка [`TerrainMesh`] из чисел), без типов земли и сборщика: графика от
+//! `reyvec-terrain` не зависит, а кадр 3D потом переезжает в данные для рисования.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -24,6 +25,34 @@ use reyvec_terrain::{HeightMap, TerrainEdit, TerrainRays, TerrainVolume};
 
 use crate::terrain_mesh::{dirty_chunks, mesh_terrain_chunk, terrain_chunking};
 
+/// Сетка куска земли в координатах мира: вершины, единичные нормали наружу, номер
+/// материала сцены у каждой вершины и тройки номеров вершин (обход против часовой
+/// стрелки снаружи).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TerrainMesh {
+    pub positions: Vec<Vec3>,
+    pub normals: Vec<Vec3>,
+    pub materials: Vec<u32>,
+    pub indices: Vec<u32>,
+}
+
+impl TerrainMesh {
+    pub fn triangle_count(&self) -> usize {
+        self.indices.len() / 3
+    }
+}
+
+impl From<ShapeMesh> for TerrainMesh {
+    fn from(m: ShapeMesh) -> Self {
+        Self {
+            positions: m.positions,
+            normals: m.normals,
+            materials: m.materials,
+            indices: m.indices,
+        }
+    }
+}
+
 /// Кусок земли для рисования.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TerrainPiece {
@@ -32,7 +61,7 @@ pub struct TerrainPiece {
     /// Уровень подробности: 0 — самый мелкий, каждый следующий вдвое крупнее.
     pub lod: u8,
     /// Сетка в координатах мира.
-    pub mesh: Arc<ShapeMesh>,
+    pub mesh: Arc<TerrainMesh>,
 }
 
 /// Набор кусков земли для кадра. Новый набор — новый `generation`.
@@ -46,7 +75,7 @@ pub struct TerrainPieces {
 
 /// Кусок с маской нахлёста на гранях.
 type Job = (ChunkKey, u8);
-type Built = Vec<(Job, Option<Arc<ShapeMesh>>)>;
+type Built = Vec<(Job, Option<Arc<TerrainMesh>>)>;
 
 /// Куски земли сцены: строит и держит сетки, отдаёт набор для взгляда.
 pub struct TerrainChunker {
@@ -58,7 +87,7 @@ pub struct TerrainChunker {
     /// Коробка земли: куски только внутри неё.
     bounds: (Vec3, Vec3),
     /// Готовые сетки (пустой кусок — `None`).
-    cache: HashMap<Job, Option<Arc<ShapeMesh>>>,
+    cache: HashMap<Job, Option<Arc<TerrainMesh>>>,
     /// Растёт с каждой правкой: сетки фоновой постройки по прежней земле не берутся.
     version: u64,
     busy: Option<(u64, mpsc::Receiver<Built>)>,
@@ -272,7 +301,7 @@ fn build(
                                     if let Some(rays) = rays {
                                         scene_materials(&mut m, rays);
                                     }
-                                    Arc::new(m)
+                                    Arc::new(TerrainMesh::from(m))
                                 });
                             ((key, skirts), mesh)
                         })
