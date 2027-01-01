@@ -31,7 +31,7 @@ use reyvec_vector::Color;
 
 /// Сколько чисел и выборов может объявить эффект: столько свободных мест у прямоугольника
 /// живого фона в буфере видеокарты.
-pub const MAX_NUMBERS: usize = 6;
+pub const MAX_NUMBERS: usize = reyvec_frame::paint::EFFECT_NUMBERS;
 
 /// Одна настройка эффекта из шапки файла.
 #[derive(Clone, Debug, PartialEq)]

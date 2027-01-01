@@ -208,7 +208,8 @@ impl EditorEngine {
         &mut self,
         ui: &[(&reyvec_ui::UiDraw, &reyvec_text::GlyphAtlas, u64)],
     ) -> Result<(), GpuError> {
-        self.renderer.set_game_ui(ui)
+        let ui: Vec<_> = ui.iter().map(|(d, a, k)| (d.paint(), *a, *k)).collect();
+        self.renderer.set_game_ui(&ui)
     }
 
     /// Экраны интерфейса в мире, которые просит сцена «3D» (монитор, табло): имя и

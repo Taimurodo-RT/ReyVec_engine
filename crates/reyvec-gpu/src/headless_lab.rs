@@ -3,8 +3,8 @@
 //! включает опыты и замеры, которые обычный кадр не трогает. Без ручек
 //! ([`crate::render_headless_play`]) кадр рисуется как в окне по умолчанию.
 
+use reyvec_frame::paint::UiPaint;
 use reyvec_text::GlyphAtlas;
-use reyvec_ui::UiDraw;
 
 use crate::{DemoScene, WorldUi};
 
@@ -13,7 +13,7 @@ use crate::{DemoScene, WorldUi};
 #[derive(Clone, Copy)]
 pub struct LabKnobs<'a> {
     /// Слои интерфейса игры поверх кадра (И.1): рисунок, атлас букв, номер слоя.
-    pub game_ui: &'a [(&'a UiDraw, &'a GlyphAtlas, u64)],
+    pub game_ui: &'a [(UiPaint<'a>, &'a GlyphAtlas, u64)],
     /// Экраны интерфейса в мире (И.7).
     pub world_ui: &'a [WorldUi<'a>],
     /// Правка уровня в редакторе: кадры до снимаемого рисуют эту сцену «3D», снимаемый —

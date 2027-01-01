@@ -726,7 +726,7 @@ pub(crate) fn thumb(ctx: &egui::Context, file: &std::path::Path) -> Option<egui:
             .ok()?
             .raster(96, 96)
     } else {
-        reyvec_ui::image::UiImage::decode_png(&bytes).ok()?
+        reyvec_ui::image::decode_png(&bytes).ok()?
     };
     let img = egui::ColorImage::from_rgba_unmultiplied(
         [pic.size[0] as usize, pic.size[1] as usize],

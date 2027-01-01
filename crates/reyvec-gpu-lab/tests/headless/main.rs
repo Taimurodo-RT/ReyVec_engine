@@ -58,7 +58,7 @@ fn render_headless_play(
             let (draw, atlas) = screen.draw_with_atlas([pixels[0] as f32, pixels[1] as f32]);
             WorldUi {
                 name,
-                draw,
+                draw: draw.paint(),
                 atlas,
                 key: 1,
                 pixels: *pixels,
@@ -68,6 +68,7 @@ fn render_headless_play(
     let before = SPACE_BEFORE
         .get()
         .map(|text| reyvec_space::SpaceScene::parse_in(text, None).expect("прежний файл 3D"));
+    let layers: Vec<_> = layers.iter().map(|(d, a, k)| (d.paint(), *a, *k)).collect();
     let knobs = LabKnobs {
         game_ui: &layers,
         world_ui: &world,

@@ -6,15 +6,15 @@
 //! менять. Номер выдаёт общий для программы список путей ([`intern`]). Пиксели читает
 //! [`crate::UiScreen`] из папки экрана и отдаёт видеокарте в [`crate::UiDraw::images`].
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+
+pub use reyvec_frame::paint::{UiImage, UiShader};
 
 /// Номер картинки: путь от папки `ui/`, как он написан в файле.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ImageId(pub u32);
 
 static PATHS: Mutex<Vec<String>> = Mutex::new(Vec::new());
-static NEXT_KEY: AtomicU64 = AtomicU64::new(1);
 
 /// Номер картинки по пути; один путь — всегда один номер.
 pub fn intern(path: &str) -> ImageId {
@@ -132,89 +132,37 @@ pub struct VideoUse {
     pub looped: bool,
 }
 
-/// Прочитанная картинка: RGBA по 8 бит, цвета sRGB, прозрачность не умножена.
-#[derive(Debug, PartialEq)]
-pub struct UiImage {
-    /// Растёт с каждым чтением: видеокарта по нему понимает, что картинка новая.
-    pub key: u64,
-    /// Постоянный номер потока кадров (Вд.2): у всех кадров одного ролика один и тот же,
-    /// `None` у обычных картинок. По нему видеокарта заливает новый кадр в ту же текстуру,
-    /// а `key` по-прежнему растёт с каждым кадром.
-    pub stream: Option<u64>,
-    pub size: [u32; 2],
-    pub pixels: Vec<u8>,
-    /// Рисовать без сглаживания: пиксельная графика остаётся чёткой (настройка
-    /// импорта `filter: pixel` в записке `.rset` рядом с файлом).
-    pub pixel: bool,
-}
-
-impl UiImage {
-    /// Картинка из готовых пикселей (`width * height * 4` байт).
-    pub fn new(width: u32, height: u32, pixels: Vec<u8>) -> Arc<Self> {
-        Arc::new(Self {
-            key: NEXT_KEY.fetch_add(1, Ordering::Relaxed),
-            stream: None,
-            size: [width, height],
-            pixels,
-            pixel: false,
-        })
-    }
-
-    /// Та же картинка с настройками импорта: `pixel` — рисовать без сглаживания,
-    /// `max_side` — уменьшить так, чтобы большая сторона была не длиннее.
-    pub fn imported(self: Arc<Self>, pixel: bool, max_side: Option<u32>) -> Arc<Self> {
-        let [w, h] = self.size;
-        let (size, pixels) = match max_side {
-            Some(max) if max > 0 && w.max(h) > max => {
-                let k = f64::from(max) / f64::from(w.max(h));
-                let nw = ((f64::from(w) * k).round() as u32).max(1);
-                let nh = ((f64::from(h) * k).round() as u32).max(1);
-                ([nw, nh], shrink(&self.pixels, [w, h], [nw, nh]))
-            }
-            _ if pixel == self.pixel => return self,
-            _ => (self.size, self.pixels.clone()),
-        };
-        Arc::new(Self {
-            key: NEXT_KEY.fetch_add(1, Ordering::Relaxed),
-            stream: None,
-            size,
-            pixels,
-            pixel,
-        })
-    }
-
-    /// Читает PNG. Серые, палитровые и без прозрачности тоже подходят.
-    pub fn decode_png(bytes: &[u8]) -> Result<Arc<Self>, String> {
-        let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
-        decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
-        let mut reader = decoder.read_info().map_err(|e| e.to_string())?;
-        let size = reader
-            .output_buffer_size()
-            .ok_or_else(|| "картинка слишком большая".to_owned())?;
-        let mut buf = vec![0; size];
-        let info = reader.next_frame(&mut buf).map_err(|e| e.to_string())?;
-        buf.truncate(info.buffer_size());
-        let (w, h) = (info.width, info.height);
-        let pixels = match info.color_type {
-            png::ColorType::Rgba => buf,
-            png::ColorType::Rgb => buf
-                .chunks_exact(3)
-                .flat_map(|p| [p[0], p[1], p[2], 255])
-                .collect(),
-            png::ColorType::GrayscaleAlpha => buf
-                .chunks_exact(2)
-                .flat_map(|p| [p[0], p[0], p[0], p[1]])
-                .collect(),
-            png::ColorType::Grayscale => buf.iter().flat_map(|&g| [g, g, g, 255]).collect(),
-            png::ColorType::Indexed => {
-                return Err("палитра не развернулась в цвета".into());
-            }
-        };
-        if w == 0 || h == 0 || pixels.len() != (w * h * 4) as usize {
-            return Err(format!("странный размер {w}×{h}"));
+/// Читает PNG. Серые, палитровые и без прозрачности тоже подходят.
+pub fn decode_png(bytes: &[u8]) -> Result<Arc<UiImage>, String> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = decoder.read_info().map_err(|e| e.to_string())?;
+    let size = reader
+        .output_buffer_size()
+        .ok_or_else(|| "картинка слишком большая".to_owned())?;
+    let mut buf = vec![0; size];
+    let info = reader.next_frame(&mut buf).map_err(|e| e.to_string())?;
+    buf.truncate(info.buffer_size());
+    let (w, h) = (info.width, info.height);
+    let pixels = match info.color_type {
+        png::ColorType::Rgba => buf,
+        png::ColorType::Rgb => buf
+            .chunks_exact(3)
+            .flat_map(|p| [p[0], p[1], p[2], 255])
+            .collect(),
+        png::ColorType::GrayscaleAlpha => buf
+            .chunks_exact(2)
+            .flat_map(|p| [p[0], p[0], p[0], p[1]])
+            .collect(),
+        png::ColorType::Grayscale => buf.iter().flat_map(|&g| [g, g, g, 255]).collect(),
+        png::ColorType::Indexed => {
+            return Err("палитра не развернулась в цвета".into());
         }
-        Ok(Self::new(w, h, pixels))
+    };
+    if w == 0 || h == 0 || pixels.len() != (w * h * 4) as usize {
+        return Err(format!("странный размер {w}×{h}"));
     }
+    Ok(UiImage::new(w, h, pixels))
 }
 
 /// Девять частей рамки: для каждой — где она на экране и где в картинке (доли 0…1).
@@ -265,6 +213,9 @@ pub struct UiEffect {
     pub spec: crate::effect::EffectSpec,
     /// Ошибка шапки: экран показывает её, а эффект рисуется без настроек.
     pub spec_error: Option<String>,
+    /// Что из эффекта нужно видеокарте (ключ, путь, текст, строки настроек): его кладёт
+    /// список рисования ([`crate::UiDraw::effects`]).
+    pub shader: Arc<UiShader>,
 }
 
 impl UiEffect {
@@ -273,12 +224,20 @@ impl UiEffect {
             Ok(s) => (s, None),
             Err(e) => (Default::default(), Some(e)),
         };
+        let key = effect_key(&source);
+        let shader = Arc::new(UiShader {
+            key,
+            path: path.to_owned(),
+            prelude: crate::effect::prelude(&spec),
+            source: source.clone(),
+        });
         Arc::new(Self {
-            key: effect_key(&source),
+            key,
             path: path.to_owned(),
             source,
             spec,
             spec_error,
+            shader,
         })
     }
 
@@ -408,42 +367,11 @@ mod tests {
             let mut w = enc.write_header().unwrap();
             w.write_image_data(&[255, 0, 0, 0, 0, 255]).unwrap();
         }
-        let img = UiImage::decode_png(&bytes).unwrap();
+        let img = decode_png(&bytes).unwrap();
         assert_eq!(img.size, [2, 1]);
         assert_eq!(img.pixels, vec![255, 0, 0, 255, 0, 0, 255, 255]);
-        assert!(UiImage::decode_png(b"not png").is_err());
+        assert!(decode_png(b"not png").is_err());
     }
-}
-
-/// Уменьшает картинку RGBA: каждая новая точка — среднее точек старой, которые она
-/// накрыла. Цвет усредняется с весом прозрачности, чтобы у краёв не было тёмной каймы.
-fn shrink(pixels: &[u8], from: [u32; 2], to: [u32; 2]) -> Vec<u8> {
-    let (fw, fh) = (from[0] as usize, from[1] as usize);
-    let (tw, th) = (to[0] as usize, to[1] as usize);
-    let mut out = Vec::with_capacity(tw * th * 4);
-    for y in 0..th {
-        let (y0, y1) = (y * fh / th, ((y + 1) * fh).div_ceil(th).min(fh));
-        for x in 0..tw {
-            let (x0, x1) = (x * fw / tw, ((x + 1) * fw).div_ceil(tw).min(fw));
-            let (mut rgb, mut alpha, mut n) = ([0u64; 3], 0u64, 0u64);
-            for sy in y0..y1 {
-                for sx in x0..x1 {
-                    let p = &pixels[(sy * fw + sx) * 4..][..4];
-                    let a = u64::from(p[3]);
-                    for c in 0..3 {
-                        rgb[c] += u64::from(p[c]) * a;
-                    }
-                    alpha += a;
-                    n += 1;
-                }
-            }
-            for c in rgb {
-                out.push((c + alpha / 2).checked_div(alpha).unwrap_or(0) as u8);
-            }
-            out.push(((alpha + n / 2) / n.max(1)) as u8);
-        }
-    }
-    out
 }
 
 #[cfg(test)]

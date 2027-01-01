@@ -66,6 +66,8 @@ const LAYERS: &[(&str, u8, &[&str])] = &[
             "reyvec-vector",
             // Ар.5б: шапка эффекта живых фонов — общая с эффектами сцен.
             "reyvec-fx",
+            // Ар.5г: что рисует экран (`paint`) — договор с графикой.
+            "reyvec-frame",
         ],
     ),
     // Дизайн-система инструментов (редактор, IsoClay): тема egui и значки по имени.
@@ -127,7 +129,6 @@ const LAYERS: &[(&str, u8, &[&str])] = &[
             "reyvec-svg",
             "reyvec-motif",
             "reyvec-text",
-            "reyvec-ui",
             "reyvec-sdf",
             "reyvec-space",
             "reyvec-frame",

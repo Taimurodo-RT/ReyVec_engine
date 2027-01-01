@@ -14,6 +14,7 @@ reyvec-files.workspace = true
 reyvec-ease.workspace = true
 reyvec-icons.workspace = true
 reyvec-text.workspace = true
+reyvec-frame.workspace = true
 reyvec-fx.workspace = true
 reyvec-vector.workspace = true
 png.workspace = true
