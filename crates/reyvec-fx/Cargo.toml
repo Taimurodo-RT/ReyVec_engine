@@ -1,0 +1,16 @@
+[package]
+name = "reyvec-fx"
+description = "ReyVec: шапка файла эффекта (Эф.1) и его настройки — разбирается здесь, видеокарта получает готовые числа и строки #define (Ар.5б)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+reyvec-frame.workspace = true
+reyvec-vector.workspace = true
+
+[lints]
+workspace = true

@@ -5181,7 +5181,7 @@ impl UiScreen {
         {
             // Живой фон двигается по времени видеокарты: экран не «успокоился».
             self.gpu_live.set(true);
-            let (numbers, tint, unknown) = fx.spec.resolve(&look.effect_args);
+            let (numbers, tint, unknown) = effect::resolve(&fx.spec, &look.effect_args);
             let mut notes = self.fx_notes.borrow_mut();
             let mut note = |text: String| {
                 if !notes.contains(&text) {

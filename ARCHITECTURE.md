@@ -15,7 +15,7 @@
                   reyvec-ui, reyvec-text, reyvec-story, reyvec-dialog, reyvec-terrain,
                   reyvec-water, reyvec-space, reyvec-sdf, reyvec-blocks, reyvec-video …
 0. Основа         reyvec-frame (договор мира и служб), reyvec-vector, reyvec-files,
-                  reyvec-assets (хранилище файлов), reyvec-data, reyvec-ease, reyvec-icons, reyvec-mesh-import, dlg-types
+                  reyvec-assets (хранилище файлов), reyvec-fx (шапка эффекта), reyvec-data, reyvec-ease, reyvec-icons, reyvec-mesh-import, dlg-types
 ```
 
 Слой зависит только от слоёв ниже. Кто от кого может зависеть, записано в карте слоёв
@@ -38,6 +38,7 @@
 | `crates/reyvec-frame` | Договор мира и служб: снимок кадра, события, счётчики, ввод. Только общее, без понятий конкретной игры |
 | `crates/reyvec-assets` | Хранилище файлов игры (Ар.4): номер файла `AssetId`, читатели `Loader`, связи между файлами, кэш с проверкой правки на диске, фоновая очередь с приоритетом. Видов файлов не знает |
 | `crates/reyvec-gpu` | Vulkan. Весь `unsafe` Vulkan только здесь. Проходы кадра, ресурсы видеокарты (`resources.rs`), шейдеры |
+| `crates/reyvec-fx` | Шапка файла эффекта (`// @param`, `@choice`, `@color`) и настройки по именам (Ар.5б). Отдаёт графике готовое `reyvec_frame::EffectLook` |
 | `crates/reyvec-gpu-lab` | Только тесты: кадры без окна на сценах из файлов (Ар.5а). Графика получает от них готовое через `render_headless_lab` и `LabKnobs` |
 | `crates/reyvec-scene` | Мир игры: `game2d.rs` + `world/` (2D на `bevy_ecs`), `game3d.rs` + `space_*.rs` (3D), сохранения, загрузка уровней |
 | `crates/reyvec-space` | Файл сцены «3D» (`.rspace`) и описание для рисования |

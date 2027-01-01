@@ -5721,7 +5721,7 @@ fn effects_follow_their_node_and_hide_with_it() {
     let fx = dir.join("ogon.slang");
     std::fs::write(
         &fx,
-        "float4 effect(float2 uv, float2 size, float time) { return 1; }",
+        "// @param height \"Высота\" 0..3 = 1\nfloat4 effect(float2 uv, float2 size, float time) { return 1; }",
     )
     .unwrap();
     let fx = fx.display().to_string().replace('\\', "/");
@@ -5742,7 +5742,10 @@ fn effects_follow_their_node_and_hide_with_it() {
     assert_eq!(e.right, [0.1, 0.0]);
     assert_eq!(e.up, [0.0, 0.2]);
     assert_eq!(e.file.glow, 2.0);
-    assert!(matches!(e.file.args["height"], reyvec_frame::EffectArg::Number(h) if h == 1.5));
+    // Шапка уже разобрана: «height» из записи лёг поверх значения по умолчанию (Ар.5б).
+    assert_eq!(e.file.look.numbers[0], 1.5);
+    assert_eq!(s.effects[0].file.look.numbers[0], 1.0);
+    assert!(e.file.look.prelude.contains("#define height"));
     // Через секунду фонарь отклонился на 30°: эффект ушёл вправо и наклонился.
     w.update_at(1.0);
     let e = &w.snapshot().effects[1];
