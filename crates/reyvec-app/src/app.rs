@@ -618,6 +618,8 @@ impl App {
             || self.config.max_frames.is_some()
             || self.config.max_seconds.is_some();
         renderer.set_background_uploads(!measured);
+        // Ар.7б: ошибка первой сцены «3D» начинается с имени её файла.
+        self.game.set_space_path(self.config.space_file.clone());
         if measured {
             self.game.start(&mut renderer, &self.config.files);
         } else {
@@ -2634,8 +2636,7 @@ impl App {
                 self.fly.release();
                 // Папка файла: от неё скрипты, модели и таблица предметов проекта (оружие
                 // героя), а не от прошлой сцены 3D.
-                self.game
-                    .set_space_file_in(&text, path.parent().map(std::path::Path::to_path_buf));
+                self.game.set_space_file_at(&text, path);
                 r.set_scene(DemoScene::Space);
                 true
             }

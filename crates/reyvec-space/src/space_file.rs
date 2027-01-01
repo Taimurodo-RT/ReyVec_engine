@@ -2593,7 +2593,12 @@ impl SpaceScene {
         let mut file: SpaceFile = ron::Options::default()
             .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
             .from_str(text)
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| {
+                format!(
+                    "строка {}, столбец {}: {}",
+                    e.span.start.line, e.span.start.col, e.code
+                )
+            })?;
         if file.format != "reyvec-space" {
             return Err(format!(
                 "format: \"{}\", а нужен \"reyvec-space\"",
