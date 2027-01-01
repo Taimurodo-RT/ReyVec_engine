@@ -10,7 +10,7 @@ use reyvec_sdf::grid3d::GridOptions;
 use reyvec_sdf::shape3d::{
     MAX_MATERIALS, MAX_OBJECTS, Material3, Program, Shape3, compile, pack_scene, pack_scene_cached,
 };
-use reyvec_space::SpaceFrame;
+use reyvec_space_draw::SpaceFrame;
 
 /// Сколько слов помещается в буфер сцены кадра (16 МБ: треугольники 2.5D-вида, 7.9б; с
 /// 8.10б — ещё мелкая сетка отсева большого мира, с ней город занимает до 1 М слов; с
@@ -404,7 +404,7 @@ pub(crate) fn pack_with(
 #[derive(Default)]
 pub(crate) struct PackCache {
     pub grid: reyvec_sdf::grid3d::GridCache,
-    meshes: Vec<(reyvec_space::space_file::MeshFrame, Vec<u32>)>,
+    meshes: Vec<(reyvec_space_draw::MeshFrame, Vec<u32>)>,
     programs: ProgramCache,
     /// С какими границами частей (М.1) собраны запомненные программы.
     part_bounds: bool,
@@ -873,7 +873,7 @@ pub(crate) struct ModelWords {
 }
 
 /// Буфер моделей из файлов (С.9е, куски — Кл.1): см. [`ModelWords`].
-pub(crate) fn model_mesh_words(models: &[&[reyvec_space::space_file::MeshFrame]]) -> ModelWords {
+pub(crate) fn model_mesh_words(models: &[&[reyvec_space_draw::MeshFrame]]) -> ModelWords {
     let vertices: usize = models
         .iter()
         .flat_map(|m| m.iter())
@@ -922,9 +922,7 @@ pub(crate) fn model_mesh_words(models: &[&[reyvec_space::space_file::MeshFrame]]
 }
 
 /// Место модели из файла (С.9е): столбцы поворота и сдвиг, как у сетки из формы.
-pub(crate) fn model_instance(
-    place: &reyvec_space::space_file::ModelPlace,
-) -> [u32; SHAPE_INSTANCE_WORDS] {
+pub(crate) fn model_instance(place: &reyvec_space_draw::ModelPlace) -> [u32; SHAPE_INSTANCE_WORDS] {
     let mut out = [0u32; SHAPE_INSTANCE_WORDS];
     for (k, v) in place
         .rot
@@ -1114,7 +1112,7 @@ pub(crate) fn sun_view_proj(
     side: u32,
 ) -> glam::Mat4 {
     use glam::{Mat4, Vec3};
-    let sun = reyvec_space::view3d::SUN;
+    let sun = reyvec_space_draw::view3d::SUN;
     let up = if sun.y.abs() > 0.99 { Vec3::Z } else { Vec3::Y };
     let view = Mat4::look_at_rh(Vec3::ZERO, -sun, up);
     let (f, r, u) = (camera.forward(), camera.right(), camera.up());
@@ -1216,7 +1214,7 @@ pub(crate) fn dirty_tiles(
     let across = half.0.div_ceil(DIRTY_TILE);
     let down = half.1.div_ceil(DIRTY_TILE);
     let mut bits = vec![0u32; (across * down).div_ceil(32) as usize];
-    let sun = reyvec_space::view3d::SUN;
+    let sun = reyvec_space_draw::view3d::SUN;
     // Затенение в углах дотягивается на 0,4 м (пробы ambient_occlusion), запас — до метра.
     const NEAR: f32 = 1.0;
     let corners = |a: Vec3, b: Vec3| {
@@ -1355,7 +1353,7 @@ pub(crate) fn same_still(frame: &SpaceFrame, still: &SpaceFrame) -> bool {
 /// запасом в метр. `None` — таких предметов нет или у одного нет границы.
 pub(crate) fn sun_cache_view_proj(programs: &[Program]) -> Option<glam::Mat4> {
     use glam::Mat4;
-    let sun = reyvec_space::view3d::SUN;
+    let sun = reyvec_space_draw::view3d::SUN;
     let up = if sun.y.abs() > 0.99 { Vec3::Z } else { Vec3::Y };
     let view = Mat4::look_at_rh(Vec3::ZERO, -sun, up);
     let boxes = ray_boxes(programs)?;
@@ -1619,7 +1617,7 @@ mod tests {
                 p.x.abs() < 0.9 && p.y.abs() < 0.9 && (0.0..=1.0).contains(&p.z),
                 "{p}"
             );
-            let above = m.project_point3(mid + reyvec_space::view3d::SUN * 20.0);
+            let above = m.project_point3(mid + reyvec_space_draw::view3d::SUN * 20.0);
             assert!(above.z > p.z && above.z <= 1.0, "{above} {p}");
             // Сдвиг камеры меньше точки карты матрицу не меняет.
             let mut moved = camera;
@@ -1781,7 +1779,7 @@ mod tests {
                         glam::Vec3::new(-11.4, 1.5, 177.8),
                         glam::Vec3::new(-25.0 + k as f32 * 2.0, 4.7, 163.9),
                     );
-                    reyvec_space::view3d::cull_frame(
+                    reyvec_space_draw::view3d::cull_frame(
                         &mut frame,
                         cam.view_proj(16.0 / 9.0),
                         true,
@@ -2134,7 +2132,7 @@ mod tests {
                 "{c}"
             );
         }
-        let sun = reyvec_space::view3d::SUN;
+        let sun = reyvec_space_draw::view3d::SUN;
         let near = m * (Vec3::new(0.0, 0.5, 0.0) + sun * 0.4).extend(1.0);
         let far = m * (Vec3::new(0.0, 0.5, 0.0) - sun * 0.4).extend(1.0);
         assert!(near.z > far.z);
@@ -2193,7 +2191,7 @@ mod tests {
         // Один треугольник — 15 слов; столько треугольников точно не поместится.
         let triangles = MAX_WORDS / (3 * VERTEX_WORDS) + 1;
         let t = [glam::Vec3::ZERO, glam::Vec3::X, glam::Vec3::Y];
-        frame.meshes.push(reyvec_space::space_file::MeshFrame {
+        frame.meshes.push(reyvec_space_draw::MeshFrame {
             triangles: vec![t; triangles],
             material: 0,
             ..Default::default()

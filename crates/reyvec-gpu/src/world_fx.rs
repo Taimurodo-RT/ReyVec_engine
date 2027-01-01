@@ -1,6 +1,6 @@
 //! Эффекты прямо в мире (Эф.3): огонь, портал, щит из библиотеки эффектов в сцене «3D».
 //!
-//! Сцена (`reyvec_space::effects`) отдаёт записи эффектов с текстом их файлов. Здесь
+//! Сцена (`reyvec_space_draw::effects`) отдаёт записи эффектов с текстом их файлов. Здесь
 //! каждый файл собирается в свою программу (`game_ui_fx::compile_world`, один раз на
 //! текст файла). Шапку с настройками разобрал тот, кто читал сцену (`reyvec_fx::look`,
 //! Ар.5б): сюда приходят готовые строки `#define`, числа и цвет. Каждый кадр эффекты ложатся словами в конец слов сцены
@@ -13,7 +13,7 @@ use std::sync::Arc;
 use ash::vk;
 use glam::{Mat3, Mat4, Vec3};
 use reyvec_frame::EffectLook;
-use reyvec_space::effects::{EffectQuad, SceneEffect};
+use reyvec_space_draw::effects::{EffectQuad, SceneEffect};
 
 use crate::GpuError;
 use crate::context::GpuContext;
@@ -306,7 +306,7 @@ fn pipeline(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use reyvec_space::effects::{EffectEntry, EffectFace};
+    use reyvec_space_draw::effects::{EffectEntry, EffectFace};
     use std::collections::BTreeMap;
 
     const FILE: &str = r#"// @name "Проба"

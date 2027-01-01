@@ -94,6 +94,9 @@ pub struct Game3d {
     /// Копия сцены для рисования (Ар.5в): графика получает от неё готовый кадр
     /// ([`Self::draw`]), сама сцену не держит.
     stage: Option<SpaceStage>,
+    /// Сцена, которую подменила проверка кадров ([`Self::draw_other`]): её вернёт
+    /// [`Self::draw_back`].
+    drawn_before: Option<SpaceScene>,
 }
 
 impl Game3d {
@@ -152,6 +155,32 @@ impl Game3d {
         stage.set_assets(assets);
         let old = stage.replace(space);
         had.then_some(old)
+    }
+
+    /// Проверка кадров (правка уровня — кадр «до»): рисовать сцену из текста `text` без
+    /// новой физики, пока не позовут [`Self::draw_back`]. `false` — текст не прочёлся, рисуется
+    /// прежняя. Графика формат сцены не знает (Ар.5д), поэтому просит текстом.
+    pub fn draw_other(&mut self, text: &str, dir: Option<&std::path::Path>) -> bool {
+        match SpaceScene::parse_in(text, dir) {
+            Ok(space) => {
+                let old = self.set_drawn(space);
+                if self.drawn_before.is_none() {
+                    self.drawn_before = old;
+                }
+                true
+            }
+            Err(e) => {
+                tracing::warn!("Сцена 3D для проверки кадров: {e}");
+                false
+            }
+        }
+    }
+
+    /// Вернуть сцену, которую подменил [`Self::draw_other`].
+    pub fn draw_back(&mut self) {
+        if let Some(space) = self.drawn_before.take() {
+            self.set_drawn(space);
+        }
     }
 
     /// Копия сцены для рисования (Ар.5в). `None` — сцену ещё не принимали.

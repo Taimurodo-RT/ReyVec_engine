@@ -46,7 +46,7 @@ use reyvec_sdf::layer_field::SecondLayer;
 use reyvec_sdf::profile2d::Profile;
 use reyvec_sdf::shape3d::{FieldRef, Shape3};
 use reyvec_sdf::{Camera3D, Lamp3, Material3};
-use reyvec_space::space_file::{MeshFrame, SpaceFrame};
+use reyvec_space_draw::{MeshFrame, SpaceFrame};
 use reyvec_vector::{
     Affine, BezPath, Color, Paint, PathEl, SceneItem, ShapeId, ShapeLibrary, kurbo,
 };

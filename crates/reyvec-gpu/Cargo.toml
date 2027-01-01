@@ -15,7 +15,7 @@ reyvec-svg.workspace = true
 reyvec-motif.workspace = true
 reyvec-text.workspace = true
 reyvec-sdf.workspace = true
-reyvec-space.workspace = true
+reyvec-space-draw.workspace = true
 glam.workspace = true
 # Кусочки моделей (Кл.1): нарезка частей на куски по 64 вершины (MIT OR Apache-2.0).
 meshopt.workspace = true
@@ -34,6 +34,7 @@ tracy-client-sys.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+reyvec-space.workspace = true
 reyvec-scene.workspace = true
 # Проверки: списки рисования экранов и шапки эффектов собирают как в игре.
 reyvec-ui.workspace = true

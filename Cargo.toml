@@ -28,6 +28,7 @@ reyvec-sdf = { path = "crates/reyvec-sdf" }
 reyvec-cook = { path = "crates/reyvec-cook" }
 reyvec-shape-doc = { path = "crates/reyvec-shape-doc" }
 reyvec-space = { path = "crates/reyvec-space" }
+reyvec-space-draw = { path = "crates/reyvec-space-draw" }
 reyvec-scene = { path = "crates/reyvec-scene" }
 reyvec-game = { path = "crates/reyvec-game" }
 reyvec-physics = { path = "crates/reyvec-physics" }
