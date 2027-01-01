@@ -232,6 +232,8 @@ impl Demo {
             models_per_frame: self.space3d.space_models_per_frame,
             marks: (self.space3d.space_marks_on && !(scene == DemoScene::File && world))
                 .then_some(self.space3d.space_marks_prefix),
+            // Земля треугольниками (Тр.3б) графика пока не рисует: куски не нужны.
+            terrain_triangles: false,
         });
         crate::WorldAsk {
             time,
