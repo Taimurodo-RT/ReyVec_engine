@@ -13,8 +13,7 @@
 
 use glam::Vec3;
 
-use crate::shape_mesh::ShapeMesh;
-use crate::shape3d::Program;
+use crate::shape_mesh::{Field3, ShapeMesh};
 
 /// Новый треугольник не поворачивается сильнее этого против прежнего (косинус угла).
 const MAX_TURN_COS: f32 = 0.2;
@@ -27,14 +26,19 @@ const MIN_FACING_COS: f32 = 0.94;
 /// Убирает вершины, пока поверхность остаётся ближе `tolerance` к форме `program`.
 /// Сетка остаётся замкнутой; материалы не смешиваются (сливаются только вершины одного
 /// материала).
-pub fn simplify(mesh: &mut ShapeMesh, program: &Program, tolerance: f32) {
+pub fn simplify<F: Field3 + ?Sized>(mesh: &mut ShapeMesh, program: &F, tolerance: f32) {
     simplify_locked(mesh, program, tolerance, &[]);
 }
 
 /// Как [`simplify`], но вершины с `locked[i]` остаются на месте (на них можно слить
 /// соседнюю, а их саму — нельзя): край куска (Тр.2в, [`crate::chunk_mesh`]) должен совпасть
 /// с краем соседа до бита.
-pub fn simplify_locked(mesh: &mut ShapeMesh, program: &Program, tolerance: f32, locked: &[bool]) {
+pub fn simplify_locked<F: Field3 + ?Sized>(
+    mesh: &mut ShapeMesh,
+    program: &F,
+    tolerance: f32,
+    locked: &[bool],
+) {
     let mut tris: Vec<[u32; 3]> = mesh
         .indices
         .chunks_exact(3)
@@ -221,7 +225,7 @@ fn face([a, b, c]: [Vec3; 3]) -> Vec3 {
 }
 
 /// Наклон поля (как в shape_mesh): четыре выборки по вершинам тетраэдра.
-fn gradient(program: &Program, p: Vec3, h: f32) -> Vec3 {
+fn gradient<F: Field3 + ?Sized>(program: &F, p: Vec3, h: f32) -> Vec3 {
     [
         Vec3::new(1.0, -1.0, -1.0),
         Vec3::new(-1.0, -1.0, 1.0),
@@ -268,7 +272,7 @@ const SAME_NORMAL_COS: f32 = 0.95;
 /// Нормали по углам треугольников: наклон поля чуть внутри треугольника от угла. Если у
 /// вершины углы смотрят по-разному (острое ребро), вершина делится на несколько, по одной
 /// на каждую сторону.
-pub fn split_normals(mesh: &mut ShapeMesh, program: &Program) {
+pub fn split_normals<F: Field3 + ?Sized>(mesh: &mut ShapeMesh, program: &F) {
     let h = mesh.cell * 0.05;
     let count = mesh.positions.len();
     // У каждой старой вершины — её копии: (нормаль, новый номер).

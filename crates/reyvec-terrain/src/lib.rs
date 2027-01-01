@@ -12,6 +12,7 @@ mod height;
 mod noise;
 mod rays;
 mod sea;
+mod volume;
 
 pub use cut::{Cut, MAX_CUTS, cuts_distance};
 pub use earth2d::{CHUNK, ChunkShape, Earth2D, EarthDesc, Matter, NoiseDesc};
@@ -20,3 +21,4 @@ pub use erosion::{ErosionDesc, ErosionStats, erode};
 pub use height::{HeightDesc, HeightMap, HeightShape, LayerRule, POINTS, TerrainPart};
 pub use rays::{FLOW_WORD, TerrainHit, TerrainRays};
 pub use sea::{BLUR_PER_METER, FillDesc, FlowDesc, Sea, SeaDesc, SpringDesc};
+pub use volume::{BRICK, BaseField, Box3, TerrainVolume};

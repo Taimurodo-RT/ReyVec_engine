@@ -29,7 +29,7 @@ use std::sync::Arc;
 
 use glam::{IVec3, Vec3};
 
-use crate::shape_mesh::{Grid, ShapeMesh, contour};
+use crate::shape_mesh::{Field3, Grid, ShapeMesh, contour};
 use crate::shape3d::Program;
 
 /// Как резать форму на куски.
@@ -118,7 +118,11 @@ impl ChunkKey {
 /// Пустой кусок отсекается по одному расстоянию в середине: если до поверхности дальше
 /// половины диагонали куска с запасом, считать нечего. Для этого поле формы не должно
 /// завышать расстояние (у форм движка так и есть; плавные слияния только занижают).
-pub fn mesh_chunk(program: &Program, key: ChunkKey, settings: &ChunkSettings) -> Option<ShapeMesh> {
+pub fn mesh_chunk<F: Field3 + ?Sized>(
+    program: &F,
+    key: ChunkKey,
+    settings: &ChunkSettings,
+) -> Option<ShapeMesh> {
     mesh_chunk_skirted(program, key, settings, 0)
 }
 
@@ -129,8 +133,8 @@ pub fn mesh_chunk(program: &Program, key: ChunkKey, settings: &ChunkSettings) ->
 /// и между сетками остаётся щель; полоса нахлёста ложится поверх неё. Полоса вдоль
 /// нормали (обычная «юбка» под поверхность) не годится: луч, идущий по нормали, проходит
 /// щель насквозь параллельно ей.
-pub fn mesh_chunk_skirted(
-    program: &Program,
+pub fn mesh_chunk_skirted<F: Field3 + ?Sized>(
+    program: &F,
     key: ChunkKey,
     settings: &ChunkSettings,
     skirts: u8,
@@ -138,7 +142,7 @@ pub fn mesh_chunk_skirted(
     let n = settings.cells.max(1) as usize;
     let cell = settings.cell_at(key.lod);
     let (lo, hi) = key.bounds(settings);
-    if let Some((blo, bhi)) = program.bounds_box {
+    if let Some((blo, bhi)) = program.bounds() {
         let margin = Vec3::splat(2.0 * cell);
         if (lo - margin).cmpgt(bhi).any() || (hi + margin).cmplt(blo).any() {
             return None;
@@ -183,9 +187,9 @@ pub fn face_bit(axis: usize, positive: bool) -> u8 {
 
 /// Нахлёст: каждое открытое ребро сетки (в одном треугольнике) у помеченной грани
 /// продолжается четырёхугольником за грань; новые вершины ставятся на поверхность формы.
-fn add_skirts(
+fn add_skirts<F: Field3 + ?Sized>(
     mesh: &mut ShapeMesh,
-    program: &Program,
+    program: &F,
     key: ChunkKey,
     settings: &ChunkSettings,
     skirts: u8,
@@ -265,7 +269,7 @@ fn open_edges(mesh: &ShapeMesh) -> Vec<(u32, u32)> {
 }
 
 /// Единичный наклон поля в точке (нормаль).
-fn gradient(program: &Program, p: Vec3, h: f32) -> Vec3 {
+fn gradient<F: Field3 + ?Sized>(program: &F, p: Vec3, h: f32) -> Vec3 {
     let k = [
         Vec3::new(1.0, -1.0, -1.0),
         Vec3::new(-1.0, -1.0, 1.0),
@@ -308,7 +312,7 @@ pub fn coarser_faces(keys: &[ChunkKey]) -> std::collections::HashMap<ChunkKey, u
 }
 
 /// Расстояния во всех узлах, в одном потоке: куски и так считаются на всех ядрах сразу.
-fn sample_serial(program: &Program, grid: &Grid) -> Vec<f32> {
+fn sample_serial<F: Field3 + ?Sized>(program: &F, grid: &Grid) -> Vec<f32> {
     let [nx, ny, nz] = grid.n;
     let mut values = Vec::with_capacity(nx * ny * nz);
     for z in 0..nz {
@@ -396,7 +400,7 @@ impl reyvec_assets::Derive for ChunkMeshDerive {
     }
 
     fn derive(&self, job: &ChunkJob) -> Option<ShapeMesh> {
-        mesh_chunk_skirted(&job.program, job.key, &self.0, job.skirts)
+        mesh_chunk_skirted(&*job.program, job.key, &self.0, job.skirts)
     }
 }
 
