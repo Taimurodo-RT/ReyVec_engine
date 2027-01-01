@@ -63,6 +63,8 @@ pub(crate) enum PanelAction {
     EdgeFar(bool),
     /// Тени моделей картами (Тр.1).
     ModelShadowMaps(bool),
+    /// Земля треугольниками (Тр.3б).
+    TerrainTriangles(bool),
     /// Окна с интерьером: режим или `None` — выключить.
     Interiors(Option<reyvec_gpu::InteriorMode>),
     /// Сплошные материалы Matsynth (0028): вкл — по формулам, выкл — простой цвет.
@@ -213,6 +215,8 @@ pub(crate) struct PanelInfo<'a> {
     pub edge_far: bool,
     /// Тени моделей картами (Тр.1).
     pub model_shadow_maps: bool,
+    /// Земля треугольниками (Тр.3б).
+    pub terrain_triangles: bool,
     /// Окна с интерьером: режим и, если снимки загружены, их байты и число комнат.
     pub interiors: (Option<reyvec_gpu::InteriorMode>, Option<(usize, usize)>),
     /// Сплошные материалы Matsynth (0028).
@@ -1076,6 +1080,7 @@ mod tests {
             edge_probe: EdgeProbe::Off,
             edge_far: false,
             model_shadow_maps: true,
+            terrain_triangles: false,
             interiors: (None, None),
             solid_materials: true,
             brick_lists: false,

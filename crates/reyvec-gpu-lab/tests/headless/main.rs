@@ -99,6 +99,7 @@ fn render_headless_play(
         plane_shadows: PLANE_SHADOWS.get(),
         model_shadow_maps: MODEL_SHADOW_MAPS.get(),
         model_rt_shadows: MODEL_RT_SHADOWS.get(),
+        terrain_triangles: TERRAIN_TRIANGLES.get(),
         models_per_frame: MODELS_PER_FRAME.get(),
         model_clusters: MODEL_CLUSTERS.get(),
         model_occlusion: MODEL_OCCLUSION.get(),
@@ -262,6 +263,8 @@ thread_local! {
     static MODEL_SHADOW_MAPS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Тени моделей по треугольникам через RT-ядра (Тр.1б).
     static MODEL_RT_SHADOWS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Земля треугольниками (Тр.3б).
+    static TERRAIN_TRIANGLES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static MODELS_PER_FRAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Кусочки моделей (Кл.1); по умолчанию, как в песочнице, включены.
     static MODEL_CLUSTERS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };

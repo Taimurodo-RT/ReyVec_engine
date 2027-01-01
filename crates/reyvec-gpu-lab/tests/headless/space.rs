@@ -1277,3 +1277,71 @@ fn gpu_model_glass() {
     }
     assert_eq!(validation_error_count(), errors, "ошибки валидации");
 }
+
+/// Земля треугольниками (Тр.3б): холмы из карты высот рисуются лучами и кусками сетки.
+/// С треугольниками работает проход «полигоны 3D», картинка почти та же: отличаются
+/// немногие пиксели (сетка — ломаная по узлам поля, а не гладкая формула), а солнце,
+/// тени и материалы те же.
+#[test]
+#[ignore = "нужен драйвер Vulkan"]
+fn terrain_triangles_look_like_terrain_rays() {
+    let options = GpuOptions {
+        validation: true,
+        gpu: None,
+    };
+    let errors = validation_error_count();
+    let text = r#"(format: "reyvec-space", version: 1,
+        camera: Some((eye: (-24.0, 14.0, 26.0), look_at: (0.0, 2.0, 0.0))),
+        materials: [(name: "трава", color: (0.3, 0.55, 0.2)),
+                    (name: "камень", color: (0.5, 0.5, 0.5))],
+        terrain: (land: (chunks: (1, 1), step: 1.0,
+                         shape: Noise(seed: 3, base: 0.0, height: 8.0, scale: 24.0)),
+                  layers: [(material: "камень", slope: (30.0, 90.0)), (material: "трава")]),
+        objects: [(name: "шар", material: "камень", at: (0.0, 9.0, 0.0),
+                   shape: Sphere(radius: 1.5))])"#;
+    let scene = || HeadlessScene {
+        width: 320,
+        height: 240,
+        time: 0.0,
+        shader_error: false,
+        scene: DemoScene::Space,
+        msaa: Msaa::X4,
+        perceptual_edges: false,
+        fill: reyvec_gpu::FillMode::default(),
+        zoom: false,
+        files: reyvec_gpu::UserFiles {
+            space: Some(text.into()),
+            ..Default::default()
+        },
+    };
+    let rays = render_headless(&options, &scene()).expect("кадр");
+    TERRAIN_TRIANGLES.set(true);
+    let mesh = render_headless(&options, &scene());
+    TERRAIN_TRIANGLES.set(false);
+    let mesh = mesh.expect("кадр");
+    let polygons = |f: &HeadlessImage| {
+        f.gpu_timings
+            .as_ref()
+            .map(|t| t.passes.iter().any(|p| p.name == "полигоны 3D"))
+    };
+    assert_ne!(polygons(&rays), Some(true), "земля лучами — без сеток");
+    assert_ne!(
+        polygons(&mesh),
+        Some(false),
+        "земля треугольниками рисуется сеткой"
+    );
+    let differ = mesh
+        .image
+        .rgba
+        .chunks_exact(4)
+        .zip(rays.image.rgba.chunks_exact(4))
+        .filter(|(x, y)| x[..3].iter().zip(&y[..3]).any(|(p, q)| p.abs_diff(*q) > 24))
+        .count();
+    let total = (320 * 240) as usize;
+    eprintln!("пикселей отличается: {differ} из {total}");
+    assert!(
+        differ * 20 < total,
+        "земля та же: отличается {differ} из {total}"
+    );
+    assert_eq!(validation_error_count(), errors, "ошибки валидации");
+}

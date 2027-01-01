@@ -806,8 +806,11 @@ struct ShapeBuffer {
     ranges: Vec<(u32, u32)>,
     /// Шар каждой сетки в её координатах (середина, радиус): отсев мест по взгляду.
     bounds: Vec<(glam::Vec3, f32)>,
-    /// Для каких сеток собран (`Demo::space_meshes_generation`).
-    source: u64,
+    /// Для каких сеток собран: `Demo::space_meshes_generation` и набор кусков земли
+    /// (`TerrainPieces::generation`, Тр.3б).
+    source: (Option<u64>, Option<u64>),
+    /// Сколько в начале буфера сеток форм; за ними — куски земли.
+    shape_count: usize,
 }
 
 /// Модели из файлов на видеокарте (С.9е, `space::model_mesh_words`): треугольники
@@ -1257,8 +1260,15 @@ pub(crate) struct Space3dPass {
     space_triangles: bool,
     /// Номер последних построенных сеток: буфер на видеокарте знает, для каких он.
     space_meshes_generation: u64,
-    /// Буфер сеток из форм на видеокарте (`space::shape_mesh_words`) для `space_meshes`.
+    /// Буфер сеток из форм на видеокарте (`space::shape_mesh_words`) для `space_meshes`
+    /// и кусков земли (Тр.3б).
     shape_buffer: Option<ShapeBuffer>,
+    /// Для чего буфер сеток собрать не вышло: не пробовать каждый кадр.
+    shape_buffer_failed: Option<(Option<u64>, Option<u64>)>,
+    /// Земля треугольниками (Тр.3б): просить у мира куски сетки земли и рисовать их
+    /// вместо земли лучами. Последний полученный набор кусков.
+    terrain_triangles: bool,
+    terrain_pieces: Option<std::sync::Arc<reyvec_space::terrain_chunks::TerrainPieces>>,
     /// Вызовы рисования сеток этого кадра: первый номер, число номеров, мест, первое
     /// место (+1: место 0 — модели).
     shape_draws: Vec<[u32; 4]>,
@@ -1444,6 +1454,7 @@ mod prepare;
 mod space;
 mod space_occlusion;
 mod space_passes;
+mod space_terrain;
 mod view;
 
 impl Demo {
@@ -1722,6 +1733,9 @@ impl Demo {
                 space_triangles: space_triangles_for_adapter(ctx.adapter.kind),
                 space_meshes_generation: 0,
                 shape_buffer: None,
+                shape_buffer_failed: None,
+                terrain_triangles: false,
+                terrain_pieces: None,
                 shape_draws: Vec::new(),
                 sun_draws: Vec::new(),
                 lamp_draws: Vec::new(),

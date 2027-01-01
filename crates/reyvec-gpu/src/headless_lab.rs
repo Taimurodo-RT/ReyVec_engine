@@ -69,6 +69,8 @@ pub struct LabKnobs<'a> {
     pub model_shadow_maps: bool,
     /// Тени моделей по треугольникам через RT-ядра (Тр.1б).
     pub model_rt_shadows: bool,
+    /// Земля треугольниками (Тр.3б): кадр ждёт первый набор кусков земли.
+    pub terrain_triangles: bool,
     pub models_per_frame: bool,
     /// Кусочки моделей (Кл.1); по умолчанию, как в песочнице, включены.
     pub model_clusters: bool,
@@ -139,6 +141,7 @@ impl Default for LabKnobs<'_> {
             plane_shadows: false,
             model_shadow_maps: false,
             model_rt_shadows: false,
+            terrain_triangles: false,
             models_per_frame: false,
             model_clusters: true,
             model_occlusion: true,
