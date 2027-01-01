@@ -168,23 +168,29 @@ pub struct ViewHit {
     pub fallback: bool,
 }
 
-/// «25 снимков с глубиной» (плакат «Shopfront parallax»): точка стекла `u` и луч `dir`
-/// в метрах комнаты витрины.
+/// «25 снимков с глубиной» (плакат «Shopfront parallax»): точка окна `u` и луч `dir`
+/// в метрах комнаты.
 pub fn views_color(views: &Views, u: Vec2, dir: Vec3) -> ViewHit {
     let taps = ViewTaps { views };
-    let [w, h, d] = views.size.to_array();
+    let room = views.size;
+    let pane = views.pane;
+    let [w, h] = pane.size.to_array();
+    let e = views.eye;
     let c = Vec2::splat(0.5);
     // Наклон луча: сколько долей окна вправо и вниз на метр вглубь.
     let r = Vec2::new(dir.x / dir.z / w, -dir.y / dir.z / h);
     // Сдвиг точки съёмки, чей луч через u идёт как этот.
-    let a = d * r - (u - c);
-    // Выход из комнаты по глубине: задняя стена или боковые стены.
-    let mut exit = d;
+    let a = e * r - (u - c);
+    // Выход из комнаты по глубине: задняя стена или боковые стены, пол и потолок (в
+    // метрах: окно бывает меньше стены).
+    let from = pane_point(pane, u);
+    let slope = [dir.x / dir.z, dir.y / dir.z];
+    let mut exit = room.z;
     for i in 0..2 {
-        if r[i] > 1e-9 {
-            exit = exit.min((1.0 - u[i]) / r[i]);
-        } else if r[i] < -1e-9 {
-            exit = exit.min(-u[i] / r[i]);
+        if slope[i] > 1e-9 {
+            exit = exit.min((room[i] - from[i]) / slope[i]);
+        } else if slope[i] < -1e-9 {
+            exit = exit.min(-from[i] / slope[i]);
         }
     }
     let exit = exit.max(1e-3);
@@ -208,7 +214,7 @@ pub fn views_color(views: &Views, u: Vec2, dir: Vec3) -> ViewHit {
         ),
         (iy * 5 + ix + 6, Vec2::new(KX[ix + 1], KY[iy + 1]), fx * fy),
     ];
-    let q_at = |k: Vec2, z: f32| u + (a - k) * (z / (d + z));
+    let q_at = |k: Vec2, z: f32| u + (a - k) * (z / (e + z));
     // Запас пустоты: насколько дальше z видит самый дальнозоркий снимок. Уходящий снимок
     // гаснет на последних 5 % своей клетки — без скачков.
     let gap = |z: f32| {

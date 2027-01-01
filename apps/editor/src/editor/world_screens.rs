@@ -45,7 +45,7 @@ impl WorldScreens {
                 let (draw, atlas, key) = p.layer([pixels[0] as f32, pixels[1] as f32])?;
                 Some(reyvec_gpu::WorldUi {
                     name,
-                    draw,
+                    draw: draw.paint(),
                     atlas,
                     key,
                     pixels: *pixels,

@@ -1,4 +1,4 @@
-// Фейковые интерьеры за окнами (проба, docs/roadmap/interery.md). Проход «интерьеры 3D»
+// Фейковые интерьеры за окнами (docs/roadmap/interery.md). Проход «интерьеры 3D»
 // рисует стёкла окон прямоугольниками поверх освещённого кадра 3D; комнаты за ними нет в
 // сцене — цвет каждой точки стекла берётся из запечённых снимков комнаты. Строка в строку
 // как crates/reyvec-interior/src/sample.rs (процессор — эталон, там тесты против прямого
@@ -38,11 +38,13 @@ struct Push
 [[vk::binding(0, 0)]] Texture2D<uint4> textures_u[];
 [[vk::binding(1, 0)]] SamplerState samplers[2];
 
-// Шапка: 16 чисел матрицы «мир → экран» столбцами, потом картинки и их раскладка
-// (interior::HEADER).
+// Шапка (interior::HEADER): 0–15 матрица «мир → экран» столбцами, 16 картинка коробок,
+// 17–18 клеток в ряд и рядов, 19–20 её ширина и высота в точках, 21 последний уровень
+// уменьшения, 22–23 расстояния смешанного способа (ближе 22 — снимки, дальше 23 —
+// коробка).
 static const uint INTERIOR_HEADER = 32;
 // Слов на окно (interior::WORDS).
-static const uint INTERIOR_WORDS = 20;
+static const uint INTERIOR_WORDS = 24;
 // Сдвиги точек съёмки 25 снимков (KX, KY в reyvec-interior/src/lib.rs).
 static const float KX[5] = { -1.5, -0.5, 0.0, 0.5, 1.5 };
 static const float KY[5] = { -2.5, -0.5, 0.0, 0.5, 2.5 };
@@ -72,9 +74,12 @@ static const float2 CORNERS[6] = {
 };
 
 // Окно: 0–2 середина стекла, 4–6 половина ширины вдоль «вправо», 8–10 половина высоты
-// вдоль «вверх», 3 способ (0 — коробка, 1 — снимки), 7 клетка снимка, 11 яркость,
-// 12–14 комната (ширина, высота, глубина), 15 флаги (1 — отражена), 16–17 левый нижний
-// угол окна на передней стене комнаты, 18 штора (доля высоты сверху).
+// вдоль «вверх», 3 способ (0 — коробка, 1 — снимки, 2 — по расстоянию), 7 клетка снимка
+// коробки, 11 яркость, 12–14 комната (ширина, высота, глубина), 15 флаги (1 — отражена,
+// 2 — рама с переплётом), 16–17 левый нижний угол окна на передней стене комнаты,
+// 18 штора (доля высоты сверху), 19–20 картинки 25 снимков (цвет, глубина), 21 размер
+// снимка (ширина | высота << 16), 22 последний уровень уменьшения снимков, 23 метры от
+// стекла до точек съёмки.
 [shader("vertex")]
 VertexOut vs_main(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID)
 {
@@ -134,21 +139,29 @@ float2 box_q(float3 room, float3 from, float3 dir)
 
 // --- 25 снимков (views_color в sample.rs) ---
 
+// Снимки окна, которое сейчас рисуется (ставит fs_main).
+static uint view_color_slot;
+static uint view_depth_slot;
+static uint2 view_size;
+static float view_lod;
+// Глубина комнаты: картинка глубин хранит долю от неё (pack.rs).
+static float view_room_z;
+
 // Глубина ближней точки снимка k (0…24) в доле окна q; 0 — за краем (ViewTaps::depth).
 float view_depth(uint k, float2 q)
 {
     if (q.x < 0.0 || q.y < 0.0 || q.x >= 1.0 || q.y >= 1.0)
         return 0.0;
-    uint w = pc.words[21], h = pc.words[22];
+    uint w = view_size.x, h = view_size.y;
     uint x = min(uint(q.x * float(w)), w - 1) + (k % 5) * w;
     uint y = min(uint(q.y * float(h)), h - 1) + (k / 5) * h;
-    return textures[NonUniformResourceIndex(pc.words[20])].Load(int3(int(x), int(y), 0)).r;
+    return textures[NonUniformResourceIndex(view_depth_slot)].Load(int3(int(x), int(y), 0)).r * view_room_z;
 }
 
 // Самое большое расхождение глубин четырёх точек вокруг q с z (ViewTaps::depth_spread).
 float view_spread(uint k, float2 q, float z)
 {
-    float2 size = float2(float(pc.words[21]), float(pc.words[22]));
+    float2 size = float2(view_size);
     float2 p = q * size - 0.5;
     float worst = 0.0;
     for (uint i = 0; i < 4; i++)
@@ -160,12 +173,14 @@ float view_spread(uint k, float2 q, float z)
     return worst;
 }
 
+// Цвет снимка k (ViewTaps::color). Вдали — с уровня уменьшения по размеру окна на экране
+// (на процессоре эталон только уровня 0).
 float3 view_color(uint k, float2 q)
 {
     float2 cell = float2(0.2, 0.2);
     float2 at = float2(float(k % 5), float(k / 5)) * cell;
-    float2 atlas = float2(float(pc.words[21]), float(pc.words[22])) * 5.0;
-    return cell_color(pc.words[19], atlas, at, cell, q, 0.0);
+    float2 atlas = float2(view_size) * 5.0;
+    return cell_color(view_color_slot, atlas, at, cell, q, view_lod);
 }
 
 // Где брать снимок a между точками съёмки (bracket в sample.rs): x — номер левой точки,
@@ -191,11 +206,11 @@ static float2 pick_k[4];
 static float pick_b[4];
 static float2 view_u;
 static float2 view_a;
-static float view_d;
+static float view_e;
 
 float2 view_q(float2 k, float z)
 {
-    return view_u + (view_a - k) * (z / (view_d + z));
+    return view_u + (view_a - k) * (z / (view_e + z));
 }
 
 // Запас пустоты: насколько дальше z видит самый дальнозоркий из четырёх снимков; уходящий
@@ -211,22 +226,26 @@ float view_gap(float z)
     return far - z;
 }
 
-float3 views_color(float3 room, float2 u, float3 dir)
+// room — комната, from — точка стекла в метрах комнаты, pane_size — окно, e — метры от
+// стекла до точек съёмки.
+float3 views_color(float3 room, float3 from, float2 pane_size, float e, float2 u, float3 dir)
 {
-    float w = room.x, h = room.y, d = room.z;
+    float w = pane_size.x, h = pane_size.y;
     float2 c = float2(0.5, 0.5);
     float2 r = float2(dir.x / dir.z / w, -dir.y / dir.z / h);
-    float2 a = d * r - (u - c);
+    float2 a = e * r - (u - c);
     view_u = u;
     view_a = a;
-    view_d = d;
-    float exit = d;
+    view_e = e;
+    // Выход из комнаты: задняя стена, боковые, пол и потолок (в метрах).
+    float2 slope = float2(dir.x / dir.z, dir.y / dir.z);
+    float exit = room.z;
     for (uint i = 0; i < 2; i++)
     {
-        if (r[i] > 1e-9)
-            exit = min(exit, (1.0 - u[i]) / r[i]);
-        else if (r[i] < -1e-9)
-            exit = min(exit, -u[i] / r[i]);
+        if (slope[i] > 1e-9)
+            exit = min(exit, (room[i] - from[i]) / slope[i]);
+        else if (slope[i] < -1e-9)
+            exit = min(exit, -from[i] / slope[i]);
     }
     exit = max(exit, 1e-3);
     float2 bx = bracket_x(a.x);
@@ -360,25 +379,42 @@ float4 fs_main(VertexOut input) : SV_Target
     }
     float3 room = vec3_at(at + 12);
     float2 pane_min = float2(word(at + 16), word(at + 17));
-    float3 color;
-    if (pc.words[at + 3] == 1u)
+    float3 from = float3(pane_min.x + u.x * pane_size.x, pane_min.y + (1.0 - u.y) * pane_size.y, 0.0);
+    // Сколько долей окна на пиксель экрана (для уровней уменьшения).
+    float2 du = float2(length(ddx(frame_u)), length(ddy(frame_u)));
+    // Способ: смешанный выбирает по расстоянию от глаза до середины окна, между
+    // расстояниями 22 и 23 шапки — плавно (доля коробки).
+    uint method = pc.words[at + 3];
+    float box_share = method == 0u ? 1.0 : 0.0;
+    if (method == 2u)
     {
-        color = views_color(room, u, dir);
+        float far = length(vec3_at(at) - pc.eye);
+        box_share = saturate((far - word(22)) / max(word(23) - word(22), 1e-3));
     }
-    else
+    float3 color = float3(0.0, 0.0, 0.0);
+    if (box_share < 1.0)
     {
-        float3 from = float3(pane_min.x + u.x * pane_size.x, pane_min.y + (1.0 - u.y) * pane_size.y, 0.0);
+        view_color_slot = pc.words[at + 19];
+        view_depth_slot = pc.words[at + 20];
+        uint packed_size = pc.words[at + 21];
+        view_size = uint2(packed_size & 0xffffu, packed_size >> 16);
+        view_room_z = room.z;
+        float texels = max(du.x * float(view_size.x), du.y * float(view_size.y));
+        view_lod = clamp(log2(max(texels, 1e-6)), 0.0, word(at + 22));
+        color = views_color(room, from, pane_size, word(at + 23), u, dir) * (1.0 - box_share);
+    }
+    if (box_share > 0.0)
+    {
         float2 q = box_q(room, from, dir);
         uint cell = pc.words[at + 7];
         uint columns = pc.words[17], rows = pc.words[18];
         float2 cell_size = float2(1.0 / float(columns), 1.0 / float(rows));
         float2 cell_at = float2(float(cell % columns), float(cell / columns)) * cell_size;
-        float2 atlas = float2(float(pc.words[23]), float(pc.words[24]));
+        float2 atlas = float2(float(pc.words[19]), float(pc.words[20]));
         // Уровень уменьшения по размеру окна в пикселях: точек снимка на пиксель.
-        float2 du = float2(length(ddx(frame_u)), length(ddy(frame_u)));
         float texels = max(du.x * atlas.x * cell_size.x, du.y * atlas.y * cell_size.y);
-        float lod = clamp(log2(max(texels, 1e-6)), 0.0, word(25));
-        color = cell_color(pc.words[16], atlas, cell_at, cell_size, q, lod);
+        float lod = clamp(log2(max(texels, 1e-6)), 0.0, word(21));
+        color += cell_color(pc.words[16], atlas, cell_at, cell_size, q, lod) * box_share;
     }
     color *= word(at + 11);
     // Штора сверху: светлая ткань с горизонтальными складками.
@@ -390,7 +426,7 @@ float4 fs_main(VertexOut input) : SV_Target
     }
     // Рама: тёмная полоса 4 см по краю и переплёт посередине у окон квартир.
     float2 edge = min(frame_u, 1.0 - frame_u) * pane_size;
-    bool mullion = pc.words[at + 3] == 0u && room.z < 5.0 && abs(frame_u.x - 0.5) * pane_size.x < 0.025;
+    bool mullion = (flags & 2u) != 0u && abs(frame_u.x - 0.5) * pane_size.x < 0.025;
     if (min(edge.x, edge.y) < 0.04 || mullion)
         return float4(0.06, 0.06, 0.065, 1.0);
     // Стекло отражает небо по Френелю (Шлик, f0 = 0.04).

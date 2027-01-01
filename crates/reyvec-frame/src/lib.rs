@@ -10,6 +10,7 @@
 //! - [`Signal`], [`WireAction`]: слова логики уровня, одни для плоского уровня и объёма (С.0);
 //! - [`Place3`], [`Sheet`]: место в объёме и лист — плоский уровень в объёме (С.0);
 //! - [`Collider`], [`Obstacle`]: твёрдое уровня и препятствия для частиц;
+//! - [`paint`]: что рисует интерфейс (прямоугольники, буквы, картинки, живые фоны), Ар.5г;
 //! - [`PhysicsStats`], [`ScriptInfo`], [`WaterInfo`], [`EarthInfo`]: счётчики для панели.
 
 mod camera;
@@ -17,6 +18,7 @@ mod events;
 mod geom;
 mod input;
 mod logic;
+pub mod paint;
 mod place;
 mod play;
 mod scene;

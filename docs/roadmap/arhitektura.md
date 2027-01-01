@@ -98,9 +98,14 @@ https://claude.ai/artifact/JjoMc1mVXzJ8rCoNjr47nU. Карта устройств
     номер слова текущей воды — договор `reyvec_frame::TERRAIN_FLOW_WORD` (из него `reyvec_terrain::FLOW_WORD`,
     связь terrain → frame). `reyvec-terrain` убран из зависимостей графики. Данные кусков земли для рисования
     (Тр.3б) — простыми данными рядом с кадром, без `HeightMap`.
-  - [ ] **Ар.5г-2** Интерфейс: что из `UiDraw`/`UiImage`/`UiEffect` нужно графике — в данные для рисования.
-    Оставшиеся проверки с файлами внутри графики (`space.rs`, `level3d.rs`, `game_ui_fx.rs`) — в стенд.
-  - [ ] **Ар.5д** Убрать `reyvec-space`, `reyvec-ui`, `reyvec-terrain` из зависимостей графики, тест-запрет.
+  - [x] **Ар.5г-2** Интерфейс: что рисует экран — `reyvec_frame::paint` (`QuadKind`, `UiQuad`, `Turn`,
+    `NO_CLIP`, `UiImage`, `UiShader`, `UiPaint`; `EFFECT_NUMBERS`, из него `reyvec_fx::MAX_NUMBERS`).
+    `reyvec-ui` отдаёт их через `pub use`, у живого фона — `UiEffect::shader`, у списка — `UiDraw::paint()`;
+    `UiImage::decode_png` стал `image::decode_png`. Графика берёт `UiPaint` (`set_game_ui`, `WorldUi::draw`,
+    `LabKnobs::game_ui`); `reyvec-ui` убран из её `[dependencies]` (в проверках — `[dev-dependencies]`).
+  - [ ] **Ар.5г-3** Оставшиеся проверки с файлами внутри графики (`space.rs`, `level3d.rs`) — в стенд.
+  - [ ] **Ар.5д** Убрать `reyvec-space` из зависимостей графики (кадр `SpaceDraw`, `SpaceFrame`, `SpaceLook`,
+    `MeshFrame`, `ModelPlace` — в данные для рисования), тест-запрет. `reyvec-terrain` и `reyvec-ui` уже убраны.
 - [ ] **Ар.6** Один мир 2D и 3D на `bevy_ecs` (после демо): системы `space_*.rs` переезжают в `world/` —
   зоны, сохранение, скрипты, арена, потом физика; старый и новый путь сравниваются по отпечаткам повтора.
 - [ ] **Ар.7** Понятные ошибки загрузки («файл, строка, что не так») вместо паник; `unwrap` в загрузчиках

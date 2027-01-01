@@ -9,6 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+block_compression.workspace = true
 glam.workspace = true
 
 [dev-dependencies]
