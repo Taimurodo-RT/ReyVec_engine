@@ -76,6 +76,12 @@
 8. **Редактор** берёт из `reyvec-app` только `for_editor.rs`; движок не правит
    `apps/editor`, кроме мест вызова при смене API.
 9. **Слияние** — по правилу из `CLAUDE.md`: зелёный CI на коде с текущим `main`.
+10. **Чужой файл не роняет движок** (Ар.7). В крейтах форматов и загрузчиков (`reyvec-assets`,
+    `reyvec-files`, `reyvec-sdf`, `reyvec-space`, `reyvec-space-draw`, `reyvec-mesh-import`,
+    `reyvec-blocks`, `reyvec-terrain`, `reyvec-fx`, `reyvec-interior`, `reyvec-cook`,
+    `reyvec-shape-doc`) `unwrap` вне тестов запрещён (`clippy::unwrap_used` в `lib.rs`).
+    Ошибку файла возвращают значением: какой файл, где, что не так. `expect` — только там,
+    где значение есть всегда, с причиной в тексте.
 
 ## Куда идём (план Ар, одобрен 2026-12-31)
 

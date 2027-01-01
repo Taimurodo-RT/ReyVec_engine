@@ -15,6 +15,11 @@
 //! форматом (`.rshape` — в `reyvec-sdf`). Глобального хранилища нет: его держит хозяин
 //! (`GameHost`) и передаёт ссылкой.
 
+// Ар.7: загрузчики и форматы файлов не падают на чужом файле — ошибка называет файл и
+// что не так. `unwrap` вне тестов запрещён; там, где значение есть всегда, — `expect`
+// с причиной.
+#![cfg_attr(not(test), deny(clippy::unwrap_used))]
+
 use std::any::{Any, TypeId};
 use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::fmt;

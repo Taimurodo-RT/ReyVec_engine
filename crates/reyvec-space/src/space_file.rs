@@ -1356,11 +1356,10 @@ impl SplineEntry {
             }
             left -= len;
         }
-        if out
-            .last()
-            .is_some_and(|l| l.distance(*dense.last().unwrap()) > step * 0.3)
+        if let (Some(l), Some(&end)) = (out.last(), dense.last())
+            && l.distance(end) > step * 0.3
         {
-            out.push(*dense.last().unwrap());
+            out.push(end);
         }
         let m = out.len();
         (0..m)
