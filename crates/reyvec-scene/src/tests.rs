@@ -584,18 +584,28 @@ fn watcher_sees_saves() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Ар.4г-2: правка модели, которую сцена брала через хранилище, перечитывает сцену, даже
+/// если модели ещё нет на диске (сцена ссылается на неё, потом её создали); модель,
+/// которую сцена не брала, — нет.
 #[test]
 fn watcher_with_models_sees_model_saves() {
     let dir = std::env::temp_dir().join(format!("reyvec-space-watch-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("models")).unwrap();
     let path = dir.join("space.rspace");
     std::fs::write(&path, "текст сцены").unwrap();
-    let mut watcher = SceneWatcher::with_models(&path).unwrap();
-    std::thread::sleep(Duration::from_millis(100));
+    let assets = reyvec_assets::Assets::with_workers(0);
+    // Сцена взяла `machine.glb`, которого ещё нет: в хранилище запись с ошибкой.
+    let taken = dir.join("models").join("machine.glb");
+    let _ = assets.load_now::<reyvec_space::models::GltfLoader>(&taken);
+    let mut watcher = SceneWatcher::with_assets(&path, true, assets).unwrap();
+    std::thread::sleep(Duration::from_millis(200));
     assert!(watcher.poll().is_none());
-    // Записи в чужие файлы не в счёт, запись модели во вложенной папке — да.
+    // Чужие файлы и модель, которую сцена не брала, не в счёт.
     std::fs::write(dir.join("заметки.txt"), "x").unwrap();
-    std::fs::write(dir.join("models").join("machine.glb"), "x").unwrap();
+    std::fs::write(dir.join("models").join("chuzhaya.glb"), "x").unwrap();
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(watcher.poll().is_none(), "модель, которую сцена не брала");
+    std::fs::write(&taken, "x").unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     let text = loop {
         if let Some(t) = watcher.poll() {
