@@ -1,0 +1,17 @@
+// Бочка (Кр.4): дубовая, с двумя железными обручами, высота 0,9 м. Начало — середина дна.
+// Своя работа, CC0.
+(
+    format: "reyvec-shape",
+    version: 1,
+    materials: [
+        (name: "дуб", color: "#5a3a1e"),
+        (name: "железо", color: "#2a2a2c"),
+    ],
+    shape: Union(shapes: [
+        Paint(material: 0, shape: Move(at: (0.0, 0.45, 0.0), shape: Cylinder(height: 0.9, radius: 0.3, round: 0.02))),
+        Paint(material: 1, shape: Union(shapes: [
+            Move(at: (0.0, 0.2, 0.0), shape: Cylinder(height: 0.05, radius: 0.31)),
+            Move(at: (0.0, 0.7, 0.0), shape: Cylinder(height: 0.05, radius: 0.31)),
+        ])),
+    ]),
+)
