@@ -1,0 +1,19 @@
+// Уличный фонарь (Кр.4): чугунный столб 3,2 м с фонарём наверху. Начало — низ столба.
+// Свет фонаря — лампа сцены чуть ниже шара (здесь только светящееся стекло). Своя работа, CC0.
+(
+    format: "reyvec-shape",
+    version: 1,
+    materials: [
+        (name: "чугун", color: "#1f2023"),
+        (name: "свет", color: "#ffd08a", glow: 1.2),
+    ],
+    shape: Union(shapes: [
+        Paint(material: 0, shape: Union(smooth: 0.03, shapes: [
+            Move(at: (0.0, 0.15, 0.0), shape: Cylinder(height: 0.3, radius: 0.13)),
+            Move(at: (0.0, 1.6, 0.0), shape: Cylinder(height: 3.0, radius: 0.055)),
+            Move(at: (0.0, 3.05, 0.0), shape: Cylinder(height: 0.08, radius: 0.12)),
+            Move(at: (0.0, 3.52, 0.0), shape: Cone(height: 0.16, bottom: 0.2, top: 0.04, round: 0.01)),
+        ])),
+        Paint(material: 1, shape: Move(at: (0.0, 3.27, 0.0), shape: Cylinder(height: 0.36, radius: 0.13))),
+    ]),
+)
